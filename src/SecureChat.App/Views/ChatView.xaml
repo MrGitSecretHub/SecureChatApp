@@ -356,9 +356,6 @@
                                            Aspect="AspectFill"
                                            WidthRequest="30"
                                            HeightRequest="30">
-                                        <Image.Clip>
-                                            <EllipseGeometry />
-                                        </Image.Clip>
                                     </Image>
                                 </Grid>
 
@@ -397,9 +394,6 @@
                                                        Aspect="AspectFill"
                                                        WidthRequest="24"
                                                        HeightRequest="24">
-                                                    <Image.Clip>
-                                                        <EllipseGeometry />
-                                                    </Image.Clip>
                                                 </Image>
                                             </Grid>
                                             <Label Text="{Binding SenderDisplay}"

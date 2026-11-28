@@ -32,9 +32,6 @@
                                            Aspect="AspectFill"
                                            WidthRequest="84"
                                            HeightRequest="84">
-                                        <Image.Clip>
-                                            <EllipseGeometry />
-                                        </Image.Clip>
                                     </Image>
                                 </Grid>
                                 <HorizontalStackLayout Spacing="2" HorizontalOptions="Center">
