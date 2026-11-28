@@ -1081,5 +1081,7 @@
   "set_avatar_shape": "अवतार आकार",
   "avatar_circle": "गोल",
   "avatar_rounded": "गोल कोने वाला वर्ग",
-  "avatar_square": "वर्ग"
+  "avatar_square": "वर्ग",
+  "profile_save": "बदलाव सहेजें",
+  "profile_saved": "प्रोफ़ाइल सहेजी गई"
 }

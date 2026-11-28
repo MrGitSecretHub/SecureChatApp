@@ -843,6 +843,22 @@ public partial class SettingsPage : ContentPage
         });
     }
 
+    private async void OnSaveProfileClicked(object? sender, EventArgs e)
+    {
+        _profileSyncCts?.Cancel();
+        try
+        {
+            await SyncProfileAsync();
+            await DisplayAlert(
+                Loc.T("settings_profile", "Profile"),
+                Loc.T("profile_saved", "Profile saved"), "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("set_016", "Ошибка"), ex.Message, "OK");
+        }
+    }
+
     private async Task SyncProfileAsync()
     {
         if (!_session.IsAuthenticated || string.IsNullOrEmpty(_session.Token))

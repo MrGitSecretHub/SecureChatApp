@@ -1108,7 +1108,8 @@ public partial class ChatView : ContentView
         ProfileAvatar.Source = AvatarSource(_conversation.AvatarBase64);
         ProfileName.Text = _conversation.Username;
         ProfileStatus.Text = _conversation.OnlineStatus;
-        ProfileBio.IsVisible = false;
+        ProfileBio.IsVisible = !string.IsNullOrWhiteSpace(_conversation.Bio);
+        ProfileBio.Text = _conversation.Bio;
         ProfileFingerprint.Text = _conversation.Fingerprint;
         ProfileUserId.Text = _conversation.UserId;
         ProfileCreated.Text = "—";

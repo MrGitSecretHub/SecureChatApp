@@ -140,6 +140,11 @@
                                 TextColor="{DynamicResource TextPrimary}" />
                     </VerticalStackLayout>
 
+                    <Button x:Name="SaveProfileButton"
+                            Text="{DynamicResource s_profile_save}"
+                            Style="{DynamicResource PrimaryButton}"
+                            Clicked="OnSaveProfileClicked" />
+
                     <!-- Аккаунт -->
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Spacing="3">

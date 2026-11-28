@@ -1081,5 +1081,7 @@
   "set_avatar_shape": "Форма аватаров",
   "avatar_circle": "Круг",
   "avatar_rounded": "Скруглённый квадрат",
-  "avatar_square": "Квадрат"
+  "avatar_square": "Квадрат",
+  "profile_save": "Сохранить изменения",
+  "profile_saved": "Профиль сохранён"
 }

@@ -1081,5 +1081,7 @@
   "set_avatar_shape": "شكل الصورة الرمزية",
   "avatar_circle": "دائرة",
   "avatar_rounded": "مربع مستدير",
-  "avatar_square": "مربع"
+  "avatar_square": "مربع",
+  "profile_save": "حفظ التغييرات",
+  "profile_saved": "تم حفظ الملف الشخصي"
 }

@@ -65,6 +65,7 @@ public sealed class StoredConversation
     public string Fingerprint { get; set; } = string.Empty;
     public string OnlineStatus { get; set; } = "Онлайн";
     public string OnlineStatusColor { get; set; } = "#3BA55D";
+    public string Bio { get; set; } = string.Empty;
     public string? AvatarBase64 { get; set; }
     public string DraftText { get; set; } = string.Empty;
     public string LastMessage { get; set; } = string.Empty;
@@ -1267,6 +1268,7 @@ public sealed class LocalStore
                     SigningPublicKey = profile.SigningPublicKey,
                     Fingerprint = profile.Fingerprint,
                     AvatarBase64 = profile.AvatarBase64 ?? string.Empty,
+                    Bio = profile.Bio ?? string.Empty,
                     OnlineStatus = profile.OnlineStatus ?? "Онлайн",
                     OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D"
                 };
@@ -1295,6 +1297,7 @@ public sealed class LocalStore
                 conversation.OnlineStatus = profile.OnlineStatus ?? "Онлайн";
                 conversation.OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D";
                 conversation.AvatarBase64 = profile.AvatarBase64;
+                conversation.Bio = profile.Bio ?? string.Empty;
             }
 
             await SaveAsync();

@@ -1081,5 +1081,7 @@
   "set_avatar_shape": "Avatar şekli",
   "avatar_circle": "Daire",
   "avatar_rounded": "Yuvarlatılmış kare",
-  "avatar_square": "Kare"
+  "avatar_square": "Kare",
+  "profile_save": "Değişiklikleri kaydet",
+  "profile_saved": "Profil kaydedildi"
 }

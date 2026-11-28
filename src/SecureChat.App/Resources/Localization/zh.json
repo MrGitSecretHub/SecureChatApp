@@ -1081,5 +1081,7 @@
   "set_avatar_shape": "头像形状",
   "avatar_circle": "圆形",
   "avatar_rounded": "圆角方形",
-  "avatar_square": "方形"
+  "avatar_square": "方形",
+  "profile_save": "保存更改",
+  "profile_saved": "已保存资料"
 }

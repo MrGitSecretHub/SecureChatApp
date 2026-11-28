@@ -1081,5 +1081,7 @@
   "set_avatar_shape": "Forme des avatars",
   "avatar_circle": "Cercle",
   "avatar_rounded": "Carré arrondi",
-  "avatar_square": "Carré"
+  "avatar_square": "Carré",
+  "profile_save": "Enregistrer",
+  "profile_saved": "Profil enregistré"
 }
