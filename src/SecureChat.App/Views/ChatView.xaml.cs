@@ -1089,9 +1089,9 @@ public partial class ChatView : ContentView
 
     private void RefreshMessageAvatars()
     {
-        var avatar = _conversation?.AvatarBase64;
-        if (string.IsNullOrWhiteSpace(avatar)) return;
-        foreach (var item in _messages) item.SetSenderAvatar(avatar);
+        var source = AvatarSource(_conversation?.AvatarBase64);
+        if (source is null) return;
+        foreach (var item in _messages) item.SetSenderAvatarImageSource(source);
     }
 
     private void FillProfile()

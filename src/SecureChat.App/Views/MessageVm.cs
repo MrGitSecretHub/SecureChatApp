@@ -834,6 +834,14 @@ public sealed class MessageVm : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Прямая подстановка ImageSource — минуя base64 и его кэш.</summary>
+    public void SetSenderAvatarImageSource(ImageSource? source)
+    {
+        if (IsMine || source is null) return;
+        _senderAvatarImageSource = source;
+        Notify(nameof(SenderAvatarImageSource));
+    }
+
     public string? Username => _username;
     public bool IsArchived
     {
