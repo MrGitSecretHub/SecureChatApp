@@ -1,0 +1,161 @@
+#if ANDROID
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using Android.App;
+using Android.Content;
+using Android.OS;
+using AndroidX.Core.App;
+
+namespace SecureChat.App.Services;
+
+/// <summary>
+/// Foreground-служба подписки на ntfy: живёт после остановки приложения
+/// и показывает системные уведомления о новых сообщениях.
+/// </summary>
+[Service(Exported = false)]
+public sealed class PushForegroundService : Service
+{
+    private const int NotificationId = 9001;
+    private const string ChannelId = "securechat.messages";
+    private CancellationTokenSource? _cts;
+
+    public override IBinder? OnBind(Intent? intent) => null;
+
+    public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
+    {
+        CreateChannel();
+        StartForeground(NotificationId, BuildOngoing());
+
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = new CancellationTokenSource();
+        _ = ListenAsync(_cts.Token);
+        return StartCommandResult.Sticky;
+    }
+
+    public override void OnDestroy()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+        base.OnDestroy();
+    }
+
+    private string TopicPath =>
+        System.IO.Path.Combine(ApplicationContext!.FilesDir!.AbsolutePath, "securechat.push.topic");
+
+    private void CreateChannel()
+    {
+        if ((int)Build.VERSION.SdkInt < 26) return;
+        var manager = (NotificationManager?)GetSystemService(NotificationService);
+        if (manager is null) return;
+        var channel = new NotificationChannel(
+            ChannelId, "Сообщения SecureChat", NotificationImportance.High)
+        {
+            Description = "Уведомления о новых сообщениях"
+        };
+        manager.CreateNotificationChannel(channel);
+    }
+
+    private Notification BuildOngoing() =>
+        new NotificationCompat.Builder(this, ChannelId)
+            .SetSmallIcon(Resource.Drawable.ic_notification)
+            .SetContentTitle("SecureChat")
+            .SetContentText("Push-уведомления активны")
+            .SetOngoing(true)
+            .SetPriority((int)NotificationPriority.Low)
+            .Build();
+
+    private async Task ListenAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            var topic = ReadTopic();
+            if (string.IsNullOrWhiteSpace(topic))
+            {
+                await Delay(token);
+                continue;
+            }
+
+            using var socket = new ClientWebSocket();
+            try
+            {
+                await socket.ConnectAsync(
+                    new Uri($"wss://ntfy.sh/{Uri.EscapeDataString(topic)}/ws"), token);
+                var buffer = new byte[16 * 1024];
+                while (!token.IsCancellationRequested && socket.State == WebSocketState.Open)
+                {
+                    var result = await socket.ReceiveAsync(
+                        new ArraySegment<byte>(buffer), token);
+                    if (result.MessageType == WebSocketMessageType.Close) break;
+                    var json = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                    ShowMessageNotification(json);
+                }
+            }
+            catch { }
+
+            await Delay(token);
+        }
+    }
+
+    private string? ReadTopic()
+    {
+        try { return File.Exists(TopicPath) ? File.ReadAllText(TopicPath).Trim() : null; }
+        catch { return null; }
+    }
+
+    private async Task Delay(CancellationToken token)
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(5), token); }
+        catch (System.OperationCanceledException) { }
+    }
+
+    private void ShowMessageNotification(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("event", out var ev) || ev.GetString() != "message") return;
+            var body = root.TryGetProperty("message", out var msg)
+                ? msg.GetString() ?? string.Empty
+                : string.Empty;
+            if (string.IsNullOrWhiteSpace(body)) return;
+
+            var notification = new NotificationCompat.Builder(this, ChannelId)
+                .SetSmallIcon(Resource.Drawable.ic_notification)
+                .SetContentTitle("SecureChat")
+                .SetContentText(body)
+                .SetPriority((int)NotificationPriority.High)
+                .SetAutoCancel(true)
+                .Build();
+            var manager = (NotificationManager?)GetSystemService(NotificationService);
+            manager?.Notify(NotificationId + 1, notification);
+        }
+        catch (JsonException) { }
+    }
+}
+
+/// <summary>Поднимает службу при загрузке устройства, если сохранён topic.</summary>
+[BroadcastReceiver(Enabled = true, Exported = false)]
+[IntentFilter(new[] { Intent.ActionBootCompleted })]
+public sealed class PushBootReceiver : BroadcastReceiver
+{
+    public override void OnReceive(Context? context, Intent? intent)
+    {
+        if (!string.Equals(intent?.Action, Intent.ActionBootCompleted, StringComparison.Ordinal)) return;
+        try
+        {
+            var path = System.IO.Path.Combine(context!.FilesDir!.AbsolutePath, "securechat.push.topic");
+            if (!File.Exists(path)) return;
+            var start = new Intent(context, typeof(PushForegroundService));
+            if ((int)Build.VERSION.SdkInt >= 26)
+                context.StartForegroundService(start);
+            else
+                context.StartService(start);
+        }
+        catch { }
+    }
+}
+#endif

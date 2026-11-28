@@ -56,6 +56,28 @@ public sealed class NtfyPushService
         }
         if (string.IsNullOrWhiteSpace(topic)) return;
 
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(FileSystem.AppDataDirectory, "securechat.push.topic"), topic);
+        }
+        catch { }
+
+#if ANDROID
+        // На Android доставку после остановки процесса ведёт foreground-служба.
+        try
+        {
+            var context = Android.App.Application.Context;
+            var intent = new Android.Content.Intent(context, typeof(PushForegroundService));
+            if ((int)Android.OS.Build.VERSION.SdkInt >= 26)
+                context.StartForegroundService(intent);
+            else
+                context.StartService(intent);
+        }
+        catch { }
+        return;
+#endif
+
         var uri = new Uri($"wss://ntfy.sh/{Uri.EscapeDataString(topic)}/ws");
         while (!token.IsCancellationRequested)
         {
