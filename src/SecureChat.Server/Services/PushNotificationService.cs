@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Text.Json;
 
 namespace SecureChat.Server.Services;
 
@@ -31,11 +32,14 @@ public sealed class PushNotificationService
         {
             using var request = new HttpRequestMessage(
                 HttpMethod.Post, $"{_baseUrl}/{Uri.EscapeDataString(topic)}");
-            request.Content = new StringContent("SecureChat: new message");
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue("text/plain");
-            request.Headers.TryAddWithoutValidation("Title", "SecureChat");
-            request.Headers.TryAddWithoutValidation("Message", $"New message from {senderName}");
-            request.Headers.TryAddWithoutValidation("Tags", "envelope");
+            var body = JsonSerializer.Serialize(new
+            {
+                topic,
+                title = "SecureChat",
+                message = $"New message from {senderName}",
+                tags = new[] { "envelope" }
+            });
+            request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
             using var response = await _http.SendAsync(request, cancellationToken);
             _logger.LogInformation(
                 "ntfy push: topic={Topic}, status={Status}", topic, (int)response.StatusCode);
