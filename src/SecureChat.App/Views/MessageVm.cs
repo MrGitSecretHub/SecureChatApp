@@ -828,8 +828,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Подставить аватар собеседника, если сообщение сохранили без него.</summary>
     public void SetSenderAvatar(string? base64)
     {
-        if (!IsMine && string.IsNullOrWhiteSpace(_senderAvatarBase64) &&
-            !string.IsNullOrWhiteSpace(base64))
+        if (!IsMine && !string.Equals(_senderAvatarBase64, base64, StringComparison.Ordinal))
         {
             SenderAvatarBase64 = base64;
         }

@@ -642,13 +642,6 @@ public partial class ChatView : ContentView
         }
 
         _allPollVotes.Clear();
-        try
-        {
-            var dbg = string.Join("\n", _conversation.Messages.OrderBy(m => m.SentAtUnixMs)
-                .Select(m => $"{m.Kind}|len={m.Text?.Length}|{(m.Text ?? "").Substring(0, Math.Min(40, m.Text?.Length ?? 0))}"));
-            System.IO.File.WriteAllText(@"C:\Users\Administrator\AppData\Local\Temp\opencode\bubbles_debug.txt", dbg);
-        }
-        catch { }
         var nowUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         foreach (var stored in _conversation.Messages
                      .Where(m => m.ExpireAtUnixMs == 0 || m.ExpireAtUnixMs > nowUnixMs)
@@ -665,6 +658,7 @@ public partial class ChatView : ContentView
 
         ApplyPollVotes();
         RefreshDerived();
+        RefreshMessageAvatars();
         _ = LoadImagesAsync(_messages.ToList(), _username);
         if (_session.LinkPreviewEnabled)
         {
