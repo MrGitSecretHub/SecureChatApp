@@ -1077,5 +1077,9 @@
   "ttl_1h": "1 hour",
   "ttl_1d": "1 day",
   "ttl_next": "Only next message",
-  "ttl_set": "Chat auto-delete set"
+  "ttl_set": "Chat auto-delete set",
+  "set_avatar_shape": "Avatar shape",
+  "avatar_circle": "Circle",
+  "avatar_rounded": "Rounded square",
+  "avatar_square": "Square"
 }

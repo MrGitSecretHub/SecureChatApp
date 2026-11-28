@@ -1077,5 +1077,9 @@
   "ttl_1h": "1小时",
   "ttl_1d": "1天",
   "ttl_next": "仅下一条消息",
-  "ttl_set": "已开启聊天自动删除"
+  "ttl_set": "已开启聊天自动删除",
+  "set_avatar_shape": "头像形状",
+  "avatar_circle": "圆形",
+  "avatar_rounded": "圆角方形",
+  "avatar_square": "方形"
 }

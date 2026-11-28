@@ -1077,5 +1077,9 @@
   "ttl_1h": "1 Stunde",
   "ttl_1d": "1 Tag",
   "ttl_next": "Nur nächste Nachricht",
-  "ttl_set": "Auto-Löschung aktiviert"
+  "ttl_set": "Auto-Löschung aktiviert",
+  "set_avatar_shape": "Avatarform",
+  "avatar_circle": "Kreis",
+  "avatar_rounded": "Abgerundetes Quadrat",
+  "avatar_square": "Quadrat"
 }

@@ -519,6 +519,14 @@
                                 VerticalOptions="Center" />
                     </Grid>
 
+                    <!-- Форма аватаров -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="{DynamicResource s_set_avatar_shape}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                        <Picker x:Name="AvatarShapePicker"
+                                SelectedIndexChanged="OnAvatarShapeChanged"
+                                TextColor="{DynamicResource TextPrimary}" />
+                    </VerticalStackLayout>
+
                     <!-- Шрифт сообщений -->
                     <VerticalStackLayout Spacing="4">
                         <Label Text="{DynamicResource s_set_176}" Style="{DynamicResource SectionTitle}" Margin="0" />

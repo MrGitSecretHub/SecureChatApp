@@ -1077,5 +1077,9 @@
   "ttl_1h": "1 heure",
   "ttl_1d": "1 jour",
   "ttl_next": "Message suivant seulement",
-  "ttl_set": "Suppression auto activée"
+  "ttl_set": "Suppression auto activée",
+  "set_avatar_shape": "Forme des avatars",
+  "avatar_circle": "Cercle",
+  "avatar_rounded": "Carré arrondi",
+  "avatar_square": "Carré"
 }

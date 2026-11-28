@@ -82,6 +82,17 @@ public partial class SettingsPage : ContentPage
             0,
             Array.IndexOf(MediaAutoDownload.Options, _session.AutoDownloadMedia));
 
+        AvatarShapePicker.Items.Clear();
+        AvatarShapePicker.Items.Add(Loc.T("avatar_circle", "Circle"));
+        AvatarShapePicker.Items.Add(Loc.T("avatar_rounded", "Rounded square"));
+        AvatarShapePicker.Items.Add(Loc.T("avatar_square", "Square"));
+        AvatarShapePicker.SelectedIndex = _session.AvatarShape switch
+        {
+            "Rounded" => 1,
+            "Square" => 2,
+            _ => 0
+        };
+
         _ = RefreshMediaCacheAsync();
 
         FontScalePicker.Items.Clear();
@@ -763,6 +774,18 @@ public partial class SettingsPage : ContentPage
     }
 
     /// <summary>Режим автозагрузки вложений.</summary>
+    private async void OnAvatarShapeChanged(object? sender, EventArgs e)
+    {
+        _session.AvatarShape = AvatarShapePicker.SelectedIndex switch
+        {
+            1 => "Rounded",
+            2 => "Square",
+            _ => "Circle"
+        };
+        _session.NotifyAppearanceChanged();
+        await App.SaveAppearanceAsync();
+    }
+
     private async void OnAutoDownloadChanged(object? sender, EventArgs e)
     {
         var index = AutoDownloadPicker.SelectedIndex;

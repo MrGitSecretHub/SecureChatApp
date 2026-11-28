@@ -334,30 +334,29 @@
                                   IsVisible="{Binding IsAlbumTail, Converter={StaticResource InvertedBool}}">
 
                                 <!-- Аватар собеседника (у первого сообщения в серии) -->
-                                <Grid Grid.Column="0"
-                                      WidthRequest="30"
-                                      HeightRequest="30"
-                                      VerticalOptions="End"
-                                      IsVisible="{Binding ShowAvatar}">
-                                    <!-- Цветной круг с буквой (fallback) -->
-                                    <Border BackgroundColor="{Binding SenderAvatarColor}"
-                                            StrokeThickness="0">
-                                        <Border.StrokeShape>
-                                            <Ellipse />
-                                        </Border.StrokeShape>
+                                <Border Grid.Column="0"
+                                        WidthRequest="30"
+                                        HeightRequest="30"
+                                        VerticalOptions="End"
+                                        IsVisible="{Binding ShowAvatar}"
+                                        BackgroundColor="{Binding SenderAvatarColor}"
+                                        StrokeThickness="0">
+                                    <Border.StrokeShape>
+                                        <RoundRectangle CornerRadius="{Binding AvatarCornerRadius}" />
+                                    </Border.StrokeShape>
+                                    <Grid>
                                         <Label Text="{Binding SenderInitial}"
                                                FontSize="12"
                                                FontAttributes="Bold"
                                                TextColor="White"
+                                               HorizontalTextAlignment="Center"
                                                VerticalTextAlignment="Center" />
-                                    </Border>
-                                    <!-- Реальный фото-аватар (если загружен) -->
-                                    <Image Source="{Binding SenderAvatarImageSource}"
-                                           Aspect="AspectFill"
-                                           WidthRequest="30"
-                                           HeightRequest="30">
-                                    </Image>
-                                </Grid>
+                                        <Image Source="{Binding SenderAvatarImageSource}"
+                                               Aspect="AspectFill"
+                                               WidthRequest="30"
+                                               HeightRequest="30" />
+                                    </Grid>
+                                </Border>
 
                                 <!-- Пузырь сообщения -->
                                 <Border x:Name="BubbleBorder"

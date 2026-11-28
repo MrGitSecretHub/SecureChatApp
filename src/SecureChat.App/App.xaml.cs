@@ -16,6 +16,7 @@ public partial class App : Application
     private const string NameColorKey = "ui.nameColor";
     private const string MessageFontKey = "ui.msgFont";
     private const string AutoNightKey = "ui.autoNight";
+    private const string AvatarShapeKey = "ui.avatarShape";
     private const string WallpaperKey = "ui.wallpaper";
     private const string WallpaperDimKey = "ui.wallpaperDim";
     private const string TcpHostKey = "net.tcpHost";
@@ -545,6 +546,7 @@ public partial class App : Application
             var nameColor = await secrets.GetAsync(NameColorKey);
             var messageFont = await secrets.GetAsync(MessageFontKey);
             var autoNight = await secrets.GetAsync(AutoNightKey);
+            var avatarShape = await secrets.GetAsync(AvatarShapeKey);
             var wallpaper = await secrets.GetAsync(WallpaperKey);
             var wallpaperDim = await secrets.GetAsync(WallpaperDimKey);
             var customThemes = await secrets.GetAsync(CustomThemesKey);
@@ -603,6 +605,11 @@ public partial class App : Application
                 session.AutoNightMode = autoNight == "1";
             }
 
+            if (!string.IsNullOrWhiteSpace(avatarShape))
+            {
+                session.AvatarShape = avatarShape;
+            }
+
             session.WallpaperPath = wallpaper ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(wallpaperDim))
             {
@@ -650,6 +657,7 @@ public partial class App : Application
             await secrets.SetAsync(NameColorKey, session.NameColor);
             await secrets.SetAsync(MessageFontKey, session.MessageFont);
             await secrets.SetAsync(AutoNightKey, session.AutoNightMode ? "1" : "0");
+            await secrets.SetAsync(AvatarShapeKey, session.AvatarShape);
             await secrets.SetAsync(WallpaperKey, session.WallpaperPath);
             await secrets.SetAsync(WallpaperDimKey, session.WallpaperDim ? "1" : "0");
             await secrets.SetAsync(CustomThemesKey, ChatJson.Serialize(session.CustomThemes));

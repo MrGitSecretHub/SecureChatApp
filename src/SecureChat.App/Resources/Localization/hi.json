@@ -1077,5 +1077,9 @@
   "ttl_1h": "1 घंटा",
   "ttl_1d": "1 दिन",
   "ttl_next": "केवल अगला संदेश",
-  "ttl_set": "चैट स्वतः हटाना चालू"
+  "ttl_set": "चैट स्वतः हटाना चालू",
+  "set_avatar_shape": "अवतार आकार",
+  "avatar_circle": "गोल",
+  "avatar_rounded": "गोल कोने वाला वर्ग",
+  "avatar_square": "वर्ग"
 }

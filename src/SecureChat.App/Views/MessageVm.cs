@@ -883,6 +883,23 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Аватар и имя отправителя внутри пузыря (входящие сообщения).</summary>
     public bool ShowSenderInfo => !IsMine;
 
+    /// <summary>Радиус аватара из настроек оформления.</summary>
+    public float AvatarCornerRadius
+    {
+        get
+        {
+            var shape = AppServices.Get<AppSession>().AvatarShape;
+            return shape switch
+            {
+                "Rounded" => 8f,
+                "Square" => 0f,
+                _ => 15f
+            };
+        }
+    }
+
+    public void RefreshAvatarShape() => Notify(nameof(AvatarCornerRadius));
+
     public ImageSource? ImageSource => _imageSource;
 
     public bool IsImageReady => IsImage && _imageSource is not null;

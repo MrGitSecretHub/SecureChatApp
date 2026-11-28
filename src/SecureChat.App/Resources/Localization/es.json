@@ -1077,5 +1077,9 @@
   "ttl_1h": "1 hora",
   "ttl_1d": "1 día",
   "ttl_next": "Solo el siguiente mensaje",
-  "ttl_set": "Autodestrucción del chat activada"
+  "ttl_set": "Autodestrucción del chat activada",
+  "set_avatar_shape": "Forma de avatares",
+  "avatar_circle": "Círculo",
+  "avatar_rounded": "Cuadrado redondeado",
+  "avatar_square": "Cuadrado"
 }

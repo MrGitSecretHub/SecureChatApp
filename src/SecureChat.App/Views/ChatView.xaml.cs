@@ -181,7 +181,11 @@ public partial class ChatView : ContentView
     }
 
     private void OnAppearanceChanged() =>
-        MainThread.BeginInvokeOnMainThread(ApplyWallpaper);
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            ApplyWallpaper();
+            foreach (var item in _messages) item.RefreshAvatarShape();
+        });
 
     /// <summary>Кнопка 😊 — показать или скрыть панель Эмодзи/Стикеры/GIF.</summary>
     private void OnEmojiButtonClicked(object sender, EventArgs e)

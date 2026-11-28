@@ -1077,5 +1077,9 @@
   "ttl_1h": "1 hora",
   "ttl_1d": "1 dia",
   "ttl_next": "Próxima mensagem apenas",
-  "ttl_set": "Exclusão automática ativada"
+  "ttl_set": "Exclusão automática ativada",
+  "set_avatar_shape": "Formato do avatar",
+  "avatar_circle": "Círculo",
+  "avatar_rounded": "Quadrado arredondado",
+  "avatar_square": "Quadrado"
 }

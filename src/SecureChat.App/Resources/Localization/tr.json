@@ -1077,5 +1077,9 @@
   "ttl_1h": "1 saat",
   "ttl_1d": "1 gün",
   "ttl_next": "Sadece sonraki mesaj",
-  "ttl_set": "Sohbet otomatik silme açık"
+  "ttl_set": "Sohbet otomatik silme açık",
+  "set_avatar_shape": "Avatar şekli",
+  "avatar_circle": "Daire",
+  "avatar_rounded": "Yuvarlatılmış kare",
+  "avatar_square": "Kare"
 }

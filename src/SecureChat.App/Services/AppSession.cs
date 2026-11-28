@@ -65,6 +65,9 @@ public sealed class AppSession
     /// <summary>Шрифт сообщений: «Обычный», «С засечками» или «Моноширинный».</summary>
     public string MessageFont { get; set; } = "Обычный";
 
+    /// <summary>Форма аватаров: Circle / Rounded / Square.</summary>
+    public string AvatarShape { get; set; } = "Circle";
+
     /// <summary>Авто-ночной режим: ночью (20:00–07:00) светлая тема меняется
     /// на ночную пару, днём ночная — обратно на светлую.</summary>
     public bool AutoNightMode { get; set; } = false;
