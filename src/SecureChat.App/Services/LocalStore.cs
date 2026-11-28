@@ -2602,6 +2602,7 @@ public sealed class LocalStore
         Fingerprint = source.Fingerprint,
         OnlineStatus = source.OnlineStatus,
         OnlineStatusColor = source.OnlineStatusColor,
+        Bio = source.Bio,
         AvatarBase64 = source.AvatarBase64,
         DraftText = source.DraftText,
         LastMessage = source.LastMessage,
@@ -2611,6 +2612,7 @@ public sealed class LocalStore
         KeyVerified = source.KeyVerified,
         IsArchived = source.IsArchived,
         IsMuted = source.IsMuted,
+        TtlMinutes = source.TtlMinutes,
         Messages = source.Messages.Select(CloneMessage).ToList()
     };
 
@@ -2644,6 +2646,8 @@ public sealed class LocalStore
         SenderUsername = source.SenderUsername,
         SenderAvatarBase64 = source.SenderAvatarBase64,
         IsPinned = source.IsPinned,
+        IsBookmarked = source.IsBookmarked,
+        IsOnce = source.IsOnce,
         ReactionsJson = source.ReactionsJson,
         IsDraft = source.IsDraft,
         DraftText = source.DraftText,
