@@ -92,6 +92,60 @@ public partial class LoginPage : ContentPage
         }
     }
 
+    private async void OnSendCodeClicked(object sender, EventArgs e)
+    {
+        var server = ServerEntry.Text?.Trim() ?? string.Empty;
+        var email = EmailEntry.Text?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(email))
+        {
+            ShowStatus(Loc.T("set_017", "Введите сервер и e-mail."));
+            return;
+        }
+        var purpose = string.IsNullOrWhiteSpace(ConfirmEntry.Text) ? "login" : "register";
+        try
+        {
+            SetBusy(true, Loc.T("login_002", "Отправка кода…"));
+            await _account.RequestEmailCodeAsync(server, email, purpose);
+            ShowStatus(Loc.T("login_code_sent", "Код отправлен"), isError: false);
+        }
+        catch (Exception ex)
+        {
+            ShowStatus(ex.Message);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void OnResetClicked(object sender, EventArgs e)
+    {
+        var server = ServerEntry.Text?.Trim() ?? string.Empty;
+        var email = EmailEntry.Text?.Trim() ?? string.Empty;
+        var code = CodeEntry.Text?.Trim() ?? string.Empty;
+        var password = PasswordEntry.Text ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(email) ||
+            string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(password))
+        {
+            ShowStatus("Введите сервер, e-mail, код и новый пароль.");
+            return;
+        }
+        try
+        {
+            SetBusy(true, "Сброс пароля…");
+            await _account.ResetPasswordAsync(server, email, code, password);
+            ShowStatus("Пароль сброшен. Войдите с новым паролем.", isError: false);
+        }
+        catch (Exception ex)
+        {
+            ShowStatus(ex.Message);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async void OnLoginClicked(object sender, EventArgs e)
     {
         StatusLabel.IsVisible = false;
@@ -122,7 +176,9 @@ public partial class LoginPage : ContentPage
 
         try
         {
-            await _account.LoginAsync(server, username, password);
+            await _account.LoginAsync(
+                server, username, password,
+                string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
             await LaunchChatsAsync();
         }
         catch (Exception ex)
@@ -170,7 +226,9 @@ public partial class LoginPage : ContentPage
 
         try
         {
-            await _account.RegisterAsync(server, username, EmailEntry.Text?.Trim(), password);
+            await _account.RegisterAsync(
+                server, username, EmailEntry.Text?.Trim(), password,
+                string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
             await LaunchChatsAsync();
         }
         catch (Exception ex)

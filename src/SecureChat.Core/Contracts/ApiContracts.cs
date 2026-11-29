@@ -4,6 +4,7 @@ public sealed class RegisterRequest
 {
     public required string Username { get; set; }
     public string? Email { get; set; }
+    public string? EmailCode { get; set; }
     public required string AuthSecret { get; set; }
     public required string EncryptionPublicKey { get; set; }
     public required string SigningPublicKey { get; set; }
@@ -13,6 +14,22 @@ public sealed class LoginRequest
 {
     public required string Username { get; set; }
     public required string AuthSecret { get; set; }
+    public string? EmailCode { get; set; }
+}
+
+/// <summary>Запрос одноразового кода: purpose = register | login | reset.</summary>
+public sealed class EmailCodeRequest
+{
+    public required string Email { get; set; }
+    public required string Purpose { get; set; }
+}
+
+/// <summary>Сброс пароля по коду из письма.</summary>
+public sealed class ResetPasswordRequest
+{
+    public required string Email { get; set; }
+    public required string Code { get; set; }
+    public required string NewAuthSecret { get; set; }
 }
 
 /// <summary>Смена пароля аккаунта: текущий и новый auth-secret.</summary>

@@ -22,18 +22,75 @@ public sealed class AuthController : ControllerBase
     private readonly ChatRepository _repository;
     private readonly PasswordHasher _hasher;
     private readonly JwtTokenService _tokens;
+    private readonly EmailCodeService _emailCodes;
     private readonly ILogger<AuthController> _logger;
 
     public AuthController(
         ChatRepository repository,
         PasswordHasher hasher,
         JwtTokenService tokens,
+        EmailCodeService emailCodes,
         ILogger<AuthController> logger)
     {
         _repository = repository;
         _hasher = hasher;
         _tokens = tokens;
+        _emailCodes = emailCodes;
         _logger = logger;
+    }
+
+    [HttpPost("email/request")]
+    [AllowAnonymous]
+    public async Task<IActionResult> RequestEmailCode(
+        [FromBody] EmailCodeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var email = (request.Email ?? string.Empty).Trim();
+        var purpose = request.Purpose?.Trim() ?? string.Empty;
+        if (!IsValidEmail(email))
+        {
+            return BadRequest(new ApiError { Error = "Некорректный e-mail." });
+        }
+        if (purpose is not ("register" or "login" or "reset"))
+        {
+            return BadRequest(new ApiError { Error = "Неизвестная цель кода." });
+        }
+        if (!_emailCodes.IsConfigured)
+        {
+            return BadRequest(new ApiError { Error = "SMTP-сервер не настроен на сервере." });
+        }
+
+        var existing = await _repository.GetUserByEmailAsync(email, cancellationToken);
+        if (purpose == "register" && existing is not null)
+            return Conflict(new ApiError { Error = "Этот e-mail уже занят." });
+        if (purpose is "login" or "reset" && existing is null)
+            return NotFound(new ApiError { Error = "Пользователь с таким e-mail не найден." });
+
+        await _emailCodes.SendAsync(email, purpose, cancellationToken);
+        return Ok(new { status = "ok" });
+    }
+
+    [HttpPost("reset")]
+    [AllowAnonymous]
+    public async Task<IActionResult> ResetPassword(
+        [FromBody] ResetPasswordRequest request,
+        CancellationToken cancellationToken)
+    {
+        var email = (request.Email ?? string.Empty).Trim();
+        var code = (request.Code ?? string.Empty).Trim();
+        if (!IsValidEmail(email) || !IsValidAuthSecret(request.NewAuthSecret))
+        {
+            return BadRequest(new ApiError { Error = "Некорректные данные." });
+        }
+        if (!await _emailCodes.VerifyAsync(email, "reset", code, cancellationToken))
+        {
+            return BadRequest(new ApiError { Error = "Неверный или истёкший код." });
+        }
+
+        var (hash, salt) = _hasher.Hash(request.NewAuthSecret);
+        if (!await _repository.ResetPasswordAsync(email, hash, salt, cancellationToken))
+            return NotFound(new ApiError { Error = "Пользователь не найден." });
+        return Ok(new { status = "ok" });
     }
 
     [HttpPost("register")]
@@ -87,6 +144,16 @@ public sealed class AuthController : ControllerBase
         if (await _repository.GetUserByUsernameAsync(username, cancellationToken) is not null)
         {
             return Conflict(new ApiError { Error = "Это имя уже занято." });
+        }
+
+        var emailValue = request.Email?.Trim();
+        if (!string.IsNullOrWhiteSpace(emailValue))
+        {
+            if (string.IsNullOrWhiteSpace(request.EmailCode) ||
+                !await _emailCodes.VerifyAsync(emailValue, "register", request.EmailCode!, cancellationToken))
+            {
+                return BadRequest(new ApiError { Error = "Неверный или истёкший код из письма." });
+            }
         }
 
         var (hash, salt) = _hasher.Hash(request.AuthSecret);
@@ -145,6 +212,15 @@ public sealed class AuthController : ControllerBase
         if (!_hasher.Verify(request.AuthSecret, user.AuthHash, user.AuthSalt))
         {
             return Unauthorized(new ApiError { Error = "Неверное имя пользователя/почта или пароль." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.EmailCode))
+        {
+            if (string.IsNullOrWhiteSpace(user.Email) ||
+                !await _emailCodes.VerifyAsync(user.Email, "login", request.EmailCode!, cancellationToken))
+            {
+                return Unauthorized(new ApiError { Error = "Неверный или истёкший код из письма." });
+            }
         }
 
         // Аккаунты, зарегистрированные до добавления push, не имеют topic —

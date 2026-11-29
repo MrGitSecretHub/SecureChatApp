@@ -1087,5 +1087,10 @@
   "tray_open": "Открыть SecureChat",
   "tray_exit": "Закрыть SecureChat",
   "tray_disable": "Отключить уведомления",
-  "tray_enable": "Включить уведомления"
+  "tray_enable": "Включить уведомления",
+  "login_email_code": "Код из письма",
+  "login_send_code": "Отправить код",
+  "login_code_sent": "Код отправлен",
+  "login_reset": "Сбросить пароль",
+  "login_reset_title": "Сброс пароля по e-mail"
 }

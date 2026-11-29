@@ -1087,5 +1087,10 @@
   "tray_open": "Open SecureChat",
   "tray_exit": "Exit SecureChat",
   "tray_disable": "Disable notifications",
-  "tray_enable": "Enable notifications"
+  "tray_enable": "Enable notifications",
+  "login_email_code": "Code from email",
+  "login_send_code": "Send code",
+  "login_code_sent": "Code sent",
+  "login_reset": "Reset password",
+  "login_reset_title": "Reset password by email"
 }

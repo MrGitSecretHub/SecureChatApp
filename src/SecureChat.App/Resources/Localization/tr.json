@@ -1087,5 +1087,10 @@
   "tray_open": "SecureChat'i aç",
   "tray_exit": "SecureChat'tan çık",
   "tray_disable": "Bildirimleri kapat",
-  "tray_enable": "Bildirimleri aç"
+  "tray_enable": "Bildirimleri aç",
+  "login_email_code": "E-posta kodu",
+  "login_send_code": "Kodu gönder",
+  "login_code_sent": "Kod gönderildi",
+  "login_reset": "Şifreyi sıfırla",
+  "login_reset_title": "E-posta ile şifre sıfırlama"
 }

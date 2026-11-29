@@ -1087,5 +1087,10 @@
   "tray_open": "SecureChat खोलें",
   "tray_exit": "SecureChat बंद करें",
   "tray_disable": "सूचनाएँ बंद करें",
-  "tray_enable": "सूचनाएँ चालू करें"
+  "tray_enable": "सूचनाएँ चालू करें",
+  "login_email_code": "ईमेल से कोड",
+  "login_send_code": "कोड भेजें",
+  "login_code_sent": "कोड भेजा गया",
+  "login_reset": "पासवर्ड रीसेट",
+  "login_reset_title": "ईमेल से पासवर्ड रीसेट"
 }

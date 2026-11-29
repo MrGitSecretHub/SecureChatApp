@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using SecureChat.Core.Contracts;
@@ -35,6 +36,10 @@ builder.Services.AddSingleton<StoryRepository>();
 builder.Services.AddSingleton<EnvelopeRouter>();
 builder.Services.AddSingleton<PresenceTracker>();
 builder.Services.AddSingleton<PushNotificationService>();
+builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
+builder.Services.AddSingleton<SmtpSettings>(sp =>
+    sp.GetRequiredService<IOptions<SmtpSettings>>().Value);
+builder.Services.AddSingleton<EmailCodeService>();
 builder.Services.AddHostedService<TcpChatServer>();
 
 builder.Services.AddControllers();

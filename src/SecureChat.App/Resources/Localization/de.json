@@ -1087,5 +1087,10 @@
   "tray_open": "SecureChat öffnen",
   "tray_exit": "SecureChat beenden",
   "tray_disable": "Benachrichtigungen deaktivieren",
-  "tray_enable": "Benachrichtigungen aktivieren"
+  "tray_enable": "Benachrichtigungen aktivieren",
+  "login_email_code": "Code aus E-Mail",
+  "login_send_code": "Code senden",
+  "login_code_sent": "Code gesendet",
+  "login_reset": "Passwort zurücksetzen",
+  "login_reset_title": "Passwort per E-Mail zurücksetzen"
 }

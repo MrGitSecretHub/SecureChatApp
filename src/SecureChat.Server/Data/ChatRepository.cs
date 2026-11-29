@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -106,6 +107,18 @@ public sealed class ChatRepository
 
             CREATE INDEX IF NOT EXISTS IX_AvatarHistory_User
                 ON AvatarHistory (UserId, CreatedAt);
+
+            CREATE TABLE IF NOT EXISTS AuthCodes (
+                Id         TEXT PRIMARY KEY,
+                Email      TEXT NOT NULL COLLATE NOCASE,
+                Purpose    TEXT NOT NULL,
+                CodeHash   BLOB NOT NULL,
+                ExpiresAt  INTEGER NOT NULL,
+                Attempts   INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE INDEX IF NOT EXISTS IX_AuthCodes_Email
+                ON AuthCodes (Email, Purpose);
 
             CREATE TABLE IF NOT EXISTS BannedUsers (
                 UserId      TEXT PRIMARY KEY,
@@ -787,6 +800,134 @@ public sealed class ChatRepository
             command.Parameters.AddWithValue("$topic", topic);
             command.Parameters.AddWithValue("$id", userId);
             await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>Сохраняет хеш одноразового кода (предыдущие того же типа удаляет).</summary>
+    public async Task SaveAuthCodeAsync(
+        string email,
+        string purpose,
+        byte[] codeHash,
+        long expiresAtUnixMs,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+
+            await using var cleanup = connection.CreateCommand();
+            cleanup.CommandText =
+                "DELETE FROM AuthCodes WHERE Email = $email AND Purpose = $purpose;";
+            cleanup.Parameters.AddWithValue("$email", email);
+            cleanup.Parameters.AddWithValue("$purpose", purpose);
+            await cleanup.ExecuteNonQueryAsync(cancellationToken);
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO AuthCodes (Id, Email, Purpose, CodeHash, ExpiresAt, Attempts)
+                VALUES ($id, $email, $purpose, $hash, $expires, 0);
+                """;
+            command.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
+            command.Parameters.AddWithValue("$email", email);
+            command.Parameters.AddWithValue("$purpose", purpose);
+            command.Parameters.AddWithValue("$hash", codeHash);
+            command.Parameters.AddWithValue("$expires", expiresAtUnixMs);
+            await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>Проверяет код: true, если подходит и не истёк.</summary>
+    public async Task<bool> VerifyAuthCodeAsync(
+        string email,
+        string purpose,
+        byte[] codeHash,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+            await using var query = connection.CreateCommand();
+            query.CommandText = """
+                SELECT Id, CodeHash, Attempts FROM AuthCodes
+                WHERE Email = $email AND Purpose = $purpose AND ExpiresAt > $now
+                LIMIT 1;
+                """;
+            query.Parameters.AddWithValue("$email", email);
+            query.Parameters.AddWithValue("$purpose", purpose);
+            query.Parameters.AddWithValue("$now", now);
+
+            string? id = null;
+            var valid = false;
+            await using (var reader = await query.ExecuteReaderAsync(cancellationToken))
+            {
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    var stored = reader.GetFieldValue<byte[]>(1);
+                    var attempts = reader.GetInt32(2);
+                    if (attempts < 5 && CryptographicOperations.FixedTimeEquals(stored, codeHash))
+                    {
+                        id = reader.GetString(0);
+                        valid = true;
+                    }
+                }
+            }
+
+            if (valid && id is not null)
+            {
+                await using var del = connection.CreateCommand();
+                del.CommandText = "DELETE FROM AuthCodes WHERE Id = $id;";
+                del.Parameters.AddWithValue("$id", id);
+                await del.ExecuteNonQueryAsync(cancellationToken);
+            }
+            else
+            {
+                await using var bump = connection.CreateCommand();
+                bump.CommandText =
+                    "UPDATE AuthCodes SET Attempts = Attempts + 1 WHERE Email = $email AND Purpose = $purpose;";
+                bump.Parameters.AddWithValue("$email", email);
+                bump.Parameters.AddWithValue("$purpose", purpose);
+                await bump.ExecuteNonQueryAsync(cancellationToken);
+            }
+            return valid;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<bool> ResetPasswordAsync(
+        string email,
+        byte[] hash,
+        byte[] salt,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "UPDATE Users SET AuthHash = $hash, AuthSalt = $salt WHERE Email = $email COLLATE NOCASE;";
+            command.Parameters.AddWithValue("$hash", hash);
+            command.Parameters.AddWithValue("$salt", salt);
+            command.Parameters.AddWithValue("$email", email);
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
         }
         finally
         {

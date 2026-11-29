@@ -29,7 +29,12 @@ public sealed class AccountService
         _localStore = localStore;
     }
 
-    public async Task RegisterAsync(string serverUrl, string username, string? email, string password)
+    public async Task RegisterAsync(
+        string serverUrl,
+        string username,
+        string? email,
+        string password,
+        string? emailCode = null)
     {
         Validate(serverUrl, username, password);
 
@@ -44,7 +49,8 @@ public sealed class AccountService
             username.Trim(),
             email is null ? null : email.Trim(),
             password,
-            identity);
+            identity,
+            emailCode);
 
         await _sessionStore.SaveIdentityAsync(username, identity);
 
@@ -59,11 +65,15 @@ public sealed class AccountService
         });
     }
 
-    public async Task LoginAsync(string serverUrl, string username, string password)
+    public async Task LoginAsync(
+        string serverUrl,
+        string username,
+        string password,
+        string? emailCode = null)
     {
         Validate(serverUrl, username, password);
 
-        var auth = await _apiClient.LoginAsync(serverUrl, username.Trim(), password);
+        var auth = await _apiClient.LoginAsync(serverUrl, username.Trim(), password, emailCode);
         var identity = await _sessionStore.LoadIdentityAsync(auth.User.Username);
 
         if (identity is null)
@@ -83,6 +93,16 @@ public sealed class AccountService
             UserId = auth.User.Id
         });
     }
+
+    public Task RequestEmailCodeAsync(string serverUrl, string email, string purpose) =>
+        _apiClient.RequestEmailCodeAsync(serverUrl, email, purpose);
+
+    public Task ResetPasswordAsync(
+        string serverUrl,
+        string email,
+        string code,
+        string newPassword) =>
+        _apiClient.ResetPasswordAsync(serverUrl, email, code, newPassword);
 
     public async Task<bool> TryRestoreAsync()
     {

@@ -1087,5 +1087,10 @@
   "tray_open": "فتح SecureChat",
   "tray_exit": "إغلاق SecureChat",
   "tray_disable": "تعطيل الإشعارات",
-  "tray_enable": "تفعيل الإشعارات"
+  "tray_enable": "تفعيل الإشعارات",
+  "login_email_code": "رمز من البريد",
+  "login_send_code": "إرسال الرمز",
+  "login_code_sent": "تم إرسال الرمز",
+  "login_reset": "إعادة تعيين كلمة المرور",
+  "login_reset_title": "إعادة التعيين عبر البريد"
 }

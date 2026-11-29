@@ -1087,5 +1087,10 @@
   "tray_open": "打开 SecureChat",
   "tray_exit": "退出 SecureChat",
   "tray_disable": "关闭通知",
-  "tray_enable": "开启通知"
+  "tray_enable": "开启通知",
+  "login_email_code": "邮件验证码",
+  "login_send_code": "发送验证码",
+  "login_code_sent": "验证码已发送",
+  "login_reset": "重置密码",
+  "login_reset_title": "通过邮件重置密码"
 }

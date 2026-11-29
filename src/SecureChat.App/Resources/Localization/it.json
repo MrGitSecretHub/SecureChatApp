@@ -1087,5 +1087,10 @@
   "tray_open": "Apri SecureChat",
   "tray_exit": "Chiudi SecureChat",
   "tray_disable": "Disattiva notifiche",
-  "tray_enable": "Attiva notifiche"
+  "tray_enable": "Attiva notifiche",
+  "login_email_code": "Codice dall'email",
+  "login_send_code": "Invia codice",
+  "login_code_sent": "Codice inviato",
+  "login_reset": "Reimposta password",
+  "login_reset_title": "Reimposta via e-mail"
 }
