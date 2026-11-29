@@ -1083,5 +1083,9 @@
   "avatar_rounded": "Yuvarlatılmış kare",
   "avatar_square": "Kare",
   "profile_save": "Değişiklikleri kaydet",
-  "profile_saved": "Profil kaydedildi"
+  "profile_saved": "Profil kaydedildi",
+  "tray_open": "SecureChat'i aç",
+  "tray_exit": "SecureChat'tan çık",
+  "tray_disable": "Bildirimleri kapat",
+  "tray_enable": "Bildirimleri aç"
 }

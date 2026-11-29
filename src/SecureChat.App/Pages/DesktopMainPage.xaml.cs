@@ -853,8 +853,11 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             var preview = _session.ShowNotificationPreview
                 ? MessagePreview.Build(message.Text)
                 : Loc.T("rs_110", "Новое сообщение");
-            _notifications.ShowNotification(username, preview, username, 0, silent: false);
-            ShowInAppToast(username, preview);
+            if (_session.NotificationsEnabled)
+            {
+                _notifications.ShowNotification(username, preview, username, 0, silent: false);
+                ShowInAppToast(username, preview);
+            }
         });
     }
 

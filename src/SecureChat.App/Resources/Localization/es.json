@@ -1083,5 +1083,9 @@
   "avatar_rounded": "Cuadrado redondeado",
   "avatar_square": "Cuadrado",
   "profile_save": "Guardar cambios",
-  "profile_saved": "Perfil guardado"
+  "profile_saved": "Perfil guardado",
+  "tray_open": "Abrir SecureChat",
+  "tray_exit": "Salir de SecureChat",
+  "tray_disable": "Desactivar notificaciones",
+  "tray_enable": "Activar notificaciones"
 }

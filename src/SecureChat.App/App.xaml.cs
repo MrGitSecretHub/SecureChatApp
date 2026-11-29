@@ -17,6 +17,7 @@ public partial class App : Application
     private const string MessageFontKey = "ui.msgFont";
     private const string AutoNightKey = "ui.autoNight";
     private const string AvatarShapeKey = "ui.avatarShape";
+    private const string NotificationsEnabledKey = "ui.notificationsEnabled";
     private static Window? _trayWindow;
     private const string WallpaperKey = "ui.wallpaper";
     private const string WallpaperDimKey = "ui.wallpaperDim";
@@ -70,6 +71,8 @@ public partial class App : Application
         try
         {
             var session = AppServices.Get<AppSession>();
+
+            if (!session.NotificationsEnabled) return;
 
             // В «беззвучном» чате не показываем ни звук, ни уведомление.
             if (AppServices.Get<ChatManager>().IsConversationMuted(username))
@@ -558,6 +561,7 @@ public partial class App : Application
             var messageFont = await secrets.GetAsync(MessageFontKey);
             var autoNight = await secrets.GetAsync(AutoNightKey);
             var avatarShape = await secrets.GetAsync(AvatarShapeKey);
+            var notificationsEnabled = await secrets.GetAsync(NotificationsEnabledKey);
             var wallpaper = await secrets.GetAsync(WallpaperKey);
             var wallpaperDim = await secrets.GetAsync(WallpaperDimKey);
             var customThemes = await secrets.GetAsync(CustomThemesKey);
@@ -621,6 +625,11 @@ public partial class App : Application
                 session.AvatarShape = avatarShape;
             }
 
+            if (!string.IsNullOrWhiteSpace(notificationsEnabled))
+            {
+                session.NotificationsEnabled = notificationsEnabled == "1";
+            }
+
             session.WallpaperPath = wallpaper ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(wallpaperDim))
             {
@@ -669,6 +678,7 @@ public partial class App : Application
             await secrets.SetAsync(MessageFontKey, session.MessageFont);
             await secrets.SetAsync(AutoNightKey, session.AutoNightMode ? "1" : "0");
             await secrets.SetAsync(AvatarShapeKey, session.AvatarShape);
+            await secrets.SetAsync(NotificationsEnabledKey, session.NotificationsEnabled ? "1" : "0");
             await secrets.SetAsync(WallpaperKey, session.WallpaperPath);
             await secrets.SetAsync(WallpaperDimKey, session.WallpaperDim ? "1" : "0");
             await secrets.SetAsync(CustomThemesKey, ChatJson.Serialize(session.CustomThemes));

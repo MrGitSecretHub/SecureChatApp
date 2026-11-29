@@ -1083,5 +1083,9 @@
   "avatar_rounded": "مربع مستدير",
   "avatar_square": "مربع",
   "profile_save": "حفظ التغييرات",
-  "profile_saved": "تم حفظ الملف الشخصي"
+  "profile_saved": "تم حفظ الملف الشخصي",
+  "tray_open": "فتح SecureChat",
+  "tray_exit": "إغلاق SecureChat",
+  "tray_disable": "تعطيل الإشعارات",
+  "tray_enable": "تفعيل الإشعارات"
 }

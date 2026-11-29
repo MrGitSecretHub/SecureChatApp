@@ -1083,5 +1083,9 @@
   "avatar_rounded": "圆角方形",
   "avatar_square": "方形",
   "profile_save": "保存更改",
-  "profile_saved": "已保存资料"
+  "profile_saved": "已保存资料",
+  "tray_open": "打开 SecureChat",
+  "tray_exit": "退出 SecureChat",
+  "tray_disable": "关闭通知",
+  "tray_enable": "开启通知"
 }

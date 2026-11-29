@@ -283,13 +283,24 @@ public static partial class TrayService
                 var menu = CreatePopupMenu();
                 if (menu != IntPtr.Zero)
                 {
-                    AppendMenuW(menu, 0, 1, "Открыть SecureChat");
-                    AppendMenuW(menu, 0, 2, "Выход");
+                    var session = AppServices.Get<AppSession>();
+                    AppendMenuW(menu, 0, 1, Loc.T("tray_open", "Open SecureChat"));
+                    var notifyText = session.NotificationsEnabled
+                        ? Loc.T("tray_disable", "Disable notifications")
+                        : Loc.T("tray_enable", "Enable notifications");
+                    AppendMenuW(menu, session.NotificationsEnabled ? 0x8u : 0u, 3, notifyText);
+                    AppendMenuW(menu, 0, 2, Loc.T("tray_exit", "Exit SecureChat"));
                     SetForegroundWindow(hWnd);
                     GetCursorPos(out var pt);
                     var cmd = TrackPopupMenu(menu, TPM_RETURNCMD, pt.X, pt.Y, 0, hWnd, IntPtr.Zero);
                     DestroyMenu(menu);
                     if (cmd == 1) _show?.Invoke();
+                    else if (cmd == 3)
+                    {
+                        var current = AppServices.Get<AppSession>();
+                        current.NotificationsEnabled = !current.NotificationsEnabled;
+                        _ = SecureChat.App.App.SaveAppearanceAsync();
+                    }
                     else if (cmd == 2)
                     {
                         FinishCore();

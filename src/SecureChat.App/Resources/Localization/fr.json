@@ -1083,5 +1083,9 @@
   "avatar_rounded": "Carré arrondi",
   "avatar_square": "Carré",
   "profile_save": "Enregistrer",
-  "profile_saved": "Profil enregistré"
+  "profile_saved": "Profil enregistré",
+  "tray_open": "Ouvrir SecureChat",
+  "tray_exit": "Quitter SecureChat",
+  "tray_disable": "Désactiver les notifications",
+  "tray_enable": "Activer les notifications"
 }

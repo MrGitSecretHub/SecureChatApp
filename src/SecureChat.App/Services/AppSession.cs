@@ -157,6 +157,9 @@ public sealed class AppSession
     /// <summary>Звук уведомления при получении нового сообщения.</summary>
     public bool SoundsEnabled { get; set; } = true;
 
+    /// <summary>Глобально выключить уведомления (в т.ч. из меню трея).</summary>
+    public bool NotificationsEnabled { get; set; } = true;
+
     /// <summary>Выбранный рингтон уведомлений: «system» или идентификатор
     /// одного из встроенных тонов (Ringtones.All).</summary>
     public string RingtoneId { get; set; } = Ringtones.DefaultId;

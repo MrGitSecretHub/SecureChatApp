@@ -1083,5 +1083,9 @@
   "avatar_rounded": "Скруглённый квадрат",
   "avatar_square": "Квадрат",
   "profile_save": "Сохранить изменения",
-  "profile_saved": "Профиль сохранён"
+  "profile_saved": "Профиль сохранён",
+  "tray_open": "Открыть SecureChat",
+  "tray_exit": "Закрыть SecureChat",
+  "tray_disable": "Отключить уведомления",
+  "tray_enable": "Включить уведомления"
 }

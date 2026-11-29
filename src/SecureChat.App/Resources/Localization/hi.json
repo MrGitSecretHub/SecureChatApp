@@ -1083,5 +1083,9 @@
   "avatar_rounded": "गोल कोने वाला वर्ग",
   "avatar_square": "वर्ग",
   "profile_save": "बदलाव सहेजें",
-  "profile_saved": "प्रोफ़ाइल सहेजी गई"
+  "profile_saved": "प्रोफ़ाइल सहेजी गई",
+  "tray_open": "SecureChat खोलें",
+  "tray_exit": "SecureChat बंद करें",
+  "tray_disable": "सूचनाएँ बंद करें",
+  "tray_enable": "सूचनाएँ चालू करें"
 }
