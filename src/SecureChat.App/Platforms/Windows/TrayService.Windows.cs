@@ -26,6 +26,7 @@ public static partial class TrayService
     private static Action? _exit;
     private static IntPtr _hwnd;
     private static IntPtr _icon;
+    private static IntPtr _badgeIcon;
     private static bool _iconOwned;
     private static bool _exiting;
     private static bool _added;
@@ -173,12 +174,50 @@ public static partial class TrayService
                 cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
                 hWnd = _hwnd,
                 uID = 1,
-                uFlags = NIF_TIP,
+                uFlags = NIF_ICON | NIF_TIP,
+                hIcon = IconForUnread(unread),
                 szTip = unread > 0 ? $"SecureChat ({unread})" : "SecureChat"
             };
             Shell_NotifyIconW(NIM_MODIFY, ref data);
         }
         catch { }
+    }
+
+    private static IntPtr IconForUnread(int unread)
+    {
+        if (unread <= 0 || _icon == IntPtr.Zero)
+        {
+            ClearBadge();
+            return _icon;
+        }
+
+        try
+        {
+            using var baseIcon = System.Drawing.Icon.FromHandle(_icon);
+            using var bitmap = baseIcon.ToBitmap();
+            using var graphics = System.Drawing.Graphics.FromImage(bitmap);
+            var size = Math.Max(10, bitmap.Width / 4);
+            graphics.FillEllipse(
+                System.Drawing.Brushes.Red,
+                bitmap.Width - size - 1, 0, size, size);
+
+            var handle = bitmap.GetHicon();
+            if (_badgeIcon != IntPtr.Zero && _badgeIcon != handle)
+                DestroyIcon(_badgeIcon);
+            _badgeIcon = handle;
+            return _badgeIcon;
+        }
+        catch
+        {
+            return _icon;
+        }
+    }
+
+    private static void ClearBadge()
+    {
+        if (_badgeIcon == IntPtr.Zero) return;
+        DestroyIcon(_badgeIcon);
+        _badgeIcon = IntPtr.Zero;
     }
 
     static partial void FinishCore()
@@ -198,6 +237,7 @@ public static partial class TrayService
                 _added = false;
             }
             if (_hwnd != IntPtr.Zero) DestroyWindow(_hwnd);
+            ClearBadge();
             if (_iconOwned && _icon != IntPtr.Zero)
             {
                 DestroyIcon(_icon);
