@@ -199,10 +199,16 @@ public sealed class AccountEndpointsTests : IAsyncLifetime
 
         Assert.True(await _chats.CreateUserAsync(user));
 
+        var emailCodes = new EmailCodeService(
+            new SmtpSettings(),
+            _chats,
+            NullLogger<EmailCodeService>.Instance);
+
         var controller = new AuthController(
             _chats,
             _hasher,
             _tokens,
+            emailCodes,
             NullLogger<AuthController>.Instance)
         {
             ControllerContext = new ControllerContext
