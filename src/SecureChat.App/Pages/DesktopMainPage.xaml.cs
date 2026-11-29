@@ -850,10 +850,8 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             var preview = _session.ShowNotificationPreview
                 ? MessagePreview.Build(message.Text)
                 : Loc.T("rs_110", "Новое сообщение");
-            if (!_notifications.ShowNotification(username, preview, username, 0, silent: false))
-            {
-                ShowInAppToast(username, preview);
-            }
+            _notifications.ShowNotification(username, preview, username, 0, silent: false);
+            ShowInAppToast(username, preview);
         });
     }
 
@@ -968,7 +966,10 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         _toastUsername = username;
         ToastTitle.Text = username;
         ToastBody.Text = text;
+        ToastInitial.Text = username.Length == 0 ? "?" : username[..1].ToUpperInvariant();
+        ToastAvatar.Source = null;
         InAppToast.IsVisible = true;
+        _ = LoadToastAvatarAsync(username);
 
         _toastCts?.Cancel();
         _toastCts?.Dispose();
@@ -993,6 +994,22 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             }
         });
     }
+
+    private async Task LoadToastAvatarAsync(string username)
+    {
+        try
+        {
+            var conversation = await _chatManager.GetConversationAsync(username);
+            var base64 = conversation?.AvatarBase64;
+            if (string.IsNullOrWhiteSpace(base64)) return;
+            var bytes = Convert.FromBase64String(base64!);
+            MainThread.BeginInvokeOnMainThread(() =>
+                ToastAvatar.Source = ImageSource.FromStream(() => new MemoryStream(bytes)));
+        }
+        catch { }
+    }
+
+    private void OnToastCloseClicked(object? sender, EventArgs e) => HideToast();
 
     private void HideToast()
     {
