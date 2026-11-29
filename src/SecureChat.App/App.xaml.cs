@@ -17,6 +17,7 @@ public partial class App : Application
     private const string MessageFontKey = "ui.msgFont";
     private const string AutoNightKey = "ui.autoNight";
     private const string AvatarShapeKey = "ui.avatarShape";
+    private static Window? _trayWindow;
     private const string WallpaperKey = "ui.wallpaper";
     private const string WallpaperDimKey = "ui.wallpaperDim";
     private const string TcpHostKey = "net.tcpHost";
@@ -691,6 +692,7 @@ public partial class App : Application
         {
             Title = "SecureChat"
         };
+        _trayWindow = window;
 
         // Android дополнительно сообщает о foreground/background из MainActivity.
         window.Activated += (_, _) => AppLifecycle.IsForeground = true;
@@ -706,12 +708,39 @@ public partial class App : Application
             window.MinimumHeight = 600;
 
 #if WINDOWS
-            window.Created += (_, _) => WindowPlacement.Attach(window);
+            window.Created += (_, _) =>
+            {
+                WindowPlacement.Attach(window);
+                TrayService.Attach(
+                    window,
+                    ShowMainWindowFromTray,
+                    () =>
+                    {
+                        TrayService.Finish();
+                        Application.Current?.Quit();
+                    });
+            };
 #endif
         }
 
         return window;
     }
+
+#if WINDOWS
+    private static void ShowMainWindowFromTray()
+    {
+        if (_trayWindow?.Handler?.PlatformView is not Microsoft.Maui.MauiWinUIWindow native)
+            return;
+        try
+        {
+            native.AppWindow.Show();
+            if (native.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+                presenter.Restore();
+            native.Activate();
+        }
+        catch { }
+    }
+#endif
 
     /// <summary>Главный экран после входа: двухпанельный на Windows, Shell на Android.</summary>
     public static Page CreateMainPage()
