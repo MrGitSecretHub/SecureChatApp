@@ -24,7 +24,7 @@ public sealed class ConversationVm
         get
         {
             var shape = AppServices.Get<AppSession>().AvatarShape;
-            return shape switch { "Rounded" => 8f, "Square" => 0f, _ => 20f };
+            return shape switch { "Rounded" => 10f, "Square" => 0f, _ => 25f };
         }
     }
     public string OnlineStatus { get; init; } = "Онлайн";
