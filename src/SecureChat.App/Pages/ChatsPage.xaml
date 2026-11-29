@@ -137,7 +137,7 @@
                                 <Border StrokeThickness="0"
                                         BackgroundColor="{Binding AvatarColor}">
                                     <Border.StrokeShape>
-                                        <RoundRectangle CornerRadius="20" />
+                                        <RoundRectangle CornerRadius="{Binding AvatarCornerRadius}" />
                                     </Border.StrokeShape>
                                     <Label Text="{Binding Initial}"
                                            FontAttributes="Bold"
@@ -150,9 +150,6 @@
                                        Aspect="AspectFill"
                                        WidthRequest="40"
                                        HeightRequest="40">
-                                    <Image.Clip>
-                                        <EllipseGeometry />
-                                    </Image.Clip>
                                 </Image>
                             </Grid>
 

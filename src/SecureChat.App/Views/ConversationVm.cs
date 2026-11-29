@@ -18,6 +18,15 @@ public sealed class ConversationVm
     public Color AvatarColor { get; init; } = Colors.CornflowerBlue;
     public ImageSource? AvatarSource { get; init; }
     public string? AvatarBase64 { get; init; }
+
+    public float AvatarCornerRadius
+    {
+        get
+        {
+            var shape = AppServices.Get<AppSession>().AvatarShape;
+            return shape switch { "Rounded" => 8f, "Square" => 0f, _ => 20f };
+        }
+    }
     public string OnlineStatus { get; init; } = "Онлайн";
     public string OnlineStatusColor { get; init; } = "#3BA55D";
     public bool IsSelected { get; set; }

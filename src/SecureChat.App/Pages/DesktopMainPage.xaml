@@ -248,14 +248,20 @@
                                         StrokeThickness="0"
                                         VerticalOptions="Center">
                                     <Border.StrokeShape>
-                                        <Ellipse />
+                                        <RoundRectangle CornerRadius="{Binding AvatarCornerRadius}" />
                                     </Border.StrokeShape>
-                                    <Label Text="{Binding Initial}"
-                                           FontSize="19"
-                                           FontAttributes="Bold"
-                                           TextColor="{DynamicResource AccentText}"
-                                           HorizontalTextAlignment="Center"
-                                           VerticalTextAlignment="Center" />
+                                    <Grid>
+                                        <Label Text="{Binding Initial}"
+                                               FontSize="19"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource AccentText}"
+                                               HorizontalTextAlignment="Center"
+                                               VerticalTextAlignment="Center" />
+                                        <Image Source="{Binding AvatarSource}"
+                                               Aspect="AspectFill"
+                                               WidthRequest="50"
+                                               HeightRequest="50" />
+                                    </Grid>
                                 </Border>
                                 <VerticalStackLayout Grid.Column="1"
                                                      Spacing="2"
