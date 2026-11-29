@@ -26,6 +26,7 @@ public static partial class TrayService
     private static Action? _exit;
     private static IntPtr _hwnd;
     private static IntPtr _icon;
+    private static bool _iconOwned;
     private static bool _exiting;
     private static bool _added;
     private static readonly WndProcDelegate WndProcHandler = OnTrayWindowMessage;
@@ -101,6 +102,12 @@ public static partial class TrayService
     private static extern IntPtr LoadIconW(IntPtr hInstance, IntPtr lpIconName);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr ExtractIconW(IntPtr hInstance, string exeFileName, int iconIndex);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern bool Shell_NotifyIconW(uint message, ref NOTIFYICONDATA data);
 
     static partial void AttachCore(Window window, Action onShow, Action onExit)
@@ -122,7 +129,15 @@ public static partial class TrayService
             RegisterClassW(ref cls);
             _hwnd = CreateWindowExW(0, cls.lpszClassName, "SecureChat Tray", 0,
                 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, cls.hInstance, IntPtr.Zero);
-            _icon = LoadIconW(IntPtr.Zero, new IntPtr(IDI_APPLICATION));
+            try
+            {
+                var exePath = Process.GetCurrentProcess().MainModule?.FileName ?? string.Empty;
+                _icon = ExtractIconW(Process.GetCurrentProcess().Handle, exePath, 0);
+                _iconOwned = _icon != IntPtr.Zero;
+            }
+            catch { }
+            if (_icon == IntPtr.Zero)
+                _icon = LoadIconW(IntPtr.Zero, new IntPtr(IDI_APPLICATION));
 
             var data = new NOTIFYICONDATA
             {
@@ -183,6 +198,11 @@ public static partial class TrayService
                 _added = false;
             }
             if (_hwnd != IntPtr.Zero) DestroyWindow(_hwnd);
+            if (_iconOwned && _icon != IntPtr.Zero)
+            {
+                DestroyIcon(_icon);
+                _iconOwned = false;
+            }
         }
         catch { }
     }
