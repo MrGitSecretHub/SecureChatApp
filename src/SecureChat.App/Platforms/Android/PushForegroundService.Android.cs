@@ -111,8 +111,24 @@ public sealed class PushForegroundService : Service
         catch (System.OperationCanceledException) { }
     }
 
+    private bool WasLocalNotificationShownRecently()
+    {
+        try
+        {
+            var path = System.IO.Path.Combine(
+                ApplicationContext!.FilesDir!.AbsolutePath, "securechat.last.local.notify");
+            if (!File.Exists(path)) return false;
+            var raw = File.ReadAllText(path).Trim();
+            File.Delete(path);
+            if (!long.TryParse(raw, out var at)) return false;
+            return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at < 10_000;
+        }
+        catch { return false; }
+    }
+
     private void ShowMessageNotification(string json)
     {
+        if (WasLocalNotificationShownRecently()) return;
         try
         {
             using var doc = JsonDocument.Parse(json);

@@ -93,6 +93,16 @@ public partial class App : Application
                     unread = Math.Max(1, conversation.UnreadCount);
                 }
 
+                // Отмечаем локальное уведомление, чтобы foreground push-служба
+                // не показывала дубль для того же сообщения.
+                try
+                {
+                    File.WriteAllText(
+                        Path.Combine(FileSystem.AppDataDirectory, "securechat.last.local.notify"),
+                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString());
+                }
+                catch { }
+
                 if (AppServices.Get<NotificationService>()
                     .ShowNotification(
                         username,
