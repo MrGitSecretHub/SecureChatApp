@@ -26,6 +26,7 @@ src/SecureChat.Server/App_Data/
 
 # Backup copies of server data and signing secrets
 src/SecureChat.Server/_data_backup_*/
+src/SecureChat.Server/appsettings.Local.json
 keys/
 keystore.props
 *.pfx

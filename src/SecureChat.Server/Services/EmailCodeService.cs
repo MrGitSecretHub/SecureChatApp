@@ -1,6 +1,9 @@
-using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Text;
+using MailKit.Net.Smtp;
+using MailKit.Security;
+using MimeKit;
+using MimeKit.Text;
 using SecureChat.Server.Data;
 
 namespace SecureChat.Server.Services;
@@ -44,23 +47,28 @@ public sealed class EmailCodeService
             _ => "Код для входа в SecureChat"
         };
 
-        using var client = new SmtpClient(_settings.Host, _settings.Port)
+        var message = new MimeMessage();
+        message.From.Add(MailboxAddress.Parse(_settings.From));
+        message.To.Add(MailboxAddress.Parse(email));
+        message.Subject = "SecureChat: код подтверждения";
+        message.Body = new TextPart(TextFormat.Plain)
         {
-            EnableSsl = _settings.EnableSsl,
-            Credentials = string.IsNullOrWhiteSpace(_settings.User)
-                ? null
-                : new System.Net.NetworkCredential(_settings.User, _settings.Password),
-            Timeout = 10_000
+            Text = $"{text}: {code}\n\nКод действует 10 минут. Никому его не сообщайте."
         };
-        using var message = new MailMessage(
-            _settings.From,
-            email,
-            "SecureChat: код подтверждения",
-            $"{text}: {code}\n\nКод действует 10 минут. Никому его не сообщайте.")
+
+        using var client = new SmtpClient();
+        await client.ConnectAsync(
+            _settings.Host,
+            _settings.Port,
+            _settings.EnableSsl ? SecureSocketOptions.StartTls : SecureSocketOptions.None,
+            cancellationToken);
+        if (!string.IsNullOrWhiteSpace(_settings.User))
         {
-            IsBodyHtml = false
-        };
-        await client.SendMailAsync(message, cancellationToken);
+            await client.AuthenticateAsync(_settings.User, _settings.Password, cancellationToken);
+        }
+        await client.SendAsync(new MailKit.SendRequest(message));
+        await client.DisconnectAsync(true, cancellationToken);
+
         _logger.LogInformation("Код для {Purpose} отправлен на {Email}", purpose, email);
         return true;
     }

@@ -20,6 +20,11 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
     WebRootPath = ResolveProjectWebRoot()
 });
 
+builder.Configuration.AddJsonFile(
+    Path.Combine(builder.Environment.ContentRootPath, "appsettings.Local.json"),
+    optional: true,
+    reloadOnChange: true);
+
 // Cлушаем на всех сетевых интерфейсах, чтобы клиенты из LAN (Android/LDPlayer) могли подключиться.
 builder.WebHost.UseUrls("http://0.0.0.0:5080", "https://0.0.0.0:5443");
 
