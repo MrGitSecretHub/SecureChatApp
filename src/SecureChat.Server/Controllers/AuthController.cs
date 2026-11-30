@@ -66,7 +66,13 @@ public sealed class AuthController : ControllerBase
         if (purpose is "login" or "reset" && existing is null)
             return NotFound(new ApiError { Error = "Пользователь с таким e-mail не найден." });
 
-        await _emailCodes.SendAsync(email, purpose, cancellationToken);
+        if (!await _emailCodes.SendAsync(email, purpose, cancellationToken))
+        {
+            return BadRequest(new ApiError
+            {
+                Error = "Не удалось отправить письмо. Проверьте SMTP-настройки и разрешённый IP-адрес сервера в Brevo."
+            });
+        }
         return Ok(new { status = "ok" });
     }
 

@@ -56,18 +56,26 @@ public sealed class EmailCodeService
             Text = $"{text}: {code}\n\nКод действует 10 минут. Никому его не сообщайте."
         };
 
-        using var client = new SmtpClient();
-        await client.ConnectAsync(
-            _settings.Host,
-            _settings.Port,
-            _settings.EnableSsl ? SecureSocketOptions.StartTls : SecureSocketOptions.None,
-            cancellationToken);
-        if (!string.IsNullOrWhiteSpace(_settings.User))
+        try
         {
-            await client.AuthenticateAsync(_settings.User, _settings.Password, cancellationToken);
+            using var client = new SmtpClient();
+            await client.ConnectAsync(
+                _settings.Host,
+                _settings.Port,
+                _settings.EnableSsl ? SecureSocketOptions.StartTls : SecureSocketOptions.None,
+                cancellationToken);
+            if (!string.IsNullOrWhiteSpace(_settings.User))
+            {
+                await client.AuthenticateAsync(_settings.User, _settings.Password, cancellationToken);
+            }
+            await client.SendAsync(new MailKit.SendRequest(message));
+            await client.DisconnectAsync(true, cancellationToken);
         }
-        await client.SendAsync(new MailKit.SendRequest(message));
-        await client.DisconnectAsync(true, cancellationToken);
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Не удалось отправить код на {Email}", email);
+            return false;
+        }
 
         _logger.LogInformation("Код для {Purpose} отправлен на {Email}", purpose, email);
         return true;
