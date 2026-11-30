@@ -1092,5 +1092,9 @@
   "login_send_code": "कोड भेजें",
   "login_code_sent": "कोड भेजा गया",
   "login_reset": "पासवर्ड रीसेट",
-  "login_reset_title": "ईमेल से पासवर्ड रीसेट"
+  "login_reset_title": "ईमेल से पासवर्ड रीसेट",
+  "login_code_purpose": "कोड का उद्देश्य",
+  "login_purpose_login": "लॉगिन",
+  "login_purpose_register": "पंजीकरण",
+  "login_purpose_reset": "पासवर्ड रीसेट"
 }

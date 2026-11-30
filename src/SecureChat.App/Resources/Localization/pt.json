@@ -1092,5 +1092,9 @@
   "login_send_code": "Enviar código",
   "login_code_sent": "Código enviado",
   "login_reset": "Redefinir senha",
-  "login_reset_title": "Redefinir por e-mail"
+  "login_reset_title": "Redefinir por e-mail",
+  "login_code_purpose": "Finalidade do código",
+  "login_purpose_login": "Entrar",
+  "login_purpose_register": "Cadastro",
+  "login_purpose_reset": "Redefinir senha"
 }

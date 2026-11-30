@@ -1092,5 +1092,9 @@
   "login_send_code": "Kodu gönder",
   "login_code_sent": "Kod gönderildi",
   "login_reset": "Şifreyi sıfırla",
-  "login_reset_title": "E-posta ile şifre sıfırlama"
+  "login_reset_title": "E-posta ile şifre sıfırlama",
+  "login_code_purpose": "Kod amacı",
+  "login_purpose_login": "Giriş",
+  "login_purpose_register": "Kayıt",
+  "login_purpose_reset": "Şifre sıfırlama"
 }

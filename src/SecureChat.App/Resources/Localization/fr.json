@@ -1092,5 +1092,9 @@
   "login_send_code": "Envoyer le code",
   "login_code_sent": "Code envoyé",
   "login_reset": "Réinitialiser le mot de passe",
-  "login_reset_title": "Réinitialisation par e-mail"
+  "login_reset_title": "Réinitialisation par e-mail",
+  "login_code_purpose": "Objet du code",
+  "login_purpose_login": "Connexion",
+  "login_purpose_register": "Inscription",
+  "login_purpose_reset": "Réinitialisation"
 }

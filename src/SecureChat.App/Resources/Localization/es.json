@@ -1092,5 +1092,9 @@
   "login_send_code": "Enviar código",
   "login_code_sent": "Código enviado",
   "login_reset": "Restablecer contraseña",
-  "login_reset_title": "Restablecer por correo"
+  "login_reset_title": "Restablecer por correo",
+  "login_code_purpose": "Propósito del código",
+  "login_purpose_login": "Iniciar sesión",
+  "login_purpose_register": "Registro",
+  "login_purpose_reset": "Restablecer contraseña"
 }

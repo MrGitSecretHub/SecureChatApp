@@ -66,7 +66,10 @@
                                Placeholder="{DynamicResource s_login_006}"
                                IsPassword="True" />
 
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,6,0,0">
+                        <Label Text="{DynamicResource s_login_code_purpose}" Style="{DynamicResource FieldLabel}" Margin="0,6,0,0" />
+                        <Picker x:Name="CodePurposePicker"
+                                TextColor="{DynamicResource TextPrimary}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,4,0,0">
                             <Entry x:Name="CodeEntry"
                                    Placeholder="{DynamicResource s_login_email_code}"
                                    Keyboard="Numeric"

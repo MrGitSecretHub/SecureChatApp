@@ -1092,5 +1092,9 @@
   "login_send_code": "إرسال الرمز",
   "login_code_sent": "تم إرسال الرمز",
   "login_reset": "إعادة تعيين كلمة المرور",
-  "login_reset_title": "إعادة التعيين عبر البريد"
+  "login_reset_title": "إعادة التعيين عبر البريد",
+  "login_code_purpose": "غرض الرمز",
+  "login_purpose_login": "تسجيل الدخول",
+  "login_purpose_register": "التسجيل",
+  "login_purpose_reset": "إعادة تعيين كلمة المرور"
 }

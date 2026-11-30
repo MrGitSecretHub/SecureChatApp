@@ -1092,5 +1092,9 @@
   "login_send_code": "Code senden",
   "login_code_sent": "Code gesendet",
   "login_reset": "Passwort zurücksetzen",
-  "login_reset_title": "Passwort per E-Mail zurücksetzen"
+  "login_reset_title": "Passwort per E-Mail zurücksetzen",
+  "login_code_purpose": "Zweck des Codes",
+  "login_purpose_login": "Anmelden",
+  "login_purpose_register": "Registrierung",
+  "login_purpose_reset": "Passwort zurücksetzen"
 }

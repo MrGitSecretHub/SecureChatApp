@@ -1092,5 +1092,9 @@
   "login_send_code": "Invia codice",
   "login_code_sent": "Codice inviato",
   "login_reset": "Reimposta password",
-  "login_reset_title": "Reimposta via e-mail"
+  "login_reset_title": "Reimposta via e-mail",
+  "login_code_purpose": "Scopo del codice",
+  "login_purpose_login": "Accesso",
+  "login_purpose_register": "Registrazione",
+  "login_purpose_reset": "Reimposta password"
 }

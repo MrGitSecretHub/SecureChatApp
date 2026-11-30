@@ -1092,5 +1092,9 @@
   "login_send_code": "Send code",
   "login_code_sent": "Code sent",
   "login_reset": "Reset password",
-  "login_reset_title": "Reset password by email"
+  "login_reset_title": "Reset password by email",
+  "login_code_purpose": "Code purpose",
+  "login_purpose_login": "Sign in",
+  "login_purpose_register": "Registration",
+  "login_purpose_reset": "Password reset"
 }

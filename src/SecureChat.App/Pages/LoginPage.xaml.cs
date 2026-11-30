@@ -15,6 +15,10 @@ public partial class LoginPage : ContentPage
     {
         InitializeComponent();
         ServerEntry.Text = _session.ServerUrl;
+        CodePurposePicker.Items.Add(Loc.T("login_purpose_login", "Sign in"));
+        CodePurposePicker.Items.Add(Loc.T("login_purpose_register", "Registration"));
+        CodePurposePicker.Items.Add(Loc.T("login_purpose_reset", "Password reset"));
+        CodePurposePicker.SelectedIndex = 0;
     }
 
     protected override async void OnAppearing()
@@ -101,7 +105,12 @@ public partial class LoginPage : ContentPage
             ShowStatus(Loc.T("set_017", "Введите сервер и e-mail."));
             return;
         }
-        var purpose = string.IsNullOrWhiteSpace(ConfirmEntry.Text) ? "login" : "register";
+        var purpose = CodePurposePicker.SelectedIndex switch
+        {
+            1 => "register",
+            2 => "reset",
+            _ => "login"
+        };
         try
         {
             SetBusy(true, Loc.T("login_002", "Отправка кода…"));

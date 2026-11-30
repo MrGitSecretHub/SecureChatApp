@@ -1092,5 +1092,9 @@
   "login_send_code": "Отправить код",
   "login_code_sent": "Код отправлен",
   "login_reset": "Сбросить пароль",
-  "login_reset_title": "Сброс пароля по e-mail"
+  "login_reset_title": "Сброс пароля по e-mail",
+  "login_code_purpose": "Назначение кода",
+  "login_purpose_login": "Вход",
+  "login_purpose_register": "Регистрация",
+  "login_purpose_reset": "Сброс пароля"
 }

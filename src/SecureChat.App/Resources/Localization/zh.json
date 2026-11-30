@@ -1092,5 +1092,9 @@
   "login_send_code": "发送验证码",
   "login_code_sent": "验证码已发送",
   "login_reset": "重置密码",
-  "login_reset_title": "通过邮件重置密码"
+  "login_reset_title": "通过邮件重置密码",
+  "login_code_purpose": "验证码用途",
+  "login_purpose_login": "登录",
+  "login_purpose_register": "注册",
+  "login_purpose_reset": "重置密码"
 }
