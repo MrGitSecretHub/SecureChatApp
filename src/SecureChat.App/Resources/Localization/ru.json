@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "Лог ошибок",
+  "crash_log_hint": "Если приложение падает, отправьте этот лог разработчику.",
+  "crash_log_view": "Открыть лог",
+  "crash_log_share": "Поделиться логом",
+  "crash_log_clear": "Очистить лог",
+  "crash_log_cleared": "Лог очищен.",
   "common_ok": "Ок",
   "common_cancel": "Отмена",
   "common_save": "Сохранить",

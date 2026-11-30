@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "त्रुटि लॉग",
+  "crash_log_hint": "यदि ऐप क्रैश हो, तो यह लॉग डेवलपर को भेजें।",
+  "crash_log_view": "लॉग देखें",
+  "crash_log_share": "लॉग साझा करें",
+  "crash_log_clear": "लॉग साफ़ करें",
+  "crash_log_cleared": "लॉग साफ़ हो गया।",
   "common_ok": "ठीक",
   "common_cancel": "रद्द करें",
   "common_save": "सहेजें",

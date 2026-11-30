@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "Fehlerprotokoll",
+  "crash_log_hint": "Wenn die App abstürzt, sende dieses Protokoll an den Entwickler.",
+  "crash_log_view": "Protokoll anzeigen",
+  "crash_log_share": "Protokoll teilen",
+  "crash_log_clear": "Protokoll löschen",
+  "crash_log_cleared": "Protokoll gelöscht.",
   "common_ok": "OK",
   "common_cancel": "Abbrechen",
   "common_save": "Speichern",

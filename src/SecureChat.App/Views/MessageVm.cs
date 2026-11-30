@@ -59,6 +59,11 @@ public sealed class MessageVm : INotifyPropertyChanged
         var pollData = Kind == MessageKinds.Poll
             ? TryParsePoll(message.Text, strict: true)
             : TryParsePoll(message.Text, strict: false);
+        if (Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
+        {
+            SecureChat.App.Services.BookmarkDiag.Log(
+                $"POLL id={message.Id} len={message.Text?.Length ?? 0} parsed={pollData is not null} text={message.Text?[..Math.Min(80, message.Text?.Length ?? 0)]}");
+        }
         if (pollData is not null && pollData.Options.Count > 0)
         {
             Poll = new PollVm(pollData.Id, pollData.Question, pollData.Options,

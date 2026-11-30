@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "Journal d’erreurs",
+  "crash_log_hint": "Si l’application plante, envoyez ce journal au développeur.",
+  "crash_log_view": "Afficher le journal",
+  "crash_log_share": "Partager le journal",
+  "crash_log_clear": "Effacer le journal",
+  "crash_log_cleared": "Journal effacé.",
   "common_ok": "OK",
   "common_cancel": "Annuler",
   "common_save": "Enregistrer",

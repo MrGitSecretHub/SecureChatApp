@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "Hata günlüğü",
+  "crash_log_hint": "Uygulama çökerse bu günlüğü geliştiriciye gönderin.",
+  "crash_log_view": "Günlüğü görüntüle",
+  "crash_log_share": "Günlüğü paylaş",
+  "crash_log_clear": "Günlüğü temizle",
+  "crash_log_cleared": "Günlük temizlendi.",
   "common_ok": "Tamam",
   "common_cancel": "İptal",
   "common_save": "Kaydet",

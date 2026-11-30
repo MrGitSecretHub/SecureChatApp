@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "Error log",
+  "crash_log_hint": "If the app crashes, send this log to the developer.",
+  "crash_log_view": "View log",
+  "crash_log_share": "Share log",
+  "crash_log_clear": "Clear log",
+  "crash_log_cleared": "Log cleared.",
   "common_ok": "OK",
   "common_cancel": "Cancel",
   "common_save": "Save",

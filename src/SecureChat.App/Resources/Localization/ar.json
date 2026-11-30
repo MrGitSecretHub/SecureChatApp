@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "سجل الأخطاء",
+  "crash_log_hint": "إذا تعطل التطبيق، أرسل هذا السجل إلى المطور.",
+  "crash_log_view": "عرض السجل",
+  "crash_log_share": "مشاركة السجل",
+  "crash_log_clear": "مسح السجل",
+  "crash_log_cleared": "تم مسح السجل.",
   "common_ok": "حسناً",
   "common_cancel": "إلغاء",
   "common_save": "حفظ",

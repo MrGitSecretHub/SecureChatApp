@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "错误日志",
+  "crash_log_hint": "如果应用崩溃，请将此日志发送给开发者。",
+  "crash_log_view": "查看日志",
+  "crash_log_share": "分享日志",
+  "crash_log_clear": "清除日志",
+  "crash_log_cleared": "日志已清除。",
   "common_ok": "确定",
   "common_cancel": "取消",
   "common_save": "保存",

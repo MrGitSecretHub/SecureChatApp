@@ -1,4 +1,5 @@
 using SecureChat.App.Services;
+using Microsoft.Maui.ApplicationModel.DataTransfer;
 using System.Collections.ObjectModel;
 
 namespace SecureChat.App.Pages;
@@ -937,6 +938,38 @@ public partial class SettingsPage : ContentPage
         {
             await DisplayAlert(Loc.T("set_140", "Сервер недоступен"), ex.Message, "OK");
         }
+    }
+
+    private async void OnViewCrashLogClicked(object sender, EventArgs e)
+    {
+        var text = CrashLog.Read();
+        if (text.Length > 4000) text = text[..4000] + "…";
+        await DisplayAlert(Loc.T("s_crash_log_title", "Лог ошибок"), text, "OK");
+    }
+
+    private async void OnShareCrashLogClicked(object sender, EventArgs e)
+    {
+        try
+        {
+            var path = Path.Combine(FileSystem.CacheDirectory, "securechat-crash.log");
+            await File.WriteAllTextAsync(path, CrashLog.Read());
+            await Share.Default.RequestAsync(new ShareFileRequest
+            {
+                Title = Loc.T("s_crash_log_title", "Лог ошибок"),
+                File = new ShareFile(path)
+            });
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("s_crash_log_title", "Лог ошибок"), ex.Message, "OK");
+        }
+    }
+
+    private async void OnClearCrashLogClicked(object sender, EventArgs e)
+    {
+        CrashLog.Clear();
+        await DisplayAlert(Loc.T("s_crash_log_title", "Лог ошибок"),
+            Loc.T("s_crash_log_cleared", "Лог очищен."), "OK");
     }
 
     private async void OnLogoutClicked(object sender, EventArgs e)

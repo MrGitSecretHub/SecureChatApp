@@ -1,5 +1,11 @@
 {
   "app_name": "SecureChat",
+  "crash_log_title": "Registro errori",
+  "crash_log_hint": "Se l'app si arresta, invia questo registro allo sviluppatore.",
+  "crash_log_view": "Visualizza registro",
+  "crash_log_share": "Condividi registro",
+  "crash_log_clear": "Cancella registro",
+  "crash_log_cleared": "Registro cancellato.",
   "common_ok": "OK",
   "common_cancel": "Annulla",
   "common_save": "Salva",

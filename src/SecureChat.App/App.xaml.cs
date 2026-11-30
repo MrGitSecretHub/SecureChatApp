@@ -43,6 +43,17 @@ public partial class App : Application
     {
         InitializeComponent();
 
+        // Падения на физическом устройстве без adb: стек пишется в файл,
+        // который можно открыть или отправить из настроек.
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            CrashLog.Write(e.ExceptionObject as Exception
+                ?? new Exception("Unhandled non-exception object"));
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            CrashLog.Write(e.Exception);
+            e.SetObserved();
+        };
+
         // Словарь локализации — синхронно, без обращения к хранилищу,
         // чтобы не блокировать запуск. Сохранённый язык восстановим позже.
         AppServices.Get<LocalizationService>().InitializeDefault();

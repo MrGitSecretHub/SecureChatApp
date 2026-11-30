@@ -433,6 +433,25 @@
             </Border>
 
             <!-- ============================================================
+                 ДИАГНОСТИКА
+                 ============================================================ -->
+            <Border Style="{DynamicResource Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="{DynamicResource s_crash_log_title}" Style="{DynamicResource H2}" />
+                    <Label Text="{DynamicResource s_crash_log_hint}" Style="{DynamicResource Caption}" />
+                    <Button Text="{DynamicResource s_crash_log_view}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnViewCrashLogClicked" />
+                    <Button Text="{DynamicResource s_crash_log_share}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnShareCrashLogClicked" />
+                    <Button Text="{DynamicResource s_crash_log_clear}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnClearCrashLogClicked" />
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- ============================================================
                  УПРАВЛЕНИЕ АККАУНТОМ
                  ============================================================ -->
             <Border Style="{DynamicResource Card}">
