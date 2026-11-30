@@ -5,14 +5,13 @@
              Shell.NavBarIsVisible="False"
              Title="SecureChat">
     <ScrollView>
-        <Grid Padding="24" RowDefinitions="*,Auto,*">
-            <VerticalStackLayout Grid.Row="1"
-                                 Spacing="16"
-                                 MaximumWidthRequest="460"
-                                 HorizontalOptions="Center"
-                                 VerticalOptions="Center">
+        <VerticalStackLayout Padding="24,12"
+                             Spacing="10"
+                             MaximumWidthRequest="460"
+                             HorizontalOptions="Center"
+                             VerticalOptions="Start">
                 <Label Text="SecureChat"
-                       FontSize="42"
+                       FontSize="32"
                        FontAttributes="Bold"
                        TextColor="{DynamicResource Accent}"
                        HorizontalOptions="Center" />
@@ -94,7 +93,7 @@
                                     Clicked="OnRegisterClicked" />
                         </Grid>
 
-                                    <VerticalStackLayout Spacing="6" Margin="0,10,0,0">
+                        <VerticalStackLayout Spacing="6" Margin="0,8,0,0">
                 <Label Text="{DynamicResource s_login_restore_keys}" Style="{DynamicResource FieldLabel}" />
                 <Entry x:Name="BackupKeyEntry"
                        Placeholder="{DynamicResource s_login_backup_placeholder}"
@@ -109,8 +108,8 @@
                         Clicked="OnImportKeysClicked" />
             </VerticalStackLayout>
 
-<ActivityIndicator x:Name="BusyIndicator"
-                                           IsRunning="False"
+                <ActivityIndicator x:Name="BusyIndicator"
+                                   IsRunning="False"
                                            IsVisible="False"
                                            Color="{DynamicResource Accent}" />
 
@@ -127,7 +126,6 @@
                        TextColor="{DynamicResource Muted}"
                        HorizontalTextAlignment="Center"
                        LineBreakMode="WordWrap" />
-            </VerticalStackLayout>
-        </Grid>
+        </VerticalStackLayout>
     </ScrollView>
 </ContentPage>
