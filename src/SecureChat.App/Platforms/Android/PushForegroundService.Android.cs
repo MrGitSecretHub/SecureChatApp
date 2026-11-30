@@ -25,7 +25,19 @@ public sealed class PushForegroundService : Service
     public override StartCommandResult OnStartCommand(Intent? intent, StartCommandFlags flags, int startId)
     {
         CreateChannel();
-        StartForeground(NotificationId, BuildOngoing());
+
+        // На Android 14+ запуск foreground-службы из фона ограничен системой.
+        // Не роняем приложение при входе/загрузке чатов — если старт FGS
+        // запрещён, пробуем работать без foreground (пуш в фоне может быть
+        // нестабильным, но приложение не падает).
+        try
+        {
+            StartForeground(NotificationId, BuildOngoing());
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"PushForegroundService startForeground failed: {ex}");
+        }
 
         _cts?.Cancel();
         _cts?.Dispose();
