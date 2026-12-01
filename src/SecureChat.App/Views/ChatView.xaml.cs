@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
@@ -6,6 +7,7 @@ using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Threading;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Controls;
@@ -34,6 +36,18 @@ public partial class ChatView : ContentView
 
     private static readonly CultureInfo RuCulture = new("ru-RU");
 
+    // Кэш аватаров: base64 → ImageSource, чтобы не переконвертировать
+    // одинаковый аватар для каждого сообщения при прокрутке.
+    private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
+
+    // Ограничение параллельной догрузки медиа, чтобы не перегрузить диск и сеть.
+    private static readonly SemaphoreSlim MediaLoadLimiter = new(2);
+
+    // Сколько медиа-сообщений по краям списка догружать при открытии чата.
+    private const int MediaLoadWindow = 40;
+
+    private StoredConversation? _conversation;
+
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
     private readonly AppSession _session = AppServices.Get<AppSession>();
     private readonly LinkPreviewService _previewService = AppServices.Get<LinkPreviewService>();
@@ -45,7 +59,6 @@ public partial class ChatView : ContentView
     private readonly ObservableCollection<MediaListItemVm> _mediaItems = new();
     private readonly ObservableCollection<MessageVm> _pinnedItems = new();
 
-    private StoredConversation? _conversation;
     private string? _username;
     private bool _subscribed;
     private bool _sending;
@@ -647,9 +660,15 @@ public partial class ChatView : ContentView
 
         _allPollVotes.Clear();
         var nowUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        foreach (var stored in _conversation.Messages
-                     .Where(m => m.ExpireAtUnixMs == 0 || m.ExpireAtUnixMs > nowUnixMs)
-                     .OrderBy(item => item.SentAtUnixMs))
+        var storedMessages = _conversation.Messages
+            .Where(m => m.ExpireAtUnixMs == 0 || m.ExpireAtUnixMs > nowUnixMs)
+            .OrderBy(item => item.SentAtUnixMs)
+            .ToList();
+
+        // Создаём вью-модели сообщений вне UI-потока, чтобы не блокировать
+        // отрисовку при открытии длинных чатов.
+        var vms = new List<MessageVm>(storedMessages.Count);
+        foreach (var stored in storedMessages)
         {
             var vm = CreateMessageVm(stored, _username);
             if (stored.Kind == MessageKinds.PollVote)
@@ -657,13 +676,17 @@ public partial class ChatView : ContentView
                 _allPollVotes.Add(vm);
                 continue;
             }
-            _messages.Add(vm);
+            vms.Add(vm);
         }
 
-        ApplyPollVotes();
-        RefreshDerived();
-        RefreshMessageAvatars();
-        _ = LoadImagesAsync(_messages.ToList(), _username);
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            foreach (var vm in vms) _messages.Add(vm);
+            ApplyPollVotes();
+            RefreshDerived();
+            RefreshMessageAvatars();
+            _ = LoadImagesAsync(_messages.ToList(), _username);
+        });
         if (_session.LinkPreviewEnabled)
         {
             _ = EnsurePreviewsForLoadedAsync();
@@ -825,47 +848,85 @@ public partial class ChatView : ContentView
 
     private async Task LoadImagesAsync(IReadOnlyList<MessageVm> items, string user)
     {
-        foreach (var item in items.Where(item => item.IsImage && item.ImageSource is null))
+        var count = items.Count;
+        if (count == 0)
         {
-            var bytes = await _chatManager.GetLocalMediaAsync(item.Id);
-            if (bytes is null)
-            {
-                _ = _chatManager.EnsureMediaAsync(user, item.Id);
-                continue;
-            }
-
-            var copy = bytes;
-            MainThread.BeginInvokeOnMainThread(() =>
-                item.SetImageBytes(copy));
+            UpdateAlbumPreviews();
+            return;
         }
 
+        // При открытии чата виден конец списка — грузим медиа у последних
+        // сообщений, плюс небольшой запас в начале, чтобы при прокрутке вверх
+        // не было пауз. Остальное подгружается по ходу скролла (OnMessagesScrolled).
+        var targets = new List<MessageVm>(MediaLoadWindow * 2);
+        var tailStart = Math.Max(0, count - MediaLoadWindow);
+        for (var i = tailStart; i < count; i++)
+            if (ShouldLoadMedia(items[i])) targets.Add(items[i]);
+        for (var i = 0; i < Math.Min(MediaLoadWindow, count); i++)
+            if (ShouldLoadMedia(items[i]) && !targets.Contains(items[i])) targets.Add(items[i]);
+
+        await LoadMediaItemsAsync(targets, user);
         UpdateAlbumPreviews();
+    }
 
-        // Видео (кружки и видео-файлы): та же догрузка, что у картинок.
-        // Большие видео в память VM не тащим (OOM): файл качается в кэш
-        // для нативного плеера, карточка с ▶ покажется сама.
-        foreach (var item in items.Where(item => item.IsVideoMedia && !item.IsVideoReady))
+    /// <summary>Догрузить медиа для сообщений, попавших в зону просмотра при скролле.</summary>
+    private void OnMessagesScrolledLoadMedia(ItemsViewScrolledEventArgs e)
+    {
+        var count = _messages.Count;
+        if (count == 0) return;
+
+        var first = Math.Max(0, e.FirstVisibleItemIndex - 10);
+        var last = Math.Min(count - 1, e.LastVisibleItemIndex + 10);
+        var targets = new List<MessageVm>();
+        for (var i = first; i <= last; i++)
+            if (ShouldLoadMedia(_messages[i])) targets.Add(_messages[i]);
+
+        if (targets.Count > 0)
+            _ = LoadMediaItemsAsync(targets, _username ?? string.Empty);
+    }
+
+    private static bool ShouldLoadMedia(MessageVm item) =>
+        (item.IsImage && item.ImageSource is null)
+        || (item.IsVideoMedia && !item.IsVideoReady);
+
+    private async Task LoadMediaItemsAsync(List<MessageVm> targets, string user)
+    {
+        foreach (var item in targets)
         {
-            if (item.IsVideoOversize)
+            await MediaLoadLimiter.WaitAsync();
+            var copyItem = item;
+            _ = Task.Run(async () =>
             {
-                if (!item.MediaDownloaded)
+                try
                 {
-                    _ = _chatManager.EnsureMediaAsync(user, item.Id);
+                    if (copyItem.IsImage)
+                    {
+                        var bytes = await _chatManager.GetLocalMediaAsync(copyItem.Id);
+                        if (bytes is null)
+                        {
+                            _ = _chatManager.EnsureMediaAsync(user, copyItem.Id);
+                            return;
+                        }
+                        var data = bytes;
+                        MainThread.BeginInvokeOnMainThread(() =>
+                            copyItem.SetImageBytes(data));
+                    }
+                    else if (copyItem.IsVideoMedia && !copyItem.IsVideoOversize)
+                    {
+                        var bytes = await _chatManager.GetLocalMediaAsync(copyItem.Id);
+                        if (bytes is null)
+                        {
+                            _ = _chatManager.EnsureMediaAsync(user, copyItem.Id);
+                            return;
+                        }
+                        var data = bytes;
+                        MainThread.BeginInvokeOnMainThread(() =>
+                            copyItem.SetVideoBytes(data));
+                    }
                 }
-
-                continue;
-            }
-
-            var bytes = await _chatManager.GetLocalMediaAsync(item.Id);
-            if (bytes is null)
-            {
-                _ = _chatManager.EnsureMediaAsync(user, item.Id);
-                continue;
-            }
-
-            var copy = bytes;
-            MainThread.BeginInvokeOnMainThread(() =>
-                item.SetVideoBytes(copy));
+                catch { }
+                finally { MediaLoadLimiter.Release(); }
+            });
         }
     }
 
@@ -1093,9 +1154,20 @@ public partial class ChatView : ContentView
 
     private void RefreshMessageAvatars()
     {
-        var source = AvatarSource(_conversation?.AvatarBase64);
+        var source = GetCachedAvatarSource(_conversation?.AvatarBase64);
         if (source is null) return;
         foreach (var item in _messages) item.SetSenderAvatarImageSource(source);
+    }
+
+    /// <summary>Аватар из кэша: одинаковый base64 конвертируется в ImageSource один раз.</summary>
+    private static ImageSource? GetCachedAvatarSource(string? base64)
+    {
+        if (string.IsNullOrWhiteSpace(base64)) return null;
+        return AvatarImageCache.GetOrAdd(base64, static b =>
+        {
+            try { return ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))); }
+            catch { return null!; }
+        }) as ImageSource;
     }
 
     private void FillProfile()
@@ -2697,6 +2769,9 @@ public partial class ChatView : ContentView
         var remaining = lastIndex - e.LastVisibleItemIndex;
         ScrollToBottomButton.IsVisible = remaining > 0;
         ScrollToBottomButton.Text = remaining > 0 ? $"↓ {remaining}" : "↓";
+
+        // Догружаем медиа для только что появившихся в зоне просмотра сообщений.
+        OnMessagesScrolledLoadMedia(e);
     }
 
     private void OnScrollToBottomClicked(object sender, EventArgs e)

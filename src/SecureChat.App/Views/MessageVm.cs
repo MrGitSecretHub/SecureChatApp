@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
@@ -16,6 +17,23 @@ public sealed class MessageVm : INotifyPropertyChanged
     {
         "#5865F2", "#3BA55D", "#FAA81A", "#ED4245", "#EB459E", "#0088CC", "#8B5CF6"
     };
+
+    // Кэш аватаров: одинаковый base64 конвертируется в ImageSource один раз
+    // на все сообщения пользователя, а не для каждого сообщения отдельно.
+    private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
+
+    private static ImageSource? GetCachedAvatarImage(string base64)
+    {
+        try
+        {
+            return AvatarImageCache.GetOrAdd(base64, static b =>
+            {
+                var bytes = Convert.FromBase64String(b);
+                return ImageSource.FromStream(() => new MemoryStream(bytes));
+            });
+        }
+        catch { return null; }
+    }
 
     private string _text = string.Empty;
     private FormattedString? _textFormatted;
@@ -822,7 +840,7 @@ public sealed class MessageVm : INotifyPropertyChanged
             {
                 _senderAvatarImageSource = string.IsNullOrWhiteSpace(value)
                     ? null
-                    : ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(value)));
+                    : GetCachedAvatarImage(value);
                 Notify(nameof(SenderAvatarImageSource));
             }
         }
