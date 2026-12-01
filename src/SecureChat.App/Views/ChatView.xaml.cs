@@ -145,8 +145,6 @@ public partial class ChatView : ContentView
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
     }
     private string? _scrollToMessageId;
-    private CancellationTokenSource? _loadingAnimCts;
-
     // Постраничная загрузка переписки: не держим в памяти сразу все сообщения.
     private const int InitialMessagePageSize = 150;
     private const int OlderMessagePageSize = 100;
@@ -158,51 +156,20 @@ public partial class ChatView : ContentView
 
     private void ShowChatLoading()
     {
-        CrashLog.Step("ShowChatLoading");
+        CrashLog.Step("ShowChatLoading begin");
         ChatLoadingOverlay.IsVisible = true;
+        CrashLog.Step("ShowChatLoading overlay visible");
         ChatLoadingSpinner.IsRunning = true;
-        if (_session.LowResourceMode) return;
-
-        _loadingAnimCts?.Cancel();
-        _loadingAnimCts = new CancellationTokenSource();
-        _ = AnimateSkeletonsAsync(_loadingAnimCts.Token);
+        CrashLog.Step("ShowChatLoading spinner running");
     }
 
     private int MediaPrefetchCount => _session.LowResourceMode ? 2 : MediaLoadWindow;
 
     private void HideChatLoading()
     {
-        _loadingAnimCts?.Cancel();
-        _loadingAnimCts = null;
         ChatLoadingOverlay.IsVisible = false;
         ChatLoadingSpinner.IsRunning = false;
-    }
-
-    /// <summary>Плавное «дыхание» пузырей-заглушек во время загрузки переписки.</summary>
-    private async Task AnimateSkeletonsAsync(CancellationToken token)
-    {
-        var rows = new[] { SkeletonRow1, SkeletonRow2, SkeletonRow3 };
-        try
-        {
-            while (!token.IsCancellationRequested)
-            {
-                foreach (var row in rows)
-                {
-                    await row.FadeTo(0.4, 420, Easing.SinInOut);
-                    if (token.IsCancellationRequested) break;
-                    await row.FadeTo(1, 420, Easing.SinInOut);
-                }
-            }
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            CrashLog.Write(ex);
-        }
-        finally
-        {
-            foreach (var row in rows) row.Opacity = 1;
-        }
+        CrashLog.Step("HideChatLoading done");
     }
 
 #if ANDROID || WINDOWS
