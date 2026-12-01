@@ -187,6 +187,9 @@ public sealed class PollView : ContentView
         };
         votesLabel.SetBinding(Label.TextProperty,
             new Binding(nameof(PollVm.TotalVotesText), source: poll));
+        var votesTap = new TapGestureRecognizer();
+        votesTap.Tapped += (_, _) => ShowAllVoters();
+        votesLabel.GestureRecognizers.Add(votesTap);
         root.Add(votesLabel);
 
         Content = root;
@@ -200,5 +203,23 @@ public sealed class PollView : ContentView
             ? new[] { Loc.T("poll_no_votes", "Пока нет голосов") }
             : option.Voters.ToArray();
         await page.DisplayActionSheet(option.Text, Loc.T("common_cancel", "Отмена"), null, names);
+    }
+
+    /// <summary>Создатель опроса видит, кто и как проголосовал.</summary>
+    private async void ShowAllVoters()
+    {
+        var page = Application.Current?.Windows.LastOrDefault()?.Page;
+        var poll = Poll;
+        if (page is null || poll is null) return;
+
+        var lines = poll.Options
+            .Where(option => option.Voters.Count > 0)
+            .Select(option => $"{option.Text}: {string.Join(", ", option.Voters)}")
+            .ToList();
+
+        var text = lines.Count == 0
+            ? Loc.T("poll_no_votes", "Пока нет голосов")
+            : string.Join(Environment.NewLine, lines);
+        await page.DisplayAlert(poll.Question, text, "OK");
     }
 }

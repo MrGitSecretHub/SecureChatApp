@@ -784,6 +784,7 @@ public partial class ChatView : ContentView
                 _loadedStartIndex = newStart;
 
                 RefreshDerived();
+                ApplyPollVotes();
                 if (anchor is not null && !_isOpening)
                 {
                     MessagesView.ScrollTo(anchor, position: ScrollToPosition.Start, animate: false);
