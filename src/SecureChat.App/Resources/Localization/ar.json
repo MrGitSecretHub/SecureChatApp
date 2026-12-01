@@ -14,6 +14,8 @@
   "update_failed": "تعذر التحقق من التحديث.",
   "update_desktop_hint": "على Windows، قم بتنزيل التحديث يدويًا من GitHub.",
   "update_check": "التحقق من التحديثات",
+  "perf_low_res_title": "وضع توفير الموارد",
+  "perf_low_res_hint": "تحميل مسبق أقل للوسائط والرسوم المتحركة للأجهزة الضعيفة وتوفير البطارية.",
   "common_ok": "حسناً",
   "common_cancel": "إلغاء",
   "common_save": "حفظ",

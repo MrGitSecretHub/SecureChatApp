@@ -14,6 +14,8 @@
   "update_failed": "Could not check for updates.",
   "update_desktop_hint": "On Windows, download the update manually from GitHub.",
   "update_check": "Check for updates",
+  "perf_low_res_title": "Low resource mode",
+  "perf_low_res_hint": "Less media prefetch and animation for low-end devices and battery saving.",
   "common_ok": "OK",
   "common_cancel": "Cancel",
   "common_save": "Save",

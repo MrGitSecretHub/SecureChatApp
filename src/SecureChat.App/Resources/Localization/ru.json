@@ -14,6 +14,8 @@
   "update_failed": "Не удалось проверить обновление.",
   "update_desktop_hint": "На Windows обновление скачивается вручную с GitHub.",
   "update_check": "Проверить обновления",
+  "perf_low_res_title": "Экономия ресурсов",
+  "perf_low_res_hint": "Меньше предзагрузки медиа и анимаций — для слабых устройств и экономии батареи.",
   "common_ok": "Ок",
   "common_cancel": "Отмена",
   "common_save": "Сохранить",

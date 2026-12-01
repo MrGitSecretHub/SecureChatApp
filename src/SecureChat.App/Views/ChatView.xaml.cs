@@ -161,10 +161,14 @@ public partial class ChatView : ContentView
         CrashLog.Step("ShowChatLoading");
         ChatLoadingOverlay.IsVisible = true;
         ChatLoadingSpinner.IsRunning = true;
+        if (_session.LowResourceMode) return;
+
         _loadingAnimCts?.Cancel();
         _loadingAnimCts = new CancellationTokenSource();
         _ = AnimateSkeletonsAsync(_loadingAnimCts.Token);
     }
+
+    private int MediaPrefetchCount => _session.LowResourceMode ? 2 : MediaLoadWindow;
 
     private void HideChatLoading()
     {
@@ -1006,9 +1010,10 @@ public partial class ChatView : ContentView
         // При открытии чата виден конец списка — грузим медиа у последних
         // сообщений, плюс небольшой запас в начале, чтобы при прокрутке вверх
         // не было пауз. Остальное подгружается по ходу скролла (OnMessagesScrolled).
-        var targets = new List<MessageVm>(MediaLoadWindow);
-        var tailStart = Math.Max(0, count - MediaLoadWindow * 2);
-        for (var i = tailStart; i < count && targets.Count < MediaLoadWindow; i++)
+        var prefetch = MediaPrefetchCount;
+        var targets = new List<MessageVm>(prefetch);
+        var tailStart = Math.Max(0, count - prefetch * 2);
+        for (var i = tailStart; i < count && targets.Count < prefetch; i++)
             if (ShouldLoadMedia(items[i])) targets.Add(items[i]);
 
         CrashLog.Step($"LoadImages targets={targets.Count}/{count}");
@@ -1023,8 +1028,9 @@ public partial class ChatView : ContentView
         var count = _messages.Count;
         if (count == 0) return;
 
-        var first = Math.Max(0, e.FirstVisibleItemIndex - 4);
-        var last = Math.Min(count - 1, e.LastVisibleItemIndex + 4);
+        var margin = _session.LowResourceMode ? 1 : 4;
+        var first = Math.Max(0, e.FirstVisibleItemIndex - margin);
+        var last = Math.Min(count - 1, e.LastVisibleItemIndex + margin);
         var targets = new List<MessageVm>();
         for (var i = first; i <= last; i++)
             if (ShouldLoadMedia(_messages[i])) targets.Add(_messages[i]);

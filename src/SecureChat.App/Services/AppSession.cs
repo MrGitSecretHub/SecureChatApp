@@ -134,6 +134,19 @@ public sealed class AppSession
     /// <summary>Показывать время у сообщений.</summary>
     public bool ShowTimestamps { get; set; } = true;
 
+    /// <summary>Экономия ресурсов: меньше предзагрузки медиа и анимаций.</summary>
+    private bool _lowResourceMode = Preferences.Get("perf.lowResource", false);
+    public bool LowResourceMode
+    {
+        get => _lowResourceMode;
+        set
+        {
+            if (_lowResourceMode == value) return;
+            _lowResourceMode = value;
+            Preferences.Set("perf.lowResource", value);
+        }
+    }
+
     /// <summary>Компактный список чатов (без превью последнего сообщения).</summary>
     public bool CompactSidebar { get; set; } = false;
 

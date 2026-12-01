@@ -79,6 +79,7 @@ public partial class SettingsPage : ContentPage
         LinkPreviewSwitch.IsToggled = _session.LinkPreviewEnabled;
         UpdateLinkPreviewHint();
         RefreshBlockedList();
+        LowResourceSwitch.IsToggled = _session.LowResourceMode;
 
         // Повторные открытия настроек не пересобирают все пикеры, плитки тем
         // и списки — это было главной причиной задержки при переходе.
@@ -834,6 +835,11 @@ public partial class SettingsPage : ContentPage
 
         _session.AutoDownloadMedia = MediaAutoDownload.Options[index];
         await SavePrivacyAsync();
+    }
+
+    private void OnLowResourceToggled(object? sender, ToggledEventArgs e)
+    {
+        _session.LowResourceMode = e.Value;
     }
 
     private static string FormatBytes(long bytes) => bytes switch

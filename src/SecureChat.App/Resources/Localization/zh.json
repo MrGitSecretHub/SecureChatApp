@@ -14,6 +14,8 @@
   "update_failed": "无法检查更新。",
   "update_desktop_hint": "在 Windows 上，请从 GitHub 手动下载更新。",
   "update_check": "检查更新",
+  "perf_low_res_title": "低资源模式",
+  "perf_low_res_hint": "减少媒体预加载和动画，适合低端设备并节省电量。",
   "common_ok": "确定",
   "common_cancel": "取消",
   "common_save": "保存",

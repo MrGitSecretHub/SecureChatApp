@@ -742,6 +742,18 @@
                                 TextColor="{DynamicResource TextPrimary}" />
                     </Grid>
 
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <VerticalStackLayout Grid.Column="0" Spacing="2">
+                            <Label Text="{DynamicResource s_perf_low_res_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                            <Label Text="{DynamicResource s_perf_low_res_hint}"
+                                   Style="{DynamicResource Caption}" />
+                        </VerticalStackLayout>
+                        <Switch x:Name="LowResourceSwitch"
+                                Toggled="OnLowResourceToggled"
+                                HorizontalOptions="End"
+                                VerticalOptions="Center" />
+                    </Grid>
+
                 </VerticalStackLayout>
             </Border>
 
