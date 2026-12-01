@@ -45,6 +45,6 @@
         <ShellContent ContentTemplate="{DataTemplate pages:SearchUsersPage}" />
     </FlyoutItem>
     <FlyoutItem Title="{DynamicResource s_common_settings}" Route="settings">
-        <ShellContent ContentTemplate="{DataTemplate pages:SettingsPage}" />
+        <ShellContent ContentTemplate="{DataTemplate pages:SettingsHubPage}" />
     </FlyoutItem>
 </Shell>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="SecureChat.App.Pages.SettingsHubPage"
+             Title="{DynamicResource s_common_settings}">
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="10" MaximumWidthRequest="820">
+            <Label Text="{DynamicResource s_settings_title}"
+                   FontSize="24"
+                   FontAttributes="Bold"
+                   TextColor="{DynamicResource TextPrimary}"
+                   Margin="0,4,0,8" />
+
+            <Button x:Name="ProfileButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="profile" />
+            <Button x:Name="PrivacyButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="privacy" />
+            <Button x:Name="ServerButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="server" />
+            <Button x:Name="DiagnosticsButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="diagnostics" />
+            <Button x:Name="AccountButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="account" />
+            <Button x:Name="AppearanceButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="appearance" />
+            <Button x:Name="WallpaperButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="wallpaper" />
+            <Button x:Name="MediaButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="media" />
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

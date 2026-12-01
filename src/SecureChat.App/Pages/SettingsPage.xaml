@@ -82,7 +82,7 @@
             <!-- ============================================================
                  ПРОФИЛЬ
                  ============================================================ -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionProfile" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="12">
 
                     <Label Text="{DynamicResource s_settings_profile}" Style="{DynamicResource H2}" />
@@ -214,7 +214,7 @@
             <!-- ============================================================
                  БЕЗОПАСНОСТЬ И ПРИВАТНОСТЬ
                  ============================================================ -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionPrivacy" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="10">
                     <Label Text="{DynamicResource s_settings_privacy}" Style="{DynamicResource H2}" />
 
@@ -420,7 +420,7 @@
             <!-- ============================================================
                  СЕРВЕР
                  ============================================================ -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionServer" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="10">
                     <Label Text="{DynamicResource s_settings_server}" Style="{DynamicResource H2}" />
                     <Label Text="{DynamicResource s_set_012}"
@@ -435,7 +435,7 @@
             <!-- ============================================================
                  ДИАГНОСТИКА
                  ============================================================ -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionDiagnostics" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="10">
                     <Label Text="{DynamicResource s_crash_log_title}" Style="{DynamicResource H2}" />
                     <Label Text="{DynamicResource s_crash_log_hint}" Style="{DynamicResource Caption}" />
@@ -454,7 +454,7 @@
             <!-- ============================================================
                  УПРАВЛЕНИЕ АККАУНТОМ
                  ============================================================ -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionAccount" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="10">
                     <Label Text="{DynamicResource s_set_013}" Style="{DynamicResource H2}" />
                     <Button Text="{DynamicResource s_set_153}"
@@ -472,7 +472,7 @@
             <!-- ============================================================
                  ОФОРМЛЕНИЕ
                  ============================================================ -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionAppearance" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="14">
 
                     <Label Text="{DynamicResource s_settings_appearance}" Style="{DynamicResource H2}" />
@@ -648,7 +648,7 @@
             <!-- ============================================================
                  ОБОИ ЧАТА
                  ============================================================ -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionWallpaper" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="10">
 
                     <Label Text="{DynamicResource s_set_095}" Style="{DynamicResource H2}" />
@@ -705,7 +705,7 @@
             <!-- ============================================================
                  МЕДИА И ПАМЯТЬ
                  ============================================================ -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionMedia" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="10">
 
                     <Label Text="{DynamicResource s_set_075}" Style="{DynamicResource H2}" />

@@ -29,6 +29,30 @@ public partial class SettingsPage : ContentPage
         InitializeComponent();
     }
 
+    /// <summary>Телефон: показываем только один раздел настроек.</summary>
+    public SettingsPage(string section) : this()
+    {
+        ApplySection(section);
+    }
+
+    private void ApplySection(string section)
+    {
+        var cards = new Dictionary<string, View>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["profile"] = SectionProfile,
+            ["privacy"] = SectionPrivacy,
+            ["server"] = SectionServer,
+            ["diagnostics"] = SectionDiagnostics,
+            ["account"] = SectionAccount,
+            ["appearance"] = SectionAppearance,
+            ["wallpaper"] = SectionWallpaper,
+            ["media"] = SectionMedia,
+        };
+
+        foreach (var card in cards.Values) card.IsVisible = false;
+        if (cards.TryGetValue(section, out var target)) target.IsVisible = true;
+    }
+
     protected override void OnAppearing()
     {
         base.OnAppearing();
