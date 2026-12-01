@@ -1,5 +1,6 @@
 using SecureChat.App.Services;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 
 namespace SecureChat.App.Pages;
@@ -16,6 +17,8 @@ public partial class SettingsPage : ContentPage
     private readonly LocalizationService _localization = AppServices.Get<LocalizationService>();
 
     private CancellationTokenSource? _profileSyncCts;
+    private bool _fullyInitialized;
+    private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
     private bool _showAllThemes;
     private bool _tcpTunnelInitialized;
     private bool _proxyInitialized;
@@ -37,8 +40,9 @@ public partial class SettingsPage : ContentPage
 
         if (!string.IsNullOrEmpty(_session.AvatarBase64))
         {
-            AvatarImage.Source = ImageSource.FromStream(() =>
-                new MemoryStream(Convert.FromBase64String(_session.AvatarBase64)));
+            var base64 = _session.AvatarBase64;
+            AvatarImage.Source = AvatarImageCache.GetOrAdd(base64, static b =>
+                ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
         }
 
         HideOnlineSwitch.IsToggled = _session.HideOnlineStatus;
@@ -51,6 +55,14 @@ public partial class SettingsPage : ContentPage
         LinkPreviewSwitch.IsToggled = _session.LinkPreviewEnabled;
         UpdateLinkPreviewHint();
         RefreshBlockedList();
+
+        // Повторные открытия настроек не пересобирают все пикеры, плитки тем
+        // и списки — это было главной причиной задержки при переходе.
+        if (_fullyInitialized)
+        {
+            _ = RefreshMediaCacheAsync();
+            return;
+        }
 
         LanguagePicker.Items.Clear();
         foreach (var (code, name) in LocalizationService.Languages)
@@ -189,6 +201,7 @@ public partial class SettingsPage : ContentPage
             "Занят" => 2,
             _ => 0
         };
+        _fullyInitialized = true;
     }
 
     /// <summary>Показывает активную свою тему (или подсказку, что своих тем нет).</summary>

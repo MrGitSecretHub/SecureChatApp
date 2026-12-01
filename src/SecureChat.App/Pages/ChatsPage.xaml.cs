@@ -242,15 +242,22 @@ public partial class ChatsPage : ContentPage
     {
         if (_session.IsAuthenticated)
         {
-            var regular = await _chatManager.GetConversationsAsync();
+            // Независимые запросы к локальной БД выполняем параллельно —
+            // это заметно ускоряет возврат в список чатов.
+            var regularTask = _chatManager.GetConversationsAsync();
+            var selfTask = _chatManager.GetOrCreateSelfConversationAsync();
+            var archivedTask = _chatManager.GetArchivedConversationsAsync();
+            var foldersTask = _chatManager.GetChatFoldersAsync();
+            await Task.WhenAll(regularTask, selfTask, archivedTask, foldersTask);
 
+            var regular = await regularTask;
+            var self = await selfTask;
             // «Избранное» (чат с самим собой) всегда показывается в начале списка.
-            var self = await _chatManager.GetOrCreateSelfConversationAsync();
             _regular = new[] { self }.Concat(regular
                 .Where(c => c.Username != ChatManager.SelfChatUsername))
                 .ToList();
-            _archived = await _chatManager.GetArchivedConversationsAsync();
-            _folders = await _chatManager.GetChatFoldersAsync();
+            _archived = await archivedTask;
+            _folders = await foldersTask;
             RebuildFolderChips();
 
             var folder = _session.ChatFolder;

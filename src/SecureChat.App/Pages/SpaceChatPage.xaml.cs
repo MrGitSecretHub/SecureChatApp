@@ -407,19 +407,38 @@ public partial class SpaceChatPage : ContentPage
     {
         try
         {
-            // Участники нужны раньше сообщений: меню @упоминаний и счётчики.
-            var members = await _spaces.GetMembersAsync(_spaceId);
+            // Все независимые запросы (участники, mute, описание, темы, ключ,
+            // кэш и сообщения) запускаем параллельно — это убирает последовательную
+            // цепочку сетевых/локальных вызовов при переходе в пространство.
+            var membersTask = _spaces.GetMembersAsync(_spaceId);
+            var mutedTask = _chat.IsSpaceMutedAsync(_spaceId);
+            var spacesTask = _spaces.ListAsync();
+            var topicsTask = _topicId is not null ? _spaces.GetTopicsAsync(_spaceId) : null;
+            var keyTask = _spaces.GetSpaceKeyAsync(_spaceId);
+            var cachedTask = _localStore.GetCachedSpaceMessagesAsync(_spaceId, _topicId);
+            var remoteTask = _spaces.GetMessagesAsync(_spaceId, _topicId);
+
+            var pending = new List<Task> { membersTask, mutedTask, spacesTask, keyTask, cachedTask };
+            if (topicsTask is not null) pending.Add(topicsTask);
+            await Task.WhenAll(pending);
+
+            // Ошибка сети при получении сообщений не должна ломать открытие —
+            // в этом случае ниже берём расшифрованный локальный кэш.
+            var remote = new List<SpaceMessageDto>();
+            try { remote.AddRange(await remoteTask); }
+            catch { }
+
+            var members = await membersTask;
             _members = members;
             MessageEntry.SetMembers(members.Select(member => member.Username));
 
-            // Права модератора (закрепление, удаление чужого, удаление тем) —
-            // раньше поле никогда не заполнялось и всегда было false.
+            // Права модератора (закрепление, удаление чужого, удаление тем).
             _canModerate = members.Any(member =>
                 string.Equals(member.UserId, _myUserId, StringComparison.Ordinal) &&
                 (member.Role == SpaceRoles.Owner || member.Role == SpaceRoles.Admin));
 
             // Состояние локального мута пространства (иконка в шапке).
-            _isMuted = await _chat.IsSpaceMutedAsync(_spaceId);
+            _isMuted = await mutedTask;
             MuteButton.Text = _isMuted ? "🔕" : "🔔";
 
             // @all позволяют только владелец и администраторы.
@@ -432,25 +451,18 @@ public partial class SpaceChatPage : ContentPage
                 members.Select(member => member.Username));
 
             // Режимы канала (подписи «через @админ») берём из описания пространства.
-            _community = (await _spaces.ListAsync()).FirstOrDefault(s => s.Id == _spaceId);
+            _community = (await spacesTask).FirstOrDefault(s => s.Id == _spaceId);
             _signMessages = _community?.SignMessages == true;
 
             // Статус темы форума: закрытая тема не принимает новых сообщений.
-            if (_topicId is not null)
-            {
-                var topic = (await _spaces.GetTopicsAsync(_spaceId))
-                    .FirstOrDefault(item => item.Id == _topicId);
-                _currentTopicClosed = topic?.IsClosed == true;
-            }
-            else
-            {
-                _currentTopicClosed = false;
-            }
+            _currentTopicClosed = topicsTask is not null &&
+                (await topicsTask).FirstOrDefault(item => item.Id == _topicId)?.IsClosed == true;
+
+            var cachedPrecheck = await cachedTask;
 
             // Публичное пространство после вступления: ключа может ещё не быть —
             // тогда лента не читается, показываем баннер ожидания.
-            if (await _spaces.GetSpaceKeyAsync(_spaceId) is null &&
-                (await _localStore.GetCachedSpaceMessagesAsync(_spaceId, _topicId)).Count == 0)
+            if (await keyTask is null && cachedPrecheck.Count == 0)
             {
                 _messages.Clear();
                 Composer.IsVisible = false;
@@ -470,45 +482,30 @@ KeyWaitBanner.IsVisible = false;
             // поэтому ключ пространства для чтения не нужен).
             var source = new List<(SpaceMessageDto Message, SpaceMessagePayload? Payload)>();
             var cacheItems = new List<(SpaceMessageDto, string)>();
-            var fromCache = false;
-            try
+            var fromCache = remote.Count == 0;
+            if (!fromCache)
             {
-                var remote = await _spaces.GetMessagesAsync(_spaceId, _topicId);
-                if (remote.Count > 0)
+                // Расшифровываем сообщения параллельно — при сотнях сообщений
+                // последовательный вызов крипто заметно тормозил открытие.
+                var decrypted = await Task.WhenAll(remote.Select(async message =>
                 {
-                    foreach (var message in remote)
-                    {
-                        SpaceMessagePayload? payload;
-                        try
-                        {
-                            payload = await _spaces.DecryptPayloadAsync(_spaceId, message);
-                        }
-                        catch
-                        {
-                            payload = null;
-                        }
-
-                        source.Add((message, payload));
-                        if (payload is not null)
-                            cacheItems.Add((message, SpacePayloadCodec.Encode(payload)));
-                    }
-                    if (cacheItems.Count > 0)
-                        _ = _localStore.CacheSpaceMessagesAsync(_spaceId, cacheItems);
-                }
-                else
+                    try { return await _spaces.DecryptPayloadAsync(_spaceId, message); }
+                    catch { return (SpaceMessagePayload?)null; }
+                }));
+                for (var i = 0; i < remote.Count; i++)
                 {
-                    fromCache = true;
+                    var payload = decrypted[i];
+                    source.Add((remote[i], payload));
+                    if (payload is not null)
+                        cacheItems.Add((remote[i], SpacePayloadCodec.Encode(payload)));
                 }
-            }
-            catch
-            {
-                fromCache = true;
+                if (cacheItems.Count > 0)
+                    _ = _localStore.CacheSpaceMessagesAsync(_spaceId, cacheItems);
             }
 
             if (fromCache)
             {
-                var cached = await _localStore.GetCachedSpaceMessagesAsync(_spaceId, _topicId);
-                source = cached.Select(c => (
+                source = cachedPrecheck.Select(c => (
                     c.Message,
                     (SpaceMessagePayload?)SpacePayloadCodec.Decode(c.PayloadJson))).ToList();
             }
