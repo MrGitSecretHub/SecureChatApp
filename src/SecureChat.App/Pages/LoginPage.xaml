@@ -10,6 +10,14 @@
                              MaximumWidthRequest="460"
                              HorizontalOptions="Center"
                              VerticalOptions="Start">
+                <!-- Язык интерфейса: EN, RU, ES, … -->
+                <ScrollView Orientation="Horizontal"
+                            HeightRequest="34"
+                            HorizontalScrollBarVisibility="Never">
+                    <HorizontalStackLayout x:Name="LanguageRow"
+                                           Spacing="6"
+                                           HorizontalOptions="Center" />
+                </ScrollView>
                 <Label Text="SecureChat"
                        FontSize="32"
                        FontAttributes="Bold"

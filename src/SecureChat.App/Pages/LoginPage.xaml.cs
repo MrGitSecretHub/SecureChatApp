@@ -9,21 +9,72 @@ public partial class LoginPage : ContentPage
     private readonly AppSession _session = AppServices.Get<AppSession>();
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
     private readonly KeyBackupService _keyBackup = AppServices.Get<KeyBackupService>();
+    private readonly LocalizationService _localization = AppServices.Get<LocalizationService>();
     private bool _startupChecked;
 
     public LoginPage()
     {
         InitializeComponent();
         ServerEntry.Text = _session.ServerUrl;
+        BuildLanguageButtons();
+        RebuildPurposePicker();
+    }
+
+    /// <summary>Кнопки языков вверху экрана входа: EN, RU, ES, DE, …</summary>
+    private void BuildLanguageButtons()
+    {
+        LanguageRow.Children.Clear();
+        var resources = Application.Current!.Resources;
+        var accent = (Color)resources["Accent"];
+        var accentText = (Color)resources["AccentText"];
+        var surface = (Color)resources["SurfaceAlt"];
+        var muted = (Color)resources["TextMuted"];
+
+        foreach (var (code, _) in LocalizationService.Languages)
+        {
+            var active = string.Equals(code, _localization.Language, StringComparison.OrdinalIgnoreCase);
+            var button = new Button
+            {
+                Text = code.ToUpperInvariant(),
+                CommandParameter = code,
+                FontSize = 11,
+                HeightRequest = 28,
+                Padding = new Thickness(9, 2),
+                CornerRadius = 14,
+                BackgroundColor = active ? accent : surface,
+                TextColor = active ? accentText : muted
+            };
+            button.Clicked += OnLanguageClicked;
+            LanguageRow.Children.Add(button);
+        }
+    }
+
+    private async void OnLanguageClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string code }) return;
+        await _localization.SetLanguageAsync(code);
+        BuildLanguageButtons();
+        RebuildPurposePicker();
+    }
+
+    private void RebuildPurposePicker()
+    {
+        var selected = CodePurposePicker.SelectedIndex;
+        CodePurposePicker.Items.Clear();
         CodePurposePicker.Items.Add(Loc.T("login_purpose_login", "Sign in"));
         CodePurposePicker.Items.Add(Loc.T("login_purpose_register", "Registration"));
         CodePurposePicker.Items.Add(Loc.T("login_purpose_reset", "Password reset"));
-        CodePurposePicker.SelectedIndex = 0;
+        CodePurposePicker.SelectedIndex = selected < 0 ? 0 : selected;
     }
 
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+
+        // Язык мог быть восстановлен из хранилища уже после создания страницы.
+        await _localization.RestoreAsync();
+        BuildLanguageButtons();
+        RebuildPurposePicker();
 
         if (_startupChecked)
         {
