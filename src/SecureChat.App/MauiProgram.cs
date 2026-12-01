@@ -49,6 +49,7 @@ public static class MauiProgram
         builder.Services.AddTransient<SearchUsersPage>();
         builder.Services.AddTransient<SettingsPage>();
         builder.Services.AddTransient<SettingsHubPage>();
+        builder.Services.AddSingleton<UpdateService>();
         builder.Services.AddTransient<SpacesPage>();
         builder.Services.AddTransient<BrowserPage>();
 

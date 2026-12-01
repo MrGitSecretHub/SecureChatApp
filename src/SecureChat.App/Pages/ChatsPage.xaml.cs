@@ -55,6 +55,9 @@ public partial class ChatsPage : ContentPage
         {
             await Navigation.PushAsync(new ChatPage(pending));
         }
+
+        // Автопроверка обновлений не чаще раза в сутки.
+        _ = AppServices.Get<UpdateService>().CheckOnStartupAsync(this);
     }
 
     protected override void OnDisappearing()

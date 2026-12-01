@@ -19,6 +19,7 @@
             <Button x:Name="AppearanceButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="appearance" />
             <Button x:Name="WallpaperButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="wallpaper" />
             <Button x:Name="MediaButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="media" />
+            <Button x:Name="UpdateButton" Style="{DynamicResource PrimaryButton}" Clicked="OnUpdateClicked" />
         </VerticalStackLayout>
     </ScrollView>
 </ContentPage>

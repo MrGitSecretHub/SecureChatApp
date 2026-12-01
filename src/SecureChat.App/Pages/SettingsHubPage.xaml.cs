@@ -20,6 +20,12 @@ public partial class SettingsHubPage : ContentPage
         AppearanceButton.Text = $"🎨 {Loc.T("s_settings_appearance", "Оформление")}";
         WallpaperButton.Text = $"🖼 {Loc.T("s_set_095", "Обои чата")}";
         MediaButton.Text = $"💾 {Loc.T("s_set_075", "Медиа и память")}";
+        UpdateButton.Text = $"🔄 {Loc.T("update_check", "Проверить обновления")}";
+    }
+
+    private async void OnUpdateClicked(object sender, EventArgs e)
+    {
+        await AppServices.Get<UpdateService>().CheckManuallyAsync(this);
     }
 
     private async void OnSectionClicked(object sender, EventArgs e)
