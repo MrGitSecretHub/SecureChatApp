@@ -1487,6 +1487,53 @@
                 </VerticalStackLayout>
             </Border>
 
+            <!-- Анимация загрузки переписки: «скелетон» из пузырей и спиннер -->
+            <Grid Grid.Row="0"
+                  Grid.RowSpan="8"
+                  x:Name="ChatLoadingOverlay"
+                  IsVisible="False"
+                  Padding="24,90,24,24"
+                  BackgroundColor="{DynamicResource PageBackground}">
+                <VerticalStackLayout Spacing="14"
+                                     MaximumWidthRequest="420"
+                                     HorizontalOptions="Center">
+                    <Border x:Name="SkeletonRow1"
+                            HeightRequest="46" WidthRequest="260"
+                            HorizontalOptions="Start"
+                            BackgroundColor="{DynamicResource SurfaceAlt}"
+                            StrokeThickness="0">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="12" />
+                        </Border.StrokeShape>
+                    </Border>
+                    <Border x:Name="SkeletonRow2"
+                            HeightRequest="46" WidthRequest="190"
+                            HorizontalOptions="End"
+                            BackgroundColor="{DynamicResource SurfaceAlt}"
+                            StrokeThickness="0">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="12" />
+                        </Border.StrokeShape>
+                    </Border>
+                    <Border x:Name="SkeletonRow3"
+                            HeightRequest="46" WidthRequest="230"
+                            HorizontalOptions="Start"
+                            BackgroundColor="{DynamicResource SurfaceAlt}"
+                            StrokeThickness="0">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="12" />
+                        </Border.StrokeShape>
+                    </Border>
+                    <ActivityIndicator x:Name="ChatLoadingSpinner"
+                                       IsRunning="False"
+                                       Color="{DynamicResource Accent}"
+                                       HorizontalOptions="Center"
+                                       Margin="0,18,0,0" />
+                    <Label Text="{DynamicResource common_loading}"
+                           Style="{DynamicResource Caption}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
+            </Grid>
 
         </Grid>
 

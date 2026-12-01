@@ -270,5 +270,21 @@
                    HorizontalTextAlignment="Center"
                    VerticalOptions="Center" />
         </Grid>
+
+        <!-- Первичная загрузка списка чатов -->
+        <Grid x:Name="ChatsLoadingOverlay"
+              Grid.RowSpan="7"
+              IsVisible="False"
+              BackgroundColor="{DynamicResource PageBackground}">
+            <VerticalStackLayout Spacing="12" HorizontalOptions="Center" VerticalOptions="Center">
+                <ActivityIndicator x:Name="ChatsLoadingSpinner"
+                                   IsRunning="False"
+                                   Color="{DynamicResource Accent}"
+                                   WidthRequest="42" HeightRequest="42" />
+                <Label Text="{DynamicResource common_loading}"
+                       Style="{DynamicResource Caption}"
+                       HorizontalTextAlignment="Center" />
+            </VerticalStackLayout>
+        </Grid>
     </Grid>
 </ContentPage>

@@ -142,6 +142,47 @@ public partial class ChatView : ContentView
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
     }
     private string? _scrollToMessageId;
+    private CancellationTokenSource? _loadingAnimCts;
+
+    private void ShowChatLoading()
+    {
+        ChatLoadingOverlay.IsVisible = true;
+        ChatLoadingSpinner.IsRunning = true;
+        _loadingAnimCts?.Cancel();
+        _loadingAnimCts = new CancellationTokenSource();
+        _ = AnimateSkeletonsAsync(_loadingAnimCts.Token);
+    }
+
+    private void HideChatLoading()
+    {
+        _loadingAnimCts?.Cancel();
+        _loadingAnimCts = null;
+        ChatLoadingOverlay.IsVisible = false;
+        ChatLoadingSpinner.IsRunning = false;
+    }
+
+    /// <summary>Плавное «дыхание» пузырей-заглушек во время загрузки переписки.</summary>
+    private async Task AnimateSkeletonsAsync(CancellationToken token)
+    {
+        var rows = new[] { SkeletonRow1, SkeletonRow2, SkeletonRow3 };
+        try
+        {
+            while (!token.IsCancellationRequested)
+            {
+                foreach (var row in rows)
+                {
+                    await row.FadeTo(0.4, 420, Easing.SinInOut);
+                    if (token.IsCancellationRequested) break;
+                    await row.FadeTo(1, 420, Easing.SinInOut);
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            foreach (var row in rows) row.Opacity = 1;
+        }
+    }
 
 #if ANDROID || WINDOWS
     private IVoicePlayer? _voicePlayer;
@@ -507,65 +548,73 @@ public partial class ChatView : ContentView
     public async Task OpenAsync(string username, string? scrollToMessageId = null)
     {
         ResetChat();
-
-#if WINDOWS
-        // Перетаскивание работает только с открытым чатом: подключаем
-        // обработчики окна и помечаем этот чат активным получателем файлов.
-        EnsureWindowHooks();
-
-        // Приложение от имени администратора Windows не получает перетаскивание из Проводника.
-        // Сообщаем об этом один раз за сеанс, а не молча.
-        if (!_elevatedWarningShown && IsRunningElevated())
+        ShowChatLoading();
+        try
         {
-            _elevatedWarningShown = true;
-            ShowHint(
-                Loc.T("rs_047", "Запущено от администратора: Windows не передаёт перетаскивание файлов из Проводника. Запустите приложение без прав администратора."),
-                isError: true);
-        }
+#if WINDOWS
+            // Перетаскивание работает только с открытым чатом: подключаем
+            // обработчики окна и помечаем этот чат активным получателем файлов.
+            EnsureWindowHooks();
+
+            // Приложение от имени администратора Windows не получает перетаскивание из Проводника.
+            // Сообщаем об этом один раз за сеанс, а не молча.
+            if (!_elevatedWarningShown && IsRunningElevated())
+            {
+                _elevatedWarningShown = true;
+                ShowHint(
+                    Loc.T("rs_047", "Запущено от администратора: Windows не передаёт перетаскивание файлов из Проводника. Запустите приложение без прав администратора."),
+                    isError: true);
+            }
 #endif
 
-        var stored = await _chatManager.GetConversationAsync(username)
-            ?? throw new InvalidOperationException(Loc.T("rs_068", "Контакт не найден."));
+            var stored = await _chatManager.GetConversationAsync(username)
+                ?? throw new InvalidOperationException(Loc.T("rs_068", "Контакт не найден."));
 
-        _username = stored.Username;
-        Subscribe();
-        await _chatManager.OpenChatAsync(_username);
-        await _chatManager.RefreshContactProfileAsync(_username);
-        _conversation = await _chatManager.GetConversationAsync(_username) ?? stored;
+            _username = stored.Username;
+            Subscribe();
+            await _chatManager.OpenChatAsync(_username);
+            await _chatManager.RefreshContactProfileAsync(_username);
+            _conversation = await _chatManager.GetConversationAsync(_username) ?? stored;
 
-        ContactLabel.Text = _conversation.Username;
-        ContactAvatar.Source = AvatarSource(_conversation.AvatarBase64);
-        RefreshMessageAvatars();
-        KeyWarningLabel.IsVisible = _conversation.KeysChanged;
-        _ = RefreshVerifyBadgeAsync();
-        ApplyConnectionState(_chatManager.IsOnline, offline: _chatManager.IsOffline);
-        FillProfile();
-        LoadMessages();
+            ContactLabel.Text = _conversation.Username;
+            ContactAvatar.Source = AvatarSource(_conversation.AvatarBase64);
+            RefreshMessageAvatars();
+            KeyWarningLabel.IsVisible = _conversation.KeysChanged;
+            _ = RefreshVerifyBadgeAsync();
+            ApplyConnectionState(_chatManager.IsOnline, offline: _chatManager.IsOffline);
+            FillProfile();
+            LoadMessages();
 
-        _scrollToMessageId = scrollToMessageId;
-        if (_scrollToMessageId is not null)
-        {
-            var target = _messages.FirstOrDefault(m => m.Id == _scrollToMessageId);
-            if (target is not null)
+            _scrollToMessageId = scrollToMessageId;
+            if (_scrollToMessageId is not null)
             {
-                ScrollToMessage(target);
-                _scrollToMessageId = null;
+                var target = _messages.FirstOrDefault(m => m.Id == _scrollToMessageId);
+                if (target is not null)
+                {
+                    ScrollToMessage(target);
+                    _scrollToMessageId = null;
+                }
             }
+
+            _ = FillMentionMembersAsync();
+
+            _suppressDraft = true;
+            MessageEntry.Text = await _chatManager.GetDraftAsync(_username) ?? string.Empty;
+            _suppressDraft = false;
+            DraftLabel.IsVisible = MessageEntry.Text.Length > 0;
+            ScrollToBottom();
         }
-
-        _ = FillMentionMembersAsync();
-
-        _suppressDraft = true;
-        MessageEntry.Text = await _chatManager.GetDraftAsync(_username) ?? string.Empty;
-        _suppressDraft = false;
-        DraftLabel.IsVisible = MessageEntry.Text.Length > 0;
-        ScrollToBottom();
+        finally
+        {
+            HideChatLoading();
+        }
     }
 
     public void Close() => ResetChat();
 
     private void ResetChat()
     {
+        HideChatLoading();
         StopVoicePlayback();
 
         if (_username is not null)

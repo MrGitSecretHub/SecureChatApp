@@ -19,6 +19,7 @@ public partial class ChatsPage : ContentPage
     private IReadOnlyList<StoredConversation> _archived = Array.Empty<StoredConversation>();
     private IReadOnlyList<StoredChatFolder> _folders = Array.Empty<StoredChatFolder>();
     private bool _subscribed;
+    private bool _firstLoad = true;
     private CancellationTokenSource? _hintCts;
 
     public ChatsPage()
@@ -243,55 +244,74 @@ public partial class ChatsPage : ContentPage
 
     private async Task RefreshAsync()
     {
-        if (_session.IsAuthenticated)
+        var showLoading = _firstLoad && _session.IsAuthenticated;
+        if (showLoading)
         {
-            // Независимые запросы к локальной БД выполняем параллельно —
-            // это заметно ускоряет возврат в список чатов.
-            var regularTask = _chatManager.GetConversationsAsync();
-            var selfTask = _chatManager.GetOrCreateSelfConversationAsync();
-            var archivedTask = _chatManager.GetArchivedConversationsAsync();
-            var foldersTask = _chatManager.GetChatFoldersAsync();
-            await Task.WhenAll(regularTask, selfTask, archivedTask, foldersTask);
+            ChatsLoadingOverlay.IsVisible = true;
+            ChatsLoadingSpinner.IsRunning = true;
+        }
 
-            var regular = await regularTask;
-            var self = await selfTask;
-            // «Избранное» (чат с самим собой) всегда показывается в начале списка.
-            _regular = new[] { self }.Concat(regular
-                .Where(c => c.Username != ChatManager.SelfChatUsername))
-                .ToList();
-            _archived = await archivedTask;
-            _folders = await foldersTask;
-            RebuildFolderChips();
-
-            var folder = _session.ChatFolder;
-            var custom = ChatFolders.Find(_folders, folder);
-            if (custom is null && !ChatFolders.IsFixed(folder))
+        try
+        {
+            if (_session.IsAuthenticated)
             {
-                // Папку удалили или переименовали — возвращаемся к «Все».
-                folder = _session.ChatFolder = ChatFolders.All;
-            }
+                // Независимые запросы к локальной БД выполняем параллельно —
+                // это заметно ускоряет возврат в список чатов.
+                var regularTask = _chatManager.GetConversationsAsync();
+                var selfTask = _chatManager.GetOrCreateSelfConversationAsync();
+                var archivedTask = _chatManager.GetArchivedConversationsAsync();
+                var foldersTask = _chatManager.GetChatFoldersAsync();
+                await Task.WhenAll(regularTask, selfTask, archivedTask, foldersTask);
 
-            var source = folder == ChatFolders.Archive ? _archived : _regular;
+                var regular = await regularTask;
+                var self = await selfTask;
+                // «Избранное» (чат с самим собой) всегда показывается в начале списка.
+                _regular = new[] { self }.Concat(regular
+                    .Where(c => c.Username != ChatManager.SelfChatUsername))
+                    .ToList();
+                _archived = await archivedTask;
+                _folders = await foldersTask;
+                RebuildFolderChips();
 
-            _conversations.Clear();
-            foreach (var conversation in source)
-            {
-                if (custom is not null)
+                var folder = _session.ChatFolder;
+                var custom = ChatFolders.Find(_folders, folder);
+                if (custom is null && !ChatFolders.IsFixed(folder))
                 {
-                    if (!ChatFolders.Contains(custom, conversation))
+                    // Папку удалили или переименовали — возвращаемся к «Все».
+                    folder = _session.ChatFolder = ChatFolders.All;
+                }
+
+                var source = folder == ChatFolders.Archive ? _archived : _regular;
+
+                _conversations.Clear();
+                foreach (var conversation in source)
+                {
+                    if (custom is not null)
+                    {
+                        if (!ChatFolders.Contains(custom, conversation))
+                        {
+                            continue;
+                        }
+                    }
+                    else if (!ChatFolders.Matches(folder, conversation))
                     {
                         continue;
                     }
-                }
-                else if (!ChatFolders.Matches(folder, conversation))
-                {
-                    continue;
+
+                    _conversations.Add(ConversationVm.From(conversation));
                 }
 
-                _conversations.Add(ConversationVm.From(conversation));
+                UpdateFolderTabs();
             }
-
-            UpdateFolderTabs();
+        }
+        finally
+        {
+            if (showLoading)
+            {
+                _firstLoad = false;
+                ChatsLoadingOverlay.IsVisible = false;
+                ChatsLoadingSpinner.IsRunning = false;
+            }
         }
     }
 
