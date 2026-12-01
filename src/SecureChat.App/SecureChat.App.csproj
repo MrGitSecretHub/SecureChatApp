@@ -13,11 +13,13 @@
 
     <ApplicationTitle>SecureChat</ApplicationTitle>
     <ApplicationId>com.securechat.app</ApplicationId>
-    <ApplicationDisplayVersion>2.1.4</ApplicationDisplayVersion>
-    <ApplicationVersion>24</ApplicationVersion>
+    <ApplicationDisplayVersion>2.1.5</ApplicationDisplayVersion>
+    <ApplicationVersion>25</ApplicationVersion>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
-    <AndroidAbi Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">x86;arm64-v8a;x86_64</AndroidAbi>
+    <!-- Для обычной сборки — только arm64: APK меньше почти вдвое.
+         Эмулятор x86_64 собирается отдельно с -p:AndroidAbi=x86_64. -->
+    <AndroidAbi Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">arm64-v8a</AndroidAbi>
     <!-- Mono требует, чтобы нативные библиотеки в APK хранились без сжатия
          (lib/<abi>/*.so MUST BE STORED), иначе приложение падает при старте. -->
     <AndroidStoreUncompressedFileExtensions Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">.so;.dll;.pdb</AndroidStoreUncompressedFileExtensions>

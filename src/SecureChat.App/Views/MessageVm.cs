@@ -966,6 +966,14 @@ public sealed class MessageVm : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Освобождает картинку, ушедшую далеко за пределы экрана.</summary>
+    public void ReleaseImage()
+    {
+        if (!IsStaticImage || IsAlbum || _imageSource is null) return;
+        _gifBytes = null;
+        SetImage(null);
+    }
+
     /// <summary>Байты расшифрованного GIF (заполняются после скачивания).</summary>
     public byte[]? GifBytes => _gifBytes;
 

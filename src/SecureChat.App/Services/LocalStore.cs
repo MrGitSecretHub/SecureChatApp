@@ -2116,6 +2116,50 @@ public sealed class LocalStore
         return (bytes, files);
     }
 
+    /// <summary>
+    /// Удаляет самые старые файлы кэша, пока его размер не станет ниже лимита.
+    /// Возвращает освобождённый объём в байтах.
+    /// </summary>
+    public async Task<long> TrimMediaCacheAsync(long maxBytes)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        long removed = 0;
+        try
+        {
+            if (!Directory.Exists(MediaDirectory)) return 0;
+
+            var files = new DirectoryInfo(MediaDirectory)
+                .EnumerateFiles("*.bin")
+                .OrderBy(file => file.LastWriteTimeUtc)
+                .ToList();
+            var total = files.Sum(file => file.Length);
+            foreach (var file in files)
+            {
+                if (total <= maxBytes) break;
+                try
+                {
+                    var length = file.Length;
+                    file.Delete();
+                    total -= length;
+                    removed += length;
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        return removed;
+    }
+
     /// <summary>Группа кэшированных вложений: чат или пространство.</summary>
     public sealed record MediaCacheGroup(
         string Key,

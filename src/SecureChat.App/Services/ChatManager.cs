@@ -130,6 +130,8 @@ public sealed class ChatManager
     {
         await _localStore.InitializeAsync(_session.Username);
         _ = PurgeExpiredMessagesAsync();
+        // Не позволяем кэшу вложений расти бесконечно (лимит 500 МБ).
+        _ = _localStore.TrimMediaCacheAsync(500L * 1024 * 1024);
         AppServices.Get<NtfyPushService>().Start();
         await RefreshMuteCacheAsync();
 

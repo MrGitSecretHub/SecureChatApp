@@ -79,12 +79,14 @@ public sealed class NtfyPushService
 #endif
 
         var uri = new Uri($"wss://ntfy.sh/{Uri.EscapeDataString(topic)}/ws");
+        var retrySeconds = 5;
         while (!token.IsCancellationRequested)
         {
             using var socket = new ClientWebSocket();
             try
             {
                 await socket.ConnectAsync(uri, token);
+                retrySeconds = 5;
                 var buffer = new byte[16 * 1024];
                 while (!token.IsCancellationRequested &&
                        socket.State == WebSocketState.Open)
@@ -103,8 +105,9 @@ public sealed class NtfyPushService
             }
 
             if (token.IsCancellationRequested) break;
-            try { await Task.Delay(TimeSpan.FromSeconds(5), token); }
+            try { await Task.Delay(TimeSpan.FromSeconds(retrySeconds), token); }
             catch (OperationCanceledException) { break; }
+            retrySeconds = Math.Min(60, retrySeconds * 2);
         }
     }
 

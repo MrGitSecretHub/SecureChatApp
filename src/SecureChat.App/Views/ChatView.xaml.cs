@@ -1029,6 +1029,16 @@ public partial class ChatView : ContentView
         for (var i = first; i <= last; i++)
             if (ShouldLoadMedia(_messages[i])) targets.Add(_messages[i]);
 
+        // Освобождаем картинки, ушедшие далеко от экрана: длинная прокрутка
+        // иначе копит в памяти десятки мегабайт.
+        var keepFrom = Math.Max(0, e.FirstVisibleItemIndex - 30);
+        var keepTo = Math.Min(count - 1, e.LastVisibleItemIndex + 30);
+        for (var i = 0; i < count; i++)
+        {
+            if (i >= keepFrom && i <= keepTo) continue;
+            _messages[i].ReleaseImage();
+        }
+
         if (targets.Count > 0)
             _ = LoadMediaItemsAsync(targets, _username ?? string.Empty);
     }
@@ -1055,6 +1065,14 @@ public partial class ChatView : ContentView
                             return;
                         }
                         var data = bytes;
+                        // В ленте показываем уменьшенную копию: оригинал
+                        // на несколько мегабайт держит в памяти всю страницу
+                        // сообщений и приводит к OOM на слабых телефонах.
+                        if (copyItem.IsStaticImage)
+                        {
+                            data = await Task.Run(() => MediaCompression.MakeThumbnail(
+                                bytes, copyItem.ContentType, 720));
+                        }
                         MainThread.BeginInvokeOnMainThread(() =>
                             copyItem.SetImageBytes(data));
                     }

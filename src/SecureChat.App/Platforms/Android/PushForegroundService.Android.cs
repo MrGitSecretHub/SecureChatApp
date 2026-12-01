@@ -81,12 +81,14 @@ public sealed class PushForegroundService : Service
 
     private async Task ListenAsync(CancellationToken token)
     {
+        var retrySeconds = 5;
         while (!token.IsCancellationRequested)
         {
             var topic = ReadTopic();
             if (string.IsNullOrWhiteSpace(topic))
             {
-                await Delay(token);
+                // Темы ещё нет — не будим устройство каждые 5 секунд.
+                await Delay(30, token);
                 continue;
             }
 
@@ -95,6 +97,7 @@ public sealed class PushForegroundService : Service
             {
                 await socket.ConnectAsync(
                     new Uri($"wss://ntfy.sh/{Uri.EscapeDataString(topic)}/ws"), token);
+                retrySeconds = 5;
                 var buffer = new byte[16 * 1024];
                 while (!token.IsCancellationRequested && socket.State == WebSocketState.Open)
                 {
@@ -107,7 +110,8 @@ public sealed class PushForegroundService : Service
             }
             catch { }
 
-            await Delay(token);
+            await Delay(retrySeconds, token);
+            retrySeconds = Math.Min(60, retrySeconds * 2);
         }
     }
 
@@ -117,9 +121,9 @@ public sealed class PushForegroundService : Service
         catch { return null; }
     }
 
-    private async Task Delay(CancellationToken token)
+    private async Task Delay(int seconds, CancellationToken token)
     {
-        try { await Task.Delay(TimeSpan.FromSeconds(5), token); }
+        try { await Task.Delay(TimeSpan.FromSeconds(seconds), token); }
         catch (System.OperationCanceledException) { }
     }
 
