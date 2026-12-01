@@ -1,4 +1,5 @@
 using SecureChat.App.Services;
+using System.Collections.Concurrent;
 using System.Globalization;
 
 namespace SecureChat.App.Views;
@@ -8,6 +9,18 @@ namespace SecureChat.App.Views;
 /// </summary>
 public sealed class ConversationVm
 {
+    // Один и тот же аватар не декодируем заново при каждом обновлении списка.
+    private static readonly ConcurrentDictionary<string, ImageSource> AvatarCache = new(StringComparer.Ordinal);
+
+    private static ImageSource? GetAvatar(string base64)
+    {
+        try
+        {
+            return AvatarCache.GetOrAdd(base64, static b =>
+                ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
+        }
+        catch { return null; }
+    }
     public required string Username { get; init; }
     public required string LastMessage { get; init; }
     public required string TimeText { get; init; }
@@ -53,7 +66,7 @@ public sealed class ConversationVm
             ? "?"
             : source.Username[..1].ToUpperInvariant(),
         AvatarSource = !string.IsNullOrEmpty(source.AvatarBase64)
-            ? ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(source.AvatarBase64)))
+            ? GetAvatar(source.AvatarBase64)
             : null,
         AvatarBase64 = source.AvatarBase64,
         OnlineStatus = source.OnlineStatus ?? "Онлайн",

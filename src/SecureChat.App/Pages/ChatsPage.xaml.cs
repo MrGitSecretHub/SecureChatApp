@@ -1,6 +1,7 @@
 using SecureChat.App.Pages;
 using System;
 using System.Collections.ObjectModel;
+using System.Text;
 using System.Threading;
 using Microsoft.Maui.Controls;
 using SecureChat.App.Services;
@@ -20,6 +21,8 @@ public partial class ChatsPage : ContentPage
     private IReadOnlyList<StoredChatFolder> _folders = Array.Empty<StoredChatFolder>();
     private bool _subscribed;
     private bool _firstLoad = true;
+    private string _lastConversationsSignature = string.Empty;
+    private string _lastFoldersSignature = string.Empty;
     private CancellationTokenSource? _hintCts;
 
     public ChatsPage()
@@ -282,23 +285,32 @@ public partial class ChatsPage : ContentPage
                 }
 
                 var source = folder == ChatFolders.Archive ? _archived : _regular;
-
-                _conversations.Clear();
+                var visible = new List<StoredConversation>(source.Count);
                 foreach (var conversation in source)
                 {
                     if (custom is not null)
                     {
-                        if (!ChatFolders.Contains(custom, conversation))
-                        {
-                            continue;
-                        }
+                        if (!ChatFolders.Contains(custom, conversation)) continue;
                     }
                     else if (!ChatFolders.Matches(folder, conversation))
                     {
                         continue;
                     }
 
-                    _conversations.Add(ConversationVm.From(conversation));
+                    visible.Add(conversation);
+                }
+
+                // Если данные не изменились — не пересоздаём весь список
+                // (иначе каждое входящее сообщение перерисовывало CollectionView).
+                var signature = BuildConversationsSignature(visible);
+                if (signature != _lastConversationsSignature)
+                {
+                    _lastConversationsSignature = signature;
+                    _conversations.Clear();
+                    foreach (var conversation in visible)
+                    {
+                        _conversations.Add(ConversationVm.From(conversation));
+                    }
                 }
 
                 UpdateFolderTabs();
@@ -315,9 +327,30 @@ public partial class ChatsPage : ContentPage
         }
     }
 
+    private static string BuildConversationsSignature(IReadOnlyList<StoredConversation> items)
+    {
+        var sb = new StringBuilder(items.Count * 32);
+        foreach (var item in items)
+        {
+            sb.Append(item.Username).Append(':')
+              .Append(item.LastMessageAtUnixMs).Append(':')
+              .Append(item.UnreadCount).Append(':')
+              .Append(item.KeysChanged ? '1' : '0').Append(':')
+              .Append(item.IsMuted ? '1' : '0').Append(':')
+              .Append(item.LastMessage?.Length ?? 0).Append(':')
+              .Append(item.AvatarBase64?.Length ?? 0).Append('|');
+        }
+        return sb.ToString();
+    }
+
     /// <summary>Чипы пользовательских папок после фиксированных вкладок.</summary>
     private void RebuildFolderChips()
     {
+        var signature = string.Join("|", _folders.Select(folder =>
+            $"{folder.Name}:{folder.Icon}:{folder.Color}:{folder.Usernames.Count}"));
+        if (string.Equals(signature, _lastFoldersSignature, StringComparison.Ordinal)) return;
+        _lastFoldersSignature = signature;
+
         UserFolderChips.Children.Clear();
         foreach (var folder in _folders)
         {

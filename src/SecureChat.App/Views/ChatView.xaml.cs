@@ -144,6 +144,13 @@ public partial class ChatView : ContentView
     private string? _scrollToMessageId;
     private CancellationTokenSource? _loadingAnimCts;
 
+    // Постраничная загрузка переписки: не держим в памяти сразу все сообщения.
+    private const int InitialMessagePageSize = 150;
+    private const int OlderMessagePageSize = 100;
+    private List<StoredMessage> _sortedStored = new();
+    private int _loadedStartIndex;
+    private bool _loadingOlder;
+
     private void ShowChatLoading()
     {
         ChatLoadingOverlay.IsVisible = true;
@@ -588,7 +595,7 @@ public partial class ChatView : ContentView
             _scrollToMessageId = scrollToMessageId;
             if (_scrollToMessageId is not null)
             {
-                var target = _messages.FirstOrDefault(m => m.Id == _scrollToMessageId);
+                var target = await FindOrLoadMessageAsync(_scrollToMessageId);
                 if (target is not null)
                 {
                     ScrollToMessage(target);
@@ -709,15 +716,17 @@ public partial class ChatView : ContentView
 
         _allPollVotes.Clear();
         var nowUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var storedMessages = _conversation.Messages
+        _sortedStored = _conversation.Messages
             .Where(m => m.ExpireAtUnixMs == 0 || m.ExpireAtUnixMs > nowUnixMs)
             .OrderBy(item => item.SentAtUnixMs)
             .ToList();
+        _loadedStartIndex = Math.Max(0, _sortedStored.Count - InitialMessagePageSize);
+        _loadingOlder = false;
 
-        // Создаём вью-модели сообщений вне UI-потока, чтобы не блокировать
-        // отрисовку при открытии длинных чатов.
-        var vms = new List<MessageVm>(storedMessages.Count);
-        foreach (var stored in storedMessages)
+        // Создаём вью-модели только последней страницы сообщений вне UI-потока:
+        // длинные чаты открываются быстрее и не держат всё в памяти.
+        var vms = new List<MessageVm>(InitialMessagePageSize);
+        foreach (var stored in _sortedStored.Skip(_loadedStartIndex))
         {
             var vm = CreateMessageVm(stored, _username);
             if (stored.Kind == MessageKinds.PollVote)
@@ -740,6 +749,73 @@ public partial class ChatView : ContentView
         {
             _ = EnsurePreviewsForLoadedAsync();
         }
+    }
+
+    /// <summary>Подгружает предыдущую страницу сообщений при прокрутке вверх.</summary>
+    private async Task LoadOlderMessagesAsync()
+    {
+        if (_loadingOlder || _loadedStartIndex <= 0 || _username is null) return;
+
+        _loadingOlder = true;
+        var username = _username;
+        try
+        {
+            var newStart = Math.Max(0, _loadedStartIndex - OlderMessagePageSize);
+            var slice = _sortedStored
+                .Skip(newStart)
+                .Take(_loadedStartIndex - newStart)
+                .ToList();
+
+            var vms = new List<MessageVm>(slice.Count);
+            var votes = new List<MessageVm>();
+            await Task.Run(() =>
+            {
+                foreach (var stored in slice)
+                {
+                    var vm = CreateMessageVm(stored, username);
+                    if (stored.Kind == MessageKinds.PollVote)
+                        votes.Add(vm);
+                    else
+                        vms.Add(vm);
+                }
+            });
+
+            if (!IsCurrent(username)) return;
+
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                var anchor = _messages.FirstOrDefault();
+                for (var i = vms.Count - 1; i >= 0; i--)
+                    _messages.Insert(0, vms[i]);
+                _allPollVotes.InsertRange(0, votes);
+                _loadedStartIndex = newStart;
+
+                RefreshDerived();
+                if (anchor is not null)
+                {
+                    MessagesView.ScrollTo(anchor, position: ScrollToPosition.Start, animate: false);
+                }
+                _ = LoadImagesAsync(vms, username);
+            });
+        }
+        catch { }
+        finally
+        {
+            _loadingOlder = false;
+        }
+    }
+
+    /// <summary>Ищет сообщение среди загруженных, при необходимости подгружая старые страницы.</summary>
+    private async Task<MessageVm?> FindOrLoadMessageAsync(string messageId)
+    {
+        var target = _messages.FirstOrDefault(item => item.Id == messageId);
+        var guard = 0;
+        while (target is null && _loadedStartIndex > 0 && guard++ < 30)
+        {
+            await LoadOlderMessagesAsync();
+            target = _messages.FirstOrDefault(item => item.Id == messageId);
+        }
+        return target;
     }
 
     private MessageVm CreateMessageVm(StoredMessage stored, string peer)
@@ -2818,6 +2894,12 @@ public partial class ChatView : ContentView
         var remaining = lastIndex - e.LastVisibleItemIndex;
         ScrollToBottomButton.IsVisible = remaining > 0;
         ScrollToBottomButton.Text = remaining > 0 ? $"↓ {remaining}" : "↓";
+
+        // Догружаем предыдущую страницу сообщений у верхней границы.
+        if (e.FirstVisibleItemIndex <= 3)
+        {
+            _ = LoadOlderMessagesAsync();
+        }
 
         // Догружаем медиа для только что появившихся в зоне просмотра сообщений.
         OnMessagesScrolledLoadMedia(e);
