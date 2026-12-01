@@ -61,9 +61,11 @@ public sealed class PollOptionVm : INotifyPropertyChanged
 }
 
 /// <summary>Модель опроса для отображения в пузыре.</summary>
-public sealed class PollVm
+public sealed class PollVm : INotifyPropertyChanged
 {
     private readonly Dictionary<string, int> _votesByVoter = new(StringComparer.OrdinalIgnoreCase);
+
+    public event PropertyChangedEventHandler? PropertyChanged;
 
     public PollVm(string id, string question, IEnumerable<string> options, Action<int> onVote)
     {
@@ -78,6 +80,7 @@ public sealed class PollVm
     public string Question { get; }
     public ObservableCollection<PollOptionVm> Options { get; }
     public int TotalVotes => Options.Sum(o => o.Votes);
+    public string TotalVotesText => string.Format(Loc.T("poll_votes", "{0} votes"), TotalVotes);
 
     /// <summary>Учесть голос. Имя исключает повторный голос того же участника.</summary>
     public void ApplyVote(int optionIndex, string? voter, bool mine)
@@ -96,6 +99,8 @@ public sealed class PollVm
         if (mine) Options[optionIndex].IsSelected = true;
         foreach (var o in Options) o.TotalVotes = TotalVotes;
         foreach (var o in Options) o.Refresh();
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TotalVotes)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TotalVotesText)));
     }
 }
 
@@ -178,9 +183,10 @@ public sealed class PollView : ContentView
         var votesLabel = new Label
         {
             FontSize = 11,
-            TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
-            Text = string.Format(Loc.T("poll_votes", "{0} votes"), poll.TotalVotes)
+            TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray
         };
+        votesLabel.SetBinding(Label.TextProperty,
+            new Binding(nameof(PollVm.TotalVotesText), source: poll));
         root.Add(votesLabel);
 
         Content = root;

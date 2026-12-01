@@ -22,6 +22,11 @@ public sealed class MessageVm : INotifyPropertyChanged
     // на все сообщения пользователя, а не для каждого сообщения отдельно.
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
 
+    private static readonly JsonSerializerOptions PollJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
     private static ImageSource? GetCachedAvatarImage(string base64)
     {
         try
@@ -95,12 +100,12 @@ public sealed class MessageVm : INotifyPropertyChanged
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         if (!strict && (text[0] != '{' ||
-            !text.Contains("\"Question\"", StringComparison.Ordinal) ||
-            !text.Contains("\"Options\"", StringComparison.Ordinal)))
+            !text.Contains("\"Question\"", StringComparison.OrdinalIgnoreCase) ||
+            !text.Contains("\"Options\"", StringComparison.OrdinalIgnoreCase)))
         {
             return null;
         }
-        try { return JsonSerializer.Deserialize<PollData>(text); }
+        try { return JsonSerializer.Deserialize<PollData>(text, PollJsonOptions); }
         catch (JsonException) { return null; }
     }
 

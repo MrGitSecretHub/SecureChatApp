@@ -364,7 +364,7 @@
                                         Style="{Binding BubbleStyle}"
                                         VerticalOptions="Start">
 
-                                    <VerticalStackLayout Spacing="4" IsVisible="{Binding HasPoll, Converter={StaticResource InvertedBool}}">
+                                    <VerticalStackLayout Spacing="4">
                                     <VerticalStackLayout.GestureRecognizers>
                                         <TapGestureRecognizer Tapped="OnBubbleTapped" />
                                         <PointerGestureRecognizer PointerPressed="OnBubblePointerPressed"
@@ -698,11 +698,6 @@
                                                     </Grid>
                                                 </VerticalStackLayout>
 
-                                        <!-- Опрос: отдельная область без жестов пузыря, чтобы кнопки работали -->
-                                        <VerticalStackLayout Spacing="6" IsVisible="{Binding HasPoll}"
-                                                             Padding="10">
-                                            <views:PollView Poll="{Binding Poll}" />
-                                        </VerticalStackLayout>
                                             </Border>
                                             <Grid IsVisible="{Binding IsImageReady}">
                                                 <views:GifWebView IsVisible="{Binding IsAnimatedGif}"
@@ -726,6 +721,13 @@
                                                     CommandParameter="{Binding .}"
                                                     Clicked="OnOpenImageClicked" />
                                         </Grid>
+
+                                        <!-- Опрос: отдельная область без жестов пузыря, чтобы кнопки работали -->
+                                        <VerticalStackLayout Spacing="6"
+                                                             IsVisible="{Binding HasPoll}"
+                                                             Padding="10">
+                                            <views:PollView Poll="{Binding Poll}" />
+                                        </VerticalStackLayout>
 
                                         <!-- Встроенное видео-файл: крупный плеер как в Telegram -->
                                         <Grid IsVisible="{Binding IsVideoFile}"
