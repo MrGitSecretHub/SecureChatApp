@@ -23,11 +23,14 @@ public partial class ChatPage : ContentPage
 
         try
         {
+            CrashLog.Step($"ChatPage.OnAppearing user={_username}");
             await Chat.OpenAsync(_username, _scrollToMessageId);
             Title = Chat.Username ?? _username;
+            CrashLog.Step("ChatPage.OpenAsync completed");
         }
         catch (Exception ex)
         {
+            CrashLog.Write(ex);
             await DisplayAlert("Чат", ex.Message, "OK");
             if (Navigation.NavigationStack.Count > 1)
             {

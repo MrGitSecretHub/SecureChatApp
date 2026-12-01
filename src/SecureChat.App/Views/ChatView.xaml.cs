@@ -11,6 +11,7 @@ using System.Threading;
 using Microsoft.Maui.ApplicationModel;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Controls;
+using Microsoft.Maui.Dispatching;
 using SecureChat.App.Pages;
 using SecureChat.App.Services;
 using SecureChat.Core.Contracts;
@@ -43,8 +44,10 @@ public partial class ChatView : ContentView
     // Ограничение параллельной догрузки медиа, чтобы не перегрузить диск и сеть.
     private static readonly SemaphoreSlim MediaLoadLimiter = new(2);
 
-    // Сколько медиа-сообщений по краям списка догружать при открытии чата.
-    private const int MediaLoadWindow = 40;
+    // Сколько последних изображений догружать при открытии чата.
+    // Видео грузим только по нажатию: даже несколько роликов в памяти
+    // могут привести к OOM на телефоне.
+    private const int MediaLoadWindow = 8;
 
     private StoredConversation? _conversation;
 
@@ -150,9 +153,12 @@ public partial class ChatView : ContentView
     private List<StoredMessage> _sortedStored = new();
     private int _loadedStartIndex;
     private bool _loadingOlder;
+    private bool _olderLoadScheduled;
+    private bool _isOpening;
 
     private void ShowChatLoading()
     {
+        CrashLog.Step("ShowChatLoading");
         ChatLoadingOverlay.IsVisible = true;
         ChatLoadingSpinner.IsRunning = true;
         _loadingAnimCts?.Cancel();
@@ -185,6 +191,10 @@ public partial class ChatView : ContentView
             }
         }
         catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+        }
         finally
         {
             foreach (var row in rows) row.Opacity = 1;
@@ -554,6 +564,8 @@ public partial class ChatView : ContentView
 
     public async Task OpenAsync(string username, string? scrollToMessageId = null)
     {
+        _isOpening = true;
+        CrashLog.Step($"OpenAsync start user={username}");
         ResetChat();
         ShowChatLoading();
         try
@@ -577,6 +589,7 @@ public partial class ChatView : ContentView
             var stored = await _chatManager.GetConversationAsync(username)
                 ?? throw new InvalidOperationException(Loc.T("rs_068", "Контакт не найден."));
 
+            CrashLog.Step("OpenAsync conversation loaded");
             _username = stored.Username;
             Subscribe();
             await _chatManager.OpenChatAsync(_username);
@@ -591,6 +604,7 @@ public partial class ChatView : ContentView
             ApplyConnectionState(_chatManager.IsOnline, offline: _chatManager.IsOffline);
             FillProfile();
             LoadMessages();
+            CrashLog.Step("OpenAsync LoadMessages queued");
 
             _scrollToMessageId = scrollToMessageId;
             if (_scrollToMessageId is not null)
@@ -610,10 +624,13 @@ public partial class ChatView : ContentView
             _suppressDraft = false;
             DraftLabel.IsVisible = MessageEntry.Text.Length > 0;
             ScrollToBottom();
+            CrashLog.Step("OpenAsync ScrollToBottom done");
         }
         finally
         {
+            _isOpening = false;
             HideChatLoading();
+            CrashLog.Step("OpenAsync done");
         }
     }
 
@@ -722,6 +739,8 @@ public partial class ChatView : ContentView
             .ToList();
         _loadedStartIndex = Math.Max(0, _sortedStored.Count - InitialMessagePageSize);
         _loadingOlder = false;
+        _olderLoadScheduled = false;
+        CrashLog.Step($"LoadMessages total={_sortedStored.Count} start={_loadedStartIndex}");
 
         // Создаём вью-модели только последней страницы сообщений вне UI-потока:
         // длинные чаты открываются быстрее и не держат всё в памяти.
@@ -739,10 +758,12 @@ public partial class ChatView : ContentView
 
         MainThread.BeginInvokeOnMainThread(() =>
         {
+            CrashLog.Step($"LoadMessages ui add count={vms.Count}");
             foreach (var vm in vms) _messages.Add(vm);
             ApplyPollVotes();
             RefreshDerived();
             RefreshMessageAvatars();
+            CrashLog.Step("LoadMessages derived done");
             _ = LoadImagesAsync(_messages.ToList(), _username);
         });
         if (_session.LinkPreviewEnabled)
@@ -758,6 +779,7 @@ public partial class ChatView : ContentView
 
         _loadingOlder = true;
         var username = _username;
+        CrashLog.Step($"LoadOlder start loadedStart={_loadedStartIndex}");
         try
         {
             var newStart = Math.Max(0, _loadedStartIndex - OlderMessagePageSize);
@@ -791,11 +813,12 @@ public partial class ChatView : ContentView
                 _loadedStartIndex = newStart;
 
                 RefreshDerived();
-                if (anchor is not null)
+                if (anchor is not null && !_isOpening)
                 {
                     MessagesView.ScrollTo(anchor, position: ScrollToPosition.Start, animate: false);
                 }
                 _ = LoadImagesAsync(vms, username);
+                CrashLog.Step($"LoadOlder done newStart={newStart}");
             });
         }
         catch { }
@@ -983,13 +1006,12 @@ public partial class ChatView : ContentView
         // При открытии чата виден конец списка — грузим медиа у последних
         // сообщений, плюс небольшой запас в начале, чтобы при прокрутке вверх
         // не было пауз. Остальное подгружается по ходу скролла (OnMessagesScrolled).
-        var targets = new List<MessageVm>(MediaLoadWindow * 2);
-        var tailStart = Math.Max(0, count - MediaLoadWindow);
-        for (var i = tailStart; i < count; i++)
+        var targets = new List<MessageVm>(MediaLoadWindow);
+        var tailStart = Math.Max(0, count - MediaLoadWindow * 2);
+        for (var i = tailStart; i < count && targets.Count < MediaLoadWindow; i++)
             if (ShouldLoadMedia(items[i])) targets.Add(items[i]);
-        for (var i = 0; i < Math.Min(MediaLoadWindow, count); i++)
-            if (ShouldLoadMedia(items[i]) && !targets.Contains(items[i])) targets.Add(items[i]);
 
+        CrashLog.Step($"LoadImages targets={targets.Count}/{count}");
         await LoadMediaItemsAsync(targets, user);
         UpdateAlbumPreviews();
     }
@@ -997,11 +1019,12 @@ public partial class ChatView : ContentView
     /// <summary>Догрузить медиа для сообщений, попавших в зону просмотра при скролле.</summary>
     private void OnMessagesScrolledLoadMedia(ItemsViewScrolledEventArgs e)
     {
+        if (_isOpening) return;
         var count = _messages.Count;
         if (count == 0) return;
 
-        var first = Math.Max(0, e.FirstVisibleItemIndex - 10);
-        var last = Math.Min(count - 1, e.LastVisibleItemIndex + 10);
+        var first = Math.Max(0, e.FirstVisibleItemIndex - 4);
+        var last = Math.Min(count - 1, e.LastVisibleItemIndex + 4);
         var targets = new List<MessageVm>();
         for (var i = first; i <= last; i++)
             if (ShouldLoadMedia(_messages[i])) targets.Add(_messages[i]);
@@ -1011,8 +1034,7 @@ public partial class ChatView : ContentView
     }
 
     private static bool ShouldLoadMedia(MessageVm item) =>
-        (item.IsImage && item.ImageSource is null)
-        || (item.IsVideoMedia && !item.IsVideoReady);
+        item.IsImage && item.ImageSource is null;
 
     private async Task LoadMediaItemsAsync(List<MessageVm> targets, string user)
     {
@@ -1035,18 +1057,6 @@ public partial class ChatView : ContentView
                         var data = bytes;
                         MainThread.BeginInvokeOnMainThread(() =>
                             copyItem.SetImageBytes(data));
-                    }
-                    else if (copyItem.IsVideoMedia && !copyItem.IsVideoOversize)
-                    {
-                        var bytes = await _chatManager.GetLocalMediaAsync(copyItem.Id);
-                        if (bytes is null)
-                        {
-                            _ = _chatManager.EnsureMediaAsync(user, copyItem.Id);
-                            return;
-                        }
-                        var data = bytes;
-                        MainThread.BeginInvokeOnMainThread(() =>
-                            copyItem.SetVideoBytes(data));
                     }
                 }
                 catch { }
@@ -2896,9 +2906,18 @@ public partial class ChatView : ContentView
         ScrollToBottomButton.Text = remaining > 0 ? $"↓ {remaining}" : "↓";
 
         // Догружаем предыдущую страницу сообщений у верхней границы.
-        if (e.FirstVisibleItemIndex <= 3)
+        // Откладываем на короткий интервал, чтобы не менять коллекцию
+        // прямо во время прокрутки/ layout (на некоторых Android-устройствах
+        // это приводит к нативному падению RecyclerView).
+        if (!_isOpening && !_olderLoadScheduled && _loadedStartIndex > 0 &&
+            e.FirstVisibleItemIndex <= 3)
         {
-            _ = LoadOlderMessagesAsync();
+            _olderLoadScheduled = true;
+            Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(180), () =>
+            {
+                _olderLoadScheduled = false;
+                _ = LoadOlderMessagesAsync();
+            });
         }
 
         // Догружаем медиа для только что появившихся в зоне просмотра сообщений.
