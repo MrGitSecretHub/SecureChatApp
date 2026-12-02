@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using SecureChat.App.Pages;
+using ZXing.Net.Maui.Controls;
 using SecureChat.App.Scheduling;
 using SecureChat.App.Services;
 
@@ -10,7 +11,7 @@ public static class MauiProgram
     public static MauiApp CreateMauiApp()
     {
         var builder = MauiApp.CreateBuilder();
-        builder.UseMauiApp<App>();
+        builder.UseMauiApp<App>().UseBarcodeReader();
 
         builder.Services.AddSingleton<SecretStore>();
         builder.Services.AddSingleton<QuickRepliesService>();

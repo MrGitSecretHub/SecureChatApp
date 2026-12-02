@@ -64,6 +64,16 @@ public partial class ContactsPage : ContentPage
         }
     }
 
+    private async void OnMyQrClicked(object sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new ContactQrPage());
+    }
+
+    private async void OnScanQrClicked(object sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new ScanContactQrPage());
+    }
+
     private async void OnAddClicked(object sender, EventArgs e)
     {
         var username = UsernameEntry.Text?.Trim() ?? string.Empty;
