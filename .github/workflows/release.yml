@@ -37,8 +37,8 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # На ubuntu-latest Android SDK уже установлен; дополнительный
+      # setup-android@v3 падает на пакете 'tools'.
 
       - name: Install MAUI workload
         run: dotnet workload install maui-android
