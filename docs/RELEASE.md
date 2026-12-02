@@ -1,11 +1,13 @@
-# Подготовка релиза SecureChat 1.1
+# Подготовка релиза SecureChat
 
-Этот файл — чек-лист и список артефактов для публикации версии 1.1.
-Документ на русском; текст для GitHub Release лежит в
-[RELEASE_NOTES_1.1.md](RELEASE_NOTES_1.1.md).
+Этот файл — чек-лист и список артефактов для публикации релизов.
+Текст для GitHub Release лежит в [RELEASE_NOTES_2.1.md](RELEASE_NOTES_2.1.md).
 
 ## Опубликованные релизы
 
+- 2.1.9: https://github.com/MrGitSecretHub/SecureChatApp/releases/tag/v2.1.9 —
+  ассеты `SecureChat-v2.1.9-arm64.apk`, `SecureChat-v2.1.9-universal.apk`.
+- 2.1.8: https://github.com/MrGitSecretHub/SecureChatApp/releases/tag/v2.1.8
 - 2.0: https://github.com/MrGitSecretHub/SecureChatApp/releases/tag/v2.0 —
   ассеты `SecureChat-v2.0.apk`, `SecureChat-2.0-win-x64.zip`, `SecureChat.App.exe`.
 - 1.9.3: https://github.com/MrGitSecretHub/SecureChatApp/releases/tag/v1.9.3 —
@@ -23,22 +25,24 @@
 
 ## Версия
 
-- `ApplicationDisplayVersion` — `2.0` (`src/SecureChat.App/SecureChat.App.csproj`).
-- `ApplicationVersion` (Android versionCode) — `15`. При повторной публикации
+- `ApplicationDisplayVersion` — `2.1.9` (`src/SecureChat.App/SecureChat.App.csproj`).
+- `ApplicationVersion` (Android versionCode) — `29`. При повторной публикации
   увеличивать на 1, иначе Android не примет обновление.
-- Префикс тега: `v1.1`. Workflow `.github/workflows/release.yml` собирает APK
-  и Windows-версию по любому тегу `v*`.
+- Префикс тега: `v2.1.9`. Workflow `.github/workflows/release.yml` собирает
+  подписанный APK (arm64 + universal) и Windows ZIP по любому тегу `v*`.
+  Ручной запуск (`workflow_dispatch`) требует указать существующий тег.
 
 ## Артефакты
 
 | Платформа | Файл | Назначение |
 |---|---|---|
-| Android | `C:\Users\Administrator\Desktop\SecureChat-APK\SecureChat-v1.1.apk` | Подписанный APK для установки на устройство |
-| Windows | `publish\win\SecureChat.App.exe` | Самостоятельный запуск без Visual Studio |
-| Server | `src\SecureChat.Server` (исходники + `dotnet run`) | Сервер разворачивается из каталога проекта, чтобы найти `App_Data` и LAN-сертификат |
+| Android (телефон) | `SecureChat-<версия>-arm64.apk` | Подписанный APK для телефона (~47,7 МБ) |
+| Android (универсальный) | `SecureChat-<версия>-universal.apk` | Телефон + LDPlayer (~89,5 МБ) |
+| Windows | `SecureChat-<версия>-win-x64.zip` | exe + DLL, запуск без Visual Studio |
+| Server | `src\SecureChat.Server` (исходники + `dotnet run`) | Сервер запускается из каталога проекта, чтобы найти `App_Data` и LAN-сертификат |
 
-Размер APK (последняя сборка) — 66.26 МБ, подпись release-ключом из
-`keys/securechat-release.keystore` (файл не хранится в git).
+APK подписывается release-ключом из `keys/securechat-release.keystore`
+(файл не хранится в git). В CI key создаётся из секретов.
 
 ## Проверки перед публикацией
 
@@ -46,7 +50,8 @@
 dotnet test
 dotnet build src/SecureChat.Server/SecureChat.Server.csproj -c Release
 dotnet publish src/SecureChat.App/SecureChat.App.csproj -f net9.0-windows10.0.19041.0 -c Release -o publish/win
-dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Release
+dotnet publish src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Release -r android-arm64 -p:AndroidAbi=arm64-v8a -o publish/android/arm64
+dotnet publish src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Release -p:AndroidAbi=arm64-v8a%3Bx86_64 -o publish/android/universal
 ```
 
 Ожидаемый результат: Core **119/119**, Server **5/5**. Затем поднять сервер
@@ -62,9 +67,11 @@ $apk = "C:\Users\Administrator\Desktop\SecureChat-APK\SecureChat-1.1.apk"
 Get-FileHash $apk -Algorithm SHA256
 ```
 
-Ожидаемый хеш APK 2.0:
+Ожидаемый хеш APK 2.1.9 (arm64):
+`2DF6D123800E50AE998C1774D843B859F9FEDB42BFA4110BCB7760CE39BA5C83`.
+Для сравнения, APK 2.0:
 `0240E336704C4A86B899747F579FBE18C40E98811139182B751E17F4109DAD60`.
-Для сравнения, APK 1.9.3:
+APK 1.9.3:
 `E2F279703F7A994BDC0CBAD537C93A1405827F51C931DFFF22023ED3E0ED4072`.
 Для сравнения, APK 1.6:
 `C13640A8C4EF062D1E8893F3841CA684612F84F268C427A736B95DD1ABC775FD`.
@@ -86,7 +93,7 @@ Get-FileHash $apk -Algorithm SHA256
 
 Ожидаемый `Signer #1 certificate SHA-256 digest`:
 `dee444519e73b76bf940cb63d4bbf13783198308447d2eac1ed28030002c4664`.
-Версия пакета: `versionCode=2`, `versionName=1.1`, подпись v2 и v3.
+Версия пакета: `versionCode=29`, `versionName=2.1.9`, подпись v2 и v3.
 Если сертификат отличается, APK собран отладочным ключом — он не встанет
 поверх уже установленного приложения.
 
@@ -95,14 +102,12 @@ Get-FileHash $apk -Algorithm SHA256
 
 ## Что осталось заблокированным
 
-1. **Push-уведомления в фоне** — нужны Firebase-проект (FCM) или публичный
-   ntfy-сервер и адрес, доступный с телефона.
-2. **Скриншоты для README** — нужны изображения от пользователя
-   (список чатов, переписка, пространства, истории, настройки).
-3. **Секреты CI для подписи APK** — `ANDROID_KEYSTORE_BASE64`,
-   `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`. Если Release уже собран
-   без них, проверьте подпись по инструкции выше; при несовпадении добавьте
-   секреты и перезапустите workflow.
+1. **Секреты CI для подписи APK** — `ANDROID_KEYSTORE_BASE64`,
+   `ANDROID_KEYSTORE_PASS`, `ANDROID_KEY_ALIAS`. Без них workflow падает сразу
+   с понятной ошибкой. После добавления секретов запустите workflow вручную
+   (`workflow_dispatch`, указав тег) или отправьте новый тег `v*`.
+2. **Windows-автообновление** — пока обновление Windows скачивается вручную.
+3. **Email-коды** — нужен полный end-to-end прогон на боевом SMTP.
 
 ### Настройка секретов подписи в GitHub Actions
 

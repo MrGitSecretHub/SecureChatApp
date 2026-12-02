@@ -1,12 +1,18 @@
 name: release
 
-# Релиз 1.1 и последующие: тег вида v1.1.0 собирает Android-APK и
-# Windows-версию и публикует их в GitHub Release.
+# Релиз по тегу v*: собирает подписанный Android APK (arm64 + universal)
+# и Windows ZIP, затем публикует GitHub Release с артефактами.
+# Секреты подписи обязательны — без них сборка падает с понятной ошибкой.
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Существующий тег релиза, например v2.1.9"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -14,6 +20,11 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+      KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
     steps:
       - uses: actions/checkout@v4
 
@@ -32,60 +43,80 @@ jobs:
       - name: Install MAUI workload
         run: dotnet workload install maui-android
 
-      # Ключ подписи лежит в секретах репозитория:
-      #   ANDROID_KEYSTORE_BASE64 — base64 файла keys/securechat-release.keystore
-      #   ANDROID_KEYSTORE_PASS   — пароль ключа
-      #   ANDROID_KEY_ALIAS       — алиас ключа
-      # Без секретов APK подписывается отладочным ключом — такое обновление
-      # не встанет поверх уже установленного приложения. Поэтому падаем сразу.
+      # Без секретов APK будет подписан отладочным ключом и не встанет
+      # поверх уже установленного приложения — поэтому сразу падаем.
       - name: Check signing secrets
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 == '' || secrets.ANDROID_KEYSTORE_PASS == '' || secrets.ANDROID_KEY_ALIAS == '' }}
+        if: ${{ env.KEYSTORE_BASE64 == '' || env.KEYSTORE_PASS == '' || env.KEY_ALIAS == '' }}
         run: |
-          echo "::error::Missing ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASS / ANDROID_KEY_ALIAS. Release APK cannot be signed."
+          echo "::error::Missing ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASS / ANDROID_KEY_ALIAS."
+          echo "::error::Add them in Settings -> Secrets and variables -> Actions."
           exit 1
 
       - name: Prepare signing key
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           mkdir -p keys
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > keys/securechat-release.keystore
-          cat > src/SecureChat.App/keystore.props <<PROPS
+          cat > src/SecureChat.App/keystore.props <<'PROPS'
           <Project>
-            <PropertyGroup Condition="'\$(Configuration)' == 'Release'">
+            <PropertyGroup Condition="'$(Configuration)' == 'Release'">
               <AndroidKeyStore>true</AndroidKeyStore>
-              <AndroidSigningKeyStore>\$(MSBuildThisFileDirectory)../../keys/securechat-release.keystore</AndroidSigningKeyStore>
-              <AndroidSigningKeyAlias>$KEY_ALIAS</AndroidSigningKeyAlias>
-              <AndroidSigningKeyPass>$KEYSTORE_PASS</AndroidSigningKeyPass>
-              <AndroidSigningStorePass>$KEYSTORE_PASS</AndroidSigningStorePass>
+              <AndroidSigningKeyStore>$(MSBuildThisFileDirectory)../../keys/securechat-release.keystore</AndroidSigningKeyStore>
+              <AndroidSigningKeyAlias>__ALIAS__</AndroidSigningKeyAlias>
+              <AndroidSigningKeyPass>__PASS__</AndroidSigningKeyPass>
+              <AndroidSigningStorePass>__PASS__</AndroidSigningStorePass>
             </PropertyGroup>
           </Project>
           PROPS
+          python3 - <<'PY'
+          import os
+          path = 'src/SecureChat.App/keystore.props'
+          text = open(path, encoding='utf-8').read()
+          text = text.replace('__ALIAS__', os.environ['KEY_ALIAS'])
+          text = text.replace('__PASS__', os.environ['KEYSTORE_PASS'])
+          open(path, 'w', encoding='utf-8').write(text)
+          PY
 
-      - name: Build Android APK
-        run: dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Release
-
-      - name: Collect APK
-        shell: pwsh
+      - name: Build arm64 APK
         run: |
-          New-Item -ItemType Directory -Force -Path release | Out-Null
-          $apk = Get-ChildItem "src/SecureChat.App/bin/Release/net9.0-android/*.apk" |
-                 Where-Object { $_.Name -like "*Signed*" } | Select-Object -First 1
-          if (-not $apk) { $apk = Get-ChildItem "src/SecureChat.App/bin/Release/net9.0-android/*.apk" | Select-Object -First 1 }
-          $version = $env:GITHUB_REF_NAME -replace '^v', ''
-          Copy-Item $apk.FullName "release/SecureChat-$version.apk"
+          dotnet publish src/SecureChat.App/SecureChat.App.csproj \
+            -f net9.0-android -c Release \
+            -r android-arm64 -p:AndroidAbi=arm64-v8a \
+            -o artifacts/android-arm64
+
+      - name: Build universal APK (arm64 + x86_64)
+        run: |
+          dotnet publish src/SecureChat.App/SecureChat.App.csproj \
+            -f net9.0-android -c Release \
+            -p:AndroidAbi=arm64-v8a%3Bx86_64 \
+            -o artifacts/android-universal
+
+      - name: Collect APKs
+        shell: bash
+        run: |
+          mkdir -p artifacts/release
+          version="${RELEASE_TAG#v}"
+          cp artifacts/android-arm64/com.securechat.app-Signed.apk \
+             "artifacts/release/SecureChat-${version}-arm64.apk"
+          cp artifacts/android-universal/com.securechat.app-Signed.apk \
+             "artifacts/release/SecureChat-${version}-universal.apk"
+          ls -lh artifacts/release
 
       - uses: actions/upload-artifact@v4
         with:
-          name: securechat-apk
-          path: release/SecureChat-*.apk
+          name: android-arm64
+          path: artifacts/release/SecureChat-*-arm64.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-universal
+          path: artifacts/release/SecureChat-*-universal.apk
           if-no-files-found: error
 
   windows:
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
 
@@ -94,41 +125,56 @@ jobs:
           dotnet-version: "9.0.x"
 
       - name: Install MAUI workload
-        run: dotnet workload restore src/SecureChat.App/SecureChat.App.csproj
+        run: dotnet workload install maui
 
-      - name: Build Windows app
-        run: dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-windows10.0.19041.0 -c Release
+      - name: Publish Windows app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts\win, artifacts\release | Out-Null
+          dotnet publish src\SecureChat.App\SecureChat.App.csproj `
+            -f net9.0-windows10.0.19041.0 -c Release -o artifacts\win
 
       - name: Pack Windows build
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path release | Out-Null
-          $version = $env:GITHUB_REF_NAME -replace '^v', ''
-          Compress-Archive -Path "src/SecureChat.App/bin/Release/net9.0-windows10.0.19041.0/win10-x64/*" -DestinationPath "release/SecureChat-$version-win-x64.zip"
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          Compress-Archive -Path "artifacts\win\*" `
+            -DestinationPath "artifacts\release\SecureChat-$version-win-x64.zip"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: securechat-windows
-          path: release/SecureChat-*-win-x64.zip
+          name: windows
+          path: artifacts/release/SecureChat-*-win-x64.zip
           if-no-files-found: error
 
   publish:
     needs: [android, windows]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
+          merge-multiple: true
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: SecureChat ${{ env.RELEASE_TAG }}
           files: |
-            artifacts/securechat-apk/SecureChat-*.apk
-            artifacts/securechat-windows/SecureChat-*-win-x64.zip
+            artifacts/SecureChat-*-arm64.apk
+            artifacts/SecureChat-*-universal.apk
+            artifacts/SecureChat-*-win-x64.zip
           generate_release_notes: true
           body: |
-            SecureChat ${{ github.ref_name }}
+            SecureChat ${{ env.RELEASE_TAG }}
 
-            Полный список изменений — в CHANGELOG.md репозитория.
-            Артефакты: подписанный Android-APK и Windows ZIP (с DLL).
+            Артефакты:
+            - `SecureChat-<версия>-arm64.apk` — для телефона
+            - `SecureChat-<версия>-universal.apk` — для телефона и LDPlayer
+            - `SecureChat-<версия>-win-x64.zip` — Windows (exe + DLL)
+
+            Установка: [docs/INSTALL_APK.md](docs/INSTALL_APK.md)
+            Изменения: [docs/RELEASE_NOTES_2.1.md](docs/RELEASE_NOTES_2.1.md)
