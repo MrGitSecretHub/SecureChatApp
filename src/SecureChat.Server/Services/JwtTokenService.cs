@@ -18,7 +18,9 @@ public sealed class JwtTokenService
             new Claim(JwtRegisteredClaimNames.Sub, user.Id),
             new Claim(ClaimTypes.NameIdentifier, user.Id),
             new Claim(ClaimTypes.Name, user.Username),
-            new Claim("username", user.Username)
+            new Claim("username", user.Username),
+            new Claim("token_version", user.TokenVersion.ToString(
+                System.Globalization.CultureInfo.InvariantCulture))
         };
 
         var credentials = new SigningCredentials(

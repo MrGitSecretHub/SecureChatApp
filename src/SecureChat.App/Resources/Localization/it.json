@@ -17,6 +17,8 @@
   "update_restart_hint": "Aggiornamento scaricato. L'app si chiuderà e si riavvierà.",
   "perf_low_res_title": "Modalità risparmio risorse",
   "perf_low_res_hint": "Meno precaricamento multimediale e animazioni per dispositivi modesti e risparmio batteria.",
+  "s_auth_revoke_all": "Esci da tutti i dispositivi",
+  "s_auth_revoke_all_hint": "Tutte le sessioni, inclusa quella attuale, saranno revocate.",
   "common_ok": "OK",
   "common_cancel": "Annulla",
   "common_save": "Salva",

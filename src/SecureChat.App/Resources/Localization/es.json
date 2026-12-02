@@ -17,6 +17,8 @@
   "update_restart_hint": "Actualización descargada. La aplicación se cerrará y se reiniciará.",
   "perf_low_res_title": "Modo de bajo consumo",
   "perf_low_res_hint": "Menos precarga de medios y animaciones para dispositivos modestos y ahorro de batería.",
+  "s_auth_revoke_all": "Cerrar sesión en todos los dispositivos",
+  "s_auth_revoke_all_hint": "Se revocarán todas las sesiones, incluida la actual.",
   "common_ok": "Aceptar",
   "common_cancel": "Cancelar",
   "common_save": "Guardar",

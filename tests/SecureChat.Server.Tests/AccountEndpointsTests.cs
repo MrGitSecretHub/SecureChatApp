@@ -209,6 +209,7 @@ public sealed class AccountEndpointsTests : IAsyncLifetime
             _hasher,
             _tokens,
             emailCodes,
+            new LoginGuard(),
             NullLogger<AuthController>.Instance)
         {
             ControllerContext = new ControllerContext

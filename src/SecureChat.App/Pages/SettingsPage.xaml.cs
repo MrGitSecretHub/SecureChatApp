@@ -1020,6 +1020,30 @@ public partial class SettingsPage : ContentPage
         await AppServices.Get<UpdateService>().CheckManuallyAsync(this);
     }
 
+    private async void OnRevokeAllClicked(object sender, EventArgs e)
+    {
+        var confirmed = await DisplayAlert(
+            Loc.T("s_auth_revoke_all", "Выйти со всех устройств"),
+            Loc.T("s_auth_revoke_all_hint", "Все сессии, включая текущую, будут отозваны."),
+            Loc.T("common_yes", "Да"),
+            Loc.T("common_cancel", "Отмена"));
+        if (!confirmed) return;
+
+        try
+        {
+            await _apiClient.RevokeAllAsync(_session.ServerUrl, _session.Token!);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+            return;
+        }
+
+        await _chatManager.ShutdownAsync();
+        await _account.LogoutAsync();
+        App.SetRoot(new NavigationPage(AppServices.Get<LoginPage>()));
+    }
+
     private async void OnLogoutClicked(object sender, EventArgs e)
     {
         await _chatManager.ShutdownAsync();

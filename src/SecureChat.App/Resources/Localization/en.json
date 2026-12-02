@@ -17,6 +17,8 @@
   "update_restart_hint": "Update downloaded. The app will close and restart.",
   "perf_low_res_title": "Low resource mode",
   "perf_low_res_hint": "Less media prefetch and animation for low-end devices and battery saving.",
+  "s_auth_revoke_all": "Sign out everywhere",
+  "s_auth_revoke_all_hint": "All sessions, including this one, will be revoked.",
   "common_ok": "OK",
   "common_cancel": "Cancel",
   "common_save": "Save",

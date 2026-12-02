@@ -25,8 +25,8 @@
 
 ## Версия
 
-- `ApplicationDisplayVersion` — `2.1.9` (`src/SecureChat.App/SecureChat.App.csproj`).
-- `ApplicationVersion` (Android versionCode) — `29`. При повторной публикации
+- `ApplicationDisplayVersion` — `2.3.0` (`src/SecureChat.App/SecureChat.App.csproj`).
+- `ApplicationVersion` (Android versionCode) — `31`. При повторной публикации
   увеличивать на 1, иначе Android не примет обновление.
 - Префикс тега: `v2.1.9`. Workflow `.github/workflows/release.yml` собирает
   подписанный APK (arm64 + universal) и Windows ZIP по любому тегу `v*`.

@@ -17,6 +17,8 @@
   "update_restart_hint": "更新已下载。应用将关闭并重新启动。",
   "perf_low_res_title": "低资源模式",
   "perf_low_res_hint": "减少媒体预加载和动画，适合低端设备并节省电量。",
+  "s_auth_revoke_all": "在所有设备上退出",
+  "s_auth_revoke_all_hint": "包括当前会话在内的所有会话都将被撤销。",
   "common_ok": "确定",
   "common_cancel": "取消",
   "common_save": "保存",

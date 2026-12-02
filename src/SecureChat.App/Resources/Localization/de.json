@@ -17,6 +17,8 @@
   "update_restart_hint": "Update heruntergeladen. Die Anwendung wird geschlossen und neu gestartet.",
   "perf_low_res_title": "Ressourcenschonmodus",
   "perf_low_res_hint": "Weniger Medienvorladen und Animationen für schwache Geräte und Akkuschonung.",
+  "s_auth_revoke_all": "Auf allen Geräten abmelden",
+  "s_auth_revoke_all_hint": "Alle Sitzungen, einschließlich der aktuellen, werden widerrufen.",
   "common_ok": "OK",
   "common_cancel": "Abbrechen",
   "common_save": "Speichern",

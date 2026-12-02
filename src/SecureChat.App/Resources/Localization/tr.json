@@ -17,6 +17,8 @@
   "update_restart_hint": "Güncelleme indirildi. Uygulama kapanıp yeniden başlayacak.",
   "perf_low_res_title": "Düşük kaynak modu",
   "perf_low_res_hint": "Zayıf cihazlar ve pil tasarrufu için daha az medya ön yükleme ve animasyon.",
+  "s_auth_revoke_all": "Tüm cihazlarda çıkış yap",
+  "s_auth_revoke_all_hint": "Bu oturum da dahil tüm oturumlar sonlandırılacak.",
   "common_ok": "Tamam",
   "common_cancel": "İptal",
   "common_save": "Kaydet",

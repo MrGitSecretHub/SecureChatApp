@@ -17,6 +17,8 @@
   "update_restart_hint": "Mise à jour téléchargée. L'application va se fermer et redémarrer.",
   "perf_low_res_title": "Mode économie de ressources",
   "perf_low_res_hint": "Moins de préchargement et d'animations pour les appareils modestes et la batterie.",
+  "s_auth_revoke_all": "Déconnecter tous les appareils",
+  "s_auth_revoke_all_hint": "Toutes les sessions, y compris la session actuelle, seront révoquées.",
   "common_ok": "OK",
   "common_cancel": "Annuler",
   "common_save": "Enregistrer",

@@ -45,6 +45,7 @@ builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"
 builder.Services.AddSingleton<SmtpSettings>(sp =>
     sp.GetRequiredService<IOptions<SmtpSettings>>().Value);
 builder.Services.AddSingleton<EmailCodeService>();
+builder.Services.AddSingleton<LoginGuard>();
 builder.Services.AddHostedService<TcpChatServer>();
 
 builder.Services.AddControllers();
@@ -77,6 +78,31 @@ builder.Services
             NameClaimType = ClaimTypes.Name
         };
 
+        // Токен привязан к версии сессии пользователя: после смены пароля
+        // или «выхода со всех устройств» старые токены перестают работать.
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                var rawVersion = context.Principal?.FindFirstValue("token_version");
+                if (string.IsNullOrEmpty(userId) ||
+                    !int.TryParse(rawVersion, out var tokenVersion))
+                {
+                    context.Fail("Отсутствует версия сессии в токене.");
+                    return;
+                }
+
+                var repository = context.HttpContext.RequestServices
+                    .GetRequiredService<ChatRepository>();
+                var currentVersion = await repository.GetTokenVersionAsync(
+                    userId, context.HttpContext.RequestAborted);
+                if (currentVersion != tokenVersion)
+                {
+                    context.Fail("Сессия отозвана.");
+                }
+            }
+        };
     });
 
 builder.Services.AddAuthorization();

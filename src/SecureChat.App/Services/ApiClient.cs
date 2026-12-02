@@ -163,6 +163,22 @@ public sealed class ApiException : Exception
         await EnsureSuccessAsync(response, cancellationToken);
     }
 
+    /// <summary>Выход со всех устройств: сервер увеличивает версию сессии.</summary>
+    public async Task RevokeAllAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post,
+            BuildUri(serverUrl, "api/auth/revoke-all"));
+        message.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+        using var response = await _http.SendAsync(message, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
     public async Task DeleteAccountAsync(
         string serverUrl,
         string token,

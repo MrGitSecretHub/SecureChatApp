@@ -189,7 +189,8 @@ public sealed class ChatRepository
             ("StatusMessage", "TEXT NOT NULL DEFAULT 'Онлайн'"),
             ("LastSeenUnixMs", "INTEGER NOT NULL DEFAULT 0"),
             ("IsAdmin", "INTEGER NOT NULL DEFAULT 0"),
-            ("PushTopic", "TEXT NOT NULL DEFAULT ''")
+            ("PushTopic", "TEXT NOT NULL DEFAULT ''"),
+            ("TokenVersion", "INTEGER NOT NULL DEFAULT 0")
         };
 
         foreach (var column in columns)
@@ -308,7 +309,7 @@ public sealed class ChatRepository
             SELECT DISTINCT u.Id, u.Username, u.Email, u.AuthHash, u.AuthSalt,
                    u.EncryptionPublicKey, u.SigningPublicKey, u.CreatedAt,
                    u.Nickname, u.Bio, u.AvatarBase64, u.StatusMessage, u.LastSeenUnixMs,
-                   u.IsAdmin, u.PushTopic
+                   u.IsAdmin, u.PushTopic, u.TokenVersion
             FROM Users u
             WHERE u.Id <> $me AND u.Id IN (
                 SELECT CASE WHEN SenderId = $me THEN RecipientId ELSE SenderId END
@@ -333,7 +334,7 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic
+                   IsAdmin, PushTopic, TokenVersion
             FROM Users
             ORDER BY Username;
             """;
@@ -355,7 +356,7 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic
+                   IsAdmin, PushTopic, TokenVersion
             FROM Users
             WHERE Username = $username COLLATE NOCASE
             LIMIT 1;
@@ -378,7 +379,7 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic
+                   IsAdmin, PushTopic, TokenVersion
             FROM Users
             WHERE Email = $email COLLATE NOCASE
             LIMIT 1;
@@ -401,7 +402,7 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic
+                   IsAdmin, PushTopic, TokenVersion
             FROM Users
             WHERE Id = $id
             LIMIT 1;
@@ -410,6 +411,41 @@ public sealed class ChatRepository
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? MapUser(reader) : null;
+    }
+
+    public async Task<int> GetTokenVersionAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT TokenVersion FROM Users WHERE Id = $id LIMIT 1;";
+        command.Parameters.AddWithValue("$id", userId);
+        var result = await command.ExecuteScalarAsync(cancellationToken);
+        return result is null or DBNull ? 0 : Convert.ToInt32(result);
+    }
+
+    /// <summary>Инвалидирует все ранее выданные токены пользователя.</summary>
+    public async Task<bool> IncrementTokenVersionAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                "UPDATE Users SET TokenVersion = TokenVersion + 1 WHERE Id = $id;";
+            command.Parameters.AddWithValue("$id", userId);
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     /// <summary>Забанить пользователя на сервере.</summary>
@@ -1308,7 +1344,8 @@ public sealed class ChatRepository
         StatusMessage = reader.IsDBNull(11) ? "Онлайн" : reader.GetString(11),
         LastSeenUnixMs = reader.IsDBNull(12) ? 0 : reader.GetInt64(12),
         IsAdmin = reader.IsDBNull(13) ? false : reader.GetInt64(13) == 1,
-        PushTopic = reader.IsDBNull(14) ? string.Empty : reader.GetString(14)
+        PushTopic = reader.IsDBNull(14) ? string.Empty : reader.GetString(14),
+        TokenVersion = reader.IsDBNull(15) ? 0 : reader.GetInt32(15)
     };
 
     /// <summary>Создаёт индекс для быстрого удаления всей переписки между двумя пользователями.</summary>
