@@ -767,8 +767,8 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
     private void OnCloseChatClicked(object sender, EventArgs e) => CloseChat();
 
-    private async void OnBookmarksClicked(object sender, EventArgs e) =>
-        await Navigation.PushAsync(new BookmarksPage());
+    private async void OnAiChatClicked(object sender, EventArgs e) =>
+        await Navigation.PushAsync(new AiChatPage());
 
     private async void OnSettingsClicked(object sender, EventArgs e) =>
         await Navigation.PushAsync(AppServices.Get<SettingsPage>());

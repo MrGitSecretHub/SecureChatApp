@@ -1125,5 +1125,14 @@
     "qr_unsupported":  "La scansione QR è disponibile solo su dispositivi con fotocamera.",
     "qr_invalid":  "Questo non è un codice QR di un contatto SecureChat.",
     "qr_mismatch":  "L\u0027impronta della chiave non corrisponde. Non aggiungere questo contatto.",
-    "qr_added_fmt":  "Contatto {0} aggiunto."
+    "qr_added_fmt":  "Contatto {0} aggiunto.",
+    "ai_title":  "Assistente IA",
+    "ai_settings_hint":  "Inserisci una chiave API compatibile con OpenAI. Rimane solo su questo dispositivo.",
+    "ai_base_url":  "URL API",
+    "ai_model":  "Modello",
+    "ai_api_key":  "Chiave API",
+    "ai_saved":  "Impostazioni IA salvate.",
+    "ai_not_configured":  "Imposta prima una chiave API nelle impostazioni IA.",
+    "ai_input_placeholder":  "Chiedi all\u0027assistente…",
+    "ai_welcome":  "Ciao! Sono l\u0027assistente SecureChat. Imposta la chiave con ⚙ e chiedi."
 }

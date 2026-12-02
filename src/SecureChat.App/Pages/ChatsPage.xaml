@@ -6,7 +6,7 @@
     <Grid Padding="8" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
 
         <!-- Шапка -->
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
             <VerticalStackLayout Spacing="2">
                 <Label Text="{DynamicResource s_ui_030}"
                        Style="{DynamicResource Caption}" />
@@ -21,6 +21,14 @@
                     VerticalOptions="Center"
                     Clicked="OnAddContactClicked"
                     ToolTipProperties.Text="{DynamicResource s_ui_032}" />
+            <Button Grid.Column="2"
+                    Text="🤖"
+                    Style="{DynamicResource IconButtonActive}"
+                    WidthRequest="30"
+                    HeightRequest="30"
+                    VerticalOptions="Center"
+                    Clicked="OnAiChatClicked"
+                    ToolTipProperties.Text="{DynamicResource ai_title}" />
         </Grid>
 
         <!-- Статус подключения -->

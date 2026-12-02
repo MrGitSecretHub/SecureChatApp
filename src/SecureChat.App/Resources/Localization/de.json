@@ -1125,5 +1125,14 @@
     "qr_unsupported":  "QR-Scannen ist nur auf Geräten mit Kamera verfügbar.",
     "qr_invalid":  "Dies ist kein SecureChat-Kontakt-QR-Code.",
     "qr_mismatch":  "Der Schlüssel-Fingerprint stimmt nicht überein. Fügen Sie den Kontakt nicht hinzu.",
-    "qr_added_fmt":  "Kontakt {0} hinzugefügt."
+    "qr_added_fmt":  "Kontakt {0} hinzugefügt.",
+    "ai_title":  "KI-Assistent",
+    "ai_settings_hint":  "Geben Sie einen OpenAI-kompatiblen API-Schlüssel ein. Er bleibt auf diesem Gerät.",
+    "ai_base_url":  "API-Adresse",
+    "ai_model":  "Modell",
+    "ai_api_key":  "API-Schlüssel",
+    "ai_saved":  "KI-Einstellungen gespeichert.",
+    "ai_not_configured":  "Zuerst einen API-Schlüssel in den KI-Einstellungen festlegen.",
+    "ai_input_placeholder":  "Fragen Sie den Assistenten…",
+    "ai_welcome":  "Hallo! Ich bin der SecureChat-Assistent. Schlüssel über ⚙ setzen und fragen."
 }

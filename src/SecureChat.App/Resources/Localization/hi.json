@@ -1125,5 +1125,14 @@
     "qr_unsupported":  "QR स्कैनिंग केवल कैमरा वाले उपकरणों पर उपलब्ध है।",
     "qr_invalid":  "यह SecureChat संपर्क QR कोड नहीं है।",
     "qr_mismatch":  "कुंजी फ़िंगरप्रिंट मेल नहीं खाता। यह संपर्क न जोड़ें।",
-    "qr_added_fmt":  "संपर्क {0} जोड़ा गया।"
+    "qr_added_fmt":  "संपर्क {0} जोड़ा गया।",
+    "ai_title":  "AI सहायक",
+    "ai_settings_hint":  "OpenAI-संगत API कुंजी दर्ज करें। यह केवल इसी डिवाइस पर रहती है।",
+    "ai_base_url":  "API पता",
+    "ai_model":  "मॉडल",
+    "ai_api_key":  "API कुंजी",
+    "ai_saved":  "AI सेटिंग्स सहेजी गईं।",
+    "ai_not_configured":  "पहले AI सेटिंग्स में API कुंजी डालें।",
+    "ai_input_placeholder":  "सहायक से पूछें…",
+    "ai_welcome":  "नमस्ते! मैं SecureChat सहायक हूँ। ⚙ से कुंजी सेट करें और पूछें।"
 }

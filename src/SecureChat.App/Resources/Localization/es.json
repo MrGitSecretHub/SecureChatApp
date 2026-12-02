@@ -1125,5 +1125,14 @@
     "qr_unsupported":  "El escaneo de QR solo está disponible en dispositivos con cámara.",
     "qr_invalid":  "Este no es un código QR de contacto de SecureChat.",
     "qr_mismatch":  "La huella de la clave no coincide. No añadas este contacto.",
-    "qr_added_fmt":  "Contacto {0} añadido."
+    "qr_added_fmt":  "Contacto {0} añadido.",
+    "ai_title":  "Asistente IA",
+    "ai_settings_hint":  "Introduzca una clave de API compatible con OpenAI. Se guarda solo en este dispositivo.",
+    "ai_base_url":  "URL de API",
+    "ai_model":  "Modelo",
+    "ai_api_key":  "Clave de API",
+    "ai_saved":  "Ajustes de IA guardados.",
+    "ai_not_configured":  "Configure una clave de API en los ajustes de IA.",
+    "ai_input_placeholder":  "Pregunte al asistente…",
+    "ai_welcome":  "¡Hola! Soy el asistente de SecureChat. Configure la clave con ⚙ y pregunte."
 }

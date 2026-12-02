@@ -372,13 +372,13 @@
                             Clicked="OnBrowserClicked"
                             ToolTipProperties.Text="{DynamicResource s_ui_017}" />
                     <Button Grid.Column="4"
-                            Text="🔖"
+                            Text="🤖"
                             FontSize="16"
                             HeightRequest="42"
                             Style="{DynamicResource IconButton}"
                             BackgroundColor="{DynamicResource SurfaceAlt}"
-                            Clicked="OnBookmarksClicked"
-                            ToolTipProperties.Text="{DynamicResource s_bookmarks_title}" />
+                            Clicked="OnAiChatClicked"
+                            ToolTipProperties.Text="{DynamicResource ai_title}" />
                 </Grid>
                 <Button Grid.Row="1"
                         Text="{DynamicResource s_vs_logout}"

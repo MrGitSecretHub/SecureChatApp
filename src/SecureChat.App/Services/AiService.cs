@@ -1,0 +1,71 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace SecureChat.App.Services;
+
+public sealed record AiChatMessage(string Role, string Content);
+
+/// <summary>Запросы к OpenAI-совместимому chat/completions API.</summary>
+public sealed class AiService
+{
+    private const string SystemPrompt =
+        "Ты — ассистент внутри SecureChat, защищённого мессенджера с сквозным " +
+        "шифрованием. Отвечай кратко и по делу. Если пользователь пишет по-русски, " +
+        "отвечай по-русски. Не запрашивай приватные ключи и пароли.";
+
+    private static readonly HttpClient Http = new();
+
+    private readonly AiSettingsService _settings;
+
+    public AiService(AiSettingsService settings) => _settings = settings;
+
+    public async Task<string> SendAsync(
+        string text,
+        IReadOnlyList<AiChatMessage> history,
+        CancellationToken cancellationToken = default)
+    {
+        var apiKey = await _settings.GetApiKeyAsync();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException(
+                Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
+        }
+
+        var messages = new List<object> { new { role = "system", content = SystemPrompt } };
+        foreach (var item in history)
+        {
+            messages.Add(new { role = item.Role, content = item.Content });
+        }
+        messages.Add(new { role = "user", content = text });
+
+        var payload = new
+        {
+            model = _settings.Model,
+            messages,
+            temperature = 0.7
+        };
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            _settings.BaseUrl.TrimEnd('/') + "/chat/completions");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        request.Content = JsonContent.Create(payload);
+
+        using var response = await Http.SendAsync(request, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var preview = body.Length > 240 ? body[..240] : body;
+            throw new InvalidOperationException(
+                $"AI API {(int)response.StatusCode}: {preview}");
+        }
+
+        using var doc = JsonDocument.Parse(body);
+        return doc.RootElement
+            .GetProperty("choices")[0]
+            .GetProperty("message")
+            .GetProperty("content")
+            .GetString() ?? string.Empty;
+    }
+}
