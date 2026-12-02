@@ -14,6 +14,7 @@
   "update_failed": "Güncelleme kontrol edilemedi.",
   "update_desktop_hint": "Windows'ta güncellemeyi GitHub'dan elle indirin.",
   "update_check": "Güncellemeyi kontrol et",
+  "update_restart_hint": "Güncelleme indirildi. Uygulama kapanıp yeniden başlayacak.",
   "perf_low_res_title": "Düşük kaynak modu",
   "perf_low_res_hint": "Zayıf cihazlar ve pil tasarrufu için daha az medya ön yükleme ve animasyon.",
   "common_ok": "Tamam",

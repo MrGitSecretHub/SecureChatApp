@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.IO.Compression;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
@@ -23,7 +25,7 @@ public sealed class UpdateService
     private static HttpClient CreateClient()
     {
         var client = new HttpClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("SecureChatApp/2.1.3");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"SecureChatApp/{AppVersion.Display}");
         client.DefaultRequestHeaders.Accept.Add(
             new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
@@ -52,7 +54,7 @@ public sealed class UpdateService
             if (release is null || string.IsNullOrWhiteSpace(release.TagName)) return;
 
             if (!TryParseVersion(release.TagName, out var latest)) return;
-            var current = AppInfo.Version;
+            var current = AppVersion.Parsed;
             if (latest <= new Version(current.Major, current.Minor, current.Build))
             {
                 if (force)
@@ -65,10 +67,16 @@ public sealed class UpdateService
                 return;
             }
 
-            var apk = release.Assets?.FirstOrDefault(asset =>
-                asset.Name?.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) == true &&
-                !string.IsNullOrWhiteSpace(asset.BrowserDownloadUrl));
-            if (apk?.BrowserDownloadUrl is null) return;
+#if WINDOWS
+            var asset = release.Assets?.FirstOrDefault(item =>
+                item.Name?.EndsWith("-win-x64.zip", StringComparison.OrdinalIgnoreCase) == true &&
+                !string.IsNullOrWhiteSpace(item.BrowserDownloadUrl));
+#else
+            var asset = release.Assets?.FirstOrDefault(item =>
+                item.Name?.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) == true &&
+                !string.IsNullOrWhiteSpace(item.BrowserDownloadUrl));
+#endif
+            if (asset?.BrowserDownloadUrl is null) return;
 
             var answer = await page.DisplayAlert(
                 Loc.T("update_title", "Обновление"),
@@ -77,7 +85,7 @@ public sealed class UpdateService
                 Loc.T("update_later", "Позже"));
             if (!answer) return;
 
-            await DownloadAndInstallAsync(page, apk.BrowserDownloadUrl, apk.Name!);
+            await DownloadAndInstallAsync(page, asset.BrowserDownloadUrl, asset.Name!);
         }
         catch
         {
@@ -130,10 +138,66 @@ public sealed class UpdateService
                 Loc.T("update_failed", "Не удалось скачать обновление."),
                 Loc.T("common_ok", "OK"));
         }
+#elif WINDOWS
+        try
+        {
+            var dir = Path.Combine(FileSystem.CacheDirectory, "updates", "win");
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            Directory.CreateDirectory(dir);
+
+            var zipPath = Path.Combine(dir, fileName);
+            using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+            {
+                response.EnsureSuccessStatusCode();
+                using var stream = await response.Content.ReadAsStreamAsync();
+                using var file = File.Create(zipPath);
+                await stream.CopyToAsync(file);
+            }
+
+            var staging = Path.Combine(dir, "app");
+            ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+
+            var appDir = AppContext.BaseDirectory
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var scriptPath = Path.Combine(dir, "apply-update.ps1");
+            var script = $@"param([int]$TargetPid)
+$app = '{appDir.Replace("'", "''")}'
+$src = '{staging.Replace("'", "''")}'
+while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}
+Start-Sleep -Milliseconds 800
+Copy-Item -Path (Join-Path $src '*') -Destination $app -Recurse -Force
+Start-Process -FilePath (Join-Path $app 'SecureChat.App.exe')
+Remove-Item -Recurse -Force $src -ErrorAction SilentlyContinue
+Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue
+";
+            await File.WriteAllTextAsync(scriptPath, script);
+
+            var startInfo = new ProcessStartInfo(
+                "powershell.exe",
+                $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -TargetPid {Environment.ProcessId}")
+            {
+                UseShellExecute = true,
+                CreateNoWindow = true
+            };
+            Process.Start(startInfo);
+
+            await page.DisplayAlert(
+                Loc.T("update_title", "Обновление"),
+                Loc.T("update_restart_hint", "Обновление скачано. Приложение закроется и запустится снова."),
+                Loc.T("common_ok", "OK"));
+            Environment.Exit(0);
+        }
+        catch
+        {
+            await page.DisplayAlert(
+                Loc.T("update_title", "Обновление"),
+                Loc.T("update_failed", "Не удалось скачать обновление."),
+                Loc.T("common_ok", "OK"));
+        }
 #else
         await page.DisplayAlert(
             Loc.T("update_title", "Обновление"),
-            Loc.T("update_desktop_hint", "На Windows обновление скачивается вручную с GitHub."),
+            Loc.T("update_desktop_hint", "Обновление доступно только для Windows и Android."),
             Loc.T("common_ok", "OK"));
 #endif
     }

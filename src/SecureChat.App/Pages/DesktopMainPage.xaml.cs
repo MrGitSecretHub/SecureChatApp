@@ -97,6 +97,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             await _chatManager.OpenChatAsync(_selectedUsername);
             await RefreshAsync();
         }
+
+        // Автопроверка обновлений Windows (не чаще раза в сутки).
+        _ = AppServices.Get<UpdateService>().CheckOnStartupAsync(this);
     }
 
 

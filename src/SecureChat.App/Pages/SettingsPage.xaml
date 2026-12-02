@@ -429,6 +429,10 @@
                             Style="{DynamicResource SecondaryButton}"
                             HorizontalOptions="Start"
                             Clicked="OnCheckServerClicked" />
+                    <Button Text="{DynamicResource update_check}"
+                            Style="{DynamicResource SecondaryButton}"
+                            HorizontalOptions="Start"
+                            Clicked="OnCheckUpdateClicked" />
                 </VerticalStackLayout>
             </Border>
 

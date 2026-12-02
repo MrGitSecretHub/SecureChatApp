@@ -14,6 +14,7 @@
   "update_failed": "Update konnte nicht geprüft werden.",
   "update_desktop_hint": "Unter Windows laden Sie das Update manuell von GitHub herunter.",
   "update_check": "Nach Updates suchen",
+  "update_restart_hint": "Update heruntergeladen. Die Anwendung wird geschlossen und neu gestartet.",
   "perf_low_res_title": "Ressourcenschonmodus",
   "perf_low_res_hint": "Weniger Medienvorladen und Animationen für schwache Geräte und Akkuschonung.",
   "common_ok": "OK",

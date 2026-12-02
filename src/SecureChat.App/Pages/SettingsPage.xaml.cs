@@ -1015,6 +1015,11 @@ public partial class SettingsPage : ContentPage
             Loc.T("s_crash_log_cleared", "Лог очищен."), "OK");
     }
 
+    private async void OnCheckUpdateClicked(object sender, EventArgs e)
+    {
+        await AppServices.Get<UpdateService>().CheckManuallyAsync(this);
+    }
+
     private async void OnLogoutClicked(object sender, EventArgs e)
     {
         await _chatManager.ShutdownAsync();

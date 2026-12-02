@@ -14,6 +14,7 @@
   "update_failed": "Impossibile controllare l'aggiornamento.",
   "update_desktop_hint": "Su Windows, scarica l'aggiornamento manualmente da GitHub.",
   "update_check": "Controlla aggiornamenti",
+  "update_restart_hint": "Aggiornamento scaricato. L'app si chiuderà e si riavvierà.",
   "perf_low_res_title": "Modalità risparmio risorse",
   "perf_low_res_hint": "Meno precaricamento multimediale e animazioni per dispositivi modesti e risparmio batteria.",
   "common_ok": "OK",

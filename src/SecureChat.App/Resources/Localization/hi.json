@@ -14,6 +14,7 @@
   "update_failed": "अपडेट की जांच नहीं हो सकी।",
   "update_desktop_hint": "Windows पर GitHub से अपडेट मैन्युअल डाउनलोड करें।",
   "update_check": "अपडेट जाँचें",
+  "update_restart_hint": "अपडेट डाउनलोड हो गया। ऐप बंद होकर फिर शुरू होगा।",
   "perf_low_res_title": "कम संसाधन मोड",
   "perf_low_res_hint": "कमज़ोर डिवाइस और बैटरी बचत के लिए कम मीडिया प्रीलोड और एनिमेशन।",
   "common_ok": "ठीक",

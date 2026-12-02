@@ -14,6 +14,7 @@
   "update_failed": "Não foi possível verificar a atualização.",
   "update_desktop_hint": "No Windows, baixe a atualização manualmente do GitHub.",
   "update_check": "Verificar atualizações",
+  "update_restart_hint": "Atualização baixada. O aplicativo será fechado e reiniciado.",
   "perf_low_res_title": "Modo de baixo consumo",
   "perf_low_res_hint": "Menos pré-carregamento de mídia e animações para dispositivos modestos e economia de bateria.",
   "common_ok": "OK",
