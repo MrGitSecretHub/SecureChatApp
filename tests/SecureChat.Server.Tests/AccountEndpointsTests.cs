@@ -201,6 +201,7 @@ public sealed class AccountEndpointsTests : IAsyncLifetime
 
         var emailCodes = new EmailCodeService(
             new SmtpSettings(),
+            new BrevoSettings(),
             _chats,
             NullLogger<EmailCodeService>.Instance);
 

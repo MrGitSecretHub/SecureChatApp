@@ -44,6 +44,9 @@ builder.Services.AddSingleton<PushNotificationService>();
 builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
 builder.Services.AddSingleton<SmtpSettings>(sp =>
     sp.GetRequiredService<IOptions<SmtpSettings>>().Value);
+builder.Services.Configure<BrevoSettings>(builder.Configuration.GetSection("Brevo"));
+builder.Services.AddSingleton<BrevoSettings>(sp =>
+    sp.GetRequiredService<IOptions<BrevoSettings>>().Value);
 builder.Services.AddSingleton<EmailCodeService>();
 builder.Services.AddSingleton<LoginGuard>();
 builder.Services.AddHostedService<TcpChatServer>();
