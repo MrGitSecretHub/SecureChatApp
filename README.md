@@ -12,12 +12,12 @@ ASP.NET Core + SignalR и сквозным шифрованием (E2E).
 
 ## Установка APK
 
-- **Телефон:** `SecureChat-v2.1.8-arm64.apk` (~47,7 МБ).
-- **LDPlayer / эмулятор:** `SecureChat-v2.1.8-x86_64.apk`.
-- **Универсальный:** `SecureChat-v2.1.8-universal.apk`.
+- **Телефон:** `SecureChat-2.3.0-arm64.apk` (~47,7 МБ).
+- **Универсальный:** `SecureChat-2.3.0-universal.apk` (~89,5 МБ).
+- **Windows:** `SecureChat-2.3.0-win-x64.zip`.
 
-Не устанавливайте x86_64-файл на телефон — Android покажет «Недействительный
-пакет». Подробно: [docs/INSTALL_APK.md](docs/INSTALL_APK.md).
+Файлы создаются GitHub Actions при публикации тега. Для LDPlayer используйте
+универсальный APK. Подробно: [docs/INSTALL_APK.md](docs/INSTALL_APK.md).
 
 ## Что нового в версии 2.3.0
 
