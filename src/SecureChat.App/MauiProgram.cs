@@ -62,6 +62,14 @@ public static class MauiProgram
 
         var app = builder.Build();
         AppServices.Provider = app.Services;
+
+        // Ключ из версий до 2.6.0 переносим в хранилище провайдера OpenAI.
+        _ = Task.Run(async () =>
+        {
+            try { await AppServices.Get<AiSettingsService>().MigrateLegacyAsync(); }
+            catch { }
+        });
+
         return app;
     }
 }

@@ -1139,5 +1139,6 @@
     "ai_load_models":  "Cargar modelos",
     "ai_models_loaded_fmt":  "Modelos cargados: {0}",
     "ai_typing":  "El asistente está escribiendo…",
-    "ai_model_info_fmt":  "{0} · {1}"
+    "ai_model_info_fmt":  "{0} · {1}",
+    "ai_keys_per_provider":  "Cada proveedor guarda su propia clave; al cambiar no se pierde."
 }

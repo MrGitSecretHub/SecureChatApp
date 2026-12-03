@@ -45,6 +45,13 @@ public sealed class AiSettingsPage : ContentPage
                     _provider,
                     new Label { Text = Loc.T("ai_api_key", "API-ключ") },
                     _apiKey,
+                    new Label
+                    {
+                        Text = Loc.T("ai_keys_per_provider", "Ключ сохраняется отдельно для каждого провайдера и не теряется при переключении."),
+                        FontSize = 12,
+                        LineBreakMode = LineBreakMode.WordWrap,
+                        TextColor = (Color)Application.Current!.Resources["TextMuted"]
+                    },
                     _loadModels,
                     new Label { Text = Loc.T("ai_model", "Модель") },
                     _model,

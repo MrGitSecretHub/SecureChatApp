@@ -1139,5 +1139,6 @@
     "ai_load_models":  "मॉडल लोड करें",
     "ai_models_loaded_fmt":  "लोड किए गए मॉडल: {0}",
     "ai_typing":  "सहायक टाइप कर रहा है…",
-    "ai_model_info_fmt":  "{0} · {1}"
+    "ai_model_info_fmt":  "{0} · {1}",
+    "ai_keys_per_provider":  "प्रत्येक प्रदाता की कुंजी अलग रखी जाती है और बदलने पर नहीं हटती।"
 }

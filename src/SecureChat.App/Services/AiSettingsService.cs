@@ -26,6 +26,32 @@ public sealed class AiSettingsService
         set => Preferences.Set(ModelKey, value?.Trim() ?? string.Empty);
     }
 
+    // Ключ от старых версий (до разделения по провайдерам).
+    private const string LegacyApiKeyEntry = "ai.apiKey";
+
+    /// <summary>Переносит ключ старой версии в хранилище провайдера OpenAI.</summary>
+    public async Task MigrateLegacyAsync()
+    {
+        var legacy = await _secrets.GetAsync(LegacyApiKeyEntry);
+        if (string.IsNullOrWhiteSpace(legacy)) return;
+
+        var hasAny = false;
+        foreach (var provider in AiProviders.All)
+        {
+            if (!string.IsNullOrWhiteSpace(await _secrets.GetAsync(ApiKeyEntry + "." + provider.Code)))
+            {
+                hasAny = true;
+                break;
+            }
+        }
+
+        if (!hasAny)
+        {
+            await _secrets.SetAsync(ApiKeyEntry + "." + AiProviders.All[0].Code, legacy);
+        }
+        await _secrets.RemoveAsync(LegacyApiKeyEntry);
+    }
+
     public Task<string?> GetApiKeyAsync(string? providerCode = null) =>
         _secrets.GetAsync(ApiKeyEntry + "." + (providerCode ?? ProviderCode));
 
