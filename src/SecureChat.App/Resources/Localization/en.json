@@ -1134,5 +1134,8 @@
     "ai_saved":  "AI settings saved.",
     "ai_not_configured":  "Set an API key in AI settings first.",
     "ai_input_placeholder":  "Ask the assistant…",
-    "ai_welcome":  "Hi! I\u0027m the SecureChat assistant. Set your API key via ⚙ and ask a question."
+    "ai_welcome":  "Hi! I\u0027m the SecureChat assistant. Set your API key via ⚙ and ask a question.",
+    "ai_provider":  "Provider",
+    "ai_load_models":  "Load models",
+    "ai_models_loaded_fmt":  "Models loaded: {0}"
 }

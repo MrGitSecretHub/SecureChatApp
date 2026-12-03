@@ -20,13 +20,58 @@ public sealed class AiService
 
     public AiService(AiSettingsService settings) => _settings = settings;
 
+    /// <summary>Список моделей, доступных у выбранного провайдера.</summary>
+    public async Task<IReadOnlyList<string>> GetModelsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var apiKey = await _settings.GetApiKeyAsync();
+        if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException(
+                Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
+        }
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            _settings.BaseUrl.TrimEnd('/') + "/models");
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        }
+
+        using var response = await Http.SendAsync(request, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var preview = body.Length > 240 ? body[..240] : body;
+            throw new InvalidOperationException($"API {(int)response.StatusCode}: {preview}");
+        }
+
+        using var doc = JsonDocument.Parse(body);
+        var result = new List<string>();
+        if (doc.RootElement.TryGetProperty("data", out var data) &&
+            data.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in data.EnumerateArray())
+            {
+                if (item.TryGetProperty("id", out var id) &&
+                    id.ValueKind == JsonValueKind.String)
+                {
+                    var value = id.GetString();
+                    if (!string.IsNullOrWhiteSpace(value)) result.Add(value);
+                }
+            }
+        }
+        return result;
+    }
+
     public async Task<string> SendAsync(
         string text,
         IReadOnlyList<AiChatMessage> history,
         CancellationToken cancellationToken = default)
     {
         var apiKey = await _settings.GetApiKeyAsync();
-        if (string.IsNullOrWhiteSpace(apiKey))
+        if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
         {
             throw new InvalidOperationException(
                 Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
@@ -49,7 +94,10 @@ public sealed class AiService
         using var request = new HttpRequestMessage(
             HttpMethod.Post,
             _settings.BaseUrl.TrimEnd('/') + "/chat/completions");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        }
         request.Content = JsonContent.Create(payload);
 
         using var response = await Http.SendAsync(request, cancellationToken);

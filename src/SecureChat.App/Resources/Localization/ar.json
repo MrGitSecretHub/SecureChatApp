@@ -1134,5 +1134,8 @@
     "ai_saved":  "تم حفظ إعدادات الذكاء الاصطناعي.",
     "ai_not_configured":  "عيّن مفتاح API أولاً في الإعدادات.",
     "ai_input_placeholder":  "اسأل المساعد…",
-    "ai_welcome":  "مرحبًا! أنا مساعد SecureChat. اضبط المفتاح عبر ⚙ ثم اسأل."
+    "ai_welcome":  "مرحبًا! أنا مساعد SecureChat. اضبط المفتاح عبر ⚙ ثم اسأل.",
+    "ai_provider":  "المزوّد",
+    "ai_load_models":  "تحميل النماذج",
+    "ai_models_loaded_fmt":  "تم تحميل النماذج: {0}"
 }

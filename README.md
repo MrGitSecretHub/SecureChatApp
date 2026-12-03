@@ -19,7 +19,7 @@ ASP.NET Core + SignalR и сквозным шифрованием (E2E).
 Файлы создаются GitHub Actions при публикации тега. Для LDPlayer используйте
 универсальный APK. Подробно: [docs/INSTALL_APK.md](docs/INSTALL_APK.md).
 
-## Что нового в версии 2.5.0
+## Что нового в версии 2.6.0
 
 - **Автообновление Android и Windows** — приложение раз в сутки проверяет
   GitHub Releases; на Android скачивает APK, на Windows — ZIP с exe и DLL,

@@ -2,20 +2,31 @@ using SecureChat.App.Services;
 
 namespace SecureChat.App.Pages;
 
-/// <summary>Настройки AI-ассистента: OpenAI-совместимый адрес, модель и ключ.</summary>
+/// <summary>Настройки AI: провайдер, ключ и модель из списка доступных моделей.</summary>
 public sealed class AiSettingsPage : ContentPage
 {
     private readonly AiSettingsService _settings = AppServices.Get<AiSettingsService>();
-    private readonly Entry _baseUrl = new() { Placeholder = "https://api.openai.com/v1", Keyboard = Keyboard.Url };
-    private readonly Entry _model = new() { Placeholder = "gpt-4o-mini" };
+    private readonly AiService _ai = AppServices.Get<AiService>();
+    private readonly Picker _provider = new() { Title = Loc.T("ai_provider", "Провайдер") };
     private readonly Entry _apiKey = new() { Placeholder = "sk-…", IsPassword = true };
+    private readonly Picker _model = new() { Title = Loc.T("ai_model", "Модель") };
+    private readonly Button _loadModels = new() { Text = Loc.T("ai_load_models", "Загрузить модели") };
+    private readonly Button _save = new() { Text = Loc.T("common_save", "Сохранить") };
 
     public AiSettingsPage()
     {
         Title = Loc.T("ai_title", "ИИ-ассистент");
 
-        var save = new Button { Text = Loc.T("common_save", "Сохранить") };
-        save.Clicked += OnSaveClicked;
+        foreach (var provider in AiProviders.All)
+        {
+            _provider.Items.Add(provider.Display);
+        }
+        _provider.SelectedIndex = Math.Max(0,
+            AiProviders.All.ToList().FindIndex(item => item.Code == _settings.ProviderCode));
+        _provider.SelectedIndexChanged += OnProviderChanged;
+
+        _loadModels.Clicked += OnLoadModelsClicked;
+        _save.Clicked += OnSaveClicked;
 
         Content = new ScrollView
         {
@@ -27,16 +38,17 @@ public sealed class AiSettingsPage : ContentPage
                 {
                     new Label
                     {
-                        Text = Loc.T("ai_settings_hint", "Укажите ключ OpenAI-совместимого API. Он хранится только на этом устройстве и не отправляется на сервер SecureChat."),
+                        Text = Loc.T("ai_settings_hint", "Выберите провайдера, введите ключ и загрузите список моделей. Ключ хранится только на устройстве."),
                         LineBreakMode = LineBreakMode.WordWrap
                     },
-                    new Label { Text = Loc.T("ai_base_url", "Адрес API") },
-                    _baseUrl,
-                    new Label { Text = Loc.T("ai_model", "Модель") },
-                    _model,
+                    new Label { Text = Loc.T("ai_provider", "Провайдер") },
+                    _provider,
                     new Label { Text = Loc.T("ai_api_key", "API-ключ") },
                     _apiKey,
-                    save
+                    _loadModels,
+                    new Label { Text = Loc.T("ai_model", "Модель") },
+                    _model,
+                    _save
                 }
             }
         };
@@ -46,16 +58,75 @@ public sealed class AiSettingsPage : ContentPage
 
     private async Task LoadAsync()
     {
-        _baseUrl.Text = _settings.BaseUrl;
-        _model.Text = _settings.Model;
-        _apiKey.Text = await _settings.GetApiKeyAsync() ?? string.Empty;
+        var key = await _settings.GetApiKeyAsync() ?? string.Empty;
+        _apiKey.Text = key;
+        _apiKey.IsVisible = _settings.Provider.NeedsKey;
+
+        var saved = _settings.Model;
+        if (!string.IsNullOrWhiteSpace(saved) && !_model.Items.Contains(saved))
+        {
+            _model.Items.Add(saved);
+        }
+        if (_model.Items.Contains(saved))
+        {
+            _model.SelectedItem = saved;
+        }
+    }
+
+    private async void OnProviderChanged(object? sender, EventArgs e)
+    {
+        if (_provider.SelectedIndex < 0 || _provider.SelectedIndex >= AiProviders.All.Count) return;
+        var selected = AiProviders.All[_provider.SelectedIndex];
+        _settings.ProviderCode = selected.Code;
+        _apiKey.IsVisible = selected.NeedsKey;
+        _apiKey.Text = await _settings.GetApiKeyAsync(selected.Code) ?? string.Empty;
+        _model.Items.Clear();
+        _model.SelectedIndex = -1;
+    }
+
+    private async void OnLoadModelsClicked(object? sender, EventArgs e)
+    {
+        var selected = AiProviders.All[_provider.SelectedIndex];
+        _settings.ProviderCode = selected.Code;
+        await _settings.SetApiKeyAsync(_apiKey.Text ?? string.Empty, selected.Code);
+
+        _loadModels.IsEnabled = false;
+        try
+        {
+            var models = await _ai.GetModelsAsync();
+            _model.Items.Clear();
+            foreach (var model in models.Take(300)) _model.Items.Add(model);
+            if (_model.Items.Count > 0)
+            {
+                var saved = _settings.Model;
+                _model.SelectedIndex = _model.Items.Contains(saved)
+                    ? _model.Items.IndexOf(saved)
+                    : 0;
+                _settings.Model = (string)_model.SelectedItem;
+            }
+            await DisplayAlert(Loc.T("common_ok", "OK"),
+                string.Format(Loc.T("ai_models_loaded_fmt", "Загружено моделей: {0}"), models.Count),
+                "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+        }
+        finally
+        {
+            _loadModels.IsEnabled = true;
+        }
     }
 
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
-        _settings.BaseUrl = _baseUrl.Text ?? string.Empty;
-        _settings.Model = _model.Text ?? string.Empty;
-        await _settings.SetApiKeyAsync(_apiKey.Text ?? string.Empty);
+        var selected = AiProviders.All[_provider.SelectedIndex];
+        _settings.ProviderCode = selected.Code;
+        await _settings.SetApiKeyAsync(_apiKey.Text ?? string.Empty, selected.Code);
+        if (_model.SelectedItem is string model)
+        {
+            _settings.Model = model;
+        }
         await DisplayAlert(Loc.T("common_ok", "OK"),
             Loc.T("ai_saved", "Настройки ИИ сохранены."), "OK");
     }

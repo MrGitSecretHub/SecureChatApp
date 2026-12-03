@@ -1134,5 +1134,8 @@
     "ai_saved":  "Ajustes de IA guardados.",
     "ai_not_configured":  "Configure una clave de API en los ajustes de IA.",
     "ai_input_placeholder":  "Pregunte al asistente…",
-    "ai_welcome":  "¡Hola! Soy el asistente de SecureChat. Configure la clave con ⚙ y pregunte."
+    "ai_welcome":  "¡Hola! Soy el asistente de SecureChat. Configure la clave con ⚙ y pregunte.",
+    "ai_provider":  "Proveedor",
+    "ai_load_models":  "Cargar modelos",
+    "ai_models_loaded_fmt":  "Modelos cargados: {0}"
 }

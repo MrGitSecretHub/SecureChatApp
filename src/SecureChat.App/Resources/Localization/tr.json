@@ -1134,5 +1134,8 @@
     "ai_saved":  "Yapay zekâ ayarları kaydedildi.",
     "ai_not_configured":  "Önce yapay zekâ ayarlarında API anahtarı girin.",
     "ai_input_placeholder":  "Asistana sorun…",
-    "ai_welcome":  "Merhaba! Ben SecureChat asistanı. ⚙ ile anahtarı girip sorun sorun."
+    "ai_welcome":  "Merhaba! Ben SecureChat asistanı. ⚙ ile anahtarı girip sorun sorun.",
+    "ai_provider":  "Sağlayıcı",
+    "ai_load_models":  "Modelleri yükle",
+    "ai_models_loaded_fmt":  "Yüklenen model: {0}"
 }

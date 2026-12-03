@@ -1134,5 +1134,8 @@
     "ai_saved":  "KI-Einstellungen gespeichert.",
     "ai_not_configured":  "Zuerst einen API-Schlüssel in den KI-Einstellungen festlegen.",
     "ai_input_placeholder":  "Fragen Sie den Assistenten…",
-    "ai_welcome":  "Hallo! Ich bin der SecureChat-Assistent. Schlüssel über ⚙ setzen und fragen."
+    "ai_welcome":  "Hallo! Ich bin der SecureChat-Assistent. Schlüssel über ⚙ setzen und fragen.",
+    "ai_provider":  "Anbieter",
+    "ai_load_models":  "Modelle laden",
+    "ai_models_loaded_fmt":  "Modelle geladen: {0}"
 }

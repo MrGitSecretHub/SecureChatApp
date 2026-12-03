@@ -1,32 +1,34 @@
 namespace SecureChat.App.Services;
 
-/// <summary>Настройки AI-ассистента (OpenAI-совместимый API, ключ в SecretStore).</summary>
+/// <summary>Настройки AI-ассистента (ключ в SecretStore, провайдер/модель в Preferences).</summary>
 public sealed class AiSettingsService
 {
     private const string ApiKeyEntry = "ai.apiKey";
-    private const string BaseUrlKey = "ai.baseUrl";
+    private const string ProviderKey = "ai.provider";
     private const string ModelKey = "ai.model";
 
     private readonly SecretStore _secrets;
 
     public AiSettingsService(SecretStore secrets) => _secrets = secrets;
 
-    public string BaseUrl
+    public string ProviderCode
     {
-        get => Preferences.Get(BaseUrlKey, "https://api.openai.com/v1");
-        set => Preferences.Set(BaseUrlKey, string.IsNullOrWhiteSpace(value)
-            ? "https://api.openai.com/v1"
-            : value.Trim().TrimEnd('/'));
+        get => Preferences.Get(ProviderKey, AiProviders.All[0].Code);
+        set => Preferences.Set(ProviderKey, AiProviders.Get(value).Code);
     }
+
+    public AiProvider Provider => AiProviders.Get(ProviderCode);
+    public string BaseUrl => Provider.BaseUrl;
 
     public string Model
     {
-        get => Preferences.Get(ModelKey, "gpt-4o-mini");
-        set => Preferences.Set(ModelKey, string.IsNullOrWhiteSpace(value)
-            ? "gpt-4o-mini"
-            : value.Trim());
+        get => Preferences.Get(ModelKey, string.Empty);
+        set => Preferences.Set(ModelKey, value?.Trim() ?? string.Empty);
     }
 
-    public Task<string?> GetApiKeyAsync() => _secrets.GetAsync(ApiKeyEntry);
-    public Task SetApiKeyAsync(string key) => _secrets.SetAsync(ApiKeyEntry, key.Trim());
+    public Task<string?> GetApiKeyAsync(string? providerCode = null) =>
+        _secrets.GetAsync(ApiKeyEntry + "." + (providerCode ?? ProviderCode));
+
+    public Task SetApiKeyAsync(string key, string? providerCode = null) =>
+        _secrets.SetAsync(ApiKeyEntry + "." + (providerCode ?? ProviderCode), key.Trim());
 }

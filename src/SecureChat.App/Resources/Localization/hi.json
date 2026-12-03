@@ -1134,5 +1134,8 @@
     "ai_saved":  "AI सेटिंग्स सहेजी गईं।",
     "ai_not_configured":  "पहले AI सेटिंग्स में API कुंजी डालें।",
     "ai_input_placeholder":  "सहायक से पूछें…",
-    "ai_welcome":  "नमस्ते! मैं SecureChat सहायक हूँ। ⚙ से कुंजी सेट करें और पूछें।"
+    "ai_welcome":  "नमस्ते! मैं SecureChat सहायक हूँ। ⚙ से कुंजी सेट करें और पूछें।",
+    "ai_provider":  "प्रदाता",
+    "ai_load_models":  "मॉडल लोड करें",
+    "ai_models_loaded_fmt":  "लोड किए गए मॉडल: {0}"
 }

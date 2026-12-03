@@ -1134,5 +1134,8 @@
     "ai_saved":  "Paramètres IA enregistrés.",
     "ai_not_configured":  "Définissez d\u0027abord une clé API dans les paramètres IA.",
     "ai_input_placeholder":  "Posez votre question…",
-    "ai_welcome":  "Bonjour ! Je suis l\u0027assistant SecureChat. Configurez la clé via ⚙ et posez une question."
+    "ai_welcome":  "Bonjour ! Je suis l\u0027assistant SecureChat. Configurez la clé via ⚙ et posez une question.",
+    "ai_provider":  "Fournisseur",
+    "ai_load_models":  "Charger les modèles",
+    "ai_models_loaded_fmt":  "Modèles chargés : {0}"
 }
