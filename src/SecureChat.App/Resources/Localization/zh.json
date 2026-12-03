@@ -1141,5 +1141,7 @@
     "ai_typing":  "助手正在输入…",
     "ai_model_info_fmt":  "{0} · {1}",
     "ai_keys_per_provider":  "每个提供商的密钥单独保存，切换时不会丢失。",
-    "ai_new_chat":  "新对话"
+    "ai_new_chat":  "新对话",
+    "browser_new_tab":  "新标签页",
+    "browser_close_tab":  "关闭标签页"
 }

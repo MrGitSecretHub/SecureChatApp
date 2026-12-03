@@ -5,13 +5,13 @@
              Title="{DynamicResource s_ui_003}"
              BackgroundColor="{DynamicResource PageBackground}">
 
-    <Grid RowDefinitions="Auto,*,Auto">
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
 
         <!-- ==== ВЕРХНЯЯ ПАНЕЛЬ ====
              Windows: ← → ⟳ | адрес | 🔒 | ⧉ | ⋮
              Android:  адрес | ⧉ | ⋮   (навигация в плавающей панели снизу) -->
         <Grid Grid.Row="0"
-              ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto"
+              ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto"
               ColumnSpacing="4"
               Padding="10,8"
               BackgroundColor="{DynamicResource Surface}">
@@ -40,22 +40,29 @@
                     Clicked="OnReloadClicked"
                     IsVisible="{OnPlatform WinUI=True, Android=False}" />
 
+            <Button Grid.Column="3"
+                    Text="🏠"
+                    FontSize="17"
+                    Style="{DynamicResource IconButton}"
+                    Clicked="OnHomeClicked"
+                    IsVisible="{OnPlatform WinUI=True, Android=False}" />
+
             <Entry x:Name="AddressEntry"
-                   Grid.Column="3"
+                   Grid.Column="4"
                    Placeholder="https://example.com"
                    Keyboard="Url"
                    ReturnType="Go"
                    Completed="OnNavigate" />
 
             <Label x:Name="SecurityIcon"
-                   Grid.Column="4"
+                   Grid.Column="5"
                    Text="🔒"
                    FontSize="14"
                    VerticalOptions="Center"
                    IsVisible="{OnPlatform WinUI=True, Android=False}" />
 
             <Button x:Name="OpenExternalButton"
-                    Grid.Column="5"
+                    Grid.Column="7"
                     Text="⧉"
                     FontSize="18"
                     Style="{DynamicResource IconButton}"
@@ -63,7 +70,7 @@
                     ToolTipProperties.Text="{DynamicResource s_browser_external}" />
 
             <Button x:Name="MenuButton"
-                    Grid.Column="6"
+                    Grid.Column="8"
                     Text="⋯"
                     FontSize="20"
                     Style="{DynamicResource IconButton}"
@@ -71,14 +78,23 @@
                     ToolTipProperties.Text="{DynamicResource s_browser_menu}" />
         </Grid>
 
+        <!-- ==== ВКЛАДКИ ==== -->
+        <Border Grid.Row="1"
+                x:Name="TabsBar"
+                BackgroundColor="{DynamicResource SurfaceAlt}"
+                StrokeThickness="0"
+                Padding="6,4">
+            <HorizontalStackLayout x:Name="TabsStrip" Spacing="4" />
+        </Border>
+
         <!-- ==== СТРАНИЦА ==== -->
-        <WebView Grid.Row="1"
+        <WebView Grid.Row="2"
                  x:Name="BrowserWebView"
                  Navigating="OnNavigating"
                  Navigated="OnNavigated" />
 
         <!-- ==== НИЖНЯЯ ПЛАВАЮЩАЯ ПАНЕЛЬ (только Android) ==== -->
-        <Border Grid.Row="2"
+        <Border Grid.Row="3"
                 x:Name="BottomToolbar"
                 BackgroundColor="{DynamicResource Surface}"
                 StrokeThickness="0"

@@ -1141,5 +1141,7 @@
     "ai_typing":  "सहायक टाइप कर रहा है…",
     "ai_model_info_fmt":  "{0} · {1}",
     "ai_keys_per_provider":  "प्रत्येक प्रदाता की कुंजी अलग रखी जाती है और बदलने पर नहीं हटती।",
-    "ai_new_chat":  "नई चैट"
+    "ai_new_chat":  "नई चैट",
+    "browser_new_tab":  "नया टैब",
+    "browser_close_tab":  "टैब बंद करें"
 }

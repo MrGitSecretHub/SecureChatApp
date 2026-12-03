@@ -1141,5 +1141,7 @@
     "ai_typing":  "L\u0027assistant écrit…",
     "ai_model_info_fmt":  "{0} · {1}",
     "ai_keys_per_provider":  "Chaque fournisseur garde sa propre clé ; elle n\u0027est pas perdue lors du changement.",
-    "ai_new_chat":  "Nouveau chat"
+    "ai_new_chat":  "Nouveau chat",
+    "browser_new_tab":  "Nouvel onglet",
+    "browser_close_tab":  "Fermer l\u0027onglet"
 }

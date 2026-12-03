@@ -1141,5 +1141,7 @@
     "ai_typing":  "Asistan yazıyor…",
     "ai_model_info_fmt":  "{0} · {1}",
     "ai_keys_per_provider":  "Her sağlayıcının kendi anahtarı saklanır; geçişte silinmez.",
-    "ai_new_chat":  "Yeni sohbet"
+    "ai_new_chat":  "Yeni sohbet",
+    "browser_new_tab":  "Yeni sekme",
+    "browser_close_tab":  "Sekmeyi kapat"
 }

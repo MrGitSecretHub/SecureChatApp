@@ -1141,5 +1141,7 @@
     "ai_typing":  "Assistent schreibt…",
     "ai_model_info_fmt":  "{0} · {1}",
     "ai_keys_per_provider":  "Jeder Anbieter speichert seinen eigenen Schlüssel; beim Wechsel bleibt er erhalten.",
-    "ai_new_chat":  "Neuer Chat"
+    "ai_new_chat":  "Neuer Chat",
+    "browser_new_tab":  "Neuer Tab",
+    "browser_close_tab":  "Tab schließen"
 }
