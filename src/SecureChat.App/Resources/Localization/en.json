@@ -1140,5 +1140,6 @@
     "ai_models_loaded_fmt":  "Models loaded: {0}",
     "ai_typing":  "Assistant is typing…",
     "ai_model_info_fmt":  "{0} · {1}",
-    "ai_keys_per_provider":  "Each provider keeps its own key; switching never deletes it."
+    "ai_keys_per_provider":  "Each provider keeps its own key; switching never deletes it.",
+    "ai_new_chat":  "New chat"
 }

@@ -36,6 +36,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<SpaceMentionNotifier>();
         builder.Services.AddSingleton<ScheduledPostService>();
         builder.Services.AddSingleton<AiSettingsService>();
+        builder.Services.AddSingleton<AiChatStore>();
         builder.Services.AddSingleton<AiService>();
 
 #if ANDROID

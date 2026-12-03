@@ -1140,5 +1140,6 @@
     "ai_models_loaded_fmt":  "Modelle geladen: {0}",
     "ai_typing":  "Assistent schreibt…",
     "ai_model_info_fmt":  "{0} · {1}",
-    "ai_keys_per_provider":  "Jeder Anbieter speichert seinen eigenen Schlüssel; beim Wechsel bleibt er erhalten."
+    "ai_keys_per_provider":  "Jeder Anbieter speichert seinen eigenen Schlüssel; beim Wechsel bleibt er erhalten.",
+    "ai_new_chat":  "Neuer Chat"
 }
