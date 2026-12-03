@@ -308,15 +308,20 @@ public sealed class AiChatPage : ContentPage
                 : (Color)Application.Current!.Resources["TextPrimary"]
         };
 
-        var row = new HorizontalStackLayout
+        // Grid, а не HorizontalStackLayout: label получает ограниченную ширину
+        // и переносит длинный текст, вместо того чтобы обрезаться по краю.
+        var row = new Grid
         {
-            Spacing = 8,
-            Children =
+            ColumnDefinitions = new ColumnDefinitionCollection
             {
-                new Label { Text = mine ? "👤" : "🤖", FontSize = 15 },
-                label
-            }
+                new(GridLength.Auto),
+                new()
+            },
+            ColumnSpacing = 8
         };
+        row.Children.Add(new Label { Text = mine ? "👤" : "🤖", FontSize = 15 });
+        row.Children.Add(label);
+        Grid.SetColumn(label, 1);
 
         var border = new Border
         {
