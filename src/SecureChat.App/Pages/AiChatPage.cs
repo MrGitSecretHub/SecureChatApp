@@ -23,7 +23,19 @@ public sealed class AiChatPage : ContentPage
         Placeholder = Loc.T("ai_input_placeholder", "Спросите ассистента…"),
         Keyboard = Keyboard.Default
     };
-    private readonly Button _send = new() { Text = "➤", WidthRequest = 44, HeightRequest = 44 };
+    private readonly Button _send = new()
+    {
+        Text = "➤",
+        WidthRequest = 44,
+        HeightRequest = 44,
+        MinimumWidthRequest = 44,
+        Padding = 0,
+        CornerRadius = 22,
+        TextColor = Colors.White,
+        BackgroundColor = (Color)Application.Current!.Resources["Accent"],
+        HorizontalOptions = LayoutOptions.End,
+        VerticalOptions = LayoutOptions.Center
+    };
     private readonly Label _typing = new()
     {
         Text = Loc.T("ai_typing", "Ассистент печатает…"),
@@ -159,8 +171,12 @@ public sealed class AiChatPage : ContentPage
             {
                 Text = chat.IsFavorite ? "⭐" : "☆",
                 FontSize = 16,
-                WidthRequest = 34,
-                BackgroundColor = Colors.Transparent
+                WidthRequest = 32,
+                MinimumWidthRequest = 32,
+                Padding = 0,
+                BackgroundColor = Colors.Transparent,
+                TextColor = (Color)Application.Current!.Resources["TextPrimary"],
+                VerticalOptions = LayoutOptions.Center
             };
             star.Clicked += async (_, _) =>
             {
@@ -184,9 +200,13 @@ public sealed class AiChatPage : ContentPage
             var delete = new Button
             {
                 Text = "🗑️",
-                FontSize = 13,
-                WidthRequest = 34,
-                BackgroundColor = Colors.Transparent
+                FontSize = 14,
+                WidthRequest = 32,
+                MinimumWidthRequest = 32,
+                Padding = 0,
+                BackgroundColor = Colors.Transparent,
+                TextColor = (Color)Application.Current!.Resources["TextMuted"],
+                VerticalOptions = LayoutOptions.Center
             };
             delete.Clicked += async (_, _) =>
             {
