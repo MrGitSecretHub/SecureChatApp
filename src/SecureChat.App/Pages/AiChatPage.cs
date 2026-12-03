@@ -93,18 +93,18 @@ public sealed class AiChatPage : ContentPage
             Children = { newChat, _chatsScroll }
         };
 
-        var right = new VerticalStackLayout
+        var header = new VerticalStackLayout
         {
             Spacing = 0,
+            Padding = new Thickness(10, 8),
+            Children = { _chatTitle, _modelInfo }
+        };
+
+        var inputPanel = new VerticalStackLayout
+        {
+            Spacing = 2,
             Children =
             {
-                new VerticalStackLayout
-                {
-                    Spacing = 0,
-                    Padding = new Thickness(10, 8),
-                    Children = { _chatTitle, _modelInfo }
-                },
-                _messagesScroll,
                 _typing,
                 new Border
                 {
@@ -120,6 +120,23 @@ public sealed class AiChatPage : ContentPage
                 }
             }
         };
+
+        // Строки: шапка / Messages (*) / ввод — поле всегда закреплено внизу.
+        var right = new Grid
+        {
+            RowDefinitions = new RowDefinitionCollection
+            {
+                new(GridLength.Auto),
+                new(),
+                new(GridLength.Auto)
+            }
+        };
+        right.Children.Add(header);
+        Grid.SetRow(header, 0);
+        right.Children.Add(_messagesScroll);
+        Grid.SetRow(_messagesScroll, 1);
+        right.Children.Add(inputPanel);
+        Grid.SetRow(inputPanel, 2);
 
         Content = new Grid
         {
