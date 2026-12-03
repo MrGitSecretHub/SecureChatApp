@@ -1137,5 +1137,7 @@
     "ai_welcome":  "Olá! Sou o assistente do SecureChat. Configure a chave via ⚙ e pergunte.",
     "ai_provider":  "Provedor",
     "ai_load_models":  "Carregar modelos",
-    "ai_models_loaded_fmt":  "Modelos carregados: {0}"
+    "ai_models_loaded_fmt":  "Modelos carregados: {0}",
+    "ai_typing":  "O assistente está digitando…",
+    "ai_model_info_fmt":  "{0} · {1}"
 }

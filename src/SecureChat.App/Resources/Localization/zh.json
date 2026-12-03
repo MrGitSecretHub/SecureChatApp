@@ -1137,5 +1137,7 @@
     "ai_welcome":  "你好！我是 SecureChat 助手。请通过 ⚙ 设置密钥后提问。",
     "ai_provider":  "提供商",
     "ai_load_models":  "加载模型",
-    "ai_models_loaded_fmt":  "已加载模型：{0}"
+    "ai_models_loaded_fmt":  "已加载模型：{0}",
+    "ai_typing":  "助手正在输入…",
+    "ai_model_info_fmt":  "{0} · {1}"
 }

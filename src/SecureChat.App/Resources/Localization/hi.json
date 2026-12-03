@@ -1137,5 +1137,7 @@
     "ai_welcome":  "नमस्ते! मैं SecureChat सहायक हूँ। ⚙ से कुंजी सेट करें और पूछें।",
     "ai_provider":  "प्रदाता",
     "ai_load_models":  "मॉडल लोड करें",
-    "ai_models_loaded_fmt":  "लोड किए गए मॉडल: {0}"
+    "ai_models_loaded_fmt":  "लोड किए गए मॉडल: {0}",
+    "ai_typing":  "सहायक टाइप कर रहा है…",
+    "ai_model_info_fmt":  "{0} · {1}"
 }

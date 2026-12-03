@@ -1137,5 +1137,7 @@
     "ai_welcome":  "Привет! Я ассистент SecureChat. Настройте API-ключ через ⚙ и задайте вопрос.",
     "ai_provider":  "Провайдер",
     "ai_load_models":  "Загрузить модели",
-    "ai_models_loaded_fmt":  "Загружено моделей: {0}"
+    "ai_models_loaded_fmt":  "Загружено моделей: {0}",
+    "ai_typing":  "Ассистент печатает…",
+    "ai_model_info_fmt":  "{0} · {1}"
 }

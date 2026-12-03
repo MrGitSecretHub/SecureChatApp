@@ -1137,5 +1137,7 @@
     "ai_welcome":  "مرحبًا! أنا مساعد SecureChat. اضبط المفتاح عبر ⚙ ثم اسأل.",
     "ai_provider":  "المزوّد",
     "ai_load_models":  "تحميل النماذج",
-    "ai_models_loaded_fmt":  "تم تحميل النماذج: {0}"
+    "ai_models_loaded_fmt":  "تم تحميل النماذج: {0}",
+    "ai_typing":  "المساعد يكتب…",
+    "ai_model_info_fmt":  "{0} · {1}"
 }

@@ -1137,5 +1137,7 @@
     "ai_welcome":  "Merhaba! Ben SecureChat asistanı. ⚙ ile anahtarı girip sorun sorun.",
     "ai_provider":  "Sağlayıcı",
     "ai_load_models":  "Modelleri yükle",
-    "ai_models_loaded_fmt":  "Yüklenen model: {0}"
+    "ai_models_loaded_fmt":  "Yüklenen model: {0}",
+    "ai_typing":  "Asistan yazıyor…",
+    "ai_model_info_fmt":  "{0} · {1}"
 }

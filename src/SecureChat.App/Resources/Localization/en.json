@@ -1137,5 +1137,7 @@
     "ai_welcome":  "Hi! I\u0027m the SecureChat assistant. Set your API key via ⚙ and ask a question.",
     "ai_provider":  "Provider",
     "ai_load_models":  "Load models",
-    "ai_models_loaded_fmt":  "Models loaded: {0}"
+    "ai_models_loaded_fmt":  "Models loaded: {0}",
+    "ai_typing":  "Assistant is typing…",
+    "ai_model_info_fmt":  "{0} · {1}"
 }
