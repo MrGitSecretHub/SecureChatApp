@@ -1143,5 +1143,13 @@
     "ai_keys_per_provider":  "Ogni fornitore conserva la propria chiave; non viene persa cambiando.",
     "ai_new_chat":  "Nuova chat",
     "browser_new_tab":  "Nuova scheda",
-    "browser_close_tab":  "Chiudi scheda"
+    "browser_close_tab":  "Chiudi scheda",
+    "profile_status_placeholder":  "Stato con emoji…",
+    "profile_status_duration":  "Durata dello stato",
+    "profile_cover":  "Copertina del profilo",
+    "profile_cover_saved":  "Copertina selezionata. Premi Salva.",
+    "profile_duration_forever":  "Non scade",
+    "profile_duration_hour":  "1 ora",
+    "profile_duration_day":  "1 giorno",
+    "profile_duration_week":  "1 settimana"
 }

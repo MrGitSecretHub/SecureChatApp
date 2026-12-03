@@ -1143,5 +1143,13 @@
     "ai_keys_per_provider":  "Her sağlayıcının kendi anahtarı saklanır; geçişte silinmez.",
     "ai_new_chat":  "Yeni sohbet",
     "browser_new_tab":  "Yeni sekme",
-    "browser_close_tab":  "Sekmeyi kapat"
+    "browser_close_tab":  "Sekmeyi kapat",
+    "profile_status_placeholder":  "Emojili durum…",
+    "profile_status_duration":  "Durum süresi",
+    "profile_cover":  "Profil kapağı",
+    "profile_cover_saved":  "Kapak seçildi. Kaydet\u0027e basın.",
+    "profile_duration_forever":  "Süresiz",
+    "profile_duration_hour":  "1 saat",
+    "profile_duration_day":  "1 gün",
+    "profile_duration_week":  "1 hafta"
 }

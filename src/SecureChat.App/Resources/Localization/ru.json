@@ -1143,5 +1143,13 @@
     "ai_keys_per_provider":  "Ключ сохраняется отдельно для каждого провайдера и не теряется при переключении.",
     "ai_new_chat":  "Новый чат",
     "browser_new_tab":  "Новая вкладка",
-    "browser_close_tab":  "Закрыть вкладку"
+    "browser_close_tab":  "Закрыть вкладку",
+    "profile_status_placeholder":  "Статус с эмодзи…",
+    "profile_status_duration":  "Срок статуса",
+    "profile_cover":  "Обложка профиля",
+    "profile_cover_saved":  "Обложка выбрана. Нажмите «Сохранить».",
+    "profile_duration_forever":  "Не истекает",
+    "profile_duration_hour":  "1 час",
+    "profile_duration_day":  "1 день",
+    "profile_duration_week":  "1 неделя"
 }

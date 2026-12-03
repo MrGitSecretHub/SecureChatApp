@@ -72,6 +72,15 @@ public sealed class UserProfileDto
     /// <summary>Личный статус: Онлайн / Неактивен / Занят.</summary>
     public string? StatusMessage { get; set; } = "Онлайн";
 
+    /// <summary>Обложка профиля (base64 JPEG/PNG).</summary>
+    public string? CoverBase64 { get; set; }
+
+    /// <summary>Текстовый статус со сроком действия (emoji + текст).</summary>
+    public string? StatusText { get; set; }
+
+    /// <summary>Когда истекает статус (Unix, мс); 0 — бессрочно.</summary>
+    public long StatusExpiresAtUnixMs { get; set; }
+
     /// <summary>Когда пользователь был в сети (Unix, мс).</summary>
     public long LastSeenUnixMs { get; set; }
 
@@ -86,6 +95,9 @@ public sealed class UpdateProfileRequest
     public string? Bio { get; set; }
     public string? AvatarBase64 { get; set; }
     public string? StatusMessage { get; set; }
+    public string? CoverBase64 { get; set; }
+    public string? StatusText { get; set; }
+    public long? StatusExpiresAtUnixMs { get; set; }
 }
 
 public sealed class ApiError

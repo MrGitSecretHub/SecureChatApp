@@ -141,6 +141,23 @@ public partial class UserProfilePage : ContentPage
             StatusDot.BackgroundColor = ParseColor(profile.OnlineStatusColor, "#3BA55D");
         }
 
+        if (!string.IsNullOrWhiteSpace(profile.StatusText))
+        {
+            StatusTextLabel.Text = profile.StatusText;
+            StatusTextLabel.IsVisible = true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(profile.CoverBase64))
+        {
+            try
+            {
+                var bytes = Convert.FromBase64String(profile.CoverBase64);
+                CoverImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+                CoverImage.IsVisible = true;
+            }
+            catch { }
+        }
+
         if (!string.IsNullOrWhiteSpace(profile.Bio))
         {
             BioSection.IsVisible = true;

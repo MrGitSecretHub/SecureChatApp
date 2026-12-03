@@ -1143,5 +1143,13 @@
     "ai_keys_per_provider":  "प्रत्येक प्रदाता की कुंजी अलग रखी जाती है और बदलने पर नहीं हटती।",
     "ai_new_chat":  "नई चैट",
     "browser_new_tab":  "नया टैब",
-    "browser_close_tab":  "टैब बंद करें"
+    "browser_close_tab":  "टैब बंद करें",
+    "profile_status_placeholder":  "इमोजी के साथ स्थिति…",
+    "profile_status_duration":  "स्थिति की अवधि",
+    "profile_cover":  "प्रोफ़ाइल कवर",
+    "profile_cover_saved":  "कवर चुना गया। सहेजें दबाएँ।",
+    "profile_duration_forever":  "कभी समाप्त नहीं",
+    "profile_duration_hour":  "1 घंटा",
+    "profile_duration_day":  "1 दिन",
+    "profile_duration_week":  "1 सप्ताह"
 }

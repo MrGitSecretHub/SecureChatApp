@@ -243,6 +243,9 @@ public sealed class ApiException : Exception
         string bio,
         string avatarBase64,
         string statusMessage,
+        string coverBase64 = "",
+        string statusText = "",
+        long statusExpiresAtUnixMs = 0,
         CancellationToken cancellationToken = default)
     {
         var request = new UpdateProfileRequest
@@ -250,7 +253,10 @@ public sealed class ApiException : Exception
             Nickname = nickname,
             Bio = bio,
             AvatarBase64 = avatarBase64,
-            StatusMessage = statusMessage
+            StatusMessage = statusMessage,
+            CoverBase64 = coverBase64,
+            StatusText = statusText,
+            StatusExpiresAtUnixMs = statusExpiresAtUnixMs
         };
 
         using var message = new HttpRequestMessage(

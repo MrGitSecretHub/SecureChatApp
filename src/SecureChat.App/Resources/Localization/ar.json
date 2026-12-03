@@ -1143,5 +1143,13 @@
     "ai_keys_per_provider":  "يُحفظ مفتاح كل مزوّد على حدة ولا يُحذف عند التبديل.",
     "ai_new_chat":  "محادثة جديدة",
     "browser_new_tab":  "علامة تبويب جديدة",
-    "browser_close_tab":  "إغلاق علامة التبويب"
+    "browser_close_tab":  "إغلاق علامة التبويب",
+    "profile_status_placeholder":  "حالة مع إيموجي…",
+    "profile_status_duration":  "مدة الحالة",
+    "profile_cover":  "غلاف الملف الشخصي",
+    "profile_cover_saved":  "تم اختيار الغلاف. اضغط حفظ.",
+    "profile_duration_forever":  "لا تنتهي",
+    "profile_duration_hour":  "ساعة واحدة",
+    "profile_duration_day":  "يوم واحد",
+    "profile_duration_week":  "أسبوع واحد"
 }

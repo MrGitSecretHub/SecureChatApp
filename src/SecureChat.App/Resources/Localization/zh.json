@@ -1143,5 +1143,13 @@
     "ai_keys_per_provider":  "每个提供商的密钥单独保存，切换时不会丢失。",
     "ai_new_chat":  "新对话",
     "browser_new_tab":  "新标签页",
-    "browser_close_tab":  "关闭标签页"
+    "browser_close_tab":  "关闭标签页",
+    "profile_status_placeholder":  "带表情的状态…",
+    "profile_status_duration":  "状态有效期",
+    "profile_cover":  "个人资料封面",
+    "profile_cover_saved":  "封面已选，请点击保存。",
+    "profile_duration_forever":  "永不过期",
+    "profile_duration_hour":  "1 小时",
+    "profile_duration_day":  "1 天",
+    "profile_duration_week":  "1 周"
 }

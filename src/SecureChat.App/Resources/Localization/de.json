@@ -1143,5 +1143,13 @@
     "ai_keys_per_provider":  "Jeder Anbieter speichert seinen eigenen Schlüssel; beim Wechsel bleibt er erhalten.",
     "ai_new_chat":  "Neuer Chat",
     "browser_new_tab":  "Neuer Tab",
-    "browser_close_tab":  "Tab schließen"
+    "browser_close_tab":  "Tab schließen",
+    "profile_status_placeholder":  "Status mit Emoji…",
+    "profile_status_duration":  "Statusdauer",
+    "profile_cover":  "Profil-Titelbild",
+    "profile_cover_saved":  "Titelbild gewählt. Speichern drücken.",
+    "profile_duration_forever":  "Läuft nie ab",
+    "profile_duration_hour":  "1 Stunde",
+    "profile_duration_day":  "1 Tag",
+    "profile_duration_week":  "1 Woche"
 }

@@ -17,6 +17,14 @@ public partial class SettingsPage : ContentPage
     private readonly LocalizationService _localization = AppServices.Get<LocalizationService>();
 
     private CancellationTokenSource? _profileSyncCts;
+    private string _coverBase64 = string.Empty;
+    private static readonly (string Key, string Fallback, long Ms)[] StatusDurations =
+    {
+        ("profile_duration_forever", "Не истекает", 0),
+        ("profile_duration_hour", "1 час", 3_600_000),
+        ("profile_duration_day", "1 день", 86_400_000),
+        ("profile_duration_week", "1 неделя", 604_800_000)
+    };
     private bool _fullyInitialized;
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
     private bool _showAllThemes;
@@ -226,6 +234,23 @@ public partial class SettingsPage : ContentPage
             "Занят" => 2,
             _ => 0
         };
+
+        StatusTextEntry.Text = _session.User?.StatusText ?? string.Empty;
+        _coverBase64 = _session.User?.CoverBase64 ?? string.Empty;
+        StatusDurationPicker.Items.Clear();
+        foreach (var duration in StatusDurations)
+        {
+            StatusDurationPicker.Items.Add(Loc.T(duration.Key, duration.Fallback));
+        }
+        var expires = _session.User?.StatusExpiresAtUnixMs ?? 0;
+        var remaining = expires > 0
+            ? expires - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            : 0;
+        StatusDurationPicker.SelectedIndex = remaining <= 0 ? 0
+            : remaining <= 3_600_000 ? 1
+            : remaining <= 86_400_000 ? 2
+            : 3;
+
         _fullyInitialized = true;
     }
 
@@ -887,6 +912,31 @@ public partial class SettingsPage : ContentPage
         });
     }
 
+    private async void OnCoverClicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            var photo = await MediaPicker.Default.PickPhotoAsync(new MediaPickerOptions
+            {
+                Title = Loc.T("profile_cover", "Обложка профиля")
+            });
+            if (photo is null) return;
+
+            using var stream = await photo.OpenReadAsync();
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            var (data, _) = MediaCompression.CompressImage(
+                buffer.ToArray(), photo.ContentType ?? "image/jpeg");
+            _coverBase64 = Convert.ToBase64String(data);
+            await DisplayAlert(Loc.T("common_ok", "OK"),
+                Loc.T("profile_cover_saved", "Обложка выбрана. Нажмите «Сохранить»."), "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("set_016", "Ошибка"), ex.Message, "OK");
+        }
+    }
+
     private async void OnSaveProfileClicked(object? sender, EventArgs e)
     {
         _profileSyncCts?.Cancel();
@@ -912,13 +962,30 @@ public partial class SettingsPage : ContentPage
 
         try
         {
-            await _apiClient.UpdateProfileAsync(
+            var durationIndex = StatusDurationPicker.SelectedIndex;
+            var expires = durationIndex > 0 && durationIndex < StatusDurations.Length
+                ? DateTimeOffset.UtcNow
+                    .AddMilliseconds(StatusDurations[durationIndex].Ms)
+                    .ToUnixTimeMilliseconds()
+                : 0;
+
+            var updated = await _apiClient.UpdateProfileAsync(
                 _session.ServerUrl,
                 _session.Token!,
                 _session.Nickname,
                 _session.Bio,
                 _session.AvatarBase64 ?? string.Empty,
-                _session.StatusMessage);
+                _session.StatusMessage,
+                _coverBase64,
+                StatusTextEntry.Text ?? string.Empty,
+                expires);
+
+            if (_session.User is not null)
+            {
+                _session.User.CoverBase64 = updated.CoverBase64;
+                _session.User.StatusText = updated.StatusText;
+                _session.User.StatusExpiresAtUnixMs = updated.StatusExpiresAtUnixMs;
+            }
         }
         catch (Exception ex)
         {

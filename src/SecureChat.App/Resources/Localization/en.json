@@ -1143,5 +1143,13 @@
     "ai_keys_per_provider":  "Each provider keeps its own key; switching never deletes it.",
     "ai_new_chat":  "New chat",
     "browser_new_tab":  "New tab",
-    "browser_close_tab":  "Close tab"
+    "browser_close_tab":  "Close tab",
+    "profile_status_placeholder":  "Status with emoji…",
+    "profile_status_duration":  "Status duration",
+    "profile_cover":  "Profile cover",
+    "profile_cover_saved":  "Cover selected. Tap Save.",
+    "profile_duration_forever":  "Never expires",
+    "profile_duration_hour":  "1 hour",
+    "profile_duration_day":  "1 day",
+    "profile_duration_week":  "1 week"
 }

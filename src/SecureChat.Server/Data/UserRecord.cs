@@ -17,6 +17,9 @@ public sealed class UserRecord
     public long LastSeenUnixMs { get; init; }
     public bool IsAdmin { get; init; }
     public string PushTopic { get; set; } = string.Empty;
+    public string CoverBase64 { get; init; } = string.Empty;
+    public string StatusText { get; init; } = string.Empty;
+    public long StatusExpiresAtUnixMs { get; init; }
     /// <summary>Увеличивается при смене пароля/выходе со всех устройств — старые токены становятся недействительными.</summary>
     public int TokenVersion { get; set; }
 }

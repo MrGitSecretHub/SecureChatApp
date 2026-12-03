@@ -442,6 +442,12 @@ public sealed class AuthController : ControllerBase
             CreatedAt = user.CreatedAt,
             Nickname = user.Nickname,
             Bio = user.Bio,
+            CoverBase64 = string.IsNullOrEmpty(user.CoverBase64) ? null : user.CoverBase64,
+            StatusText = user.StatusExpiresAtUnixMs > 0 &&
+                         user.StatusExpiresAtUnixMs <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                ? string.Empty
+                : string.IsNullOrEmpty(user.StatusText) ? null : user.StatusText,
+            StatusExpiresAtUnixMs = user.StatusExpiresAtUnixMs,
             AvatarBase64 = string.IsNullOrEmpty(user.AvatarBase64) ? null : user.AvatarBase64,
             StatusMessage = user.StatusMessage,
             OnlineStatus = status,

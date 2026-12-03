@@ -12,6 +12,15 @@
                 <!-- Шапка профиля -->
                 <Border Style="{DynamicResource Card}" Padding="16">
                     <VerticalStackLayout Spacing="10">
+                        <Image x:Name="CoverImage"
+                               HeightRequest="120"
+                               Aspect="AspectFill"
+                               IsVisible="False" />
+                        <Label x:Name="StatusTextLabel"
+                               FontSize="13"
+                               TextColor="{DynamicResource Accent}"
+                               LineBreakMode="WordWrap"
+                               IsVisible="False" />
                         <HorizontalStackLayout Spacing="14">
                             <VerticalStackLayout Spacing="4" WidthRequest="84">
                                 <Grid WidthRequest="84" HeightRequest="84">

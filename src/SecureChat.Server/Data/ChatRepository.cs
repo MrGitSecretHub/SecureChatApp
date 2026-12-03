@@ -190,7 +190,10 @@ public sealed class ChatRepository
             ("LastSeenUnixMs", "INTEGER NOT NULL DEFAULT 0"),
             ("IsAdmin", "INTEGER NOT NULL DEFAULT 0"),
             ("PushTopic", "TEXT NOT NULL DEFAULT ''"),
-            ("TokenVersion", "INTEGER NOT NULL DEFAULT 0")
+            ("TokenVersion", "INTEGER NOT NULL DEFAULT 0"),
+            ("CoverBase64", "TEXT NOT NULL DEFAULT ''"),
+            ("StatusText", "TEXT NOT NULL DEFAULT ''"),
+            ("StatusExpiresAtUnixMs", "INTEGER NOT NULL DEFAULT 0")
         };
 
         foreach (var column in columns)
@@ -309,7 +312,7 @@ public sealed class ChatRepository
             SELECT DISTINCT u.Id, u.Username, u.Email, u.AuthHash, u.AuthSalt,
                    u.EncryptionPublicKey, u.SigningPublicKey, u.CreatedAt,
                    u.Nickname, u.Bio, u.AvatarBase64, u.StatusMessage, u.LastSeenUnixMs,
-                   u.IsAdmin, u.PushTopic, u.TokenVersion
+                   u.IsAdmin, u.PushTopic, u.TokenVersion, u.CoverBase64, u.StatusText, u.StatusExpiresAtUnixMs
             FROM Users u
             WHERE u.Id <> $me AND u.Id IN (
                 SELECT CASE WHEN SenderId = $me THEN RecipientId ELSE SenderId END
@@ -334,7 +337,7 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion
+                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs
             FROM Users
             ORDER BY Username;
             """;
@@ -356,7 +359,7 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion
+                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs
             FROM Users
             WHERE Username = $username COLLATE NOCASE
             LIMIT 1;
@@ -379,7 +382,7 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion
+                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs
             FROM Users
             WHERE Email = $email COLLATE NOCASE
             LIMIT 1;
@@ -402,7 +405,7 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion
+                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs
             FROM Users
             WHERE Id = $id
             LIMIT 1;
@@ -671,6 +674,9 @@ public sealed class ChatRepository
         string bio,
         string avatarBase64,
         string statusMessage,
+        string coverBase64 = "",
+        string statusText = "",
+        long statusExpiresAtUnixMs = 0,
         CancellationToken cancellationToken = default)
     {
         await _writeLock.WaitAsync(cancellationToken);
@@ -685,13 +691,19 @@ public sealed class ChatRepository
                 SET Nickname = $nickname,
                     Bio = $bio,
                     AvatarBase64 = $avatar,
-                    StatusMessage = $status
+                    StatusMessage = $status,
+                    CoverBase64 = $cover,
+                    StatusText = $statusText,
+                    StatusExpiresAtUnixMs = $statusExpires
                 WHERE Id = $id;
                 """;
             command.Parameters.AddWithValue("$nickname", nickname);
             command.Parameters.AddWithValue("$bio", bio);
             command.Parameters.AddWithValue("$avatar", avatarBase64);
             command.Parameters.AddWithValue("$status", statusMessage);
+            command.Parameters.AddWithValue("$cover", coverBase64);
+            command.Parameters.AddWithValue("$statusText", statusText);
+            command.Parameters.AddWithValue("$statusExpires", statusExpiresAtUnixMs);
             command.Parameters.AddWithValue("$id", userId);
 
             string? previousAvatar;
@@ -1345,7 +1357,10 @@ public sealed class ChatRepository
         LastSeenUnixMs = reader.IsDBNull(12) ? 0 : reader.GetInt64(12),
         IsAdmin = reader.IsDBNull(13) ? false : reader.GetInt64(13) == 1,
         PushTopic = reader.IsDBNull(14) ? string.Empty : reader.GetString(14),
-        TokenVersion = reader.IsDBNull(15) ? 0 : reader.GetInt32(15)
+        TokenVersion = reader.IsDBNull(15) ? 0 : reader.GetInt32(15),
+        CoverBase64 = reader.IsDBNull(16) ? string.Empty : reader.GetString(16),
+        StatusText = reader.IsDBNull(17) ? string.Empty : reader.GetString(17),
+        StatusExpiresAtUnixMs = reader.IsDBNull(18) ? 0 : reader.GetInt64(18)
     };
 
     /// <summary>Создаёт индекс для быстрого удаления всей переписки между двумя пользователями.</summary>

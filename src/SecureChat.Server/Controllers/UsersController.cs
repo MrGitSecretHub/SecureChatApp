@@ -126,12 +126,30 @@ public sealed class UsersController : ControllerBase
             status = "Онлайн";
         }
 
+        var cover = request.CoverBase64 ?? string.Empty;
+        if (cover.Length > 1024 * 1024)
+        {
+            return BadRequest(new ApiError { Error = "Обложка слишком большая (максимум 1 МБ)." });
+        }
+
+        var statusText = (request.StatusText ?? string.Empty).Trim();
+        if (statusText.Length > 100)
+        {
+            return BadRequest(new ApiError { Error = "Статус не длиннее 100 символов." });
+        }
+
+        var expires = request.StatusExpiresAtUnixMs ?? 0;
+        if (expires < 0) expires = 0;
+
         await _repository.UpdateProfileAsync(
             userId,
             nickname,
             bio,
             avatar,
             status,
+            cover,
+            statusText,
+            expires,
             cancellationToken);
 
         var updated = await _repository.GetUserByIdAsync(userId, cancellationToken);

@@ -138,7 +138,18 @@
                         <Picker x:Name="StatusPicker"
                                 SelectedIndexChanged="OnStatusChanged"
                                 TextColor="{DynamicResource TextPrimary}" />
+                        <Entry x:Name="StatusTextEntry"
+                               Placeholder="{DynamicResource profile_status_placeholder}"
+                               MaxLength="100" />
+                        <Picker x:Name="StatusDurationPicker"
+                                Title="{DynamicResource profile_status_duration}"
+                                TextColor="{DynamicResource TextPrimary}" />
                     </VerticalStackLayout>
+
+                    <Button x:Name="CoverButton"
+                            Text="{DynamicResource profile_cover}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnCoverClicked" />
 
                     <Button x:Name="SaveProfileButton"
                             Text="{DynamicResource s_profile_save}"
