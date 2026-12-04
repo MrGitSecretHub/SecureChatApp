@@ -153,6 +153,9 @@ jobs:
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      # Нужно для body_path: docs/RELEASE_BODY.md лежит в репозитории.
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
