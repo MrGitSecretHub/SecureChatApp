@@ -1152,5 +1152,10 @@
     "profile_duration_hour":  "1 Stunde",
     "profile_duration_day":  "1 Tag",
     "profile_duration_week":  "1 Woche",
-    "stories_link_placeholder":  "Link (optional)"
+    "stories_link_placeholder":  "Link (optional)",
+    "stories_sticker":  "Sticker",
+    "stories_sticker_none":  "Kein Sticker",
+    "stories_sticker_poll":  "Umfrage",
+    "stories_sticker_slider":  "Regler",
+    "stories_sticker_options":  "Optionen mit Komma trennen"
 }

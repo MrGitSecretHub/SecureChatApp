@@ -1152,5 +1152,10 @@
     "profile_duration_hour":  "1 saat",
     "profile_duration_day":  "1 gün",
     "profile_duration_week":  "1 hafta",
-    "stories_link_placeholder":  "Bağlantı (isteğe bağlı)"
+    "stories_link_placeholder":  "Bağlantı (isteğe bağlı)",
+    "stories_sticker":  "Çıkartma",
+    "stories_sticker_none":  "Yok",
+    "stories_sticker_poll":  "Anket",
+    "stories_sticker_slider":  "Kaydırıcı",
+    "stories_sticker_options":  "Seçenekleri virgülle ayırın"
 }

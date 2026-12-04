@@ -1152,5 +1152,10 @@
     "profile_duration_hour":  "1 час",
     "profile_duration_day":  "1 день",
     "profile_duration_week":  "1 неделя",
-    "stories_link_placeholder":  "Ссылка (необязательно)"
+    "stories_link_placeholder":  "Ссылка (необязательно)",
+    "stories_sticker":  "Наклейка",
+    "stories_sticker_none":  "Без наклейки",
+    "stories_sticker_poll":  "Опрос",
+    "stories_sticker_slider":  "Слайдер",
+    "stories_sticker_options":  "Варианты через запятую"
 }

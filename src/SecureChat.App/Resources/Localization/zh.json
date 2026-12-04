@@ -1152,5 +1152,10 @@
     "profile_duration_hour":  "1 小时",
     "profile_duration_day":  "1 天",
     "profile_duration_week":  "1 周",
-    "stories_link_placeholder":  "链接（可选）"
+    "stories_link_placeholder":  "链接（可选）",
+    "stories_sticker":  "贴纸",
+    "stories_sticker_none":  "无",
+    "stories_sticker_poll":  "投票",
+    "stories_sticker_slider":  "滑块",
+    "stories_sticker_options":  "用逗号分隔选项"
 }

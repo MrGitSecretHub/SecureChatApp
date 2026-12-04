@@ -18,6 +18,15 @@ public sealed class StoryCreatePage : ContentPage
         Placeholder = Loc.T("stories_link_placeholder", "Ссылка (необязательно)"),
         Keyboard = Keyboard.Url
     };
+    private readonly Picker _stickerType = new() { Title = Loc.T("stories_sticker", "Наклейка") };
+    private readonly Entry _stickerQuestion = new()
+    {
+        Placeholder = Loc.T("stories_sticker_question", "Вопрос или подсказка")
+    };
+    private readonly Entry _stickerOptions = new()
+    {
+        Placeholder = Loc.T("stories_sticker_options", "Варианты через запятую")
+    };
     private readonly CheckBox _contactsOnly = new() { IsChecked = true };
     private readonly Picker _audience = new() { Title = Loc.T("story_audience", "Audience") };
     private readonly Picker _spacePicker = new() { Title = Loc.T("story_space", "Space"), IsVisible = false };
@@ -77,6 +86,18 @@ public sealed class StoryCreatePage : ContentPage
             _lifetime.Items.Add($"{hours} {Loc.T("stories_hours", "часов")}");
         _lifetime.SelectedIndex = 3;
 
+        foreach (var label in new[]
+                 {
+                     Loc.T("stories_sticker_none", "Без наклейки"),
+                     Loc.T("stories_sticker_poll", "Опрос"),
+                     Loc.T("stories_sticker_question", "Вопрос"),
+                     Loc.T("stories_sticker_slider", "Слайдер")
+                 })
+        {
+            _stickerType.Items.Add(label);
+        }
+        _stickerType.SelectedIndex = 0;
+
         var pick = new Button { Text = "📷 " + Loc.T("stories_choose_photo", "Выбрать фото") };
         pick.Clicked += OnPickClicked;
         _removePhoto.Clicked += (_, _) =>
@@ -135,6 +156,9 @@ public sealed class StoryCreatePage : ContentPage
                     _removePhoto,
                     _text,
                     _link,
+                    _stickerType,
+                    _stickerQuestion,
+                    _stickerOptions,
                     new Label { Text = Loc.T("stories_stickers", "Стикеры"), FontSize = 12, TextColor = Colors.Gray },
                     new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _stickers },
                     new Label { Text = Loc.T("stories_bg", "Цвет фона"), FontSize = 12, TextColor = Colors.Gray },
@@ -220,12 +244,30 @@ public sealed class StoryCreatePage : ContentPage
             _ => 24
         };
 
+        StorySticker? sticker = null;
+        var stickerKind = _stickerType.SelectedIndex switch
+        {
+            1 => "poll",
+            2 => "question",
+            3 => "slider",
+            _ => string.Empty
+        };
+        if (!string.IsNullOrEmpty(stickerKind) &&
+            !string.IsNullOrWhiteSpace(_stickerQuestion.Text))
+        {
+            var options = (_stickerOptions.Text ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+            sticker = new StorySticker(stickerKind, _stickerQuestion.Text!.Trim(), options);
+        }
+
         try
         {
             await _stories.PublishAsync(
                 text, _image, _contactsOnly.IsChecked, hours,
                 _background, null, _fontSize, SelectedSpaceId(),
-                _link.Text ?? string.Empty);
+                _link.Text ?? string.Empty,
+                sticker);
             await Navigation.PopAsync();
         }
         catch (Exception ex)

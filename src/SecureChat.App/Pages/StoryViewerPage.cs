@@ -59,6 +59,12 @@ public sealed class StoryViewerPage : ContentPage
         LineBreakMode = LineBreakMode.WordWrap,
         HorizontalTextAlignment = TextAlignment.Center
     };
+    private readonly VerticalStackLayout _stickerPanel = new()
+    {
+        Spacing = 6,
+        HorizontalOptions = LayoutOptions.Center,
+        IsVisible = false
+    };
     private readonly Border _interactionsBox = new()
     {
         StrokeThickness = 0,
@@ -187,7 +193,7 @@ public sealed class StoryViewerPage : ContentPage
             HorizontalOptions = LayoutOptions.Fill,
             VerticalOptions = LayoutOptions.End,
             Padding = new Thickness(12, 0, 12, 16),
-            Children = { _interactionsBox, _replyEntry, _reactions, actions }
+            Children = { _interactionsBox, _stickerPanel, _replyEntry, _reactions, actions }
         };
 
         var overlay = new VerticalStackLayout
@@ -351,6 +357,7 @@ public sealed class StoryViewerPage : ContentPage
         _replyEntry.Text = string.Empty;
         UpdateSegmentColors();
         _ = LoadInteractionsAsync(story);
+        _ = RenderStickerAsync(story);
 
         if (!story.ViewedByMe)
         {
@@ -455,6 +462,108 @@ public sealed class StoryViewerPage : ContentPage
         if (_index >= _items.Count) _index = _items.Count - 1;
         ShowCurrent();
         RestartTimer();
+    }
+
+    private async Task RenderStickerAsync(StoryItem story)
+    {
+        _stickerPanel.Children.Clear();
+        var sticker = story.Sticker;
+        if (sticker is null)
+        {
+            _stickerPanel.IsVisible = false;
+            return;
+        }
+
+        _stickerPanel.IsVisible = true;
+        _stickerPanel.Children.Add(new Label
+        {
+            Text = sticker.Question,
+            TextColor = Colors.White,
+            FontSize = 13,
+            HorizontalTextAlignment = TextAlignment.Center,
+            LineBreakMode = LineBreakMode.WordWrap
+        });
+
+        if (story.IsMine)
+        {
+            var stats = await _stories.GetStickerResponsesAsync(story.Id);
+            var summary = sticker.Type switch
+            {
+                "poll" => string.Join("  ", stats.PollVotes
+                    .OrderByDescending(pair => pair.Value)
+                    .Select(pair => $"{pair.Key + 1}: {pair.Value}")),
+                "question" => stats.Answers.Count == 0
+                    ? "Ответов пока нет"
+                    : string.Join("\n", stats.Answers.TakeLast(5)),
+                _ => stats.Sliders.Count == 0
+                    ? "Оценок пока нет"
+                    : $"Средняя оценка: {stats.Sliders.Average():0}"
+            };
+            _stickerPanel.Children.Add(new Label
+            {
+                Text = summary,
+                TextColor = Color.FromArgb("#CCFFFFFF"),
+                FontSize = 12,
+                HorizontalTextAlignment = TextAlignment.Center
+            });
+            return;
+        }
+
+        if (sticker.Type == "poll")
+        {
+            for (var i = 0; i < sticker.Options.Count; i++)
+            {
+                var index = i;
+                var button = MakeAction(sticker.Options[i]);
+                button.Clicked += async (_, _) => await SendStickerAsync(story, "poll", index.ToString());
+                _stickerPanel.Children.Add(button);
+            }
+        }
+        else if (sticker.Type == "question")
+        {
+            var answer = new Entry
+            {
+                Placeholder = Loc.T("stories_reply_hint", "Ваш ответ…"),
+                TextColor = Colors.White,
+                PlaceholderColor = Color.FromArgb("#AAFFFFFF"),
+                BackgroundColor = Color.FromArgb("#33FFFFFF"),
+                WidthRequest = 260
+            };
+            var send = MakeAction("➤");
+            send.Clicked += async (_, _) =>
+            {
+                if (!string.IsNullOrWhiteSpace(answer.Text))
+                {
+                    await SendStickerAsync(story, "answer", answer.Text!.Trim());
+                    answer.Text = string.Empty;
+                }
+            };
+            _stickerPanel.Children.Add(answer);
+            _stickerPanel.Children.Add(send);
+        }
+        else
+        {
+            var slider = new Slider { Minimum = 0, Maximum = 100, Value = 50, WidthRequest = 240 };
+            var send = MakeAction("➤");
+            send.Clicked += async (_, _) =>
+                await SendStickerAsync(story, "slider", ((int)slider.Value).ToString());
+            _stickerPanel.Children.Add(slider);
+            _stickerPanel.Children.Add(send);
+        }
+    }
+
+    private async Task SendStickerAsync(StoryItem story, string kind, string value)
+    {
+        try
+        {
+            await _stories.SendStickerResponseAsync(story.Id, story.OwnerUsername, kind, value);
+            await DisplayAlert(Loc.T("common_ok", "OK"),
+                Loc.T("stories_reply_sent", "Ответ отправлен"), "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("stories_error", "Ошибка"), ex.Message, "OK");
+        }
     }
 
     private async Task LoadInteractionsAsync(StoryItem story)

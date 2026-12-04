@@ -24,7 +24,11 @@ public sealed class StoryItem
     public string? SpaceId { get; set; }
     public string SpaceName { get; set; } = string.Empty;
     public string LinkUrl { get; set; } = string.Empty;
+    public StorySticker? Sticker { get; set; }
 }
+
+/// <summary>Интерактивная наклейка истории: опрос, вопрос или слайдер.</summary>
+public sealed record StorySticker(string Type, string Question, List<string> Options);
 
 internal sealed class StoryContent
 {
@@ -34,6 +38,7 @@ internal sealed class StoryContent
     public string? TextHex { get; set; }
     public int FontSize { get; set; } = 18;
     public string LinkUrl { get; set; } = string.Empty;
+    public StorySticker? Sticker { get; set; }
 }
 
 /// <summary>Публикация и загрузка историй с E2E-шифрованием для каждого получателя.</summary>
@@ -55,6 +60,14 @@ public sealed class StoryService
 
     private const string ReplyPrefix = "securechat:story-reply:";
     private const string ReactionPrefix = "securechat:story-react:";
+    private const string PollPrefix = "securechat:story-poll:";
+    private const string AnswerPrefix = "securechat:story-answer:";
+    private const string SliderPrefix = "securechat:story-slider:";
+
+    public sealed record StoryStats(
+        Dictionary<int, int> PollVotes,
+        List<string> Answers,
+        List<int> Sliders);
 
     public sealed record StoryReaction(string Emoji, string Author);
     public sealed record StoryReply(string Author, string Text, long SentAtUnixMs);
@@ -120,6 +133,77 @@ public sealed class StoryService
         return (found, replies.OrderBy(item => item.SentAtUnixMs).ToList());
     }
 
+    /// <summary>Отправить ответ на наклейку истории владельцу.</summary>
+    public async Task SendStickerResponseAsync(
+        string storyId,
+        string ownerUsername,
+        string kind,
+        string value)
+    {
+        var prefix = kind switch
+        {
+            "poll" => PollPrefix,
+            "answer" => AnswerPrefix,
+            _ => SliderPrefix
+        };
+        var chat = AppServices.Get<ChatManager>();
+        await chat.RefreshContactProfileAsync(ownerUsername);
+        await chat.SendMessageAsync(ownerUsername, prefix + storyId + ":" + value);
+    }
+
+    /// <summary>Собрать ответы на опрос/вопрос/слайдер из локальной переписки.</summary>
+    public async Task<StoryStats> GetStickerResponsesAsync(string storyId)
+    {
+        var polls = await _store.FindMessagesWithPrefixAsync(PollPrefix).ConfigureAwait(false);
+        var answers = await _store.FindMessagesWithPrefixAsync(AnswerPrefix).ConfigureAwait(false);
+        var sliders = await _store.FindMessagesWithPrefixAsync(SliderPrefix).ConfigureAwait(false);
+
+        var votes = new Dictionary<int, int>();
+        foreach (var message in polls)
+        {
+            if (TryParseResponse(message.Text, PollPrefix, storyId, out var value) &&
+                int.TryParse(value, out var index))
+            {
+                votes[index] = votes.GetValueOrDefault(index) + 1;
+            }
+        }
+
+        var texts = new List<string>();
+        foreach (var message in answers)
+        {
+            if (TryParseResponse(message.Text, AnswerPrefix, storyId, out var value) &&
+                !string.IsNullOrWhiteSpace(value))
+            {
+                texts.Add(value);
+            }
+        }
+
+        var values = new List<int>();
+        foreach (var message in sliders)
+        {
+            if (TryParseResponse(message.Text, SliderPrefix, storyId, out var value) &&
+                int.TryParse(value, out var number))
+            {
+                values.Add(number);
+            }
+        }
+
+        return new StoryStats(votes, texts, values);
+    }
+
+    private static bool TryParseResponse(string? text, string prefix, string storyId, out string value)
+    {
+        value = string.Empty;
+        if (string.IsNullOrWhiteSpace(text) || !text.StartsWith(prefix, StringComparison.Ordinal))
+            return false;
+        var payload = text[prefix.Length..];
+        var separator = payload.IndexOf(':');
+        if (separator <= 0 || !string.Equals(payload[..separator], storyId, StringComparison.Ordinal))
+            return false;
+        value = payload[(separator + 1)..];
+        return true;
+    }
+
     public async Task<IReadOnlyList<string>> GetViewersAsync(string storyId)
     {
         if (string.IsNullOrWhiteSpace(storyId) || _session.Token is null) return Array.Empty<string>();
@@ -150,7 +234,8 @@ public sealed class StoryService
         string? textHex = null,
         int fontSize = 18,
         string? spaceId = null,
-        string linkUrl = "")
+        string linkUrl = "",
+        StorySticker? sticker = null)
     {
         var user = _session.User ?? throw new InvalidOperationException("Нет активного аккаунта.");
         var identity = _session.Identity ?? throw new InvalidOperationException("Нет ключей устройства.");
@@ -199,7 +284,8 @@ public sealed class StoryService
             BackgroundHex = string.IsNullOrWhiteSpace(backgroundHex) ? "#3B6FE8" : backgroundHex,
             TextHex = textHex,
             FontSize = Math.Clamp(fontSize, 12, 36),
-            LinkUrl = linkUrl?.Trim() ?? string.Empty
+            LinkUrl = linkUrl?.Trim() ?? string.Empty,
+            Sticker = sticker
         };
         var request = new StoryPublishRequest
         {
@@ -293,7 +379,8 @@ public sealed class StoryService
                     FontSize = content.FontSize,
                     SpaceId = dto.SpaceId,
                     SpaceName = spaceName,
-                    LinkUrl = content.LinkUrl ?? string.Empty
+                    LinkUrl = content.LinkUrl ?? string.Empty,
+                    Sticker = content.Sticker
                 });
                 }
                 catch { }

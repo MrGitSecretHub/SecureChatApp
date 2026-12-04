@@ -1152,5 +1152,10 @@
     "profile_duration_hour":  "1 heure",
     "profile_duration_day":  "1 jour",
     "profile_duration_week":  "1 semaine",
-    "stories_link_placeholder":  "Lien (facultatif)"
+    "stories_link_placeholder":  "Lien (facultatif)",
+    "stories_sticker":  "Autocollant",
+    "stories_sticker_none":  "Aucun",
+    "stories_sticker_poll":  "Sondage",
+    "stories_sticker_slider":  "Curseur",
+    "stories_sticker_options":  "Options séparées par des virgules"
 }

@@ -1152,5 +1152,10 @@
     "profile_duration_hour":  "ساعة واحدة",
     "profile_duration_day":  "يوم واحد",
     "profile_duration_week":  "أسبوع واحد",
-    "stories_link_placeholder":  "رابط (اختياري)"
+    "stories_link_placeholder":  "رابط (اختياري)",
+    "stories_sticker":  "ملصق",
+    "stories_sticker_none":  "بدون ملصق",
+    "stories_sticker_poll":  "استطلاع",
+    "stories_sticker_slider":  "شريط تمرير",
+    "stories_sticker_options":  "الخيارات مفصولة بفواصل"
 }
