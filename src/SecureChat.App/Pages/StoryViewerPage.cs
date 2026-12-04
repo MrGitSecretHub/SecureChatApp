@@ -15,18 +15,25 @@ public sealed class StoryViewerPage : ContentPage
     private readonly Grid _segments = new() { ColumnSpacing = 4, HeightRequest = 4, Margin = new Thickness(12, 10, 12, 0) };
     private readonly Label _name = new() { TextColor = Colors.White, FontAttributes = FontAttributes.Bold, FontSize = 15 };
     private readonly Label _time = new() { TextColor = Color.FromArgb("#CCFFFFFF"), FontSize = 11 };
-    private readonly Label _caption = new()
+    private readonly Label _captionLabel = new()
     {
         TextColor = Colors.White,
         HorizontalTextAlignment = TextAlignment.Center,
         VerticalTextAlignment = TextAlignment.Center,
+        LineBreakMode = LineBreakMode.WordWrap
+    };
+    private readonly Border _captionBox = new()
+    {
+        StrokeThickness = 0,
+        Padding = new Thickness(20, 14),
+        MaximumWidthRequest = 560,
+        HorizontalOptions = LayoutOptions.Center,
         VerticalOptions = LayoutOptions.Center,
-        HorizontalOptions = LayoutOptions.Fill,
-        LineBreakMode = LineBreakMode.WordWrap,
-        Margin = new Thickness(28, 12),
-        Padding = new Thickness(18, 14)
+        BackgroundColor = Color.FromArgb("#CC0B1220"),
+        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 }
     };
     private readonly Button _views = MakeGhost("👁 0");
+    private readonly Button _save = MakeGhost("💾");
     private readonly Button _delete = MakeGhost("🗑 " + Loc.T("stories_delete", "Удалить историю"));
     private readonly Button _reply = MakeAction("↩ " + Loc.T("stories_reply", "Reply"));
     private readonly Entry _replyEntry = new()
@@ -45,10 +52,19 @@ public sealed class StoryViewerPage : ContentPage
     };
     private readonly Label _interactions = new()
     {
-        TextColor = Color.FromArgb("#CCFFFFFF"),
-        FontSize = 11,
+        TextColor = Colors.White,
+        FontSize = 12,
         LineBreakMode = LineBreakMode.WordWrap,
-        HorizontalTextAlignment = TextAlignment.Center,
+        HorizontalTextAlignment = TextAlignment.Center
+    };
+    private readonly Border _interactionsBox = new()
+    {
+        StrokeThickness = 0,
+        Padding = new Thickness(14, 8),
+        MaximumWidthRequest = 520,
+        HorizontalOptions = LayoutOptions.Center,
+        BackgroundColor = Color.FromArgb("#AA0B1220"),
+        StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
         IsVisible = false
     };
     private CancellationTokenSource? _cts;
@@ -82,6 +98,8 @@ public sealed class StoryViewerPage : ContentPage
         _index = Math.Clamp(startIndex, 0, _items.Count - 1);
         _delete.IsVisible = false;
         _reply.IsVisible = false;
+        _captionBox.Content = _captionLabel;
+        _interactionsBox.Content = _interactions;
         BackgroundColor = Colors.Black;
         Shell.SetNavBarIsVisible(this, false);
         NavigationPage.SetHasNavigationBar(this, false);
@@ -141,6 +159,7 @@ public sealed class StoryViewerPage : ContentPage
         taps.Children.Add(next);
 
         _views.Clicked += OnViewsClicked;
+        _save.Clicked += OnSaveImageClicked;
         _delete.Clicked += OnDeleteClicked;
         _reply.Clicked += OnReplyClicked;
         _replyEntry.Completed += OnReplyCompleted;
@@ -154,7 +173,7 @@ public sealed class StoryViewerPage : ContentPage
         {
             Spacing = 8,
             HorizontalOptions = LayoutOptions.Center,
-            Children = { _reply }
+            Children = { _save, _reply }
         };
 
         var bottom = new VerticalStackLayout
@@ -163,7 +182,7 @@ public sealed class StoryViewerPage : ContentPage
             HorizontalOptions = LayoutOptions.Fill,
             VerticalOptions = LayoutOptions.End,
             Padding = new Thickness(12, 0, 12, 16),
-            Children = { _interactions, _replyEntry, _reactions, actions }
+            Children = { _interactionsBox, _replyEntry, _reactions, actions }
         };
 
         var overlay = new VerticalStackLayout
@@ -177,7 +196,7 @@ public sealed class StoryViewerPage : ContentPage
         overlay.Add(header);
         overlay.Add(new ContentView
         {
-            Content = _caption,
+            Content = _captionBox,
             HorizontalOptions = LayoutOptions.Fill,
             VerticalOptions = LayoutOptions.FillAndExpand,
             MinimumHeightRequest = 160,
@@ -295,14 +314,16 @@ public sealed class StoryViewerPage : ContentPage
         _time.Text = DateTimeOffset.FromUnixTimeMilliseconds(story.CreatedAtUnixMs)
             .ToLocalTime().ToString("dd.MM HH:mm");
 
-        _caption.Text = story.Text;
-        _caption.IsVisible = !string.IsNullOrWhiteSpace(story.Text);
-        _caption.FontSize = story.FontSize > 0 ? story.FontSize : 18;
-        _caption.TextColor = string.IsNullOrEmpty(story.TextHex) ? Colors.White : Color.FromArgb(story.TextHex);
-        _caption.BackgroundColor = Color.FromArgb("#AA0B1220");
+        _captionLabel.Text = story.Text;
+        _captionBox.IsVisible = !string.IsNullOrWhiteSpace(story.Text);
+        _captionLabel.FontSize = story.FontSize > 0 ? story.FontSize : 18;
+        _captionLabel.TextColor = string.IsNullOrEmpty(story.TextHex)
+            ? Colors.White
+            : Color.FromArgb(story.TextHex);
 
         var hasImage = !string.IsNullOrEmpty(story.ImageBase64);
         _image.IsVisible = hasImage;
+        _save.IsVisible = hasImage;
         _image.Source = null;
         var bg = Color.FromArgb(string.IsNullOrEmpty(story.BackgroundHex) ? "#3B6FE8" : story.BackgroundHex);
         _backdropTop.Color = bg;
@@ -317,7 +338,7 @@ public sealed class StoryViewerPage : ContentPage
         _delete.IsVisible = story.IsMine;
         _reply.IsVisible = !story.IsMine;
         _reactions.IsVisible = !story.IsMine;
-        _interactions.IsVisible = false;
+        _interactionsBox.IsVisible = false;
         _replyEntry.IsVisible = false;
         _replyEntry.Text = string.Empty;
         UpdateSegmentColors();
@@ -361,6 +382,23 @@ public sealed class StoryViewerPage : ContentPage
             Loc.T("stories_close", "Закрыть"));
     }
 
+    private async void OnSaveImageClicked(object? sender, EventArgs e)
+    {
+        var story = _items[_index];
+        if (string.IsNullOrWhiteSpace(story.ImageBase64)) return;
+        try
+        {
+            var bytes = Convert.FromBase64String(story.ImageBase64);
+            var path = await AppServices.Get<MediaSaveService>().SaveAsync(
+                $"securechat-story-{story.Id}.jpg", "image/jpeg", bytes);
+            await DisplayAlert(Loc.T("common_ok", "OK"), path, "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("stories_error", "Ошибка"), ex.Message, "OK");
+        }
+    }
+
     private async void OnDeleteClicked(object? sender, EventArgs e)
     {
         var story = _items[_index];
@@ -381,7 +419,7 @@ public sealed class StoryViewerPage : ContentPage
     {
         if (!story.IsMine)
         {
-            _interactions.IsVisible = false;
+            _interactionsBox.IsVisible = false;
             return;
         }
         try
@@ -398,11 +436,11 @@ public sealed class StoryViewerPage : ContentPage
                 lines.Add($"{reply.Author}: {reply.Text}");
             }
             _interactions.Text = string.Join(Environment.NewLine, lines);
-            _interactions.IsVisible = lines.Count > 0;
+            _interactionsBox.IsVisible = lines.Count > 0;
         }
         catch
         {
-            _interactions.IsVisible = false;
+            _interactionsBox.IsVisible = false;
         }
     }
 
