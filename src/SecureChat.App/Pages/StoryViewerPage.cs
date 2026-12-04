@@ -33,6 +33,8 @@ public sealed class StoryViewerPage : ContentPage
         StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 }
     };
     private readonly Button _views = MakeGhost("👁 0");
+    private readonly Button _openLink = MakeGhost("🔗");
+    private readonly Button _pause = MakeGhost("⏸");
     private readonly Button _save = MakeGhost("💾");
     private readonly Button _delete = MakeGhost("🗑 " + Loc.T("stories_delete", "Удалить историю"));
     private readonly Button _reply = MakeAction("↩ " + Loc.T("stories_reply", "Reply"));
@@ -68,6 +70,7 @@ public sealed class StoryViewerPage : ContentPage
         IsVisible = false
     };
     private CancellationTokenSource? _cts;
+    private bool _paused;
     private int _index;
 
     private static Button MakeAction(string text) => new()
@@ -159,6 +162,8 @@ public sealed class StoryViewerPage : ContentPage
         taps.Children.Add(next);
 
         _views.Clicked += OnViewsClicked;
+        _openLink.Clicked += OnOpenLinkClicked;
+        _pause.Clicked += OnPauseClicked;
         _save.Clicked += OnSaveImageClicked;
         _delete.Clicked += OnDeleteClicked;
         _reply.Clicked += OnReplyClicked;
@@ -173,7 +178,7 @@ public sealed class StoryViewerPage : ContentPage
         {
             Spacing = 8,
             HorizontalOptions = LayoutOptions.Center,
-            Children = { _save, _reply }
+            Children = { _pause, _openLink, _save, _reply }
         };
 
         var bottom = new VerticalStackLayout
@@ -324,6 +329,9 @@ public sealed class StoryViewerPage : ContentPage
         var hasImage = !string.IsNullOrEmpty(story.ImageBase64);
         _image.IsVisible = hasImage;
         _save.IsVisible = hasImage;
+        _openLink.IsVisible = !string.IsNullOrWhiteSpace(story.LinkUrl);
+        _paused = false;
+        _pause.Text = "⏸";
         _image.Source = null;
         var bg = Color.FromArgb(string.IsNullOrEmpty(story.BackgroundHex) ? "#3B6FE8" : story.BackgroundHex);
         _backdropTop.Color = bg;
@@ -380,6 +388,40 @@ public sealed class StoryViewerPage : ContentPage
             viewers.Count == 0 ? Loc.T("stories_no_viewers", "Пока никто") : Loc.T("stories_viewers", "Просмотрели"),
             viewers.Count == 0 ? string.Empty : string.Join("\n", viewers),
             Loc.T("stories_close", "Закрыть"));
+    }
+
+    private void OnPauseClicked(object? sender, EventArgs e)
+    {
+        _paused = !_paused;
+        _pause.Text = _paused ? "▶" : "⏸";
+        if (_paused)
+        {
+            _cts?.Cancel();
+            this.AbortAnimation("story_progress");
+        }
+        else
+        {
+            RestartTimer();
+        }
+    }
+
+    private async void OnOpenLinkClicked(object? sender, EventArgs e)
+    {
+        var link = _items[_index].LinkUrl?.Trim();
+        if (string.IsNullOrWhiteSpace(link)) return;
+        if (!link.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+            !link.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            link = "https://" + link;
+        }
+        try
+        {
+            await Launcher.Default.OpenAsync(new Uri(link));
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("stories_error", "Ошибка"), ex.Message, "OK");
+        }
     }
 
     private async void OnSaveImageClicked(object? sender, EventArgs e)

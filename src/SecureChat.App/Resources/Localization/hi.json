@@ -1151,5 +1151,6 @@
     "profile_duration_forever":  "कभी समाप्त नहीं",
     "profile_duration_hour":  "1 घंटा",
     "profile_duration_day":  "1 दिन",
-    "profile_duration_week":  "1 सप्ताह"
+    "profile_duration_week":  "1 सप्ताह",
+    "stories_link_placeholder":  "लिंक (वैकल्पिक)"
 }

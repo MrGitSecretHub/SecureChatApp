@@ -1151,5 +1151,6 @@
     "profile_duration_forever":  "Не истекает",
     "profile_duration_hour":  "1 час",
     "profile_duration_day":  "1 день",
-    "profile_duration_week":  "1 неделя"
+    "profile_duration_week":  "1 неделя",
+    "stories_link_placeholder":  "Ссылка (необязательно)"
 }

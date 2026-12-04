@@ -13,6 +13,11 @@ public sealed class StoryCreatePage : ContentPage
 
     private readonly StoryService _stories = AppServices.Get<StoryService>();
     private readonly Entry _text = new() { Placeholder = Loc.T("stories_question", "Подпись истории") };
+    private readonly Entry _link = new()
+    {
+        Placeholder = Loc.T("stories_link_placeholder", "Ссылка (необязательно)"),
+        Keyboard = Keyboard.Url
+    };
     private readonly CheckBox _contactsOnly = new() { IsChecked = true };
     private readonly Picker _audience = new() { Title = Loc.T("story_audience", "Audience") };
     private readonly Picker _spacePicker = new() { Title = Loc.T("story_space", "Space"), IsVisible = false };
@@ -129,6 +134,7 @@ public sealed class StoryCreatePage : ContentPage
                     _preview,
                     _removePhoto,
                     _text,
+                    _link,
                     new Label { Text = Loc.T("stories_stickers", "Стикеры"), FontSize = 12, TextColor = Colors.Gray },
                     new ScrollView { Orientation = ScrollOrientation.Horizontal, Content = _stickers },
                     new Label { Text = Loc.T("stories_bg", "Цвет фона"), FontSize = 12, TextColor = Colors.Gray },
@@ -218,7 +224,8 @@ public sealed class StoryCreatePage : ContentPage
         {
             await _stories.PublishAsync(
                 text, _image, _contactsOnly.IsChecked, hours,
-                _background, null, _fontSize, SelectedSpaceId());
+                _background, null, _fontSize, SelectedSpaceId(),
+                _link.Text ?? string.Empty);
             await Navigation.PopAsync();
         }
         catch (Exception ex)

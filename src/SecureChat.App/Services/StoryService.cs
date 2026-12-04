@@ -23,6 +23,7 @@ public sealed class StoryItem
     public int FontSize { get; set; } = 18;
     public string? SpaceId { get; set; }
     public string SpaceName { get; set; } = string.Empty;
+    public string LinkUrl { get; set; } = string.Empty;
 }
 
 internal sealed class StoryContent
@@ -32,6 +33,7 @@ internal sealed class StoryContent
     public string BackgroundHex { get; set; } = "#3B6FE8";
     public string? TextHex { get; set; }
     public int FontSize { get; set; } = 18;
+    public string LinkUrl { get; set; } = string.Empty;
 }
 
 /// <summary>Публикация и загрузка историй с E2E-шифрованием для каждого получателя.</summary>
@@ -147,7 +149,8 @@ public sealed class StoryService
         string backgroundHex = "#3B6FE8",
         string? textHex = null,
         int fontSize = 18,
-        string? spaceId = null)
+        string? spaceId = null,
+        string linkUrl = "")
     {
         var user = _session.User ?? throw new InvalidOperationException("Нет активного аккаунта.");
         var identity = _session.Identity ?? throw new InvalidOperationException("Нет ключей устройства.");
@@ -195,7 +198,8 @@ public sealed class StoryService
             ImageBase64 = imageBase64,
             BackgroundHex = string.IsNullOrWhiteSpace(backgroundHex) ? "#3B6FE8" : backgroundHex,
             TextHex = textHex,
-            FontSize = Math.Clamp(fontSize, 12, 36)
+            FontSize = Math.Clamp(fontSize, 12, 36),
+            LinkUrl = linkUrl?.Trim() ?? string.Empty
         };
         var request = new StoryPublishRequest
         {
@@ -288,7 +292,8 @@ public sealed class StoryService
                     TextHex = content.TextHex,
                     FontSize = content.FontSize,
                     SpaceId = dto.SpaceId,
-                    SpaceName = spaceName
+                    SpaceName = spaceName,
+                    LinkUrl = content.LinkUrl ?? string.Empty
                 });
                 }
                 catch { }

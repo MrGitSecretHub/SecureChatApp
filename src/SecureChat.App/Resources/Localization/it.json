@@ -1151,5 +1151,6 @@
     "profile_duration_forever":  "Non scade",
     "profile_duration_hour":  "1 ora",
     "profile_duration_day":  "1 giorno",
-    "profile_duration_week":  "1 settimana"
+    "profile_duration_week":  "1 settimana",
+    "stories_link_placeholder":  "Link (facoltativo)"
 }

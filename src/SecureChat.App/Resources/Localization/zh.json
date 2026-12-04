@@ -1151,5 +1151,6 @@
     "profile_duration_forever":  "永不过期",
     "profile_duration_hour":  "1 小时",
     "profile_duration_day":  "1 天",
-    "profile_duration_week":  "1 周"
+    "profile_duration_week":  "1 周",
+    "stories_link_placeholder":  "链接（可选）"
 }

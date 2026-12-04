@@ -1151,5 +1151,6 @@
     "profile_duration_forever":  "لا تنتهي",
     "profile_duration_hour":  "ساعة واحدة",
     "profile_duration_day":  "يوم واحد",
-    "profile_duration_week":  "أسبوع واحد"
+    "profile_duration_week":  "أسبوع واحد",
+    "stories_link_placeholder":  "رابط (اختياري)"
 }

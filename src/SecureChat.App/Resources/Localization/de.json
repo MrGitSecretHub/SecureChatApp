@@ -1151,5 +1151,6 @@
     "profile_duration_forever":  "Läuft nie ab",
     "profile_duration_hour":  "1 Stunde",
     "profile_duration_day":  "1 Tag",
-    "profile_duration_week":  "1 Woche"
+    "profile_duration_week":  "1 Woche",
+    "stories_link_placeholder":  "Link (optional)"
 }

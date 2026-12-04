@@ -1151,5 +1151,6 @@
     "profile_duration_forever":  "Never expires",
     "profile_duration_hour":  "1 hour",
     "profile_duration_day":  "1 day",
-    "profile_duration_week":  "1 week"
+    "profile_duration_week":  "1 week",
+    "stories_link_placeholder":  "Link (optional)"
 }

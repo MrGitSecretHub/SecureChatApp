@@ -1151,5 +1151,6 @@
     "profile_duration_forever":  "Süresiz",
     "profile_duration_hour":  "1 saat",
     "profile_duration_day":  "1 gün",
-    "profile_duration_week":  "1 hafta"
+    "profile_duration_week":  "1 hafta",
+    "stories_link_placeholder":  "Bağlantı (isteğe bağlı)"
 }
