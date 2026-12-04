@@ -51,6 +51,73 @@ public sealed class StoryService
         catch { }
     }
 
+    private const string ReplyPrefix = "securechat:story-reply:";
+    private const string ReactionPrefix = "securechat:story-react:";
+
+    public sealed record StoryReaction(string Emoji, string Author);
+    public sealed record StoryReply(string Author, string Text, long SentAtUnixMs);
+
+    /// <summary>Отправить реакцию владельцу истории зашифрованным сообщением.</summary>
+    public async Task SendReactionAsync(string storyId, string ownerUsername, string emoji)
+    {
+        var chat = AppServices.Get<ChatManager>();
+        await chat.RefreshContactProfileAsync(ownerUsername);
+        await chat.SendMessageAsync(
+            ownerUsername,
+            ReactionPrefix + storyId + ":" + emoji);
+    }
+
+    public async Task SendReplyAsync(string storyId, string ownerUsername, string text)
+    {
+        var chat = AppServices.Get<ChatManager>();
+        await chat.RefreshContactProfileAsync(ownerUsername);
+        await chat.SendMessageAsync(
+            ownerUsername,
+            ReplyPrefix + storyId + ":" + text.Trim());
+    }
+
+    /// <summary>Собрать ответы и реакции по истории из локальной переписки.</summary>
+    public async Task<(IReadOnlyList<StoryReaction> Reactions, IReadOnlyList<StoryReply> Replies)>
+        GetInteractionsAsync(string storyId)
+    {
+        var messages = await _store.FindMessagesWithPrefixAsync(ReplyPrefix)
+            .ConfigureAwait(false);
+        var reactions = await _store.FindMessagesWithPrefixAsync(ReactionPrefix)
+            .ConfigureAwait(false);
+
+        var replies = new List<StoryReply>();
+        foreach (var message in messages)
+        {
+            var payload = message.Text![ReplyPrefix.Length..];
+            var separator = payload.IndexOf(':');
+            if (separator <= 0) continue;
+            if (!string.Equals(payload[..separator], storyId, StringComparison.Ordinal)) continue;
+            var author = message.IsMine
+                ? (_session.User?.Username ?? "Вы")
+                : (!string.IsNullOrWhiteSpace(message.SenderUsername)
+                    ? message.SenderUsername
+                    : "Участник");
+            replies.Add(new StoryReply(author, payload[(separator + 1)..], message.SentAtUnixMs));
+        }
+
+        var found = new List<StoryReaction>();
+        foreach (var message in reactions)
+        {
+            var payload = message.Text![ReactionPrefix.Length..];
+            var separator = payload.IndexOf(':');
+            if (separator <= 0) continue;
+            if (!string.Equals(payload[..separator], storyId, StringComparison.Ordinal)) continue;
+            var author = message.IsMine
+                ? (_session.User?.Username ?? "Вы")
+                : (!string.IsNullOrWhiteSpace(message.SenderUsername)
+                    ? message.SenderUsername
+                    : "Участник");
+            found.Add(new StoryReaction(payload[(separator + 1)..], author));
+        }
+
+        return (found, replies.OrderBy(item => item.SentAtUnixMs).ToList());
+    }
+
     public async Task<IReadOnlyList<string>> GetViewersAsync(string storyId)
     {
         if (string.IsNullOrWhiteSpace(storyId) || _session.Token is null) return Array.Empty<string>();

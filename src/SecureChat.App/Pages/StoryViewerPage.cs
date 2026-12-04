@@ -37,6 +37,20 @@ public sealed class StoryViewerPage : ContentPage
         BackgroundColor = Color.FromArgb("#33FFFFFF"),
         IsVisible = false
     };
+    private readonly HorizontalStackLayout _reactions = new()
+    {
+        Spacing = 6,
+        HorizontalOptions = LayoutOptions.Center,
+        IsVisible = false
+    };
+    private readonly Label _interactions = new()
+    {
+        TextColor = Color.FromArgb("#CCFFFFFF"),
+        FontSize = 11,
+        LineBreakMode = LineBreakMode.WordWrap,
+        HorizontalTextAlignment = TextAlignment.Center,
+        IsVisible = false
+    };
     private CancellationTokenSource? _cts;
     private int _index;
 
@@ -130,6 +144,12 @@ public sealed class StoryViewerPage : ContentPage
         _delete.Clicked += OnDeleteClicked;
         _reply.Clicked += OnReplyClicked;
         _replyEntry.Completed += OnReplyCompleted;
+        foreach (var emoji in new[] { "❤️", "😂", "😮", "🔥", "👏", "😢" })
+        {
+            var button = MakeAction(emoji);
+            button.Clicked += OnReactionClicked;
+            _reactions.Children.Add(button);
+        }
         var actions = new HorizontalStackLayout
         {
             Spacing = 8,
@@ -143,7 +163,7 @@ public sealed class StoryViewerPage : ContentPage
             HorizontalOptions = LayoutOptions.Fill,
             VerticalOptions = LayoutOptions.End,
             Padding = new Thickness(12, 0, 12, 16),
-            Children = { _replyEntry, actions }
+            Children = { _interactions, _replyEntry, _reactions, actions }
         };
 
         var overlay = new VerticalStackLayout
@@ -296,9 +316,12 @@ public sealed class StoryViewerPage : ContentPage
         _views.Text = $"👁 {story.ViewCount}";
         _delete.IsVisible = story.IsMine;
         _reply.IsVisible = !story.IsMine;
+        _reactions.IsVisible = !story.IsMine;
+        _interactions.IsVisible = false;
         _replyEntry.IsVisible = false;
         _replyEntry.Text = string.Empty;
         UpdateSegmentColors();
+        _ = LoadInteractionsAsync(story);
 
         if (!story.ViewedByMe)
         {
@@ -354,6 +377,50 @@ public sealed class StoryViewerPage : ContentPage
         RestartTimer();
     }
 
+    private async Task LoadInteractionsAsync(StoryItem story)
+    {
+        if (!story.IsMine)
+        {
+            _interactions.IsVisible = false;
+            return;
+        }
+        try
+        {
+            var (reactions, replies) = await _stories.GetInteractionsAsync(story.Id);
+            var lines = new List<string>();
+            if (reactions.Count > 0)
+            {
+                lines.Add("Реакции: " + string.Join(" ", reactions.GroupBy(r => r.Emoji)
+                    .Select(g => $"{g.Key} ×{g.Count()}")));
+            }
+            foreach (var reply in replies.TakeLast(5))
+            {
+                lines.Add($"{reply.Author}: {reply.Text}");
+            }
+            _interactions.Text = string.Join(Environment.NewLine, lines);
+            _interactions.IsVisible = lines.Count > 0;
+        }
+        catch
+        {
+            _interactions.IsVisible = false;
+        }
+    }
+
+    private async void OnReactionClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button button || _index < 0 || _index >= _items.Count) return;
+        var story = _items[_index];
+        if (story.IsMine) return;
+        try
+        {
+            await _stories.SendReactionAsync(story.Id, story.OwnerUsername, button.Text ?? "❤️");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("stories_error", "Ошибка"), ex.Message, "OK");
+        }
+    }
+
     private void OnReplyClicked(object? sender, EventArgs e)
     {
         _cts?.Cancel();
@@ -372,9 +439,7 @@ public sealed class StoryViewerPage : ContentPage
         _replyEntry.Text = string.Empty;
         try
         {
-            var chat = AppServices.Get<ChatManager>();
-            await chat.RefreshContactProfileAsync(story.OwnerUsername);
-            await chat.SendMessageAsync(story.OwnerUsername, "↪ " + text);
+            await _stories.SendReplyAsync(story.Id, story.OwnerUsername, text);
             await DisplayAlert(Loc.T("stories_reply", "Reply"), Loc.T("stories_reply_sent", "Ответ отправлен"), "OK");
         }
         catch (Exception ex)

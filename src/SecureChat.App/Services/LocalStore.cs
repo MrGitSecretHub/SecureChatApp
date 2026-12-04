@@ -2721,6 +2721,25 @@ public sealed class LocalStore
         finally { _lock.Release(); }
     }
 
+    /// <summary>Находит все сообщения с указанным префиксом текста (ответы/реакции stories).</summary>
+    public async Task<IReadOnlyList<StoredMessage>> FindMessagesWithPrefixAsync(string prefix)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            return _state!.Conversations
+                .SelectMany(conversation => conversation.Messages)
+                .Where(message => message.Text?.StartsWith(prefix, StringComparison.Ordinal) == true)
+                .Select(CloneMessage)
+                .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<StoredStory>> GetActiveStoriesAsync()
     {
         await _lock.WaitAsync();
