@@ -167,14 +167,5 @@ jobs:
             artifacts/SecureChat-*-arm64.apk
             artifacts/SecureChat-*-universal.apk
             artifacts/SecureChat-*-win-x64.zip
-          generate_release_notes: true
-          body: |
-            SecureChat ${{ env.RELEASE_TAG }}
-
-            Артефакты:
-            - `SecureChat-<версия>-arm64.apk` — для телефона
-            - `SecureChat-<версия>-universal.apk` — для телефона и LDPlayer
-            - `SecureChat-<версия>-win-x64.zip` — Windows (exe + DLL)
-
-            Установка: [docs/INSTALL_APK.md](docs/INSTALL_APK.md)
-            Изменения: [docs/RELEASE_NOTES_2.1.md](docs/RELEASE_NOTES_2.1.md)
+          generate_release_notes: false
+          body_path: docs/RELEASE_BODY.md
