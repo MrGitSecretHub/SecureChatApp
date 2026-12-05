@@ -1177,5 +1177,6 @@
     "translate_never":  "Nunca traduzir idiomas",
     "translate_show_original":  "Mostrar original",
     "translate_as_ui":  "Igual à interface",
-    "translate_never_hint":  "Códigos separados por vírgulas: en, ru, de…"
+    "translate_never_hint":  "Códigos separados por vírgulas: en, ru, de…",
+    "translate_progress":  "Traduzindo…"
 }

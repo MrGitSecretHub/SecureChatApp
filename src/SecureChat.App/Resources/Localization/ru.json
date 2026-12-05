@@ -1177,5 +1177,6 @@
     "translate_never":  "Не переводить языки",
     "translate_show_original":  "Показывать оригинал",
     "translate_as_ui":  "Как в интерфейсе",
-    "translate_never_hint":  "Коды через запятую: en, ru, de…"
+    "translate_never_hint":  "Коды через запятую: en, ru, de…",
+    "translate_progress":  "Перевожу…"
 }

@@ -1177,5 +1177,6 @@
     "translate_never":  "不翻译的语言",
     "translate_show_original":  "显示原文",
     "translate_as_ui":  "与界面一致",
-    "translate_never_hint":  "逗号分隔代码：en, ru, de…"
+    "translate_never_hint":  "逗号分隔代码：en, ru, de…",
+    "translate_progress":  "翻译中…"
 }

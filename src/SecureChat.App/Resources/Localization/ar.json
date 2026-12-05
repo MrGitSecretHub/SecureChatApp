@@ -1177,5 +1177,6 @@
     "translate_never":  "لغات لا تُترجم",
     "translate_show_original":  "إظهار الأصل",
     "translate_as_ui":  "مثل الواجهة",
-    "translate_never_hint":  "رموز مفصولة بفواصل: en، ru، de…"
+    "translate_never_hint":  "رموز مفصولة بفواصل: en، ru، de…",
+    "translate_progress":  "جارٍ الترجمة…"
 }

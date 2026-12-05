@@ -2996,27 +2996,40 @@ public partial class ChatView : ContentView
 
     private async void OnActionTranslateClicked(object sender, EventArgs e)
     {
-        if (GetMessage(sender) is not { } message) return;
-        var text = message.DisplayText;
-        if (string.IsNullOrWhiteSpace(text)) return;
+        CrashLog.Step("translate clicked");
+        if (GetMessage(sender) is not { } message)
+        {
+            CrashLog.Step("translate: message not found");
+            return;
+        }
 
-        var page = HostPage;
-        if (page is null) return;
+        var text = message.DisplayText;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            CrashLog.Step("translate: empty text");
+            return;
+        }
 
         var localization = AppServices.Get<LocalizationService>();
-        var language = LocalizationService.Languages
-            .FirstOrDefault(item => item.Code == localization.Language).Name ?? localization.Language;
-
         try
         {
             var settings = AppServices.Get<TranslationSettingsService>();
             var target = settings.ResolveTarget(localization.Language);
+            CrashLog.Step($"translate: target={target} len={text.Length}");
+            message.SetTranslation(Loc.T("translate_progress", "Перевожу…"));
             var translated = await AppServices.Get<AiService>().TranslateAsync(text, target);
             message.SetTranslation(translated, !settings.ShowOriginal);
+            CrashLog.Step($"translate ok len={translated.Length}");
         }
         catch (Exception ex)
         {
-            await page.DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+            CrashLog.Step($"translate error: {ex.Message}");
+            message.SetTranslation(null);
+            var page = Application.Current?.MainPage;
+            if (page is not null)
+            {
+                await page.DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+            }
         }
     }
 
