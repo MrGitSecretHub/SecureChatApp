@@ -19,17 +19,24 @@ public static class AiProviders
         new AiProvider("mistral", "Mistral", "https://api.mistral.ai/v1", true, "mistral-small-latest"),
         new AiProvider("together", "Together AI", "https://api.together.xyz/v1", true, "meta-llama/Llama-3.3-70B-Instruct-Turbo"),
 
-        // Доступно в РФ, OpenAI-совместимый API по ключу.
-        new AiProvider("proxyapi", "ProxyAPI (РФ)", "https://api.proxyapi.ru/openai/v1", true, "gpt-4o-mini"),
-        new AiProvider("yandex", "YandexGPT (РФ)", "https://llm.api.cloud.yandex.net/v1", true, "yandexgpt"),
-
-        // GigaChat требует OAuth-токен вместо обычного API-ключа;
-        // оставляем пресет для продвинутых пользователей.
-        new AiProvider("gigachat", "GigaChat (РФ)", "https://gigachat.devices.sberbank.ru/api/v1", true, "GigaChat"),
+        // Зарубежные сервисы, доступные с российского IP без VPN.
+        new AiProvider("zhipu", "Zhipu GLM / Z AI", "https://open.bigmodel.cn/api/paas/v4", true, "glm-4.7-flash"),
+        new AiProvider("qwen", "Qwen / DashScope", "https://dashscope.aliyuncs.com/compatible-mode/v1", true, "qwen-plus"),
+        new AiProvider("ovh", "OVHcloud AI", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", false, "Qwen3.5-397B"),
 
         new AiProvider("ollama", "Ollama (локально)", "http://localhost:11434/v1", false, "llama3.2")
     };
 
-    public static AiProvider Get(string? code) =>
-        All.FirstOrDefault(item => item.Code == code) ?? All[0];
+    public static AiProvider Get(string? code)
+    {
+        var found = All.FirstOrDefault(item => item.Code == code);
+        if (found is not null) return found;
+
+        // Удалённые российские пресеты мягко переносим на DeepSeek.
+        if (code is "proxyapi" or "yandex" or "gigachat")
+        {
+            return All.First(item => item.Code == "deepseek");
+        }
+        return All[0];
+    }
 }
