@@ -107,6 +107,11 @@ public sealed class GroupsPage : ContentPage
 
     private async void OnCreateClicked(object? sender, EventArgs e)
     {
+        await Navigation.PushAsync(new SpaceCreatePage(groupOnly: true));
+    }
+
+    private async void OnCreateGroupLegacyClicked(object? sender, EventArgs e)
+    {
         var name = await DisplayPromptAsync(
             Loc.T("group_create", "Создать группу"),
             Loc.T("group_name", "Название группы"));

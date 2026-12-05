@@ -1194,5 +1194,8 @@
     "group_invite_hint":  "Usuário",
     "group_invited":  "Membro convidado.",
     "group_empty":  "Nenhum grupo ainda.",
-    "group_message_hint":  "Mensagem ao grupo…"
+    "group_message_hint":  "Mensagem ao grupo…",
+    "space_create_hint":  "O espaço é criptografado com uma chave compartilhada. Membros são adicionados por usuário.",
+    "space_public":  "Espaço público",
+    "space_create_failed":  "Falha ao criar espaço"
 }

@@ -1194,5 +1194,8 @@
     "group_invite_hint":  "اسم المستخدم",
     "group_invited":  "تمت دعوة العضو.",
     "group_empty":  "لا توجد مجموعات بعد.",
-    "group_message_hint":  "رسالة إلى المجموعة…"
+    "group_message_hint":  "رسالة إلى المجموعة…",
+    "space_create_hint":  "المساحة مشفرة بمفتاح مشترك. يُضاف الأعضاء باسم المستخدم.",
+    "space_public":  "مساحة عامة",
+    "space_create_failed":  "تعذر إنشاء المساحة"
 }

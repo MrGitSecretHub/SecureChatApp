@@ -1194,5 +1194,8 @@
     "group_invite_hint":  "Benutzername",
     "group_invited":  "Mitglied eingeladen.",
     "group_empty":  "Noch keine Gruppen.",
-    "group_message_hint":  "Nachricht an Gruppe…"
+    "group_message_hint":  "Nachricht an Gruppe…",
+    "space_create_hint":  "Der Raum wird mit einem gemeinsamen Schlüssel verschlüsselt. Mitglieder werden per Benutzername hinzugefügt.",
+    "space_public":  "Öffentlicher Raum",
+    "space_create_failed":  "Raum konnte nicht erstellt werden"
 }

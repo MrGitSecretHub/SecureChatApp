@@ -1194,5 +1194,8 @@
     "group_invite_hint":  "Kullanıcı adı",
     "group_invited":  "Üye davet edildi.",
     "group_empty":  "Henüz grup yok.",
-    "group_message_hint":  "Gruba mesaj…"
+    "group_message_hint":  "Gruba mesaj…",
+    "space_create_hint":  "Alan paylaşılan bir anahtarla şifrelenir. Üyeler kullanıcı adıyla eklenir.",
+    "space_public":  "Herkese açık alan",
+    "space_create_failed":  "Alan oluşturulamadı"
 }

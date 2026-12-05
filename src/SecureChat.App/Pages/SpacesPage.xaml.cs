@@ -580,6 +580,11 @@ public partial class SpacesPage : ContentPage
 
     private async void OnCreateClicked(object sender, EventArgs e)
     {
+        await Navigation.PushAsync(new SpaceCreatePage());
+    }
+
+    private async void OnCreateSpaceLegacyClicked(object sender, EventArgs e)
+    {
         var name = await DisplayPromptAsync(
             Loc.T("rs_109", "Новое пространство"),
             Loc.T("rs_019", "Введите название:"),

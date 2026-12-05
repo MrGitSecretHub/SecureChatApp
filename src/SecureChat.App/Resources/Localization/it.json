@@ -1194,5 +1194,8 @@
     "group_invite_hint":  "Nome utente",
     "group_invited":  "Membro invitato.",
     "group_empty":  "Nessun gruppo.",
-    "group_message_hint":  "Messaggio al gruppo…"
+    "group_message_hint":  "Messaggio al gruppo…",
+    "space_create_hint":  "Lo spazio è cifrato con una chiave condivisa. I membri si aggiungono per nome utente.",
+    "space_public":  "Spazio pubblico",
+    "space_create_failed":  "Impossibile creare lo spazio"
 }

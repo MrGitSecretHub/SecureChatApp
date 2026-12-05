@@ -1194,5 +1194,8 @@
     "group_invite_hint":  "用户名",
     "group_invited":  "成员已邀请。",
     "group_empty":  "暂无群组。",
-    "group_message_hint":  "发送到群组…"
+    "group_message_hint":  "发送到群组…",
+    "space_create_hint":  "空间使用共享密钥加密。按用户名添加成员。",
+    "space_public":  "公开空间",
+    "space_create_failed":  "创建空间失败"
 }

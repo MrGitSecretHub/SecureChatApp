@@ -1194,5 +1194,8 @@
     "group_invite_hint":  "Username",
     "group_invited":  "Member invited.",
     "group_empty":  "No groups yet.",
-    "group_message_hint":  "Message to group…"
+    "group_message_hint":  "Message to group…",
+    "space_create_hint":  "The space is encrypted with a shared key. Members are added by username.",
+    "space_public":  "Public space",
+    "space_create_failed":  "Failed to create space"
 }
