@@ -449,10 +449,14 @@ public sealed class StoryViewerPage : ContentPage
     private async void OnViewsClicked(object? sender, EventArgs e)
     {
         var viewers = await _stories.GetViewersAsync(_items[_index].Id);
-        await DisplayAlert(
-            viewers.Count == 0 ? Loc.T("stories_no_viewers", "Пока никто") : Loc.T("stories_viewers", "Просмотрели"),
-            viewers.Count == 0 ? string.Empty : string.Join("\n", viewers),
-            Loc.T("stories_close", "Закрыть"));
+        if (viewers.Count == 0)
+        {
+            await DisplayAlert(Loc.T("stories_viewers", "Просмотрели"),
+                Loc.T("stories_no_viewers", "Пока никто"), Loc.T("stories_close", "Закрыть"));
+            return;
+        }
+
+        await Navigation.PushAsync(new StoryViewersPage(viewers));
     }
 
     private void OnPauseClicked(object? sender, EventArgs e)
