@@ -161,6 +161,17 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Resolve release notes
+        shell: bash
+        run: |
+          tag="${RELEASE_TAG}"
+          notes="docs/releases/${tag}.md"
+          if [ ! -f "$notes" ]; then
+            notes="docs/RELEASE_BODY.md"
+          fi
+          cp "$notes" release_body.md
+          echo "Using $notes"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -171,4 +182,4 @@ jobs:
             artifacts/SecureChat-*-universal.apk
             artifacts/SecureChat-*-win-x64.zip
           generate_release_notes: false
-          body_path: docs/RELEASE_BODY.md
+          body_path: release_body.md
