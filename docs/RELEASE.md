@@ -58,6 +58,18 @@ dotnet publish src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Rel
 из `src\SecureChat.Server` и проверить `https://localhost:5443/api/health`
 → `{"status":"ok"}`.
 
+## Локальная папка Release
+
+CI собирает артефакты на сервере GitHub и не может записать их на ваш ПК.
+Чтобы скачать готовый релиз в `publish\release\<версия>`, выполните:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\sync-release.ps1 -Tag v2.15.0
+```
+
+Без `-Tag` будет использован последний релиз. Windows ZIP автоматически
+распаковывается в `publish\release\<версия>\win`.
+
 ## Проверка артефакта из GitHub Release
 
 Скачайте APK из Release и сверьте его с локальной сборкой:
