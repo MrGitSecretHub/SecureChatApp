@@ -1161,5 +1161,9 @@
     "stories_exclude_title":  "排除某些人",
     "stories_exclude_hint":  "被选中的人将看不到这条动态。",
     "stories_exclude":  "🙈 排除",
-    "stories_excluded_count":  "已排除"
+    "stories_excluded_count":  "已排除",
+    "stories_choose_video":  "动态视频",
+    "stories_video_too_large":  "视频过大（最大 4 MB）。",
+    "stories_video_limit":  "视频不超过 4 MB，最多 6 位接收者。",
+    "stories_highlight_saved":  "已添加到精选动态。"
 }

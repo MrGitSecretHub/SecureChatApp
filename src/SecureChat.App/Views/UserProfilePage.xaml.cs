@@ -182,6 +182,71 @@ public partial class UserProfilePage : ContentPage
                 // Битый аватар — остаётся заглушка с буквой.
             }
         }
+
+        _ = RenderHighlightsAsync(profile);
+    }
+
+    private async Task RenderHighlightsAsync(UserProfileDto profile)
+    {
+        HighlightsRow.Children.Clear();
+        HighlightsRow.IsVisible = false;
+        if (!string.Equals(profile.Username, AppServices.Get<AppSession>().Username,
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            var highlights = await AppServices.Get<StoryService>().GetHighlightsAsync();
+            if (highlights.Count == 0) return;
+
+            for (var i = 0; i < highlights.Count; i++)
+            {
+                var item = highlights[i];
+                var content = new Border
+                {
+                    WidthRequest = 64,
+                    HeightRequest = 64,
+                    StrokeThickness = 2,
+                    Stroke = (Color)Application.Current!.Resources["Accent"],
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 32 },
+                    BackgroundColor = Color.FromArgb(item.BackgroundHex),
+                    HorizontalOptions = LayoutOptions.Center,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                if (!string.IsNullOrWhiteSpace(item.ImageBase64))
+                {
+                    try
+                    {
+                        var bytes = Convert.FromBase64String(item.ImageBase64);
+                        content.Content = new Image
+                        {
+                            Source = ImageSource.FromStream(() => new MemoryStream(bytes)),
+                            Aspect = Aspect.AspectFill
+                        };
+                    }
+                    catch { }
+                }
+                content.Content ??= new Label
+                {
+                    Text = string.IsNullOrWhiteSpace(item.Text) ? "⭐" : item.Text[..1].ToUpperInvariant(),
+                    FontSize = 20,
+                    TextColor = Colors.White,
+                    HorizontalTextAlignment = TextAlignment.Center,
+                    VerticalTextAlignment = TextAlignment.Center
+                };
+
+                var index = i;
+                var tap = new TapGestureRecognizer();
+                tap.Tapped += async (_, _) =>
+                    await Navigation.PushAsync(new StoryViewerPage(highlights, index));
+                content.GestureRecognizers.Add(tap);
+                HighlightsRow.Children.Add(content);
+            }
+            HighlightsRow.IsVisible = true;
+        }
+        catch { }
     }
 
     /// <summary>

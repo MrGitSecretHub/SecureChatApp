@@ -1161,5 +1161,9 @@
     "stories_exclude_title":  "Kişileri hariç tut",
     "stories_exclude_hint":  "Seçilen kişiler bu hikâyeyi göremez.",
     "stories_exclude":  "🙈 Hariç tut",
-    "stories_excluded_count":  "Hariç tutulan"
+    "stories_excluded_count":  "Hariç tutulan",
+    "stories_choose_video":  "Hikâye için video",
+    "stories_video_too_large":  "Video çok büyük (en fazla 4 MB).",
+    "stories_video_limit":  "Video en fazla 4 MB, alıcı en fazla 6.",
+    "stories_highlight_saved":  "Öne çıkan hikâyelere eklendi."
 }

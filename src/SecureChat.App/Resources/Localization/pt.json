@@ -1161,5 +1161,9 @@
     "stories_exclude_title":  "Excluir pessoas",
     "stories_exclude_hint":  "As pessoas selecionadas não verão este status.",
     "stories_exclude":  "🙈 Excluir",
-    "stories_excluded_count":  "Excluídos"
+    "stories_excluded_count":  "Excluídos",
+    "stories_choose_video":  "Vídeo para o status",
+    "stories_video_too_large":  "Vídeo muito grande (máximo 4 MB).",
+    "stories_video_limit":  "Vídeo até 4 MB, no máximo 6 destinatários.",
+    "stories_highlight_saved":  "Adicionado aos destaques."
 }

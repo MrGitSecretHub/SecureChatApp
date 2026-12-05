@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using SecureChat.App.Services;
+using SecureChat.App.Views;
 
 namespace SecureChat.App.Pages;
 
@@ -13,6 +14,13 @@ public sealed class StoryViewerPage : ContentPage
     private readonly BoxView _backdropBottom = new() { Color = Color.FromArgb("#0B1220") };
     private readonly Image _avatar = new() { Aspect = Aspect.AspectFill, WidthRequest = 34, HeightRequest = 34, IsVisible = false };
     private readonly Image _image = new() { Aspect = Aspect.AspectFill, IsVisible = false };
+    private readonly GifWebView _video = new()
+    {
+        MediaKind = "Video",
+        SurfaceHex = "#000000",
+        IsVisible = false
+    };
+    private readonly Button _highlight = MakeGhost("⭐");
     private readonly Grid _segments = new() { ColumnSpacing = 4, HeightRequest = 4, Margin = new Thickness(12, 10, 12, 0) };
     private readonly Label _name = new() { TextColor = Colors.White, FontAttributes = FontAttributes.Bold, FontSize = 15 };
     private readonly Label _time = new() { TextColor = Color.FromArgb("#CCFFFFFF"), FontSize = 11 };
@@ -210,6 +218,7 @@ public sealed class StoryViewerPage : ContentPage
         _openLink.Clicked += OnOpenLinkClicked;
         _pause.Clicked += OnPauseClicked;
         _save.Clicked += OnSaveImageClicked;
+        _highlight.Clicked += OnHighlightClicked;
         _delete.Clicked += OnDeleteClicked;
         _reply.Clicked += OnReplyClicked;
         _replyEntry.Completed += OnReplyCompleted;
@@ -223,7 +232,7 @@ public sealed class StoryViewerPage : ContentPage
         {
             Spacing = 8,
             HorizontalOptions = LayoutOptions.Center,
-            Children = { _pause, _openLink, _save, _reply }
+            Children = { _pause, _highlight, _openLink, _save, _reply }
         };
 
         var bottom = new VerticalStackLayout
@@ -268,6 +277,7 @@ public sealed class StoryViewerPage : ContentPage
         _backdrop.Children.Add(_backdropBottom);
         Grid.SetRow(_backdrop, 0); Grid.SetColumn(_backdrop, 0); root.Children.Add(_backdrop);
         Grid.SetRow(_image, 0); Grid.SetColumn(_image, 0); root.Children.Add(_image);
+        Grid.SetRow(_video, 0); Grid.SetColumn(_video, 0); root.Children.Add(_video);
         Grid.SetRow(taps, 0); Grid.SetColumn(taps, 0); root.Children.Add(taps);
         Grid.SetRow(overlay, 0); Grid.SetColumn(overlay, 0); root.Children.Add(overlay);
         Content = root;
@@ -372,8 +382,17 @@ public sealed class StoryViewerPage : ContentPage
         _captionLabel.FormattedText = BuildCaption(story.Text, captionSize, captionColor);
 
         var hasImage = !string.IsNullOrEmpty(story.ImageBase64);
-        _image.IsVisible = hasImage;
-        _save.IsVisible = hasImage;
+        var hasVideo = !string.IsNullOrEmpty(story.VideoBase64);
+        _image.IsVisible = hasImage && !hasVideo;
+        _video.IsVisible = hasVideo;
+        _video.Bytes = hasVideo
+            ? Convert.FromBase64String(story.VideoBase64)
+            : null;
+        _video.MediaContentType = string.IsNullOrWhiteSpace(story.VideoContentType)
+            ? "video/mp4"
+            : story.VideoContentType;
+        _save.IsVisible = hasImage || hasVideo;
+        _highlight.IsVisible = story.IsMine;
         _openLink.IsVisible = !string.IsNullOrWhiteSpace(story.LinkUrl);
         _paused = false;
         _pause.Text = "⏸";
@@ -470,15 +489,38 @@ public sealed class StoryViewerPage : ContentPage
         }
     }
 
+    private async void OnHighlightClicked(object? sender, EventArgs e)
+    {
+        var story = _items[_index];
+        if (!story.IsMine) return;
+        try
+        {
+            await _stories.SaveHighlightAsync(story);
+            await DisplayAlert(Loc.T("common_ok", "OK"),
+                Loc.T("stories_highlight_saved", "Добавлено в избранные истории."), "OK");
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("stories_error", "Ошибка"), ex.Message, "OK");
+        }
+    }
+
     private async void OnSaveImageClicked(object? sender, EventArgs e)
     {
         var story = _items[_index];
-        if (string.IsNullOrWhiteSpace(story.ImageBase64)) return;
+        var isVideo = !string.IsNullOrWhiteSpace(story.VideoBase64);
+        if (string.IsNullOrWhiteSpace(story.ImageBase64) && !isVideo) return;
         try
         {
-            var bytes = Convert.FromBase64String(story.ImageBase64);
+            var bytes = isVideo
+                ? Convert.FromBase64String(story.VideoBase64)
+                : Convert.FromBase64String(story.ImageBase64);
+            var extension = isVideo ? "mp4" : "jpg";
+            var contentType = isVideo
+                ? (string.IsNullOrWhiteSpace(story.VideoContentType) ? "video/mp4" : story.VideoContentType)
+                : "image/jpeg";
             var path = await AppServices.Get<MediaSaveService>().SaveAsync(
-                $"securechat-story-{story.Id}.jpg", "image/jpeg", bytes);
+                $"securechat-story-{story.Id}.{extension}", contentType, bytes);
             await DisplayAlert(Loc.T("common_ok", "OK"), path, "OK");
         }
         catch (Exception ex)

@@ -42,7 +42,11 @@ public sealed class StoryCreatePage : ContentPage
     private readonly Label _fontValue = new() { Text = "18", WidthRequest = 34, HorizontalTextAlignment = TextAlignment.Center, VerticalOptions = LayoutOptions.Center };
     private readonly Picker _lifetime = new() { Title = Loc.T("stories_lifetime", "Время жизни") };
     private readonly Button _removePhoto = new() { Text = Loc.T("stories_remove_photo", "Убрать фото"), IsVisible = false };
+    private readonly Button _pickVideo = new() { Text = "📹 " + Loc.T("stories_choose_video", "Видео") };
+    private readonly Label _videoInfo = new() { IsVisible = false, FontSize = 12 };
     private string _image = string.Empty;
+    private string _video = string.Empty;
+    private string _videoContentType = string.Empty;
     private string _background = Backgrounds[0];
     private readonly string? _spaceId;
     private int _fontSize = 18;
@@ -105,6 +109,7 @@ public sealed class StoryCreatePage : ContentPage
 
         var pick = new Button { Text = "📷 " + Loc.T("stories_choose_photo", "Выбрать фото") };
         pick.Clicked += OnPickClicked;
+        _pickVideo.Clicked += OnPickVideoClicked;
         _removePhoto.Clicked += (_, _) =>
         {
             _image = string.Empty;
@@ -168,6 +173,8 @@ public sealed class StoryCreatePage : ContentPage
                     close,
                     new Label { Text = Loc.T("stories_create_hint", "История будет доступна 24 часа"), FontSize = 12, TextColor = Colors.Gray },
                     pick,
+                    _pickVideo,
+                    _videoInfo,
                     _preview,
                     _removePhoto,
                     _text,
@@ -244,10 +251,45 @@ public sealed class StoryCreatePage : ContentPage
         }
     }
 
+    private async void OnPickVideoClicked(object? sender, EventArgs e)
+    {
+        try
+        {
+            var file = await MediaPicker.Default.PickVideoAsync(new MediaPickerOptions
+            {
+                Title = Loc.T("stories_choose_video", "Видео для истории")
+            });
+            if (file is null) return;
+            using var stream = await file.OpenReadAsync();
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            var bytes = memory.ToArray();
+            // 4 МБ × до 6 получателей укладываются в лимит сервера 32 МБ.
+            if (bytes.Length > 4 * 1024 * 1024)
+            {
+                await DisplayAlert(Loc.T("stories_error", "Ошибка"),
+                    Loc.T("stories_video_too_large", "Видео слишком большое (максимум 4 МБ)."), "OK");
+                return;
+            }
+            _video = Convert.ToBase64String(bytes);
+            _videoContentType = file.ContentType ?? "video/mp4";
+            _image = string.Empty;
+            _preview.IsVisible = false;
+            _removePhoto.IsVisible = false;
+            _videoInfo.Text = Loc.T("stories_video_limit", "Видео <= 4 МБ, получателей не больше 6.");
+            _videoInfo.IsVisible = true;
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("stories_error", "Ошибка"), ex.Message, "OK");
+        }
+    }
+
     private async void OnPublishClicked(object? sender, EventArgs e)
     {
         var text = _text.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(_image))
+        if (string.IsNullOrEmpty(text) && string.IsNullOrEmpty(_image) &&
+            string.IsNullOrEmpty(_video))
         {
             await DisplayAlert(Loc.T("stories_error", "Ошибка"), Loc.T("stories_not_enough", "Добавьте текст или фото."), "OK");
             return;
@@ -285,7 +327,9 @@ public sealed class StoryCreatePage : ContentPage
                 _background, null, _fontSize, SelectedSpaceId(),
                 _link.Text ?? string.Empty,
                 sticker,
-                _excluded);
+                _excluded,
+                _video,
+                _videoContentType);
             await Navigation.PopAsync();
         }
         catch (Exception ex)

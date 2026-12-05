@@ -1161,5 +1161,9 @@
     "stories_exclude_title":  "Personen ausschließen",
     "stories_exclude_hint":  "Ausgewählte Personen sehen diese Story nicht.",
     "stories_exclude":  "🙈 Personen ausschließen",
-    "stories_excluded_count":  "Ausgeschlossen"
+    "stories_excluded_count":  "Ausgeschlossen",
+    "stories_choose_video":  "Video für die Story",
+    "stories_video_too_large":  "Video zu groß (maximal 4 MB).",
+    "stories_video_limit":  "Video bis 4 MB, höchstens 6 Empfänger.",
+    "stories_highlight_saved":  "Zu den Story-Highlights hinzugefügt."
 }

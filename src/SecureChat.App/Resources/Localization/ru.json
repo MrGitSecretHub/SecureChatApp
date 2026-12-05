@@ -1161,5 +1161,9 @@
     "stories_exclude_title":  "Исключить людей",
     "stories_exclude_hint":  "Выбранные люди не увидят эту историю.",
     "stories_exclude":  "🙈 Исключить людей",
-    "stories_excluded_count":  "Исключено"
+    "stories_excluded_count":  "Исключено",
+    "stories_choose_video":  "Видео для истории",
+    "stories_video_too_large":  "Видео слишком большое (максимум 4 МБ).",
+    "stories_video_limit":  "Видео до 4 МБ, получателей не больше 6.",
+    "stories_highlight_saved":  "Добавлено в избранные истории."
 }

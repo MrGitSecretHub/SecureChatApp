@@ -37,6 +37,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<ScheduledPostService>();
         builder.Services.AddSingleton<AiSettingsService>();
         builder.Services.AddSingleton<AiChatStore>();
+        builder.Services.AddSingleton<StoryHighlightStore>();
         builder.Services.AddSingleton<AiService>();
 
 #if ANDROID

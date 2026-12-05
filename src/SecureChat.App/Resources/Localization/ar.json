@@ -1161,5 +1161,9 @@
     "stories_exclude_title":  "استبعاد أشخاص",
     "stories_exclude_hint":  "لن يرى الأشخاص المحددون هذه القصة.",
     "stories_exclude":  "🙈 استبعاد",
-    "stories_excluded_count":  "مستبعدون"
+    "stories_excluded_count":  "مستبعدون",
+    "stories_choose_video":  "فيديو للقصة",
+    "stories_video_too_large":  "الفيديو كبير جدًا (الحد الأقصى 4 ميغابايت).",
+    "stories_video_limit":  "فيديو حتى 4 ميغابايت، 6 مستلمين كحد أقصى.",
+    "stories_highlight_saved":  "تمت الإضافة إلى القصص المميزة."
 }

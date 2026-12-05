@@ -1161,5 +1161,9 @@
     "stories_exclude_title":  "लोगों को हटाएँ",
     "stories_exclude_hint":  "चुने गए लोग यह स्टोरी नहीं देखेंगे।",
     "stories_exclude":  "🙈 हटाएँ",
-    "stories_excluded_count":  "हटाए गए"
+    "stories_excluded_count":  "हटाए गए",
+    "stories_choose_video":  "स्टोरी के लिए वीडियो",
+    "stories_video_too_large":  "वीडियो बहुत बड़ा है (अधिकतम 4 MB)।",
+    "stories_video_limit":  "वीडियो 4 MB तक, अधिकतम 6 प्राप्तकर्ता।",
+    "stories_highlight_saved":  "फ़ीचर्ड स्टोरीज़ में जोड़ा गया।"
 }

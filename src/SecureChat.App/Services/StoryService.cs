@@ -24,6 +24,8 @@ public sealed class StoryItem
     public string? SpaceId { get; set; }
     public string SpaceName { get; set; } = string.Empty;
     public string LinkUrl { get; set; } = string.Empty;
+    public string VideoBase64 { get; set; } = string.Empty;
+    public string VideoContentType { get; set; } = string.Empty;
     public StorySticker? Sticker { get; set; }
 }
 
@@ -38,6 +40,8 @@ internal sealed class StoryContent
     public string? TextHex { get; set; }
     public int FontSize { get; set; } = 18;
     public string LinkUrl { get; set; } = string.Empty;
+    public string VideoBase64 { get; set; } = string.Empty;
+    public string VideoContentType { get; set; } = string.Empty;
     public StorySticker? Sticker { get; set; }
 }
 
@@ -47,6 +51,7 @@ public sealed class StoryService
     private readonly ApiClient _api = AppServices.Get<ApiClient>();
     private readonly AppSession _session = AppServices.Get<AppSession>();
     private readonly LocalStore _store = AppServices.Get<LocalStore>();
+    private readonly StoryHighlightStore _highlights = AppServices.Get<StoryHighlightStore>();
 
     public async Task MarkViewedAsync(string storyId)
     {
@@ -225,6 +230,48 @@ public sealed class StoryService
         catch { }
     }
 
+    /// <summary>Сохранить историю в избранное своего профиля.</summary>
+    public Task SaveHighlightAsync(StoryItem story) =>
+        _highlights.AddAsync(new StoryHighlight
+        {
+            Id = story.Id,
+            Text = story.Text,
+            ImageBase64 = story.ImageBase64,
+            VideoBase64 = story.VideoBase64,
+            VideoContentType = story.VideoContentType,
+            BackgroundHex = story.BackgroundHex,
+            TextHex = story.TextHex,
+            FontSize = story.FontSize,
+            LinkUrl = story.LinkUrl,
+            Sticker = story.Sticker
+        });
+
+    public async Task<IReadOnlyList<StoryItem>> GetHighlightsAsync()
+    {
+        var items = await _highlights.LoadAsync();
+        return items.Select(item => new StoryItem
+        {
+            Id = item.Id,
+            OwnerUsername = _session.Username,
+            Text = item.Text,
+            ImageBase64 = item.ImageBase64,
+            VideoBase64 = item.VideoBase64,
+            VideoContentType = item.VideoContentType,
+            AvatarBase64 = _session.AvatarBase64,
+            CreatedAtUnixMs = item.SavedAtUnixMs,
+            ExpiresAtUnixMs = long.MaxValue,
+            IsMine = true,
+            ViewedByMe = true,
+            BackgroundHex = item.BackgroundHex,
+            TextHex = item.TextHex,
+            FontSize = item.FontSize,
+            LinkUrl = item.LinkUrl,
+            Sticker = item.Sticker
+        }).ToList();
+    }
+
+    public Task RemoveHighlightAsync(string id) => _highlights.RemoveAsync(id);
+
     public async Task PublishAsync(
         string text,
         string imageBase64,
@@ -236,7 +283,9 @@ public sealed class StoryService
         string? spaceId = null,
         string linkUrl = "",
         StorySticker? sticker = null,
-        IReadOnlyCollection<string>? excludedUsernames = null)
+        IReadOnlyCollection<string>? excludedUsernames = null,
+        string videoBase64 = "",
+        string videoContentType = "")
     {
         var user = _session.User ?? throw new InvalidOperationException("Нет активного аккаунта.");
         var identity = _session.Identity ?? throw new InvalidOperationException("Нет ключей устройства.");
@@ -286,6 +335,13 @@ public sealed class StoryService
                 .ToList();
         }
 
+        // Видео внутри E2E-конверта во много раз больше текста: сервер
+        // ограничивает суммарный размер конвертов 32 МБ.
+        if (!string.IsNullOrWhiteSpace(videoBase64) && recipients.Count > 6)
+        {
+            recipients = recipients.Take(6).ToList();
+        }
+
         if (recipients.Count == 0)
             throw new InvalidOperationException("Нет получателей для истории.");
 
@@ -297,6 +353,8 @@ public sealed class StoryService
             TextHex = textHex,
             FontSize = Math.Clamp(fontSize, 12, 36),
             LinkUrl = linkUrl?.Trim() ?? string.Empty,
+            VideoBase64 = videoBase64 ?? string.Empty,
+            VideoContentType = videoContentType ?? string.Empty,
             Sticker = sticker
         };
         var request = new StoryPublishRequest
@@ -392,6 +450,8 @@ public sealed class StoryService
                     SpaceId = dto.SpaceId,
                     SpaceName = spaceName,
                     LinkUrl = content.LinkUrl ?? string.Empty,
+                    VideoBase64 = content.VideoBase64 ?? string.Empty,
+                    VideoContentType = content.VideoContentType ?? string.Empty,
                     Sticker = content.Sticker
                 });
                 }

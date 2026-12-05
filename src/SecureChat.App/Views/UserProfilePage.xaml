@@ -95,6 +95,11 @@
                             </VerticalStackLayout>
                         </HorizontalStackLayout>
 
+                        <!-- Избранные истории -->
+                        <HorizontalStackLayout x:Name="HighlightsRow"
+                                               Spacing="10"
+                                               IsVisible="False" />
+
                         <!-- О себе -->
                         <VerticalStackLayout x:Name="BioSection" Spacing="2" IsVisible="False">
                             <Label Text="О себе"
