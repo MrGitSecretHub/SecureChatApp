@@ -1179,5 +1179,6 @@
     "translate_as_ui":  "Come l\u0027interfaccia",
     "translate_never_hint":  "Codici separati da virgole: en, ru, de…",
     "translate_progress":  "Traduzione…",
-    "translate_show_translation":  "Mostra traduzione"
+    "translate_show_translation":  "Mostra traduzione",
+    "ai_default_model_used":  "Modello predefinito usato: {0}"
 }

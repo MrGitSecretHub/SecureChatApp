@@ -1179,5 +1179,6 @@
     "translate_as_ui":  "مثل الواجهة",
     "translate_never_hint":  "رموز مفصولة بفواصل: en، ru، de…",
     "translate_progress":  "جارٍ الترجمة…",
-    "translate_show_translation":  "إظهار الترجمة"
+    "translate_show_translation":  "إظهار الترجمة",
+    "ai_default_model_used":  "تم استخدام النموذج الافتراضي: {0}"
 }

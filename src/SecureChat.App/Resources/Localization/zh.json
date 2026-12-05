@@ -1179,5 +1179,6 @@
     "translate_as_ui":  "与界面一致",
     "translate_never_hint":  "逗号分隔代码：en, ru, de…",
     "translate_progress":  "翻译中…",
-    "translate_show_translation":  "显示翻译"
+    "translate_show_translation":  "显示翻译",
+    "ai_default_model_used":  "已使用默认模型：{0}"
 }

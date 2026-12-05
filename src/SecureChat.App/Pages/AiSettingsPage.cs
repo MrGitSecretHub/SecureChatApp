@@ -117,7 +117,17 @@ public sealed class AiSettingsPage : ContentPage
         }
         catch (Exception ex)
         {
-            await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+            // Некоторые провайдеры не поддерживают /models — используем
+            // предустановленную модель вместо ручного ввода.
+            _model.Items.Clear();
+            var fallback = selected.DefaultModel;
+            _model.Items.Add(fallback);
+            _model.SelectedIndex = 0;
+            _settings.Model = fallback;
+            await DisplayAlert(Loc.T("common_error", "Ошибка"),
+                ex.Message + Environment.NewLine +
+                string.Format(Loc.T("ai_default_model_used", "Использована модель по умолчанию: {0}"), fallback),
+                "OK");
         }
         finally
         {

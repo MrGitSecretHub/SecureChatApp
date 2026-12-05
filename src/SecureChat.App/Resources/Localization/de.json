@@ -1179,5 +1179,6 @@
     "translate_as_ui":  "Wie Oberfläche",
     "translate_never_hint":  "Codes mit Komma: en, ru, de…",
     "translate_progress":  "Übersetze…",
-    "translate_show_translation":  "Übersetzung anzeigen"
+    "translate_show_translation":  "Übersetzung anzeigen",
+    "ai_default_model_used":  "Standardmodell verwendet: {0}"
 }
