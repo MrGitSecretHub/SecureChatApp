@@ -1180,5 +1180,10 @@
     "translate_never_hint":  "Códigos separados por comas: en, ru, de…",
     "translate_progress":  "Traduciendo…",
     "translate_show_translation":  "Mostrar traducción",
-    "ai_default_model_used":  "Modelo predeterminado usado: {0}"
+    "ai_default_model_used":  "Modelo predeterminado usado: {0}",
+    "discover_title":  "Descubrir",
+    "discover_search":  "Usuario, nombre o espacio",
+    "discover_scope":  "Buscar",
+    "discover_people":  "Personas",
+    "discover_spaces":  "Espacios"
 }

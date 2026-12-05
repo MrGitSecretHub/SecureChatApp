@@ -1180,5 +1180,10 @@
     "translate_never_hint":  "رموز مفصولة بفواصل: en، ru، de…",
     "translate_progress":  "جارٍ الترجمة…",
     "translate_show_translation":  "إظهار الترجمة",
-    "ai_default_model_used":  "تم استخدام النموذج الافتراضي: {0}"
+    "ai_default_model_used":  "تم استخدام النموذج الافتراضي: {0}",
+    "discover_title":  "اكتشف",
+    "discover_search":  "اسم المستخدم أو المساحة",
+    "discover_scope":  "بحث",
+    "discover_people":  "الأشخاص",
+    "discover_spaces":  "المساحات"
 }

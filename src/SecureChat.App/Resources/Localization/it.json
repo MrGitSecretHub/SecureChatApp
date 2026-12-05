@@ -1180,5 +1180,10 @@
     "translate_never_hint":  "Codici separati da virgole: en, ru, de…",
     "translate_progress":  "Traduzione…",
     "translate_show_translation":  "Mostra traduzione",
-    "ai_default_model_used":  "Modello predefinito usato: {0}"
+    "ai_default_model_used":  "Modello predefinito usato: {0}",
+    "discover_title":  "Scopri",
+    "discover_search":  "Utente, nome o spazio",
+    "discover_scope":  "Cerca",
+    "discover_people":  "Persone",
+    "discover_spaces":  "Spazi"
 }

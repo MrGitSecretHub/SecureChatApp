@@ -1180,5 +1180,10 @@
     "translate_never_hint":  "逗号分隔代码：en, ru, de…",
     "translate_progress":  "翻译中…",
     "translate_show_translation":  "显示翻译",
-    "ai_default_model_used":  "已使用默认模型：{0}"
+    "ai_default_model_used":  "已使用默认模型：{0}",
+    "discover_title":  "发现",
+    "discover_search":  "用户名、名称或空间",
+    "discover_scope":  "搜索",
+    "discover_people":  "用户",
+    "discover_spaces":  "空间"
 }

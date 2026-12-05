@@ -1180,5 +1180,10 @@
     "translate_never_hint":  "Comma separated codes: en, ru, de…",
     "translate_progress":  "Translating…",
     "translate_show_translation":  "Show translation",
-    "ai_default_model_used":  "Default model used: {0}"
+    "ai_default_model_used":  "Default model used: {0}",
+    "discover_title":  "Discover",
+    "discover_search":  "Username, name or space",
+    "discover_scope":  "Search",
+    "discover_people":  "People",
+    "discover_spaces":  "Spaces"
 }

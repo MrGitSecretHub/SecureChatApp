@@ -1180,5 +1180,10 @@
     "translate_never_hint":  "Коды через запятую: en, ru, de…",
     "translate_progress":  "Перевожу…",
     "translate_show_translation":  "Показать перевод",
-    "ai_default_model_used":  "Использована модель по умолчанию: {0}"
+    "ai_default_model_used":  "Использована модель по умолчанию: {0}",
+    "discover_title":  "Каталог",
+    "discover_search":  "Логин, имя или пространство",
+    "discover_scope":  "Искать",
+    "discover_people":  "Люди",
+    "discover_spaces":  "Пространства"
 }

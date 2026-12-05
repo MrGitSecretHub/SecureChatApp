@@ -1180,5 +1180,10 @@
     "translate_never_hint":  "अल्पविराम से कोड: en, ru, de…",
     "translate_progress":  "अनुवाद हो रहा है…",
     "translate_show_translation":  "अनुवाद दिखाएँ",
-    "ai_default_model_used":  "डिफ़ॉल्ट मॉडल उपयोग किया गया: {0}"
+    "ai_default_model_used":  "डिफ़ॉल्ट मॉडल उपयोग किया गया: {0}",
+    "discover_title":  "खोजें",
+    "discover_search":  "उपयोगकर्ता, नाम या स्पेस",
+    "discover_scope":  "खोज",
+    "discover_people":  "लोग",
+    "discover_spaces":  "स्पेस"
 }

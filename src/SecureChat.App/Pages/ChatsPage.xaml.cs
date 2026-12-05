@@ -439,6 +439,11 @@ public partial class ChatsPage : ContentPage
         await Navigation.PushAsync(new GlobalSearchPage(query));
     }
 
+    private async void OnDiscoverClicked(object sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new DiscoverPage());
+    }
+
     private async void OnAiChatClicked(object sender, EventArgs e)
     {
         await Navigation.PushAsync(new AiChatPage());
