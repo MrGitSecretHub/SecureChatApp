@@ -518,7 +518,7 @@ public sealed class MessageVm : INotifyPropertyChanged
         }
     }
 
-    public bool HasTranslation => !IsMine &&
+    public bool HasTranslation =>
         !string.IsNullOrWhiteSpace(_translatedText) &&
         !string.Equals(_translatedText, _text, StringComparison.Ordinal);
 
