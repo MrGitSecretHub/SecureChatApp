@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "Nenhum",
     "stories_sticker_poll":  "Enquete",
     "stories_sticker_slider":  "Controle deslizante",
-    "stories_sticker_options":  "Opções separadas por vírgulas"
+    "stories_sticker_options":  "Opções separadas por vírgulas",
+    "stories_exclude_title":  "Excluir pessoas",
+    "stories_exclude_hint":  "As pessoas selecionadas não verão este status.",
+    "stories_exclude":  "🙈 Excluir",
+    "stories_excluded_count":  "Excluídos"
 }

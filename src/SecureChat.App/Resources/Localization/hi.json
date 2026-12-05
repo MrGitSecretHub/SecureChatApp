@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "कोई नहीं",
     "stories_sticker_poll":  "पोल",
     "stories_sticker_slider":  "स्लाइडर",
-    "stories_sticker_options":  "विकल्प अल्पविराम से अलग करें"
+    "stories_sticker_options":  "विकल्प अल्पविराम से अलग करें",
+    "stories_exclude_title":  "लोगों को हटाएँ",
+    "stories_exclude_hint":  "चुने गए लोग यह स्टोरी नहीं देखेंगे।",
+    "stories_exclude":  "🙈 हटाएँ",
+    "stories_excluded_count":  "हटाए गए"
 }

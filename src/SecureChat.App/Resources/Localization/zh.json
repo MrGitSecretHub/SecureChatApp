@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "无",
     "stories_sticker_poll":  "投票",
     "stories_sticker_slider":  "滑块",
-    "stories_sticker_options":  "用逗号分隔选项"
+    "stories_sticker_options":  "用逗号分隔选项",
+    "stories_exclude_title":  "排除某些人",
+    "stories_exclude_hint":  "被选中的人将看不到这条动态。",
+    "stories_exclude":  "🙈 排除",
+    "stories_excluded_count":  "已排除"
 }

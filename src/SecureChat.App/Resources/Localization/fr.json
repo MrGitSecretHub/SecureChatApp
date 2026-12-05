@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "Aucun",
     "stories_sticker_poll":  "Sondage",
     "stories_sticker_slider":  "Curseur",
-    "stories_sticker_options":  "Options séparées par des virgules"
+    "stories_sticker_options":  "Options séparées par des virgules",
+    "stories_exclude_title":  "Exclure des personnes",
+    "stories_exclude_hint":  "Les personnes sélectionnées ne verront pas cette story.",
+    "stories_exclude":  "🙈 Exclure",
+    "stories_excluded_count":  "Exclus"
 }

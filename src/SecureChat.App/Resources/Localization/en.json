@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "No sticker",
     "stories_sticker_poll":  "Poll",
     "stories_sticker_slider":  "Slider",
-    "stories_sticker_options":  "Options separated by commas"
+    "stories_sticker_options":  "Options separated by commas",
+    "stories_exclude_title":  "Exclude people",
+    "stories_exclude_hint":  "Selected people will not see this story.",
+    "stories_exclude":  "🙈 Exclude people",
+    "stories_excluded_count":  "Excluded"
 }

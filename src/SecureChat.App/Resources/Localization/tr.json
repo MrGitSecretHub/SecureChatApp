@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "Yok",
     "stories_sticker_poll":  "Anket",
     "stories_sticker_slider":  "Kaydırıcı",
-    "stories_sticker_options":  "Seçenekleri virgülle ayırın"
+    "stories_sticker_options":  "Seçenekleri virgülle ayırın",
+    "stories_exclude_title":  "Kişileri hariç tut",
+    "stories_exclude_hint":  "Seçilen kişiler bu hikâyeyi göremez.",
+    "stories_exclude":  "🙈 Hariç tut",
+    "stories_excluded_count":  "Hariç tutulan"
 }

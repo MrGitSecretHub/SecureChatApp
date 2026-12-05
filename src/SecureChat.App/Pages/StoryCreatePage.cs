@@ -18,6 +18,11 @@ public sealed class StoryCreatePage : ContentPage
         Placeholder = Loc.T("stories_link_placeholder", "Ссылка (необязательно)"),
         Keyboard = Keyboard.Url
     };
+    private readonly Button _excludeButton = new()
+    {
+        Text = Loc.T("stories_exclude", "🙈 Исключить людей")
+    };
+    private readonly List<string> _excluded = new();
     private readonly Picker _stickerType = new() { Title = Loc.T("stories_sticker", "Наклейка") };
     private readonly Entry _stickerQuestion = new()
     {
@@ -125,6 +130,17 @@ public sealed class StoryCreatePage : ContentPage
             _spacePicker.IsVisible = _audience.SelectedIndex == 2;
             _contactsOnly.IsVisible = _audience.SelectedIndex != 2;
         };
+        _excludeButton.Clicked += async (_, _) =>
+        {
+            await Navigation.PushAsync(new StoryExcludePage(_excluded, selected =>
+            {
+                _excluded.Clear();
+                _excluded.AddRange(selected);
+                _excludeButton.Text = _excluded.Count == 0
+                    ? Loc.T("stories_exclude", "🙈 Исключить людей")
+                    : $"🙈 {Loc.T("stories_excluded_count", "Исключено")}: {_excluded.Count}";
+            }));
+        };
         _ = LoadSpacesAsync();
 
         foreach (var sticker in new[] { "❤️", "🔥", "🎉", "👍", "😂", "✨", "🌈", "⭐" })
@@ -156,6 +172,7 @@ public sealed class StoryCreatePage : ContentPage
                     _removePhoto,
                     _text,
                     _link,
+                    _excludeButton,
                     _stickerType,
                     _stickerQuestion,
                     _stickerOptions,
@@ -267,7 +284,8 @@ public sealed class StoryCreatePage : ContentPage
                 text, _image, _contactsOnly.IsChecked, hours,
                 _background, null, _fontSize, SelectedSpaceId(),
                 _link.Text ?? string.Empty,
-                sticker);
+                sticker,
+                _excluded);
             await Navigation.PopAsync();
         }
         catch (Exception ex)

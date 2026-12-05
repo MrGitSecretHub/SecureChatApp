@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using SecureChat.App.Services;
 
 namespace SecureChat.App.Pages;
@@ -78,6 +79,44 @@ public sealed class StoryViewerPage : ContentPage
     private CancellationTokenSource? _cts;
     private bool _paused;
     private int _index;
+
+    private static FormattedString BuildCaption(string text, double fontSize, Color color)
+    {
+        var formatted = new FormattedString();
+        var accent = (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue;
+        var mentions = new Regex(@"@[A-Za-z0-9_]{3,32}");
+        var last = 0;
+        foreach (Match match in mentions.Matches(text))
+        {
+            if (match.Index > last)
+            {
+                formatted.Spans.Add(new Span
+                {
+                    Text = text[last..match.Index],
+                    TextColor = color,
+                    FontSize = fontSize
+                });
+            }
+            formatted.Spans.Add(new Span
+            {
+                Text = match.Value,
+                TextColor = accent,
+                FontSize = fontSize,
+                FontAttributes = FontAttributes.Bold
+            });
+            last = match.Index + match.Length;
+        }
+        if (last < text.Length)
+        {
+            formatted.Spans.Add(new Span
+            {
+                Text = text[last..],
+                TextColor = color,
+                FontSize = fontSize
+            });
+        }
+        return formatted;
+    }
 
     private static Button MakeAction(string text) => new()
     {
@@ -325,12 +364,12 @@ public sealed class StoryViewerPage : ContentPage
         _time.Text = DateTimeOffset.FromUnixTimeMilliseconds(story.CreatedAtUnixMs)
             .ToLocalTime().ToString("dd.MM HH:mm");
 
-        _captionLabel.Text = story.Text;
         _captionBox.IsVisible = !string.IsNullOrWhiteSpace(story.Text);
-        _captionLabel.FontSize = story.FontSize > 0 ? story.FontSize : 18;
-        _captionLabel.TextColor = string.IsNullOrEmpty(story.TextHex)
+        var captionSize = story.FontSize > 0 ? story.FontSize : 18;
+        var captionColor = string.IsNullOrEmpty(story.TextHex)
             ? Colors.White
             : Color.FromArgb(story.TextHex);
+        _captionLabel.FormattedText = BuildCaption(story.Text, captionSize, captionColor);
 
         var hasImage = !string.IsNullOrEmpty(story.ImageBase64);
         _image.IsVisible = hasImage;

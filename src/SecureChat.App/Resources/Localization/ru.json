@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "Без наклейки",
     "stories_sticker_poll":  "Опрос",
     "stories_sticker_slider":  "Слайдер",
-    "stories_sticker_options":  "Варианты через запятую"
+    "stories_sticker_options":  "Варианты через запятую",
+    "stories_exclude_title":  "Исключить людей",
+    "stories_exclude_hint":  "Выбранные люди не увидят эту историю.",
+    "stories_exclude":  "🙈 Исключить людей",
+    "stories_excluded_count":  "Исключено"
 }

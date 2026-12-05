@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "بدون ملصق",
     "stories_sticker_poll":  "استطلاع",
     "stories_sticker_slider":  "شريط تمرير",
-    "stories_sticker_options":  "الخيارات مفصولة بفواصل"
+    "stories_sticker_options":  "الخيارات مفصولة بفواصل",
+    "stories_exclude_title":  "استبعاد أشخاص",
+    "stories_exclude_hint":  "لن يرى الأشخاص المحددون هذه القصة.",
+    "stories_exclude":  "🙈 استبعاد",
+    "stories_excluded_count":  "مستبعدون"
 }

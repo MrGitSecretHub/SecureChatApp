@@ -235,7 +235,8 @@ public sealed class StoryService
         int fontSize = 18,
         string? spaceId = null,
         string linkUrl = "",
-        StorySticker? sticker = null)
+        StorySticker? sticker = null,
+        IReadOnlyCollection<string>? excludedUsernames = null)
     {
         var user = _session.User ?? throw new InvalidOperationException("Нет активного аккаунта.");
         var identity = _session.Identity ?? throw new InvalidOperationException("Нет ключей устройства.");
@@ -274,6 +275,17 @@ public sealed class StoryService
                 names.Contains(u.Username) ||
                 string.Equals(u.Id, user.Id, StringComparison.Ordinal)).ToList();
         }
+        if (excludedUsernames is { Count: > 0 })
+        {
+            var excluded = excludedUsernames
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => item.Trim().TrimStart('@'))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            recipients = recipients
+                .Where(item => !excluded.Contains(item.Username))
+                .ToList();
+        }
+
         if (recipients.Count == 0)
             throw new InvalidOperationException("Нет получателей для истории.");
 

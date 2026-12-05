@@ -1157,5 +1157,9 @@
     "stories_sticker_none":  "Kein Sticker",
     "stories_sticker_poll":  "Umfrage",
     "stories_sticker_slider":  "Regler",
-    "stories_sticker_options":  "Optionen mit Komma trennen"
+    "stories_sticker_options":  "Optionen mit Komma trennen",
+    "stories_exclude_title":  "Personen ausschließen",
+    "stories_exclude_hint":  "Ausgewählte Personen sehen diese Story nicht.",
+    "stories_exclude":  "🙈 Personen ausschließen",
+    "stories_excluded_count":  "Ausgeschlossen"
 }
