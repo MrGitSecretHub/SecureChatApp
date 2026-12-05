@@ -1165,5 +1165,10 @@
     "stories_choose_video":  "动态视频",
     "stories_video_too_large":  "视频过大（最大 4 MB）。",
     "stories_video_limit":  "视频不超过 4 MB，最多 6 位接收者。",
-    "stories_highlight_saved":  "已添加到精选动态。"
+    "stories_highlight_saved":  "已添加到精选动态。",
+    "msg_translate":  "翻译",
+    "notif_keywords":  "🔑 关键词",
+    "notif_keywords_hint":  "用逗号分隔。留空则通知所有消息。",
+    "notif_priority_on":  "⭐ 优先：开",
+    "notif_priority_off":  "⭐ 优先：关"
 }

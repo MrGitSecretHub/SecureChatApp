@@ -1165,5 +1165,10 @@
     "stories_choose_video":  "स्टोरी के लिए वीडियो",
     "stories_video_too_large":  "वीडियो बहुत बड़ा है (अधिकतम 4 MB)।",
     "stories_video_limit":  "वीडियो 4 MB तक, अधिकतम 6 प्राप्तकर्ता।",
-    "stories_highlight_saved":  "फ़ीचर्ड स्टोरीज़ में जोड़ा गया।"
+    "stories_highlight_saved":  "फ़ीचर्ड स्टोरीज़ में जोड़ा गया।",
+    "msg_translate":  "अनुवाद",
+    "notif_keywords":  "🔑 कीवर्ड",
+    "notif_keywords_hint":  "अल्पविराम से अलग करें। खाली — सभी संदेशों के लिए सूचना।",
+    "notif_priority_on":  "⭐ प्राथमिकता: चालू",
+    "notif_priority_off":  "⭐ प्राथमिकता: बंद"
 }

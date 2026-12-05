@@ -2990,6 +2990,30 @@ public partial class ChatView : ContentView
         }
     }
 
+    private async void OnActionTranslateClicked(object sender, EventArgs e)
+    {
+        if (GetMessage(sender) is not { } message) return;
+        var text = message.DisplayText;
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        var page = HostPage;
+        if (page is null) return;
+
+        var localization = AppServices.Get<LocalizationService>();
+        var language = LocalizationService.Languages
+            .FirstOrDefault(item => item.Code == localization.Language).Name ?? localization.Language;
+
+        try
+        {
+            var translated = await AppServices.Get<AiService>().TranslateAsync(text, language);
+            await page.DisplayAlert(Loc.T("msg_translate", "Перевод"), translated, "OK");
+        }
+        catch (Exception ex)
+        {
+            await page.DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+        }
+    }
+
     private void OnActionReplyClicked(object sender, EventArgs e)
     {
         if (GetMessage(sender) is { } message)

@@ -20,6 +20,55 @@ public sealed class AiService
 
     public AiService(AiSettingsService settings) => _settings = settings;
 
+    /// <summary>Перевести текст на язык интерфейса через настроенного провайдера.</summary>
+    public async Task<string> TranslateAsync(
+        string text,
+        string targetLanguage,
+        CancellationToken cancellationToken = default)
+    {
+        var apiKey = await _settings.GetApiKeyAsync();
+        if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException(
+                Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
+        }
+
+        var payload = new
+        {
+            model = _settings.Model,
+            messages = new object[]
+            {
+                new { role = "system", content = $"Translate the user's message to {targetLanguage}. Return only the translation, no explanations." },
+                new { role = "user", content = text }
+            },
+            temperature = 0.2
+        };
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            _settings.BaseUrl.TrimEnd('/') + "/chat/completions");
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        }
+        request.Content = JsonContent.Create(payload);
+
+        using var response = await Http.SendAsync(request, cancellationToken);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var preview = body.Length > 240 ? body[..240] : body;
+            throw new InvalidOperationException($"API {(int)response.StatusCode}: {preview}");
+        }
+
+        using var doc = JsonDocument.Parse(body);
+        return doc.RootElement
+            .GetProperty("choices")[0]
+            .GetProperty("message")
+            .GetProperty("content")
+            .GetString()?.Trim() ?? string.Empty;
+    }
+
     /// <summary>Список моделей, доступных у выбранного провайдера.</summary>
     public async Task<IReadOnlyList<string>> GetModelsAsync(
         CancellationToken cancellationToken = default)

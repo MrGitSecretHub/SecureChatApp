@@ -1165,5 +1165,10 @@
     "stories_choose_video":  "Hikâye için video",
     "stories_video_too_large":  "Video çok büyük (en fazla 4 MB).",
     "stories_video_limit":  "Video en fazla 4 MB, alıcı en fazla 6.",
-    "stories_highlight_saved":  "Öne çıkan hikâyelere eklendi."
+    "stories_highlight_saved":  "Öne çıkan hikâyelere eklendi.",
+    "msg_translate":  "Çevir",
+    "notif_keywords":  "🔑 Anahtar kelimeler",
+    "notif_keywords_hint":  "Virgülle ayırın. Boş — tüm mesajlar için bildir.",
+    "notif_priority_on":  "⭐ Öncelikli: açık",
+    "notif_priority_off":  "⭐ Öncelikli: kapalı"
 }

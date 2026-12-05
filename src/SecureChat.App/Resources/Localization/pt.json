@@ -1165,5 +1165,10 @@
     "stories_choose_video":  "Vídeo para o status",
     "stories_video_too_large":  "Vídeo muito grande (máximo 4 MB).",
     "stories_video_limit":  "Vídeo até 4 MB, no máximo 6 destinatários.",
-    "stories_highlight_saved":  "Adicionado aos destaques."
+    "stories_highlight_saved":  "Adicionado aos destaques.",
+    "msg_translate":  "Traduzir",
+    "notif_keywords":  "🔑 Palavras-chave",
+    "notif_keywords_hint":  "Separadas por vírgulas. Vazio — notificar todas as mensagens.",
+    "notif_priority_on":  "⭐ Prioritário: sim",
+    "notif_priority_off":  "⭐ Prioritário: não"
 }

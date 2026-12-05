@@ -91,6 +91,13 @@ public partial class App : Application
                 return;
             }
 
+            // Ключевые слова: уведомляем только если сообщение им соответствует.
+            if (!AppServices.Get<NotificationRulesService>()
+                    .ShouldNotify(username, message.Text))
+            {
+                return;
+            }
+
             var isAndroidBackground =
                 DeviceInfo.Platform == DevicePlatform.Android && !AppLifecycle.IsForeground;
 

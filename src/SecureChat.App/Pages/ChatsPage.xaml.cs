@@ -146,10 +146,16 @@ public partial class ChatsPage : ContentPage
             return;
         }
 
+        var rules = AppServices.Get<NotificationRulesService>();
         var archiveAction = vm.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать");
         var muteAction = vm.IsMuted ? Loc.T("rs_217", "🔔 Включить звук") : Loc.T("rs_211", "🔇 Без звука");
+        var keywordsAction = Loc.T("notif_keywords", "🔑 Ключевые слова");
+        var priorityAction = rules.IsPriority(vm.Username)
+            ? Loc.T("notif_priority_on", "⭐ Приоритетный: вкл")
+            : Loc.T("notif_priority_off", "⭐ Приоритетный: выкл");
         var choice = await DisplayActionSheet(vm.Username, "Отмена", null,
-            archiveAction, muteAction, Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
+            archiveAction, muteAction, keywordsAction, priorityAction,
+            Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
 
         if (choice == archiveAction)
         {
@@ -159,6 +165,21 @@ public partial class ChatsPage : ContentPage
         {
             await _chatManager.SetConversationMutedAsync(vm.Username, !vm.IsMuted);
             await RefreshAsync();
+        }
+        else if (choice == keywordsAction)
+        {
+            var keywords = await DisplayPromptAsync(
+                Loc.T("notif_keywords", "🔑 Ключевые слова"),
+                Loc.T("notif_keywords_hint", "Через запятую. Пусто — уведомлять обо всех сообщениях."),
+                initialValue: rules.GetKeywords(vm.Username));
+            if (keywords is not null)
+            {
+                rules.SetKeywords(vm.Username, keywords);
+            }
+        }
+        else if (choice == priorityAction)
+        {
+            rules.SetPriority(vm.Username, !rules.IsPriority(vm.Username));
         }
         else if (choice == Loc.T("dg_097", "🧹 Удалить чат") || choice == Loc.T("dg_098", "🧽 Очистить историю"))
         {

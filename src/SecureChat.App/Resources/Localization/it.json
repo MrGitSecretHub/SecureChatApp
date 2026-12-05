@@ -1165,5 +1165,10 @@
     "stories_choose_video":  "Video per la storia",
     "stories_video_too_large":  "Video troppo grande (massimo 4 MB).",
     "stories_video_limit":  "Video fino a 4 MB, massimo 6 destinatari.",
-    "stories_highlight_saved":  "Aggiunto ai momenti salienti."
+    "stories_highlight_saved":  "Aggiunto ai momenti salienti.",
+    "msg_translate":  "Traduci",
+    "notif_keywords":  "🔑 Parole chiave",
+    "notif_keywords_hint":  "Separate da virgole. Vuoto — notifica tutti i messaggi.",
+    "notif_priority_on":  "⭐ Prioritario: sì",
+    "notif_priority_off":  "⭐ Prioritario: no"
 }

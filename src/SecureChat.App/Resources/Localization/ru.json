@@ -1165,5 +1165,10 @@
     "stories_choose_video":  "Видео для истории",
     "stories_video_too_large":  "Видео слишком большое (максимум 4 МБ).",
     "stories_video_limit":  "Видео до 4 МБ, получателей не больше 6.",
-    "stories_highlight_saved":  "Добавлено в избранные истории."
+    "stories_highlight_saved":  "Добавлено в избранные истории.",
+    "msg_translate":  "Перевести",
+    "notif_keywords":  "🔑 Ключевые слова",
+    "notif_keywords_hint":  "Через запятую. Пусто — уведомлять обо всех сообщениях.",
+    "notif_priority_on":  "⭐ Приоритетный: вкл",
+    "notif_priority_off":  "⭐ Приоритетный: выкл"
 }

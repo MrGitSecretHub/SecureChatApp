@@ -1165,5 +1165,10 @@
     "stories_choose_video":  "فيديو للقصة",
     "stories_video_too_large":  "الفيديو كبير جدًا (الحد الأقصى 4 ميغابايت).",
     "stories_video_limit":  "فيديو حتى 4 ميغابايت، 6 مستلمين كحد أقصى.",
-    "stories_highlight_saved":  "تمت الإضافة إلى القصص المميزة."
+    "stories_highlight_saved":  "تمت الإضافة إلى القصص المميزة.",
+    "msg_translate":  "ترجمة",
+    "notif_keywords":  "🔑 كلمات مفتاحية",
+    "notif_keywords_hint":  "افصل بفواصل. فارغ — إشعار لكل الرسائل.",
+    "notif_priority_on":  "⭐ ذو أولوية: تشغيل",
+    "notif_priority_off":  "⭐ ذو أولوية: إيقاف"
 }

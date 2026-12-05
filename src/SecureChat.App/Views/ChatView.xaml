@@ -1018,6 +1018,11 @@
                                                     Clicked="OnActionCopyClicked"
                                                     ToolTipProperties.Text="{DynamicResource s_ui_060}" />
                                             <Button Style="{StaticResource BubbleActionButton}"
+                                                    Text="🌐"
+                                                    CommandParameter="{Binding .}"
+                                                    Clicked="OnActionTranslateClicked"
+                                                    ToolTipProperties.Text="{DynamicResource msg_translate}" />
+                                            <Button Style="{StaticResource BubbleActionButton}"
                                                     Text="↩️"
                                                     CommandParameter="{Binding .}"
                                                     Clicked="OnActionReplyClicked"
