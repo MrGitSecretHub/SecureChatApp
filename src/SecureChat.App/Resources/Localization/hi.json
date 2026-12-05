@@ -1178,5 +1178,6 @@
     "translate_show_original":  "मूल दिखाएँ",
     "translate_as_ui":  "इंटरफ़ेस जैसा",
     "translate_never_hint":  "अल्पविराम से कोड: en, ru, de…",
-    "translate_progress":  "अनुवाद हो रहा है…"
+    "translate_progress":  "अनुवाद हो रहा है…",
+    "translate_show_translation":  "अनुवाद दिखाएँ"
 }

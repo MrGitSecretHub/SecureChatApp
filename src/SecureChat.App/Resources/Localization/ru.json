@@ -1178,5 +1178,6 @@
     "translate_show_original":  "Показывать оригинал",
     "translate_as_ui":  "Как в интерфейсе",
     "translate_never_hint":  "Коды через запятую: en, ru, de…",
-    "translate_progress":  "Перевожу…"
+    "translate_progress":  "Перевожу…",
+    "translate_show_translation":  "Показать перевод"
 }

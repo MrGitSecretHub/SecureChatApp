@@ -525,6 +525,10 @@ public sealed class MessageVm : INotifyPropertyChanged
     public bool ShowTranslated => HasTranslation && !_showOriginal;
     public bool ShowOriginalText => HasTranslation && _showOriginal;
 
+    public string TranslationToggleText => _showOriginal
+        ? Loc.T("translate_show_translation", "Показать перевод")
+        : Loc.T("translate_show_original", "Показать оригинал");
+
     public void SetTranslation(string? text, bool showOriginal = false)
     {
         _showOriginal = showOriginal;
@@ -533,6 +537,7 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(ShowOriginalText));
         Notify(nameof(ShowPlainText));
         Notify(nameof(ShowRichText));
+        Notify(nameof(TranslationToggleText));
     }
 
     public void ToggleTranslationView()
@@ -542,6 +547,7 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(ShowOriginalText));
         Notify(nameof(ShowPlainText));
         Notify(nameof(ShowRichText));
+        Notify(nameof(TranslationToggleText));
     }
 
     /// <summary>Текст с кликабельными ссылками и подсвеченными @упоминаниями
@@ -577,6 +583,7 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(TextFormatted));
         Notify(nameof(ShowPlainText));
         Notify(nameof(ShowRichText));
+        Notify(nameof(TranslationToggleText));
     }
 
     private void RebuildUrls(string? text)

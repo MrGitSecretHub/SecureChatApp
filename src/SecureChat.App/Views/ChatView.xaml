@@ -435,11 +435,17 @@
                                                Style="{Binding TextStyle}"
                                                LineBreakMode="WordWrap"
                                                IsVisible="{Binding ShowTranslated}" />
-                                        <Button Text="{DynamicResource translate_show_original}"
-                                                Style="{StaticResource BubbleActionButton}"
+                                        <Button Text="{Binding TranslationToggleText}"
                                                 IsVisible="{Binding HasTranslation}"
                                                 CommandParameter="{Binding .}"
-                                                Clicked="OnToggleTranslationClicked" />
+                                                Clicked="OnToggleTranslationClicked"
+                                                FontSize="11"
+                                                TextColor="{DynamicResource Accent}"
+                                                BackgroundColor="Transparent"
+                                                Padding="8,2"
+                                                HeightRequest="28"
+                                                HorizontalOptions="Start"
+                                                VerticalOptions="Center" />
 
                                         <!-- Стикер: крупный глиф без стилей текста, как большие эмодзи в Telegram -->
                                         <Label Text="{Binding DisplayText}"
