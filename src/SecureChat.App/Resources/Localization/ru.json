@@ -1185,5 +1185,14 @@
     "discover_search":  "Логин, имя или пространство",
     "discover_scope":  "Искать",
     "discover_people":  "Люди",
-    "discover_spaces":  "Пространства"
+    "discover_spaces":  "Пространства",
+    "group_title":  "Группы",
+    "group_create":  "Создать группу",
+    "group_name":  "Название группы",
+    "group_members":  "Логины участников через запятую",
+    "group_invite":  "Участник",
+    "group_invite_hint":  "Логин пользователя",
+    "group_invited":  "Участник приглашён.",
+    "group_empty":  "Групп пока нет.",
+    "group_message_hint":  "Сообщение в группу…"
 }

@@ -1185,5 +1185,14 @@
     "discover_search":  "उपयोगकर्ता, नाम या स्पेस",
     "discover_scope":  "खोज",
     "discover_people":  "लोग",
-    "discover_spaces":  "स्पेस"
+    "discover_spaces":  "स्पेस",
+    "group_title":  "समूह",
+    "group_create":  "समूह बनाएँ",
+    "group_name":  "समूह का नाम",
+    "group_members":  "उपयोगकर्ता नाम अल्पविराम से अलग करें",
+    "group_invite":  "सदस्य",
+    "group_invite_hint":  "उपयोगकर्ता नाम",
+    "group_invited":  "सदस्य आमंत्रित किया गया।",
+    "group_empty":  "अभी कोई समूह नहीं है।",
+    "group_message_hint":  "समूह में संदेश…"
 }

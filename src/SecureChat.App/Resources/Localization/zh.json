@@ -1185,5 +1185,14 @@
     "discover_search":  "用户名、名称或空间",
     "discover_scope":  "搜索",
     "discover_people":  "用户",
-    "discover_spaces":  "空间"
+    "discover_spaces":  "空间",
+    "group_title":  "群组",
+    "group_create":  "创建群组",
+    "group_name":  "群组名称",
+    "group_members":  "用逗号分隔的用户名",
+    "group_invite":  "成员",
+    "group_invite_hint":  "用户名",
+    "group_invited":  "成员已邀请。",
+    "group_empty":  "暂无群组。",
+    "group_message_hint":  "发送到群组…"
 }

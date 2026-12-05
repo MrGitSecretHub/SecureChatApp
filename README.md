@@ -10,6 +10,11 @@ ASP.NET Core + SignalR и сквозным шифрованием (E2E).
 
 ![Список чатов — Windows](docs/screenshots/desktop-chats.png)
 
+## Развёртывание сервера
+
+Варианты: зарубежный VPS (Hetzner/OVH/Contabo) или домашний ПК с TCP-туннелем.
+Подробно: [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## Установка APK
 
 - **Телефон:** `SecureChat-2.3.0-arm64.apk` (~47,7 МБ).

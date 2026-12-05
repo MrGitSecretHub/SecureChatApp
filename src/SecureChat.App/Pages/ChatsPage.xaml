@@ -6,7 +6,7 @@
     <Grid Padding="8" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
 
         <!-- Шапка -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
             <VerticalStackLayout Spacing="2">
                 <Label Text="{DynamicResource s_ui_030}"
                        Style="{DynamicResource Caption}" />
@@ -30,6 +30,14 @@
                     Clicked="OnDiscoverClicked"
                     ToolTipProperties.Text="{DynamicResource discover_title}" />
             <Button Grid.Column="3"
+                    Text="👥"
+                    Style="{DynamicResource IconButtonActive}"
+                    WidthRequest="30"
+                    HeightRequest="30"
+                    VerticalOptions="Center"
+                    Clicked="OnGroupsClicked"
+                    ToolTipProperties.Text="{DynamicResource group_title}" />
+            <Button Grid.Column="4"
                     Text="🤖"
                     Style="{DynamicResource IconButtonActive}"
                     WidthRequest="30"

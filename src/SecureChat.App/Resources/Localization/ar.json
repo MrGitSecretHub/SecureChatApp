@@ -1185,5 +1185,14 @@
     "discover_search":  "اسم المستخدم أو المساحة",
     "discover_scope":  "بحث",
     "discover_people":  "الأشخاص",
-    "discover_spaces":  "المساحات"
+    "discover_spaces":  "المساحات",
+    "group_title":  "المجموعات",
+    "group_create":  "إنشاء مجموعة",
+    "group_name":  "اسم المجموعة",
+    "group_members":  "أسماء المستخدمين مفصولة بفواصل",
+    "group_invite":  "عضو",
+    "group_invite_hint":  "اسم المستخدم",
+    "group_invited":  "تمت دعوة العضو.",
+    "group_empty":  "لا توجد مجموعات بعد.",
+    "group_message_hint":  "رسالة إلى المجموعة…"
 }

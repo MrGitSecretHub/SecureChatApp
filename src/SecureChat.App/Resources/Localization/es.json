@@ -1185,5 +1185,14 @@
     "discover_search":  "Usuario, nombre o espacio",
     "discover_scope":  "Buscar",
     "discover_people":  "Personas",
-    "discover_spaces":  "Espacios"
+    "discover_spaces":  "Espacios",
+    "group_title":  "Grupos",
+    "group_create":  "Crear grupo",
+    "group_name":  "Nombre del grupo",
+    "group_members":  "Usuarios separados por comas",
+    "group_invite":  "Miembro",
+    "group_invite_hint":  "Usuario",
+    "group_invited":  "Miembro invitado.",
+    "group_empty":  "Aún no hay grupos.",
+    "group_message_hint":  "Mensaje al grupo…"
 }

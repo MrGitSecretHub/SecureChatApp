@@ -1185,5 +1185,14 @@
     "discover_search":  "Kullanıcı, ad veya alan",
     "discover_scope":  "Ara",
     "discover_people":  "Kişiler",
-    "discover_spaces":  "Alanlar"
+    "discover_spaces":  "Alanlar",
+    "group_title":  "Gruplar",
+    "group_create":  "Grup oluştur",
+    "group_name":  "Grup adı",
+    "group_members":  "Kullanıcı adlarını virgülle ayırın",
+    "group_invite":  "Üye",
+    "group_invite_hint":  "Kullanıcı adı",
+    "group_invited":  "Üye davet edildi.",
+    "group_empty":  "Henüz grup yok.",
+    "group_message_hint":  "Gruba mesaj…"
 }
