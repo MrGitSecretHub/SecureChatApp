@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 Palabras clave",
     "notif_keywords_hint":  "Separadas por comas. Vacío — notificar todos los mensajes.",
     "notif_priority_on":  "⭐ Prioritario: sí",
-    "notif_priority_off":  "⭐ Prioritario: no"
+    "notif_priority_off":  "⭐ Prioritario: no",
+    "translate_settings_title":  "Traductor",
+    "translate_auto":  "Traducir entrantes automáticamente",
+    "translate_target":  "Idioma de traducción",
+    "translate_never":  "No traducir idiomas",
+    "translate_show_original":  "Mostrar original",
+    "translate_as_ui":  "Como la interfaz",
+    "translate_never_hint":  "Códigos separados por comas: en, ru, de…"
 }

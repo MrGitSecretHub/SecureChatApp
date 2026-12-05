@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 كلمات مفتاحية",
     "notif_keywords_hint":  "افصل بفواصل. فارغ — إشعار لكل الرسائل.",
     "notif_priority_on":  "⭐ ذو أولوية: تشغيل",
-    "notif_priority_off":  "⭐ ذو أولوية: إيقاف"
+    "notif_priority_off":  "⭐ ذو أولوية: إيقاف",
+    "translate_settings_title":  "المترجم",
+    "translate_auto":  "ترجمة الرسائل الواردة تلقائيًا",
+    "translate_target":  "لغة الترجمة",
+    "translate_never":  "لغات لا تُترجم",
+    "translate_show_original":  "إظهار الأصل",
+    "translate_as_ui":  "مثل الواجهة",
+    "translate_never_hint":  "رموز مفصولة بفواصل: en، ru، de…"
 }

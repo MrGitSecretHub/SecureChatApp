@@ -1168,6 +1168,10 @@ public partial class ChatView : ContentView
                 return;
             }
             InsertSorted(created);
+            if (!created.IsMine && created.Kind == MessageKinds.Text)
+            {
+                _ = AutoTranslateAsync(created);
+            }
             RefreshDerived();
             ScrollToBottom();
             HideScrollToBottom();
@@ -3005,13 +3009,42 @@ public partial class ChatView : ContentView
 
         try
         {
-            var translated = await AppServices.Get<AiService>().TranslateAsync(text, language);
-            await page.DisplayAlert(Loc.T("msg_translate", "Перевод"), translated, "OK");
+            var settings = AppServices.Get<TranslationSettingsService>();
+            var target = settings.ResolveTarget(localization.Language);
+            var translated = await AppServices.Get<AiService>().TranslateAsync(text, target);
+            message.SetTranslation(translated, !settings.ShowOriginal);
         }
         catch (Exception ex)
         {
             await page.DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
         }
+    }
+
+    private void OnToggleTranslationClicked(object sender, EventArgs e)
+    {
+        if (GetMessage(sender) is { } message)
+        {
+            message.ToggleTranslationView();
+        }
+    }
+
+    private async Task AutoTranslateAsync(MessageVm vm)
+    {
+        try
+        {
+            var settings = AppServices.Get<TranslationSettingsService>();
+            if (!settings.AutoTranslate || string.IsNullOrWhiteSpace(vm.DisplayText)) return;
+
+            var localization = AppServices.Get<LocalizationService>();
+            var target = settings.ResolveTarget(localization.Language);
+            var translated = await AppServices.Get<AiService>().TranslateAutoAsync(
+                vm.DisplayText, target, settings.NeverCodes);
+            if (!string.Equals(translated, vm.DisplayText, StringComparison.Ordinal))
+            {
+                vm.SetTranslation(translated);
+            }
+        }
+        catch { }
     }
 
     private void OnActionReplyClicked(object sender, EventArgs e)

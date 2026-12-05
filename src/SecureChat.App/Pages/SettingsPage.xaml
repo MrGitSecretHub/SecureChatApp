@@ -775,6 +775,32 @@
                 </VerticalStackLayout>
             </Border>
 
+            <!-- ПЕРЕВОДЧИК -->
+            <Border Style="{DynamicResource Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="{DynamicResource translate_settings_title}" Style="{DynamicResource H2}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Label Text="{DynamicResource translate_auto}" VerticalOptions="Center" />
+                        <Switch x:Name="TranslateAutoSwitch"
+                                Toggled="OnTranslateAutoToggled"
+                                HorizontalOptions="End" />
+                    </Grid>
+                    <Label Text="{DynamicResource translate_target}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                    <Picker x:Name="TranslateTargetPicker"
+                            TextColor="{DynamicResource TextPrimary}"
+                            SelectedIndexChanged="OnTranslateTargetChanged" />
+                    <Button Text="{DynamicResource translate_never}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnNeverTranslateClicked" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <Label Text="{DynamicResource translate_show_original}" VerticalOptions="Center" />
+                        <Switch x:Name="TranslateShowOriginalSwitch"
+                                Toggled="OnTranslateShowOriginalToggled"
+                                HorizontalOptions="End" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+
             <Label Text="{DynamicResource s_set_001}"
                    Style="{DynamicResource Caption}"
                    HorizontalTextAlignment="Center" />

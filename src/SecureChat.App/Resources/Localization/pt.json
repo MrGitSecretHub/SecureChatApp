@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 Palavras-chave",
     "notif_keywords_hint":  "Separadas por vírgulas. Vazio — notificar todas as mensagens.",
     "notif_priority_on":  "⭐ Prioritário: sim",
-    "notif_priority_off":  "⭐ Prioritário: não"
+    "notif_priority_off":  "⭐ Prioritário: não",
+    "translate_settings_title":  "Tradutor",
+    "translate_auto":  "Traduzir recebidas automaticamente",
+    "translate_target":  "Idioma de destino",
+    "translate_never":  "Nunca traduzir idiomas",
+    "translate_show_original":  "Mostrar original",
+    "translate_as_ui":  "Igual à interface",
+    "translate_never_hint":  "Códigos separados por vírgulas: en, ru, de…"
 }

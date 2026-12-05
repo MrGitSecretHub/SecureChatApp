@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 Ключевые слова",
     "notif_keywords_hint":  "Через запятую. Пусто — уведомлять обо всех сообщениях.",
     "notif_priority_on":  "⭐ Приоритетный: вкл",
-    "notif_priority_off":  "⭐ Приоритетный: выкл"
+    "notif_priority_off":  "⭐ Приоритетный: выкл",
+    "translate_settings_title":  "Переводчик",
+    "translate_auto":  "Переводить входящие автоматически",
+    "translate_target":  "Язык перевода",
+    "translate_never":  "Не переводить языки",
+    "translate_show_original":  "Показывать оригинал",
+    "translate_as_ui":  "Как в интерфейсе",
+    "translate_never_hint":  "Коды через запятую: en, ru, de…"
 }

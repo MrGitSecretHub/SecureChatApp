@@ -15,6 +15,7 @@ public partial class SettingsPage : ContentPage
     private readonly KeyBackupService _keyBackup = AppServices.Get<KeyBackupService>();
     private readonly WallpaperService _wallpapers = AppServices.Get<WallpaperService>();
     private readonly LocalizationService _localization = AppServices.Get<LocalizationService>();
+    private readonly TranslationSettingsService _translate = AppServices.Get<TranslationSettingsService>();
 
     private CancellationTokenSource? _profileSyncCts;
     private string _coverBase64 = string.Empty;
@@ -250,6 +251,19 @@ public partial class SettingsPage : ContentPage
             : remaining <= 3_600_000 ? 1
             : remaining <= 86_400_000 ? 2
             : 3;
+
+        TranslateAutoSwitch.IsToggled = _translate.AutoTranslate;
+        TranslateShowOriginalSwitch.IsToggled = _translate.ShowOriginal;
+        TranslateTargetPicker.Items.Clear();
+        TranslateTargetPicker.Items.Add(Loc.T("translate_as_ui", "Как в интерфейсе"));
+        foreach (var (code, name) in LocalizationService.Languages)
+        {
+            TranslateTargetPicker.Items.Add(name);
+        }
+        var targetCode = _translate.TargetLanguage;
+        var targetIndex = Array.FindIndex(
+            LocalizationService.Languages.ToArray(), item => item.Code == targetCode);
+        TranslateTargetPicker.SelectedIndex = targetIndex < 0 ? 0 : targetIndex + 1;
 
         _fullyInitialized = true;
     }
@@ -865,6 +879,36 @@ public partial class SettingsPage : ContentPage
     private void OnLowResourceToggled(object? sender, ToggledEventArgs e)
     {
         _session.LowResourceMode = e.Value;
+    }
+
+    private void OnTranslateAutoToggled(object? sender, ToggledEventArgs e)
+    {
+        _translate.AutoTranslate = e.Value;
+    }
+
+    private void OnTranslateShowOriginalToggled(object? sender, ToggledEventArgs e)
+    {
+        _translate.ShowOriginal = e.Value;
+    }
+
+    private void OnTranslateTargetChanged(object? sender, EventArgs e)
+    {
+        var index = TranslateTargetPicker.SelectedIndex;
+        _translate.TargetLanguage = index <= 0
+            ? string.Empty
+            : LocalizationService.Languages[index - 1].Code;
+    }
+
+    private async void OnNeverTranslateClicked(object? sender, EventArgs e)
+    {
+        var codes = await DisplayPromptAsync(
+            Loc.T("translate_never", "Не переводить языки"),
+            Loc.T("translate_never_hint", "Коды через запятую: en, ru, de…"),
+            initialValue: _translate.NeverTranslate);
+        if (codes is not null)
+        {
+            _translate.NeverTranslate = codes;
+        }
     }
 
     private static string FormatBytes(long bytes) => bytes switch

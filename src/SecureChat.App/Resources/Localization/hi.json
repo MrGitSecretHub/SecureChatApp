@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 कीवर्ड",
     "notif_keywords_hint":  "अल्पविराम से अलग करें। खाली — सभी संदेशों के लिए सूचना।",
     "notif_priority_on":  "⭐ प्राथमिकता: चालू",
-    "notif_priority_off":  "⭐ प्राथमिकता: बंद"
+    "notif_priority_off":  "⭐ प्राथमिकता: बंद",
+    "translate_settings_title":  "अनुवादक",
+    "translate_auto":  "आने वाले संदेशों का स्वतः अनुवाद",
+    "translate_target":  "लक्ष्य भाषा",
+    "translate_never":  "न अनुवाद करने वाली भाषाएँ",
+    "translate_show_original":  "मूल दिखाएँ",
+    "translate_as_ui":  "इंटरफ़ेस जैसा",
+    "translate_never_hint":  "अल्पविराम से कोड: en, ru, de…"
 }

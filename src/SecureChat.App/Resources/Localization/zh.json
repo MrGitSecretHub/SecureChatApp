@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 关键词",
     "notif_keywords_hint":  "用逗号分隔。留空则通知所有消息。",
     "notif_priority_on":  "⭐ 优先：开",
-    "notif_priority_off":  "⭐ 优先：关"
+    "notif_priority_off":  "⭐ 优先：关",
+    "translate_settings_title":  "翻译",
+    "translate_auto":  "自动翻译收到的消息",
+    "translate_target":  "目标语言",
+    "translate_never":  "不翻译的语言",
+    "translate_show_original":  "显示原文",
+    "translate_as_ui":  "与界面一致",
+    "translate_never_hint":  "逗号分隔代码：en, ru, de…"
 }

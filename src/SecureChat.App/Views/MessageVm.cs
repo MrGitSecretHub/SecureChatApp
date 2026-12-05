@@ -501,15 +501,58 @@ public sealed class MessageVm : INotifyPropertyChanged
         }
     }
 
+    private string? _translatedText;
+    private bool _showOriginal;
+
+    public string? TranslatedText
+    {
+        get => _translatedText;
+        private set
+        {
+            if (Set(ref _translatedText, value))
+            {
+                Notify(nameof(HasTranslation));
+                Notify(nameof(ShowTranslated));
+                Notify(nameof(ShowOriginalText));
+            }
+        }
+    }
+
+    public bool HasTranslation => !IsMine &&
+        !string.IsNullOrWhiteSpace(_translatedText) &&
+        !string.Equals(_translatedText, _text, StringComparison.Ordinal);
+
+    public bool ShowTranslated => HasTranslation && !_showOriginal;
+    public bool ShowOriginalText => HasTranslation && _showOriginal;
+
+    public void SetTranslation(string? text, bool showOriginal = false)
+    {
+        _showOriginal = showOriginal;
+        TranslatedText = text;
+        Notify(nameof(ShowTranslated));
+        Notify(nameof(ShowOriginalText));
+        Notify(nameof(ShowPlainText));
+        Notify(nameof(ShowRichText));
+    }
+
+    public void ToggleTranslationView()
+    {
+        _showOriginal = !_showOriginal;
+        Notify(nameof(ShowTranslated));
+        Notify(nameof(ShowOriginalText));
+        Notify(nameof(ShowPlainText));
+        Notify(nameof(ShowRichText));
+    }
+
     /// <summary>Текст с кликабельными ссылками и подсвеченными @упоминаниями
     /// (null — показываем обычный DisplayText).</summary>
     public FormattedString? TextFormatted => _textFormatted;
 
     /// <summary>Показывать простой текст — когда стилизовать нечего.</summary>
-    public bool ShowPlainText => ShowText && _textFormatted is null;
+    public bool ShowPlainText => ShowText && _textFormatted is null && !ShowTranslated;
 
     /// <summary>Показывать текст с подсветкой ссылок и упоминаний.</summary>
-    public bool ShowRichText => ShowText && _textFormatted is not null;
+    public bool ShowRichText => ShowText && _textFormatted is not null && !ShowTranslated;
 
     /// <summary>
     /// Кликабельный текст личного чата: ссылки (URL, домены без схемы, e-mail,

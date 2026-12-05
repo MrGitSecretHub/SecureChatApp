@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 Schlüsselwörter",
     "notif_keywords_hint":  "Mit Komma trennen. Leer — bei allen Nachrichten benachrichtigen.",
     "notif_priority_on":  "⭐ Priorität: an",
-    "notif_priority_off":  "⭐ Priorität: aus"
+    "notif_priority_off":  "⭐ Priorität: aus",
+    "translate_settings_title":  "Übersetzer",
+    "translate_auto":  "Eingehende automatisch übersetzen",
+    "translate_target":  "Zielsprache",
+    "translate_never":  "Nicht übersetzen",
+    "translate_show_original":  "Original anzeigen",
+    "translate_as_ui":  "Wie Oberfläche",
+    "translate_never_hint":  "Codes mit Komma: en, ru, de…"
 }

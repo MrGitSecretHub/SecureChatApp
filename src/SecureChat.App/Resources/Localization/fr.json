@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 Mots-clés",
     "notif_keywords_hint":  "Séparés par des virgules. Vide — notifier tous les messages.",
     "notif_priority_on":  "⭐ Prioritaire : on",
-    "notif_priority_off":  "⭐ Prioritaire : off"
+    "notif_priority_off":  "⭐ Prioritaire : off",
+    "translate_settings_title":  "Traducteur",
+    "translate_auto":  "Traduire automatiquement les entrants",
+    "translate_target":  "Langue cible",
+    "translate_never":  "Ne jamais traduire",
+    "translate_show_original":  "Afficher l\u0027original",
+    "translate_as_ui":  "Comme l\u0027interface",
+    "translate_never_hint":  "Codes séparés par des virgules : en, ru, de…"
 }

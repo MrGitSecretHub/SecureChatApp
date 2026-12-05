@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 Parole chiave",
     "notif_keywords_hint":  "Separate da virgole. Vuoto — notifica tutti i messaggi.",
     "notif_priority_on":  "⭐ Prioritario: sì",
-    "notif_priority_off":  "⭐ Prioritario: no"
+    "notif_priority_off":  "⭐ Prioritario: no",
+    "translate_settings_title":  "Traduttore",
+    "translate_auto":  "Traduci automaticamente i messaggi in arrivo",
+    "translate_target":  "Lingua di destinazione",
+    "translate_never":  "Lingue da non tradurre",
+    "translate_show_original":  "Mostra originale",
+    "translate_as_ui":  "Come l\u0027interfaccia",
+    "translate_never_hint":  "Codici separati da virgole: en, ru, de…"
 }

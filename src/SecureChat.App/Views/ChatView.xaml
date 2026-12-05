@@ -430,6 +430,17 @@
                                                LineBreakMode="WordWrap"
                                                IsVisible="{Binding ShowRichText}" />
 
+                                        <!-- Перевод сообщения -->
+                                        <Label Text="{Binding TranslatedText}"
+                                               Style="{Binding TextStyle}"
+                                               LineBreakMode="WordWrap"
+                                               IsVisible="{Binding ShowTranslated}" />
+                                        <Button Text="{DynamicResource translate_show_original}"
+                                                Style="{StaticResource BubbleActionButton}"
+                                                IsVisible="{Binding HasTranslation}"
+                                                CommandParameter="{Binding .}"
+                                                Clicked="OnToggleTranslationClicked" />
+
                                         <!-- Стикер: крупный глиф без стилей текста, как большие эмодзи в Telegram -->
                                         <Label Text="{Binding DisplayText}"
                                                FontSize="46"

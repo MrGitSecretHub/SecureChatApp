@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 Anahtar kelimeler",
     "notif_keywords_hint":  "Virgülle ayırın. Boş — tüm mesajlar için bildir.",
     "notif_priority_on":  "⭐ Öncelikli: açık",
-    "notif_priority_off":  "⭐ Öncelikli: kapalı"
+    "notif_priority_off":  "⭐ Öncelikli: kapalı",
+    "translate_settings_title":  "Çevirmen",
+    "translate_auto":  "Gelenleri otomatik çevir",
+    "translate_target":  "Hedef dil",
+    "translate_never":  "Çevrilmeyecek diller",
+    "translate_show_original":  "Orijinali göster",
+    "translate_as_ui":  "Arayüz gibi",
+    "translate_never_hint":  "Virgülle kodlar: en, ru, de…"
 }

@@ -1170,5 +1170,12 @@
     "notif_keywords":  "🔑 Keywords",
     "notif_keywords_hint":  "Comma separated. Empty — notify about all messages.",
     "notif_priority_on":  "⭐ Priority: on",
-    "notif_priority_off":  "⭐ Priority: off"
+    "notif_priority_off":  "⭐ Priority: off",
+    "translate_settings_title":  "Translator",
+    "translate_auto":  "Auto-translate incoming",
+    "translate_target":  "Translation language",
+    "translate_never":  "Never translate languages",
+    "translate_show_original":  "Show original",
+    "translate_as_ui":  "Same as interface",
+    "translate_never_hint":  "Comma separated codes: en, ru, de…"
 }

@@ -40,6 +40,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<AiChatStore>();
         builder.Services.AddSingleton<StoryHighlightStore>();
         builder.Services.AddSingleton<AiService>();
+        builder.Services.AddSingleton<TranslationSettingsService>();
 
 #if ANDROID
         builder.Services.AddSingleton<IAudioRecorder, AudioRecorderAndroid>();
