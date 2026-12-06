@@ -371,8 +371,17 @@ public partial class SpacesPage : ContentPage
         tap.Tapped += async (_, _) =>
         {
             if (space is null) return;
-            await Navigation.PushAsync(new SpaceChatPage(
-                space.Id, space.Name, space.Type, space.CanPost));
+            try
+            {
+                SecureChat.App.Services.CrashLog.Step($"open space {space.Id}");
+                await Navigation.PushAsync(new SpaceChatPage(
+                    space.Id, space.Name, space.Type, space.CanPost));
+            }
+            catch (Exception ex)
+            {
+                SecureChat.App.Services.CrashLog.Step($"open space error: {ex.Message}");
+                await this.ShowErrorAsync(ex);
+            }
         };
         row.GestureRecognizers.Add(tap);
         SpacesList.Add(row);
@@ -480,7 +489,16 @@ public partial class SpacesPage : ContentPage
             return;
         }
 
-        await Navigation.PushAsync(new SpaceChatPage(item.Id, item.Name, item.Type, item.CanPost));
+        try
+        {
+            SecureChat.App.Services.CrashLog.Step($"open space {item.Id}");
+            await Navigation.PushAsync(new SpaceChatPage(item.Id, item.Name, item.Type, item.CanPost));
+        }
+        catch (Exception ex)
+        {
+            SecureChat.App.Services.CrashLog.Step($"open space error: {ex.Message}");
+            await this.ShowErrorAsync(ex);
+        }
     }
 
     /// <summary>Показать ожидающие заявки на вступление в наши пространства.</summary>

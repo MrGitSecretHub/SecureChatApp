@@ -16,6 +16,7 @@ public sealed class GroupChatPage : ContentPage
     private readonly Button _send = new() { Text = "➤", WidthRequest = 44 };
     private readonly List<SpaceMessageDto> _messages = new();
     private CancellationTokenSource? _refresh;
+    private bool _loading;
 
     public GroupChatPage(SpaceDto space)
     {
@@ -120,25 +121,52 @@ public sealed class GroupChatPage : ContentPage
 
     private async Task LoadAsync()
     {
-        var items = await _spaces.GetMessagesAsync(_spaceId, null);
-        var fresh = items
-            .Where(item => string.IsNullOrWhiteSpace(item.TopicId))
-            .OrderBy(item => item.SentAtUnixMs)
-            .ToList();
-        if (_messages.Select(m => m.Id).SequenceEqual(fresh.Select(m => m.Id))) return;
-
-        _messages.Clear();
-        _messages.AddRange(fresh);
-        _bubbles.Children.Clear();
-
-        foreach (var item in _messages)
+        if (_loading) return;
+        _loading = true;
+        try
         {
-            SpaceMessagePayload payload;
-            try { payload = await _spaces.DecryptPayloadAsync(_spaceId, item); }
-            catch { payload = new SpaceMessagePayload { Text = "[не удалось расшифровать]" }; }
+            var items = await _spaces.GetMessagesAsync(_spaceId, null);
+            var fresh = items
+                .Where(item => string.IsNullOrWhiteSpace(item.TopicId))
+                .OrderBy(item => item.SentAtUnixMs)
+                .ToList();
+            CrashLog.Step($"group load {_spaceId}: {fresh.Count} messages");
+            if (_messages.Select(m => m.Id).SequenceEqual(fresh.Select(m => m.Id))) return;
 
-            var mine = string.Equals(item.SenderId, _session.User?.Id, StringComparison.Ordinal);
-            _bubbles.Children.Add(new Border
+            _messages.Clear();
+            _messages.AddRange(fresh);
+            _bubbles.Children.Clear();
+
+            foreach (var item in _messages)
+            {
+                SpaceMessagePayload payload;
+                try { payload = await _spaces.DecryptPayloadAsync(_spaceId, item); }
+                catch (Exception ex)
+                {
+                    CrashLog.Step($"group decrypt {item.Id}: {ex.Message}");
+                    payload = new SpaceMessagePayload { Text = "[не удалось расшифровать]" };
+                }
+
+                var mine = string.Equals(item.SenderId, _session.User?.Id, StringComparison.Ordinal);
+                _bubbles.Children.Add(BuildBubble(item, payload, mine));
+            }
+            await ScrollToEndAsync();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Step($"group load error: {ex.Message}");
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private View BuildBubble(SpaceMessageDto item, SpaceMessagePayload payload, bool mine)
+    {
+        try
+        {
+            return new Border
             {
                 StrokeThickness = 0,
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
@@ -169,9 +197,13 @@ public sealed class GroupChatPage : ContentPage
                         }
                     }
                 }
-            });
+            };
         }
-        await ScrollToEndAsync();
+        catch (Exception ex)
+        {
+            CrashLog.Step($"group bubble error: {ex.Message}");
+            return new Label { Text = payload.Text, TextColor = Colors.White };
+        }
     }
 
     private async Task ScrollToEndAsync()
@@ -187,6 +219,7 @@ public sealed class GroupChatPage : ContentPage
 
         _send.IsEnabled = false;
         _entry.Text = string.Empty;
+        CrashLog.Step($"group send {_spaceId}: len={text.Length}");
         try
         {
             var payload = new SpaceMessagePayload
@@ -201,6 +234,7 @@ public sealed class GroupChatPage : ContentPage
         }
         catch (Exception ex)
         {
+            CrashLog.Step($"group send error: {ex.Message}");
             await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
         }
         finally
