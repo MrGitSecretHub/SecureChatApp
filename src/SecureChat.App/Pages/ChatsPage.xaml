@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="SecureChat.App.Pages.ChatsPage"
              Title="{DynamicResource s_chats_title}">
-    <Grid Padding="8" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
+    <Grid Padding="6" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="4">
 
         <!-- Шапка -->
         <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
@@ -152,12 +152,12 @@
 
             <CollectionView.ItemTemplate>
                 <DataTemplate>
-                    <Border Style="{DynamicResource Card}" Margin="6,3" Padding="8,6">
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="12">
+                    <Border Style="{DynamicResource Card}" Margin="4,2" Padding="6,4">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
 
                             <!-- Аватар -->
-                            <Grid WidthRequest="40"
-                                  HeightRequest="40">
+                            <Grid WidthRequest="36"
+                                  HeightRequest="36">
                                 <Border StrokeThickness="0"
                                         BackgroundColor="{Binding AvatarColor}">
                                     <Border.StrokeShape>
@@ -172,8 +172,8 @@
                                 </Border>
                                 <Image Source="{Binding AvatarSource}"
                                        Aspect="AspectFill"
-                                       WidthRequest="40"
-                                       HeightRequest="40">
+                                       WidthRequest="36"
+                                       HeightRequest="36">
                                 </Image>
                             </Grid>
 
@@ -240,7 +240,7 @@
               RowDefinitions="Auto,Auto"
               RowSpacing="8">
             <Grid Grid.Row="0"
-                  ColumnDefinitions="*,*,*,*"
+                  ColumnDefinitions="*,*,*,*,*"
                   ColumnSpacing="2">
                 <Button Grid.Column="0"
                         Text="💬&#10;Чаты"
@@ -267,6 +267,14 @@
                         Padding="0,4"
                         Clicked="OnDiscoverClicked" />
                 <Button Grid.Column="3"
+                        Text="🌐&#10;Браузер"
+                        FontSize="11"
+                        HeightRequest="56"
+                        BackgroundColor="Transparent"
+                        TextColor="{DynamicResource TextMuted}"
+                        Padding="0,4"
+                        Clicked="OnBrowserClicked" />
+                <Button Grid.Column="4"
                         Text="⚙&#10;Настройки"
                         FontSize="11"
                         HeightRequest="56"

@@ -5,10 +5,35 @@
              x:Class="SecureChat.App.Pages.DesktopMainPage"
              NavigationPage.HasNavigationBar="False"
              Title="SecureChat">
-    <Grid ColumnDefinitions="300,1,*" RowDefinitions="*">
+    <Grid ColumnDefinitions="64,300,1,*" RowDefinitions="*">
+
+        <!-- УЗКИЙ РЕЛЬС ИКОНОК -->
+        <VerticalStackLayout Grid.Column="0"
+                             Spacing="6"
+                             Padding="6,10"
+                             BackgroundColor="{DynamicResource PageBackground}">
+            <Border WidthRequest="40" HeightRequest="40" StrokeThickness="0"
+                    BackgroundColor="{DynamicResource Accent}" HorizontalOptions="Center">
+                <Border.StrokeShape><RoundRectangle CornerRadius="12" /></Border.StrokeShape>
+                <Label Text="🔒" FontSize="17" TextColor="White"
+                       HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
+            </Border>
+            <Button Text="💬" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
+                    Clicked="OnNewChatClicked" ToolTipProperties.Text="{DynamicResource s_chats_title}" />
+            <Button Text="👥" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
+                    Clicked="OnSpacesClicked" ToolTipProperties.Text="{DynamicResource s_ui_025}" />
+            <Button Text="🔍" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
+                    Clicked="OnSearchUsersClicked" ToolTipProperties.Text="{DynamicResource s_ui_122}" />
+            <Button Text="🌐" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
+                    Clicked="OnBrowserClicked" ToolTipProperties.Text="{DynamicResource s_ui_017}" />
+            <Button Text="⚙" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
+                    Clicked="OnSettingsClicked" ToolTipProperties.Text="{DynamicResource s_ui_067}" />
+            <Button Text="🚪" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
+                    Clicked="OnLogoutClicked" ToolTipProperties.Text="{DynamicResource s_vs_logout}" />
+        </VerticalStackLayout>
 
         <!-- САЙДБАР -->
-        <Grid Grid.Column="0"
+        <Grid Grid.Column="1"
               BackgroundColor="{DynamicResource Surface}"
               RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
 
@@ -391,12 +416,12 @@
         </Grid>
 
         <!-- Разделитель -->
-        <BoxView Grid.Column="1"
+        <BoxView Grid.Column="2"
                  WidthRequest="1"
                  BackgroundColor="{DynamicResource BorderColor}" />
 
         <!-- ОБЛАСТЬ ЧАТА -->
-        <Grid Grid.Column="2"
+        <Grid Grid.Column="3"
               BackgroundColor="{DynamicResource PageBackground}">
 
             <!-- Пустое состояние -->
