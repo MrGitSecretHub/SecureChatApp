@@ -241,47 +241,42 @@
               RowSpacing="8">
             <Grid Grid.Row="0"
                   ColumnDefinitions="*,*,*,*,*"
-                  ColumnSpacing="2">
-                <Button Grid.Column="0"
-                        Text="💬&#10;Чаты"
-                        FontSize="11"
-                        HeightRequest="56"
-                        BackgroundColor="Transparent"
-                        TextColor="{DynamicResource Accent}"
-                        Padding="0,4"
-                        Clicked="OnAddContactClicked" />
-                <Button Grid.Column="1"
-                        Text="👥&#10;Группы"
-                        FontSize="11"
-                        HeightRequest="56"
-                        BackgroundColor="Transparent"
-                        TextColor="{DynamicResource TextMuted}"
-                        Padding="0,4"
-                        Clicked="OnGroupsClicked" />
-                <Button Grid.Column="2"
-                        Text="🔍&#10;Каталог"
-                        FontSize="11"
-                        HeightRequest="56"
-                        BackgroundColor="Transparent"
-                        TextColor="{DynamicResource TextMuted}"
-                        Padding="0,4"
-                        Clicked="OnDiscoverClicked" />
-                <Button Grid.Column="3"
-                        Text="🌐&#10;Браузер"
-                        FontSize="11"
-                        HeightRequest="56"
-                        BackgroundColor="Transparent"
-                        TextColor="{DynamicResource TextMuted}"
-                        Padding="0,4"
-                        Clicked="OnBrowserClicked" />
-                <Button Grid.Column="4"
-                        Text="⚙&#10;Настройки"
-                        FontSize="11"
-                        HeightRequest="56"
-                        BackgroundColor="Transparent"
-                        TextColor="{DynamicResource TextMuted}"
-                        Padding="0,4"
-                        Clicked="OnMyProfileClicked" />
+                  ColumnSpacing="0">
+                <VerticalStackLayout Grid.Column="0" Spacing="0" HorizontalOptions="Center">
+                    <Button Text="💬" FontSize="20" WidthRequest="48" HeightRequest="34"
+                            BackgroundColor="Transparent" TextColor="{DynamicResource Accent}"
+                            Padding="0" Clicked="OnAddContactClicked" />
+                    <Label Text="Чаты" FontSize="10" TextColor="{DynamicResource Accent}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
+                <VerticalStackLayout Grid.Column="1" Spacing="0" HorizontalOptions="Center">
+                    <Button Text="👥" FontSize="20" WidthRequest="48" HeightRequest="34"
+                            BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
+                            Padding="0" Clicked="OnGroupsClicked" />
+                    <Label Text="Группы" FontSize="10" TextColor="{DynamicResource TextMuted}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
+                <VerticalStackLayout Grid.Column="2" Spacing="0" HorizontalOptions="Center">
+                    <Button Text="🔍" FontSize="20" WidthRequest="48" HeightRequest="34"
+                            BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
+                            Padding="0" Clicked="OnDiscoverClicked" />
+                    <Label Text="Каталог" FontSize="10" TextColor="{DynamicResource TextMuted}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
+                <VerticalStackLayout Grid.Column="3" Spacing="0" HorizontalOptions="Center">
+                    <Button Text="🌐" FontSize="20" WidthRequest="48" HeightRequest="34"
+                            BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
+                            Padding="0" Clicked="OnBrowserClicked" />
+                    <Label Text="Браузер" FontSize="10" TextColor="{DynamicResource TextMuted}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
+                <VerticalStackLayout Grid.Column="4" Spacing="0" HorizontalOptions="Center">
+                    <Button Text="⚙" FontSize="20" WidthRequest="48" HeightRequest="34"
+                            BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
+                            Padding="0" Clicked="OnMyProfileClicked" />
+                    <Label Text="Настройки" FontSize="10" TextColor="{DynamicResource TextMuted}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
             
         
 </Grid>
