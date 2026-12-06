@@ -560,10 +560,10 @@ public partial class ChatsPage : ContentPage
                 var unseen = list.Any(s => !s.ViewedByMe);
                 var btn = new Button
                 {
-                    WidthRequest = 40,
-                    HeightRequest = 40,
-                    CornerRadius = 20,
-                    Padding = 2,
+                    WidthRequest = 46,
+                    HeightRequest = 46,
+                    CornerRadius = 23,
+                    Padding = 0,
                     Text = string.IsNullOrEmpty(first.Text) ? "◉" : first.Text[..1].ToUpperInvariant(),
                     TextColor = Colors.White,
                     FontSize = 12,
@@ -581,7 +581,19 @@ public partial class ChatsPage : ContentPage
                 }
                 btn.Clicked += async (_, _) =>
                     await Navigation.PushAsync(new StoryViewerPage(list, 0));
-                ChatsStoriesStrip.Add(btn);
+                var ring = new Border
+                {
+                    WidthRequest = 54,
+                    HeightRequest = 54,
+                    Padding = 3,
+                    StrokeThickness = unseen ? 3 : 1,
+                    Stroke = unseen
+                        ? (Color)Application.Current!.Resources["Accent"]
+                        : (Color)Application.Current!.Resources["BorderColor"],
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 27 },
+                    Content = btn
+                };
+                ChatsStoriesStrip.Add(ring);
             }
         }
         catch { }

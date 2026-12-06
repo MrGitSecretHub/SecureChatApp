@@ -7,12 +7,12 @@
             <!-- ============================================================
                  ЦВЕТОВАЯ ПАЛИТРА (Telegram-стиль, тёмная тема по умолчанию)
                  ============================================================ -->
-            <Color x:Key="PageBackground">#000000</Color>
-            <Color x:Key="Surface">#1a1a1a</Color>
-            <Color x:Key="SurfaceAlt">#252525</Color>
-            <Color x:Key="SurfaceHover">#333333</Color>
-            <Color x:Key="BorderColor">#333333</Color>
-            <Color x:Key="BorderHover">#444444</Color>
+            <Color x:Key="PageBackground">#090D14</Color>
+            <Color x:Key="Surface">#111827</Color>
+            <Color x:Key="SurfaceAlt">#1A2332</Color>
+            <Color x:Key="SurfaceHover">#273447</Color>
+            <Color x:Key="BorderColor">#243247</Color>
+            <Color x:Key="BorderHover">#33455F</Color>
 
             <Color x:Key="TextPrimary">#ffffff</Color>
             <Color x:Key="TextSecondary">#b3b3b3</Color>
@@ -33,10 +33,10 @@
             <Color x:Key="LightTextDisabled">#a6a6a6</Color>
 
             <!-- Акцент Telegram (синий) -->
-            <Color x:Key="Accent">#0088cc</Color>
-            <Color x:Key="AccentHover">#0077b3</Color>
-            <Color x:Key="AccentSoft">#0088cc1a</Color>
-            <Color x:Key="AccentText">#ffffff</Color>
+            <Color x:Key="Accent">#3EA6FF</Color>
+            <Color x:Key="AccentHover">#2C8FE0</Color>
+            <Color x:Key="AccentSoft">#3EA6FF22</Color>
+            <Color x:Key="AccentText">#FFFFFF</Color>
 
             <Color x:Key="Success">#00aa00</Color>
             <Color x:Key="SuccessSoft">#00aa001a</Color>
@@ -45,10 +45,10 @@
             <Color x:Key="Warning">#ffaa00</Color>
 
             <!-- Пузыри сообщений -->
-            <Color x:Key="MessageMe">#0088cc</Color>
-            <Color x:Key="MessageMeText">#ffffff</Color>
-            <Color x:Key="MessageThem">#2a2a2a</Color>
-            <Color x:Key="MessageThemText">#ffffff</Color>
+            <Color x:Key="MessageMe">#2563EB</Color>
+            <Color x:Key="MessageMeText">#FFFFFF</Color>
+            <Color x:Key="MessageThem">#1E293B</Color>
+            <Color x:Key="MessageThemText">#E6EDF6</Color>
 
             <Color x:Key="UnreadDot">#ff4444</Color>
             <Color x:Key="OnlineDot">#00aa00</Color>
@@ -238,8 +238,8 @@
                 <Setter Property="BackgroundColor" Value="{DynamicResource Surface}" />
                 <Setter Property="Stroke" Value="{DynamicResource BorderColor}" />
                 <Setter Property="StrokeThickness" Value="1" />
-                <Setter Property="StrokeShape" Value="RoundRectangle 16" />
-                <Setter Property="Padding" Value="22" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 18" />
+                <Setter Property="Padding" Value="18" />
             </Style>
 
             <Style x:Key="CardHover" TargetType="Border">
@@ -252,13 +252,13 @@
 
             <Style x:Key="SidebarItem" TargetType="Border">
                 <Setter Property="BackgroundColor" Value="Transparent" />
-                <Setter Property="StrokeShape" Value="RoundRectangle 10" />
-                <Setter Property="Padding" Value="14,10" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 14" />
+                <Setter Property="Padding" Value="12,10" />
             </Style>
 
             <Style x:Key="SidebarItemActive" TargetType="Border">
                 <Setter Property="BackgroundColor" Value="{DynamicResource AccentSoft}" />
-                <Setter Property="StrokeShape" Value="RoundRectangle 10" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 14" />
                 <Setter Property="Padding" Value="14,10" />
                 <Setter Property="Stroke" Value="{DynamicResource Accent}" />
                 <Setter Property="StrokeThickness" Value="1" />
@@ -299,21 +299,21 @@
             <Style x:Key="MessageBubbleMe" TargetType="Border">
                 <Setter Property="BackgroundColor" Value="{DynamicResource MessageMe}" />
                 <Setter Property="StrokeThickness" Value="0" />
-                <Setter Property="StrokeShape" Value="RoundRectangle 16,16,0,16" />
-                <Setter Property="Padding" Value="{DynamicResource BubblePadding}" />
-                <Setter Property="MaximumWidthRequest" Value="280" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 18,18,6,18" />
+                <Setter Property="Padding" Value="12,9" />
+                <Setter Property="MaximumWidthRequest" Value="440" />
                 <Setter Property="HorizontalOptions" Value="End" />
-                <Setter Property="Margin" Value="56,0,8,2" />
+                <Setter Property="Margin" Value="64,2,10,3" />
             </Style>
 
             <Style x:Key="MessageBubbleThem" TargetType="Border">
                 <Setter Property="BackgroundColor" Value="{DynamicResource MessageThem}" />
                 <Setter Property="StrokeThickness" Value="0" />
-                <Setter Property="StrokeShape" Value="RoundRectangle 16,16,16,0" />
-                <Setter Property="Padding" Value="{DynamicResource BubblePadding}" />
-                <Setter Property="MaximumWidthRequest" Value="280" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 18,18,18,6" />
+                <Setter Property="Padding" Value="12,9" />
+                <Setter Property="MaximumWidthRequest" Value="440" />
                 <Setter Property="HorizontalOptions" Value="Start" />
-                <Setter Property="Margin" Value="8,0,56,2" />
+                <Setter Property="Margin" Value="10,2,64,3" />
             </Style>
 
             <Style x:Key="MessageTextMe" TargetType="Label">

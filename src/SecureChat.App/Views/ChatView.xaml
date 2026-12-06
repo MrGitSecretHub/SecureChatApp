@@ -1296,9 +1296,12 @@
 
             <!-- Поле ввода -->
             <Border Grid.Row="7"
-                    BackgroundColor="{DynamicResource Surface}"
+                    BackgroundColor="{DynamicResource SurfaceAlt}"
                     StrokeThickness="0"
-                    Padding="12,10">
+                    Padding="8,10">
+                <Border.StrokeShape>
+                    <RoundRectangle CornerRadius="22" />
+                </Border.StrokeShape>
                 <VerticalStackLayout Spacing="8">
                     <!-- Очередь отправки вложений: прогресс и отмена (как в Telegram) -->
                     <Border x:Name="SendQueuePanel"
@@ -1492,6 +1495,7 @@
                         <views:MentionEntryView Grid.Column="1"
                                                 x:Name="MessageEntry" MinimumWidthRequest="120"
                                                 VerticalOptions="Center"
+                                                BackgroundColor="Transparent"
                                                 Placeholder="{DynamicResource s_ui_077}"
                                                 Completed="OnSendClicked"
                                                 TextChanged="OnMessageTextChanged" />
