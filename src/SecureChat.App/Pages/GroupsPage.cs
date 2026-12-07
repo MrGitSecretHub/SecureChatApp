@@ -107,7 +107,7 @@ public sealed class GroupsPage : ContentPage
 
     private async void OnCreateClicked(object? sender, EventArgs e)
     {
-        await Navigation.PushAsync(new SpaceCreatePage(groupOnly: true));
+        await Navigation.PushAsync(new SpaceCreatePage());
     }
 
     private async void OnCreateGroupLegacyClicked(object? sender, EventArgs e)

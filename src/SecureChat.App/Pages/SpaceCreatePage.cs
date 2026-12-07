@@ -15,7 +15,13 @@ public sealed class SpaceCreatePage : ContentPage
     {
         Placeholder = Loc.T("rs_069", "Коротко о пространстве (необязательно)")
     };
-    private readonly Picker _type = new() { Title = Loc.T("dg_072", "Тип пространства") };
+    private readonly Picker _type = new()
+    {
+        Title = Loc.T("dg_072", "Тип пространства"),
+        TextColor = (Color)Application.Current!.Resources["TextPrimary"],
+        TitleColor = (Color)Application.Current!.Resources["TextMuted"],
+        BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"]
+    };
     private readonly Entry _members = new()
     {
         Placeholder = Loc.T("group_members", "Логины участников через запятую")
