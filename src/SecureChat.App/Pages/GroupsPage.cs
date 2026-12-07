@@ -11,6 +11,7 @@ public sealed class GroupsPage : ContentPage
     private readonly AppSession _session = AppServices.Get<AppSession>();
     private readonly VerticalStackLayout _list = new() { Spacing = 2, Padding = 6 };
     private readonly Picker _filter = new() { Title = Loc.T("discover_scope", "Фильтр") };
+    private bool _loading;
 
     public GroupsPage()
     {
@@ -80,6 +81,8 @@ public sealed class GroupsPage : ContentPage
 
     private async Task LoadAsync()
     {
+        if (_loading) return;
+        _loading = true;
         _list.Children.Clear();
         try
         {
@@ -95,6 +98,8 @@ public sealed class GroupsPage : ContentPage
             var groups = (await _spaces.ListAsync())
                 .Where(item => string.IsNullOrWhiteSpace(typeFilter) ||
                     string.Equals(item.Type, typeFilter, StringComparison.OrdinalIgnoreCase))
+                .GroupBy(item => item.Id, StringComparer.Ordinal)
+                .Select(group => group.First())
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ToList();
 
@@ -118,6 +123,10 @@ public sealed class GroupsPage : ContentPage
         catch (Exception ex)
         {
             _list.Children.Add(new Label { Text = ex.Message, FontSize = 12 });
+        }
+        finally
+        {
+            _loading = false;
         }
     }
 
