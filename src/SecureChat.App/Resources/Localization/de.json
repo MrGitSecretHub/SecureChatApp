@@ -1197,5 +1197,9 @@
     "group_message_hint":  "Nachricht an Gruppe…",
     "space_create_hint":  "Der Raum wird mit einem gemeinsamen Schlüssel verschlüsselt. Mitglieder werden per Benutzername hinzugefügt.",
     "space_public":  "Öffentlicher Raum",
-    "space_create_failed":  "Raum konnte nicht erstellt werden"
+    "space_create_failed":  "Raum konnte nicht erstellt werden",
+    "space_filter_channels":  "Kanäle",
+    "space_filter_forums":  "Foren",
+    "space_filter_communities":  "Communitys",
+    "space_empty":  "Noch keine Räume."
 }

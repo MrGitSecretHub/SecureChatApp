@@ -1197,5 +1197,9 @@
     "group_message_hint":  "Gruba mesaj…",
     "space_create_hint":  "Alan paylaşılan bir anahtarla şifrelenir. Üyeler kullanıcı adıyla eklenir.",
     "space_public":  "Herkese açık alan",
-    "space_create_failed":  "Alan oluşturulamadı"
+    "space_create_failed":  "Alan oluşturulamadı",
+    "space_filter_channels":  "Kanallar",
+    "space_filter_forums":  "Forumlar",
+    "space_filter_communities":  "Topluluklar",
+    "space_empty":  "Henüz alan yok."
 }

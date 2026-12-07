@@ -1197,5 +1197,9 @@
     "group_message_hint":  "समूह में संदेश…",
     "space_create_hint":  "स्पेस साझा कुंजी से एन्क्रिप्ट है। सदस्य उपयोगकर्ता नाम से जोड़े जाते हैं।",
     "space_public":  "सार्वजनिक स्पेस",
-    "space_create_failed":  "स्पेस बनाना विफल"
+    "space_create_failed":  "स्पेस बनाना विफल",
+    "space_filter_channels":  "चैनल",
+    "space_filter_forums":  "फ़ोरम",
+    "space_filter_communities":  "समुदाय",
+    "space_empty":  "अभी कोई स्पेस नहीं है।"
 }

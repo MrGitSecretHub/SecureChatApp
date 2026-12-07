@@ -1197,5 +1197,9 @@
     "group_message_hint":  "Message to group…",
     "space_create_hint":  "The space is encrypted with a shared key. Members are added by username.",
     "space_public":  "Public space",
-    "space_create_failed":  "Failed to create space"
+    "space_create_failed":  "Failed to create space",
+    "space_filter_channels":  "Channels",
+    "space_filter_forums":  "Forums",
+    "space_filter_communities":  "Communities",
+    "space_empty":  "No spaces yet."
 }

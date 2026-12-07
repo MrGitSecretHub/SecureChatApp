@@ -1197,5 +1197,9 @@
     "group_message_hint":  "Messaggio al gruppo…",
     "space_create_hint":  "Lo spazio è cifrato con una chiave condivisa. I membri si aggiungono per nome utente.",
     "space_public":  "Spazio pubblico",
-    "space_create_failed":  "Impossibile creare lo spazio"
+    "space_create_failed":  "Impossibile creare lo spazio",
+    "space_filter_channels":  "Canali",
+    "space_filter_forums":  "Forum",
+    "space_filter_communities":  "Comunità",
+    "space_empty":  "Nessuno spazio."
 }

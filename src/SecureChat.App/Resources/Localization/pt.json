@@ -1197,5 +1197,9 @@
     "group_message_hint":  "Mensagem ao grupo…",
     "space_create_hint":  "O espaço é criptografado com uma chave compartilhada. Membros são adicionados por usuário.",
     "space_public":  "Espaço público",
-    "space_create_failed":  "Falha ao criar espaço"
+    "space_create_failed":  "Falha ao criar espaço",
+    "space_filter_channels":  "Canais",
+    "space_filter_forums":  "Fóruns",
+    "space_filter_communities":  "Comunidades",
+    "space_empty":  "Nenhum espaço ainda."
 }

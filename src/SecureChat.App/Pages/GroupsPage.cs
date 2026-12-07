@@ -8,10 +8,25 @@ public sealed class GroupsPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
     private readonly VerticalStackLayout _list = new() { Spacing = 4, Padding = 12 };
+    private readonly Picker _filter = new() { Title = Loc.T("discover_scope", "Фильтр") };
 
     public GroupsPage()
     {
-        Title = Loc.T("group_title", "Группы");
+        Title = Loc.T("s_ui_025", "Пространства");
+
+        foreach (var label in new[]
+                 {
+                     Loc.T("s_chats_all", "Все"),
+                     Loc.T("group_title", "Группы"),
+                     Loc.T("space_filter_channels", "Каналы"),
+                     Loc.T("space_filter_forums", "Форумы"),
+                     Loc.T("space_filter_communities", "Сообщества")
+                 })
+        {
+            _filter.Items.Add(label);
+        }
+        _filter.SelectedIndex = 0;
+        _filter.SelectedIndexChanged += (_, _) => _ = LoadAsync();
 
         var create = new Button
         {
@@ -27,6 +42,7 @@ public sealed class GroupsPage : ContentPage
             Children =
             {
                 create,
+                _filter,
                 new ScrollView { Content = _list, VerticalOptions = LayoutOptions.FillAndExpand }
             }
         };
@@ -40,13 +56,31 @@ public sealed class GroupsPage : ContentPage
         _ = LoadAsync();
     }
 
+    private static string IconFor(string type) => type switch
+    {
+        var value when string.Equals(value, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase) => "👥",
+        var value when string.Equals(value, SpaceTypes.Channel, StringComparison.OrdinalIgnoreCase) => "📢",
+        var value when string.Equals(value, SpaceTypes.Forum, StringComparison.OrdinalIgnoreCase) => "🧵",
+        _ => "🌐"
+    };
+
     private async Task LoadAsync()
     {
         _list.Children.Clear();
         try
         {
+            var typeFilter = _filter.SelectedIndex switch
+            {
+                1 => SpaceTypes.Group,
+                2 => SpaceTypes.Channel,
+                3 => SpaceTypes.Forum,
+                4 => SpaceTypes.Community,
+                _ => string.Empty
+            };
+
             var groups = (await _spaces.ListAsync())
-                .Where(item => string.Equals(item.Type, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase))
+                .Where(item => string.IsNullOrWhiteSpace(typeFilter) ||
+                    string.Equals(item.Type, typeFilter, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ToList();
 
@@ -54,7 +88,7 @@ public sealed class GroupsPage : ContentPage
             {
                 _list.Children.Add(new Label
                 {
-                    Text = Loc.T("group_empty", "Групп пока нет."),
+                    Text = Loc.T("space_empty", "Пространств пока нет."),
                     TextColor = (Color)Application.Current!.Resources["TextMuted"],
                     HorizontalTextAlignment = TextAlignment.Center,
                     Margin = new Thickness(0, 30, 0, 0)
@@ -74,7 +108,12 @@ public sealed class GroupsPage : ContentPage
                         Spacing = 10,
                         Children =
                         {
-                            new Label { Text = "👥", FontSize = 22, VerticalOptions = LayoutOptions.Center },
+                            new Label
+                            {
+                                Text = IconFor(current.Type),
+                                FontSize = 22,
+                                VerticalOptions = LayoutOptions.Center
+                            },
                             new VerticalStackLayout
                             {
                                 Spacing = 2,

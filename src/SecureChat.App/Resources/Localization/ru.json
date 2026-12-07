@@ -1197,5 +1197,9 @@
     "group_message_hint":  "Сообщение в группу…",
     "space_create_hint":  "Пространство шифруется общим ключом. Участники добавляются по логину.",
     "space_public":  "Публичное пространство",
-    "space_create_failed":  "Не удалось создать пространство"
+    "space_create_failed":  "Не удалось создать пространство",
+    "space_filter_channels":  "Каналы",
+    "space_filter_forums":  "Форумы",
+    "space_filter_communities":  "Сообщества",
+    "space_empty":  "Пространств пока нет."
 }
