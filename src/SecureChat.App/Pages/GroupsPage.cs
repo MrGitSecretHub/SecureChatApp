@@ -36,16 +36,28 @@ public sealed class GroupsPage : ContentPage
         };
         create.Clicked += OnCreateClicked;
 
-        Content = new VerticalStackLayout
+        var scroll = new ScrollView
         {
-            Spacing = 4,
-            Children =
+            Content = _list,
+            VerticalOptions = LayoutOptions.FillAndExpand
+        };
+
+        var root = new Grid
+        {
+            RowDefinitions = new RowDefinitionCollection
             {
-                create,
-                _filter,
-                new ScrollView { Content = _list, VerticalOptions = LayoutOptions.FillAndExpand }
+                new(GridLength.Auto),
+                new(GridLength.Auto),
+                new()
             }
         };
+        root.Children.Add(create);
+        Grid.SetRow(create, 0);
+        root.Children.Add(_filter);
+        Grid.SetRow(_filter, 1);
+        root.Children.Add(scroll);
+        Grid.SetRow(scroll, 2);
+        Content = root;
 
         _ = LoadAsync();
     }
