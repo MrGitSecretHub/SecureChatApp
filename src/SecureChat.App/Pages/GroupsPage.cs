@@ -7,7 +7,9 @@ namespace SecureChat.App.Pages;
 public sealed class GroupsPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
-    private readonly VerticalStackLayout _list = new() { Spacing = 4, Padding = 12 };
+    private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
+    private readonly AppSession _session = AppServices.Get<AppSession>();
+    private readonly VerticalStackLayout _list = new() { Spacing = 2, Padding = 6 };
     private readonly Picker _filter = new() { Title = Loc.T("discover_scope", "Фильтр") };
 
     public GroupsPage()
@@ -110,44 +112,7 @@ public sealed class GroupsPage : ContentPage
 
             foreach (var group in groups)
             {
-                var current = group;
-                var row = new Border
-                {
-                    Style = (Style)Application.Current!.Resources["Card"],
-                    Padding = 10,
-                    Content = new HorizontalStackLayout
-                    {
-                        Spacing = 10,
-                        Children =
-                        {
-                            new Label
-                            {
-                                Text = IconFor(current.Type),
-                                FontSize = 22,
-                                VerticalOptions = LayoutOptions.Center
-                            },
-                            new VerticalStackLayout
-                            {
-                                Spacing = 2,
-                                Children =
-                                {
-                                    new Label { Text = current.Name, FontAttributes = FontAttributes.Bold },
-                                    new Label
-                                    {
-                                        Text = $"{current.MemberCount} · {current.TopicCount}",
-                                        FontSize = 11,
-                                        TextColor = (Color)Application.Current!.Resources["TextMuted"]
-                                    }
-                                }
-                            }
-                        }
-                    }
-                };
-                var tap = new TapGestureRecognizer();
-                tap.Tapped += async (_, _) =>
-                    await Navigation.PushAsync(new GroupChatPage(current));
-                row.GestureRecognizers.Add(tap);
-                _list.Children.Add(row);
+                _list.Children.Add(await BuildRowAsync(group));
             }
         }
         catch (Exception ex)
@@ -155,6 +120,157 @@ public sealed class GroupsPage : ContentPage
             _list.Children.Add(new Label { Text = ex.Message, FontSize = 12 });
         }
     }
+
+    private async Task<View> BuildRowAsync(SpaceDto space)
+    {
+        var unread = 0;
+        try
+        {
+            unread = await _localStore.GetSpaceTopicUnreadCountAsync(
+                space.Id, null, _session.User?.Id ?? string.Empty);
+        }
+        catch { }
+
+        var preview = string.IsNullOrWhiteSpace(space.LastMessageText)
+            ? Loc.T("vs_nomessages", "Нет сообщений")
+            : space.LastMessageText;
+        var time = space.LastMessageAtUnixMs > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(space.LastMessageAtUnixMs)
+                .ToLocalTime().ToString("dd.MM HH:mm")
+            : string.Empty;
+
+        var avatar = new Border
+        {
+            WidthRequest = 42,
+            HeightRequest = 42,
+            StrokeThickness = 0,
+            BackgroundColor = SecureChat.App.Views.ContactAvatar.ColorFor(space.OwnerUsername),
+            VerticalOptions = LayoutOptions.Center
+        };
+        avatar.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 21 };
+        avatar.Content = new Label
+        {
+            Text = IconFor(space.Type),
+            FontSize = 19,
+            HorizontalTextAlignment = TextAlignment.Center,
+            VerticalTextAlignment = TextAlignment.Center
+        };
+
+        var titleRow = new HorizontalStackLayout { Spacing = 6 };
+        titleRow.Children.Add(new Label
+        {
+            Text = space.Name,
+            FontAttributes = FontAttributes.Bold,
+            FontSize = 14,
+            VerticalOptions = LayoutOptions.Center
+        });
+        titleRow.Children.Add(new Label
+        {
+            Text = TypeLabel(space.Type),
+            FontSize = 10,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"],
+            VerticalOptions = LayoutOptions.Center
+        });
+        if (unread > 0)
+        {
+            titleRow.Children.Add(new Border
+            {
+                BackgroundColor = (Color)Application.Current!.Resources["Accent"],
+                StrokeThickness = 0,
+                Padding = new Thickness(6, 1),
+                VerticalOptions = LayoutOptions.Center,
+                Content = new Label
+                {
+                    Text = unread > 99 ? "99+" : unread.ToString(),
+                    FontSize = 10,
+                    TextColor = (Color)Application.Current!.Resources["AccentText"]
+                }
+            });
+        }
+
+        var text = new VerticalStackLayout
+        {
+            Spacing = 2,
+            VerticalOptions = LayoutOptions.Center,
+            Children =
+            {
+                titleRow,
+                new Label
+                {
+                    Text = preview,
+                    FontSize = 12,
+                    TextColor = (Color)Application.Current!.Resources["TextMuted"],
+                    LineBreakMode = LineBreakMode.TailTruncation
+                },
+                new Label
+                {
+                    Text = $"{space.MemberCount} · {space.TopicCount}",
+                    FontSize = 10,
+                    TextColor = (Color)Application.Current!.Resources["TextPrimary"]
+                }
+            }
+        };
+
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new(GridLength.Auto), new(), new(GridLength.Auto)
+            },
+            ColumnSpacing = 10
+        };
+        grid.Children.Add(avatar);
+        grid.Children.Add(text);
+        Grid.SetColumn(text, 1);
+        var timeLabel = new Label
+        {
+            Text = time,
+            FontSize = 10,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"],
+            VerticalOptions = LayoutOptions.Start
+        };
+        grid.Children.Add(timeLabel);
+        Grid.SetColumn(timeLabel, 2);
+
+        var row = new Border
+        {
+            Style = (Style)Application.Current!.Resources["Card"],
+            Padding = new Thickness(8, 6),
+            Margin = new Thickness(4, 2),
+            Content = grid
+        };
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += async (_, _) =>
+        {
+            try
+            {
+                if (string.Equals(space.Type, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase))
+                {
+                    await Navigation.PushAsync(new GroupChatPage(space));
+                }
+                else
+                {
+                    await Navigation.PushAsync(new SpaceChatPage(
+                        space.Id, space.Name, space.Type, space.CanPost));
+                }
+            }
+            catch (Exception ex)
+            {
+                SecureChat.App.Services.CrashLog.Step($"open space error: {ex.Message}");
+                await this.ShowErrorAsync(ex);
+            }
+        };
+        row.GestureRecognizers.Add(tap);
+        return row;
+    }
+
+    private static string TypeLabel(string type) => type switch
+    {
+        var value when string.Equals(value, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase) => "Группа",
+        var value when string.Equals(value, SpaceTypes.Channel, StringComparison.OrdinalIgnoreCase) => "Канал",
+        var value when string.Equals(value, SpaceTypes.Forum, StringComparison.OrdinalIgnoreCase) => "Форум",
+        _ => "Сообщество"
+    };
 
     private async void OnCreateClicked(object? sender, EventArgs e)
     {
