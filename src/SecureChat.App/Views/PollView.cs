@@ -67,10 +67,16 @@ public sealed class PollVm : INotifyPropertyChanged
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    public PollVm(string id, string question, IEnumerable<string> options, Action<int> onVote)
+    public PollVm(
+        string id,
+        string question,
+        IEnumerable<string> options,
+        Action<int> onVote,
+        string? creator = null)
     {
         Id = id;
         Question = question;
+        Creator = string.IsNullOrWhiteSpace(creator) ? null : creator.Trim().TrimStart('@');
         var list = options.ToList();
         Options = new ObservableCollection<PollOptionVm>(
             list.Select((text, i) => new PollOptionVm(text, onVote, i)));
@@ -78,6 +84,15 @@ public sealed class PollVm : INotifyPropertyChanged
 
     public string Id { get; }
     public string Question { get; }
+
+    /// <summary>Логин автора опроса (без @).</summary>
+    public string? Creator { get; }
+
+    public string CreatorText => string.IsNullOrWhiteSpace(Creator)
+        ? string.Empty
+        : string.Format(Loc.T("poll_created_by", "Опрос создал {0}"), "@" + Creator);
+
+    public bool HasCreator => !string.IsNullOrWhiteSpace(Creator);
     public ObservableCollection<PollOptionVm> Options { get; }
     public int TotalVotes => Options.Sum(o => o.Votes);
     public string TotalVotesText => string.Format(Loc.T("poll_votes", "{0} votes"), TotalVotes);
@@ -131,6 +146,16 @@ public sealed class PollView : ContentView
             FontSize = 14,
             TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White
         });
+
+        if (poll.HasCreator)
+        {
+            root.Add(new Label
+            {
+                Text = poll.CreatorText,
+                FontSize = 11,
+                TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray
+            });
+        }
 
         foreach (var option in poll.Options)
         {

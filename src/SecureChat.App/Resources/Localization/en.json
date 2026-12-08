@@ -1217,5 +1217,6 @@
     "s_sync_download_done":  "History restored: +{0} chats, +{1} messages, +{2} space messages.",
     "s_sync_delete_confirm":  "Delete the history backup from the server?",
     "s_sync_deleted":  "Backup deleted.",
-    "s_sync_busy":  "Please wait…"
+    "s_sync_busy":  "Please wait…",
+    "poll_created_by":  "Poll created by {0}"
 }

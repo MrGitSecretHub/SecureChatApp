@@ -1217,5 +1217,6 @@
     "s_sync_download_done":  "Cronologia ripristinata: +{0} chat, +{1} messaggi, +{2} messaggi degli spazi.",
     "s_sync_delete_confirm":  "Eliminare la copia della cronologia dal server?",
     "s_sync_deleted":  "Copia eliminata.",
-    "s_sync_busy":  "Attendi…"
+    "s_sync_busy":  "Attendi…",
+    "poll_created_by":  "Sondaggio creato da {0}"
 }

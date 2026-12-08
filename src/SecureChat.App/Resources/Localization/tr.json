@@ -1217,5 +1217,6 @@
     "s_sync_download_done":  "Geçmiş geri yüklendi: +{0} sohbet, +{1} mesaj, +{2} alan mesajı.",
     "s_sync_delete_confirm":  "Geçmiş yedeği sunucudan silinsin mi?",
     "s_sync_deleted":  "Yedek silindi.",
-    "s_sync_busy":  "Lütfen bekleyin…"
+    "s_sync_busy":  "Lütfen bekleyin…",
+    "poll_created_by":  "Anketi oluÅŸturan: {0}"
 }

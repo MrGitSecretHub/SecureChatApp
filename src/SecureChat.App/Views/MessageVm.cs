@@ -91,8 +91,14 @@ public sealed class MessageVm : INotifyPropertyChanged
         }
         if (pollData is not null && pollData.Options.Count > 0)
         {
+            // Автор опроса: у своих — текущий пользователь, у чужих — отправитель.
+            var pollCreator = message.IsMine
+                ? ownName
+                : !string.IsNullOrWhiteSpace(message.SenderUsername)
+                    ? message.SenderUsername
+                    : peerName;
             Poll = new PollVm(pollData.Id, pollData.Question, pollData.Options,
-                index => PollVoteRequested?.Invoke(this, index));
+                index => PollVoteRequested?.Invoke(this, index), pollCreator);
         }
         Update(message, ownName, peerName, peerAvatar);
     }

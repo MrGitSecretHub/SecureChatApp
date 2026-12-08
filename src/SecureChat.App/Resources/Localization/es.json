@@ -1217,5 +1217,6 @@
     "s_sync_download_done":  "Historial restaurado: +{0} chats, +{1} mensajes, +{2} mensajes de espacios.",
     "s_sync_delete_confirm":  "¿Eliminar la copia del historial del servidor?",
     "s_sync_deleted":  "Copia eliminada.",
-    "s_sync_busy":  "Espera…"
+    "s_sync_busy":  "Espera…",
+    "poll_created_by":  "Encuesta creada por {0}"
 }

@@ -1217,5 +1217,6 @@
     "s_sync_download_done":  "Historique restauré : +{0} discussions, +{1} messages, +{2} messages d’espaces.",
     "s_sync_delete_confirm":  "Supprimer la sauvegarde de l’historique du serveur ?",
     "s_sync_deleted":  "Sauvegarde supprimée.",
-    "s_sync_busy":  "Patientez…"
+    "s_sync_busy":  "Patientez…",
+    "poll_created_by":  "Sondage crÃ©Ã© par {0}"
 }
