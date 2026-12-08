@@ -13,7 +13,11 @@ public sealed class AiChatPage : ContentPage
     private List<AiChatSession> _sessions = new();
     private AiChatSession? _current;
     private bool _busy;
+    private readonly bool _isMobile = DeviceInfo.Platform == DevicePlatform.Android ||
+                                      DeviceInfo.Platform == DevicePlatform.iOS;
 
+    private VerticalStackLayout _leftPanel = null!;
+    private Button _backdrop = null!;
     private readonly VerticalStackLayout _chatList = new() { Spacing = 4, Padding = new Thickness(6, 8) };
     private readonly VerticalStackLayout _bubbles = new() { Spacing = 6, Padding = new Thickness(10, 12) };
     private readonly ScrollView _chatsScroll;
@@ -71,6 +75,17 @@ public sealed class AiChatPage : ContentPage
         Grid.SetColumn(_send, 1);
         _send.Clicked += OnSendClicked;
 
+        if (_isMobile)
+        {
+            ToolbarItems.Add(new ToolbarItem
+            {
+                Text = "☰",
+                Command = new Command(() => ToggleSessions(true)),
+                Order = ToolbarItemOrder.Primary,
+                Priority = 1
+            });
+        }
+
         ToolbarItems.Add(new ToolbarItem
         {
             Text = "⚙",
@@ -86,12 +101,19 @@ public sealed class AiChatPage : ContentPage
         };
         newChat.Clicked += OnNewChatClicked;
 
-        var left = new VerticalStackLayout
+        _leftPanel = new VerticalStackLayout
         {
             Spacing = 2,
             BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
             Children = { newChat, _chatsScroll }
         };
+        if (_isMobile)
+        {
+            var screenWidth = DeviceDisplay.MainDisplayInfo.Width /
+                              DeviceDisplay.MainDisplayInfo.Density;
+            _leftPanel.WidthRequest = Math.Min(320, screenWidth * 0.82);
+            _leftPanel.IsVisible = false;
+        }
 
         var header = new VerticalStackLayout
         {
@@ -138,16 +160,33 @@ public sealed class AiChatPage : ContentPage
         right.Children.Add(inputPanel);
         Grid.SetRow(inputPanel, 2);
 
-        Content = new Grid
+        if (_isMobile)
         {
-            ColumnDefinitions = new ColumnDefinitionCollection
+            // На телефоне переписка занимает весь экран, список диалогов —
+            // выдвижная панель по кнопке ☰, а не вторая колонка.
+            _backdrop = new Button
             {
-                new(DeviceInfo.Platform == DevicePlatform.Android ? 140 : 280),
-                new()
-            },
-            Children = { left, right }
-        };
-        Grid.SetColumn(right, 1);
+                BackgroundColor = Color.FromArgb("#99000000"),
+                Padding = 0,
+                CornerRadius = 0,
+                IsVisible = false
+            };
+            _backdrop.Clicked += (_, _) => ToggleSessions(false);
+            Content = new Grid { Children = { right, _backdrop, _leftPanel } };
+        }
+        else
+        {
+            Content = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitionCollection
+                {
+                    new(280),
+                    new()
+                },
+                Children = { _leftPanel, right }
+            };
+            Grid.SetColumn(right, 1);
+        }
 
         _ = InitializeAsync();
     }
@@ -262,9 +301,17 @@ public sealed class AiChatPage : ContentPage
         }
     }
 
+    private void ToggleSessions(bool show)
+    {
+        if (!_isMobile) return;
+        _leftPanel.IsVisible = show;
+        _backdrop.IsVisible = show;
+    }
+
     private void SelectChat(AiChatSession chat)
     {
         _current = chat;
+        ToggleSessions(false);
         RefreshChatList();
         RenderCurrent();
     }
@@ -273,6 +320,7 @@ public sealed class AiChatPage : ContentPage
     {
         _current = await _store.CreateAsync();
         _sessions = await _store.LoadAsync();
+        ToggleSessions(false);
         RefreshChatList();
         RenderCurrent();
         _entry.Focus();
