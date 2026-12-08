@@ -48,6 +48,10 @@
             <CollectionView.ItemTemplate>
                 <DataTemplate x:DataType="pages:SearchUserVm">
                     <Border Style="{DynamicResource Card}" Margin="0,4" Padding="12">
+                        <Border.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnProfileTapped"
+                                                  CommandParameter="{Binding Username}" />
+                        </Border.GestureRecognizers>
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
 
                             <!-- Аватар -->

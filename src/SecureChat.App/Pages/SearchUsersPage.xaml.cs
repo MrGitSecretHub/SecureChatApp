@@ -222,6 +222,20 @@ public partial class SearchUsersPage : ContentPage
         Preferences.Set(RecentKey, string.Join('|', recent));
     }
 
+    private async void OnProfileTapped(object sender, TappedEventArgs e)
+    {
+        var username = e.Parameter as string;
+        if (string.IsNullOrWhiteSpace(username) &&
+            sender is Border { BindingContext: SearchUserVm vm })
+        {
+            username = vm.Username;
+        }
+        if (string.IsNullOrWhiteSpace(username)) return;
+
+        Remember(username);
+        await Navigation.PushAsync(new UserProfilePage(username));
+    }
+
     private async void OnAddClicked(object sender, EventArgs e)
     {
         if (sender is not Button button || button.BindingContext is not SearchUserVm user)

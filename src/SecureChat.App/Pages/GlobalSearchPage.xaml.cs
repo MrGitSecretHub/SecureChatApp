@@ -144,12 +144,10 @@ public partial class GlobalSearchPage : ContentPage
             if (desktop is not null)
             {
                 await Navigation.PopAsync();
-                await desktop.OpenChatAsync(item.Username);
             }
-            else
-            {
-                await Navigation.PushAsync(new ChatPage(item.Username));
-            }
+
+            // Сначала досье пользователя; чат открывается кнопкой «Начать чат».
+            await Navigation.PushAsync(new UserProfilePage(item.Username));
         }
         finally
         {
