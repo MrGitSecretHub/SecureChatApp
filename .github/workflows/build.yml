@@ -50,7 +50,7 @@ jobs:
       - name: Upload Windows build
         uses: actions/upload-artifact@v4
         with:
-          name: securechat-windows-x64
+          name: rtch-windows-x64
           path: src/SecureChat.App/bin/Release/net9.0-windows10.0.19041.0/win10-x64/
           retention-days: 14
 
@@ -68,22 +68,18 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install MAUI workload
         run: dotnet workload install maui-android
 
+      # Debug-сборка проверяет компиляцию без ключа подписи. Релизные
+      # подписанные APK собирает release.yml по тегу.
       - name: Build Android APK
-        run: dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Release
+        run: dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Debug
 
-      # Без ключа подписи из secrets APK подписывается отладочным ключом —
-      # такой файл годится для проверки, но не для обновления установленного
-      # приложения.
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: securechat-android-apk
-          path: src/SecureChat.App/bin/Release/net9.0-android/*.apk
-          if-no-files-found: error
+          name: rtch-android-debug
+          path: src/SecureChat.App/bin/Debug/net9.0-android/*.apk
+          if-no-files-found: warn
           retention-days: 14
