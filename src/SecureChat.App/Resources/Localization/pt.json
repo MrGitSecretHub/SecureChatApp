@@ -1201,5 +1201,21 @@
     "space_filter_channels":  "Canais",
     "space_filter_forums":  "Fóruns",
     "space_filter_communities":  "Comunidades",
-    "space_empty":  "Nenhum espaço ainda."
+    "space_empty":  "Nenhum espaço ainda.",
+    "s_sync_title":  "Sincronização do histórico",
+    "s_sync_hint":  "Cópia criptografada das conversas no servidor. A senha fica com você; o servidor não consegue ler o arquivo. Mídias não são transferidas.",
+    "s_sync_upload":  "Enviar histórico ao servidor",
+    "s_sync_download":  "Baixar histórico do servidor",
+    "s_sync_delete":  "Excluir cópia",
+    "s_sync_none":  "Não há cópia no servidor.",
+    "s_sync_status":  "Cópia: {0}, atualizada {1}",
+    "s_sync_password_upload":  "Digite a senha da conta. Ela criptografa o arquivo; o servidor não a recebe.",
+    "s_sync_password_download":  "Digite a senha da conta para descriptografar o histórico.",
+    "s_sync_upload_action":  "Enviar",
+    "s_sync_download_action":  "Baixar",
+    "s_sync_upload_done":  "Histórico enviado ao servidor.",
+    "s_sync_download_done":  "Histórico restaurado: +{0} conversas, +{1} mensagens, +{2} mensagens de espaços.",
+    "s_sync_delete_confirm":  "Excluir a cópia do histórico do servidor?",
+    "s_sync_deleted":  "Cópia excluída.",
+    "s_sync_busy":  "Aguarde…"
 }

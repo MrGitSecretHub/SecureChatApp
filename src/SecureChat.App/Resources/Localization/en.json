@@ -1201,5 +1201,21 @@
     "space_filter_channels":  "Channels",
     "space_filter_forums":  "Forums",
     "space_filter_communities":  "Communities",
-    "space_empty":  "No spaces yet."
+    "space_empty":  "No spaces yet.",
+    "s_sync_title":  "History sync",
+    "s_sync_hint":  "Encrypted chat backup on the server. The password stays with you; the server cannot read the archive. Media files are not transferred.",
+    "s_sync_upload":  "Upload history to server",
+    "s_sync_download":  "Download history from server",
+    "s_sync_delete":  "Delete backup",
+    "s_sync_none":  "No backup on the server.",
+    "s_sync_status":  "Backup: {0}, updated {1}",
+    "s_sync_password_upload":  "Enter your account password. It is used to encrypt the archive; the server never receives it.",
+    "s_sync_password_download":  "Enter your account password to decrypt the history archive.",
+    "s_sync_upload_action":  "Upload",
+    "s_sync_download_action":  "Download",
+    "s_sync_upload_done":  "History uploaded to the server.",
+    "s_sync_download_done":  "History restored: +{0} chats, +{1} messages, +{2} space messages.",
+    "s_sync_delete_confirm":  "Delete the history backup from the server?",
+    "s_sync_deleted":  "Backup deleted.",
+    "s_sync_busy":  "Please wait…"
 }

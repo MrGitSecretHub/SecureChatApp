@@ -1201,5 +1201,21 @@
     "space_filter_channels":  "Kanallar",
     "space_filter_forums":  "Forumlar",
     "space_filter_communities":  "Topluluklar",
-    "space_empty":  "Henüz alan yok."
+    "space_empty":  "Henüz alan yok.",
+    "s_sync_title":  "Geçmiş eşitleme",
+    "s_sync_hint":  "Sunucuda şifreli sohbet yedeği. Parola sizde kalır; sunucu arşivi okuyamaz. Medya dosyaları aktarılmaz.",
+    "s_sync_upload":  "Geçmişi sunucuya yükle",
+    "s_sync_download":  "Geçmişi sunucudan indir",
+    "s_sync_delete":  "Yedeği sil",
+    "s_sync_none":  "Sunucuda yedek yok.",
+    "s_sync_status":  "Yedek: {0}, güncellendi {1}",
+    "s_sync_password_upload":  "Hesap parolasını girin. Arşivi şifrelemek için kullanılır; sunucu parolayı almaz.",
+    "s_sync_password_download":  "Arşivi çözmek için hesap parolasını girin.",
+    "s_sync_upload_action":  "Yükle",
+    "s_sync_download_action":  "İndir",
+    "s_sync_upload_done":  "Geçmiş sunucuya yüklendi.",
+    "s_sync_download_done":  "Geçmiş geri yüklendi: +{0} sohbet, +{1} mesaj, +{2} alan mesajı.",
+    "s_sync_delete_confirm":  "Geçmiş yedeği sunucudan silinsin mi?",
+    "s_sync_deleted":  "Yedek silindi.",
+    "s_sync_busy":  "Lütfen bekleyin…"
 }

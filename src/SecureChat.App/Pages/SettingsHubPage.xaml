@@ -14,6 +14,7 @@
             <Button x:Name="ProfileButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="profile" />
             <Button x:Name="PrivacyButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="privacy" />
             <Button x:Name="ServerButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="server" />
+            <Button x:Name="SyncButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="sync" />
             <Button x:Name="DiagnosticsButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="diagnostics" />
             <Button x:Name="AccountButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="account" />
             <Button x:Name="AppearanceButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="appearance" />

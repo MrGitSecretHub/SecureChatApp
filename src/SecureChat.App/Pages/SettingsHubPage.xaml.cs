@@ -15,6 +15,7 @@ public partial class SettingsHubPage : ContentPage
         ProfileButton.Text = $"👤 {Loc.T("s_settings_profile", "Профиль")}";
         PrivacyButton.Text = $"🔒 {Loc.T("s_settings_privacy", "Приватность")}";
         ServerButton.Text = $"🌐 {Loc.T("s_settings_server", "Сервер")}";
+        SyncButton.Text = $"☁️ {Loc.T("s_sync_title", "Синхронизация истории")}";
         DiagnosticsButton.Text = $"🩺 {Loc.T("crash_log_title", "Лог ошибок")}";
         AccountButton.Text = $"🔑 {Loc.T("s_set_013", "Аккаунт")}";
         AppearanceButton.Text = $"🎨 {Loc.T("s_settings_appearance", "Оформление")}";

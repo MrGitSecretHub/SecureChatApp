@@ -1201,5 +1201,21 @@
     "space_filter_channels":  "Canales",
     "space_filter_forums":  "Foros",
     "space_filter_communities":  "Comunidades",
-    "space_empty":  "Aún no hay espacios."
+    "space_empty":  "Aún no hay espacios.",
+    "s_sync_title":  "Sincronización del historial",
+    "s_sync_hint":  "Copia cifrada de chats en el servidor. La contraseña se queda contigo; el servidor no puede leer el archivo. Los archivos multimedia no se transfieren.",
+    "s_sync_upload":  "Subir historial al servidor",
+    "s_sync_download":  "Descargar historial del servidor",
+    "s_sync_delete":  "Eliminar copia",
+    "s_sync_none":  "No hay copia en el servidor.",
+    "s_sync_status":  "Copia: {0}, actualizada {1}",
+    "s_sync_password_upload":  "Introduce la contraseña de la cuenta. Se usa para cifrar el archivo; el servidor no la recibe.",
+    "s_sync_password_download":  "Introduce la contraseña para descifrar el historial.",
+    "s_sync_upload_action":  "Subir",
+    "s_sync_download_action":  "Descargar",
+    "s_sync_upload_done":  "Historial subido al servidor.",
+    "s_sync_download_done":  "Historial restaurado: +{0} chats, +{1} mensajes, +{2} mensajes de espacios.",
+    "s_sync_delete_confirm":  "¿Eliminar la copia del historial del servidor?",
+    "s_sync_deleted":  "Copia eliminada.",
+    "s_sync_busy":  "Espera…"
 }

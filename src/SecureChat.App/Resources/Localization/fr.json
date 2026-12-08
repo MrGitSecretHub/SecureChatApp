@@ -1201,5 +1201,21 @@
     "space_filter_channels":  "Canaux",
     "space_filter_forums":  "Forums",
     "space_filter_communities":  "Communautés",
-    "space_empty":  "Aucun espace."
+    "space_empty":  "Aucun espace.",
+    "s_sync_title":  "Synchronisation de l’historique",
+    "s_sync_hint":  "Sauvegarde chiffrée des chats sur le serveur. Le mot de passe reste chez vous ; le serveur ne peut pas lire l’archive. Les médias ne sont pas transférés.",
+    "s_sync_upload":  "Envoyer l’historique au serveur",
+    "s_sync_download":  "Télécharger l’historique",
+    "s_sync_delete":  "Supprimer la sauvegarde",
+    "s_sync_none":  "Aucune sauvegarde sur le serveur.",
+    "s_sync_status":  "Sauvegarde : {0}, mise à jour {1}",
+    "s_sync_password_upload":  "Saisissez le mot de passe du compte. Il chiffre l’archive ; le serveur ne le reçoit jamais.",
+    "s_sync_password_download":  "Saisissez le mot de passe pour déchiffrer l’archive.",
+    "s_sync_upload_action":  "Envoyer",
+    "s_sync_download_action":  "Télécharger",
+    "s_sync_upload_done":  "Historique envoyé au serveur.",
+    "s_sync_download_done":  "Historique restauré : +{0} discussions, +{1} messages, +{2} messages d’espaces.",
+    "s_sync_delete_confirm":  "Supprimer la sauvegarde de l’historique du serveur ?",
+    "s_sync_deleted":  "Sauvegarde supprimée.",
+    "s_sync_busy":  "Patientez…"
 }

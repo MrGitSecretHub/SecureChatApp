@@ -552,6 +552,78 @@ public sealed class ApiException : Exception
         return output.ToArray();
     }
 
+    // ================================================================
+    // РЕЗЕРВНАЯ КОПИЯ ИСТОРИИ
+    // ================================================================
+
+    /// <summary>Сведения о резервной копии истории на сервере.</summary>
+    public async Task<HistoryBackupInfo> GetHistoryInfoAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/history/info"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<HistoryBackupInfo>(response, cancellationToken);
+    }
+
+    /// <summary>Скачивает зашифрованный архив истории; null — копии нет.</summary>
+    public async Task<byte[]?> DownloadHistoryAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/history"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            return null;
+        }
+
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    /// <summary>Загружает зашифрованный архив истории на сервер.</summary>
+    public async Task<HistoryBackupInfo> UploadHistoryAsync(
+        string serverUrl,
+        string token,
+        byte[] archive,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildUri(serverUrl, "api/users/me/history"));
+        Authorize(request, token);
+        request.Content = new ByteArrayContent(archive);
+        request.Content.Headers.ContentType =
+            new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<HistoryBackupInfo>(response, cancellationToken);
+    }
+
+    public async Task DeleteHistoryAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, BuildUri(serverUrl, "api/users/me/history"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    private static void Authorize(HttpRequestMessage request, string token) =>
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
     private static async Task EnsureSuccessAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken)

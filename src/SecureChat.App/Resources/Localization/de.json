@@ -1201,5 +1201,21 @@
     "space_filter_channels":  "Kanäle",
     "space_filter_forums":  "Foren",
     "space_filter_communities":  "Communitys",
-    "space_empty":  "Noch keine Räume."
+    "space_empty":  "Noch keine Räume.",
+    "s_sync_title":  "Verlaufssynchronisierung",
+    "s_sync_hint":  "Verschlüsselte Chat-Sicherung auf dem Server. Das Passwort bleibt bei dir; der Server kann das Archiv nicht lesen. Mediendateien werden nicht übertragen.",
+    "s_sync_upload":  "Verlauf auf Server hochladen",
+    "s_sync_download":  "Verlauf vom Server laden",
+    "s_sync_delete":  "Sicherung löschen",
+    "s_sync_none":  "Keine Sicherung auf dem Server.",
+    "s_sync_status":  "Sicherung: {0}, aktualisiert {1}",
+    "s_sync_password_upload":  "Kontopasswort eingeben. Es verschlüsselt das Archiv; der Server erhält es nicht.",
+    "s_sync_password_download":  "Kontopasswort eingeben, um das Archiv zu entschlüsseln.",
+    "s_sync_upload_action":  "Hochladen",
+    "s_sync_download_action":  "Laden",
+    "s_sync_upload_done":  "Verlauf hochgeladen.",
+    "s_sync_download_done":  "Verlauf wiederhergestellt: +{0} Chats, +{1} Nachrichten, +{2} Space-Nachrichten.",
+    "s_sync_delete_confirm":  "Sicherung vom Server löschen?",
+    "s_sync_deleted":  "Sicherung gelöscht.",
+    "s_sync_busy":  "Bitte warten…"
 }

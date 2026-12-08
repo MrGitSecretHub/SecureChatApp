@@ -1201,5 +1201,21 @@
     "space_filter_channels":  "Canali",
     "space_filter_forums":  "Forum",
     "space_filter_communities":  "Comunità",
-    "space_empty":  "Nessuno spazio."
+    "space_empty":  "Nessuno spazio.",
+    "s_sync_title":  "Sincronizzazione cronologia",
+    "s_sync_hint":  "Copia cifrata delle chat sul server. La password resta con te; il server non può leggere l’archivio. I file multimediali non vengono trasferiti.",
+    "s_sync_upload":  "Carica cronologia sul server",
+    "s_sync_download":  "Scarica cronologia dal server",
+    "s_sync_delete":  "Elimina copia",
+    "s_sync_none":  "Nessuna copia sul server.",
+    "s_sync_status":  "Copia: {0}, aggiornata {1}",
+    "s_sync_password_upload":  "Inserisci la password dell’account. Serve a cifrare l’archivio; il server non la riceve.",
+    "s_sync_password_download":  "Inserisci la password per decifrare l’archivio.",
+    "s_sync_upload_action":  "Carica",
+    "s_sync_download_action":  "Scarica",
+    "s_sync_upload_done":  "Cronologia caricata sul server.",
+    "s_sync_download_done":  "Cronologia ripristinata: +{0} chat, +{1} messaggi, +{2} messaggi degli spazi.",
+    "s_sync_delete_confirm":  "Eliminare la copia della cronologia dal server?",
+    "s_sync_deleted":  "Copia eliminata.",
+    "s_sync_busy":  "Attendi…"
 }

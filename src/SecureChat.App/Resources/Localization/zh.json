@@ -1201,5 +1201,21 @@
     "space_filter_channels":  "频道",
     "space_filter_forums":  "论坛",
     "space_filter_communities":  "社区",
-    "space_empty":  "暂无空间。"
+    "space_empty":  "暂无空间。",
+    "s_sync_title":  "历史同步",
+    "s_sync_hint":  "服务器上的加密聊天备份。密码只保存在你手中，服务器无法读取归档。媒体文件不会传输。",
+    "s_sync_upload":  "上传历史到服务器",
+    "s_sync_download":  "从服务器下载历史",
+    "s_sync_delete":  "删除备份",
+    "s_sync_none":  "服务器上没有备份。",
+    "s_sync_status":  "备份：{0}，更新于 {1}",
+    "s_sync_password_upload":  "请输入账号密码。它用于加密归档，服务器不会收到密码。",
+    "s_sync_password_download":  "请输入账号密码以解密历史归档。",
+    "s_sync_upload_action":  "上传",
+    "s_sync_download_action":  "下载",
+    "s_sync_upload_done":  "历史已上传到服务器。",
+    "s_sync_download_done":  "历史已恢复：+{0} 个对话，+{1} 条消息，+{2} 条空间消息。",
+    "s_sync_delete_confirm":  "从服务器删除历史备份？",
+    "s_sync_deleted":  "备份已删除。",
+    "s_sync_busy":  "请稍候…"
 }

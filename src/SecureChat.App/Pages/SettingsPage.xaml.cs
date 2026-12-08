@@ -13,6 +13,7 @@ public partial class SettingsPage : ContentPage
     private readonly ApiClient _apiClient = AppServices.Get<ApiClient>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly KeyBackupService _keyBackup = AppServices.Get<KeyBackupService>();
+    private readonly HistorySyncService _historySync = AppServices.Get<HistorySyncService>();
     private readonly WallpaperService _wallpapers = AppServices.Get<WallpaperService>();
     private readonly LocalizationService _localization = AppServices.Get<LocalizationService>();
     private readonly TranslationSettingsService _translate = AppServices.Get<TranslationSettingsService>();
@@ -27,6 +28,7 @@ public partial class SettingsPage : ContentPage
         ("profile_duration_week", "1 неделя", 604_800_000)
     };
     private bool _fullyInitialized;
+    private bool _syncHasBackup;
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
     private bool _showAllThemes;
     private bool _tcpTunnelInitialized;
@@ -51,6 +53,7 @@ public partial class SettingsPage : ContentPage
             ["profile"] = SectionProfile,
             ["privacy"] = SectionPrivacy,
             ["server"] = SectionServer,
+            ["sync"] = SectionSync,
             ["diagnostics"] = SectionDiagnostics,
             ["account"] = SectionAccount,
             ["appearance"] = SectionAppearance,
@@ -67,6 +70,7 @@ public partial class SettingsPage : ContentPage
         base.OnAppearing();
         UsernameLabel.Text = _session.Username;
         ServerLabel.Text = _session.ServerUrl;
+        _ = RefreshSyncStatusAsync();
         FingerprintLabel.Text = string.Format(Loc.T("set_fmt_001"), _session.Fingerprint);
         NicknameEntry.Text = _session.Nickname;
         BioEditor.Text = _session.Bio;
@@ -1074,6 +1078,173 @@ public partial class SettingsPage : ContentPage
         };
 
         _ = SyncProfileAsync();
+    }
+
+    // ================================================================
+    // СИНХРОНИЗАЦИЯ ИСТОРИИ
+    // ================================================================
+
+    private async Task RefreshSyncStatusAsync()
+    {
+        if (!_session.IsAuthenticated)
+        {
+            SyncStatusLabel.Text = Loc.T("s_sync_none", "На сервере нет резервной копии.");
+            _syncHasBackup = false;
+            SyncUploadButton.IsEnabled = false;
+            SyncDownloadButton.IsEnabled = false;
+            SyncDeleteButton.IsEnabled = false;
+            return;
+        }
+
+        SyncUploadButton.IsEnabled = true;
+        try
+        {
+            var info = await _historySync.GetInfoAsync();
+            SetSyncStatus(info);
+        }
+        catch
+        {
+            SyncStatusLabel.Text = Loc.T("s_sync_none", "На сервере нет резервной копии.");
+            _syncHasBackup = false;
+            SyncDownloadButton.IsEnabled = false;
+            SyncDeleteButton.IsEnabled = false;
+        }
+    }
+
+    private void SetSyncStatus(SecureChat.Core.Contracts.HistoryBackupInfo info)
+    {
+        if (!info.Exists || info.Size <= 0)
+        {
+            SyncStatusLabel.Text = Loc.T("s_sync_none", "На сервере нет резервной копии.");
+            _syncHasBackup = false;
+            SyncDownloadButton.IsEnabled = false;
+            SyncDeleteButton.IsEnabled = false;
+            return;
+        }
+
+        _syncHasBackup = true;
+
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(info.UpdatedAtUnixMs)
+            .ToLocalTime()
+            .ToString("dd.MM HH:mm");
+        SyncStatusLabel.Text = string.Format(
+            Loc.T("s_sync_status", "Копия: {0}, обновлена {1}"),
+            FormatSyncSize(info.Size),
+            time);
+        SyncDownloadButton.IsEnabled = true;
+        SyncDeleteButton.IsEnabled = true;
+    }
+
+    private static string FormatSyncSize(long bytes) => bytes switch
+    {
+        >= 1024 * 1024 => $"{bytes / 1024d / 1024d:0.0} МБ",
+        >= 1024 => $"{bytes / 1024d:0} КБ",
+        _ => $"{bytes} Б"
+    };
+
+    private void SetSyncBusy(bool busy)
+    {
+        SyncUploadButton.IsEnabled = !busy;
+        SyncDownloadButton.IsEnabled = !busy && _syncHasBackup;
+        SyncDeleteButton.IsEnabled = !busy && _syncHasBackup;
+        if (busy)
+        {
+            SyncStatusLabel.Text = Loc.T("s_sync_busy", "Подождите…");
+        }
+    }
+
+    private async void OnSyncUploadClicked(object sender, EventArgs e)
+    {
+        var password = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("s_sync_title", "Синхронизация истории"),
+            Loc.T("s_sync_password_upload",
+                "Введите пароль аккаунта. Он нужен, чтобы зашифровать архив; сервер пароль не получает."),
+            Loc.T("s_sync_upload_action", "Выгрузить"));
+        if (string.IsNullOrEmpty(password)) return;
+
+        try
+        {
+            SetSyncBusy(true);
+            var info = await _historySync.UploadAsync(password);
+            SetSyncStatus(info);
+            await DisplayAlert(
+                Loc.T("s_sync_title", "Синхронизация истории"),
+                Loc.T("s_sync_upload_done", "История выгружена на сервер."),
+                Loc.T("common_ok", "OK"));
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+            await RefreshSyncStatusAsync();
+        }
+        finally
+        {
+            SetSyncBusy(false);
+        }
+    }
+
+    private async void OnSyncDownloadClicked(object sender, EventArgs e)
+    {
+        var password = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("s_sync_title", "Синхронизация истории"),
+            Loc.T("s_sync_password_download",
+                "Введите пароль аккаунта, чтобы расшифровать архив истории."),
+            Loc.T("s_sync_download_action", "Загрузить"));
+        if (string.IsNullOrEmpty(password)) return;
+
+        try
+        {
+            SetSyncBusy(true);
+            var result = await _historySync.DownloadAsync(password);
+            await DisplayAlert(
+                Loc.T("s_sync_title", "Синхронизация истории"),
+                string.Format(
+                    Loc.T("s_sync_download_done",
+                        "История восстановлена: +{0} диалогов, +{1} сообщений, +{2} сообщений пространств."),
+                    result.AddedConversations,
+                    result.AddedMessages,
+                    result.AddedSpaceMessages),
+                Loc.T("common_ok", "OK"));
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+        }
+        finally
+        {
+            SetSyncBusy(false);
+        }
+    }
+
+    private async void OnSyncDeleteClicked(object sender, EventArgs e)
+    {
+        var confirmed = await DisplayAlert(
+            Loc.T("s_sync_title", "Синхронизация истории"),
+            Loc.T("s_sync_delete_confirm", "Удалить резервную копию истории с сервера?"),
+            Loc.T("s_sync_delete", "Удалить резервную копию"),
+            Loc.T("common_cancel", "Отмена"));
+        if (!confirmed) return;
+
+        try
+        {
+            SetSyncBusy(true);
+            await _historySync.DeleteAsync();
+            await RefreshSyncStatusAsync();
+            await DisplayAlert(
+                Loc.T("s_sync_title", "Синхронизация истории"),
+                Loc.T("s_sync_deleted", "Резервная копия удалена."),
+                Loc.T("common_ok", "OK"));
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+        }
+        finally
+        {
+            SetSyncBusy(false);
+        }
     }
 
     private async void OnCheckServerClicked(object sender, EventArgs e)

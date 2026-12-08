@@ -104,6 +104,33 @@ public sealed class StoredChatFolder
     public string Color { get; set; } = string.Empty;
 }
 
+/// <summary>
+/// Снимок локальной истории для переноса на другое устройство.
+/// Перед отправкой шифруется паролем аккаунта на клиенте.
+/// </summary>
+public sealed class HistoryArchive
+{
+    public int SchemaVersion { get; set; } = 1;
+    public string Username { get; set; } = string.Empty;
+    public long CreatedAtUnixMs { get; set; }
+    public string AppVersion { get; set; } = string.Empty;
+    public List<StoredConversation> Conversations { get; set; } = new();
+    public List<StoredChatFolder> ChatFolders { get; set; } = new();
+    public List<StoredSpaceMessage> SpaceMessages { get; set; } = new();
+    public Dictionary<string, long> SpaceTopicLastRead { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+    public List<string> SpaceMutedIds { get; set; } = new();
+}
+
+/// <summary>Итог слияния архива с локальной историей.</summary>
+public sealed class HistoryImportResult
+{
+    public int AddedConversations { get; set; }
+    public int AddedMessages { get; set; }
+    public int AddedSpaceMessages { get; set; }
+    public int AddedFolders { get; set; }
+}
+
 /// <summary>Результат поиска по локальному кэшу сообщений пространств.</summary>
 public sealed class StoredSpaceMessageSearchResult
 {
@@ -2493,6 +2520,241 @@ public sealed class LocalStore
     private StoredConversation? Find(string username) =>
         _state!.Conversations.FirstOrDefault(item =>
             string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Снимок истории для резервной копии (без медиафайлов).</summary>
+    public async Task<HistoryArchive> ExportHistoryAsync(string username, string appVersion)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            return new HistoryArchive
+            {
+                Username = username,
+                CreatedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                AppVersion = appVersion,
+                Conversations = _state!.Conversations.Select(Clone).ToList(),
+                ChatFolders = _state.ChatFolders.Select(folder => new StoredChatFolder
+                {
+                    Name = folder.Name,
+                    Icon = folder.Icon,
+                    Color = folder.Color,
+                    Usernames = folder.Usernames.ToList()
+                }).ToList(),
+                SpaceMessages = _state.SpaceMessages.Select(CloneSpaceMessage).ToList(),
+                SpaceTopicLastRead = new Dictionary<string, long>(
+                    _state.SpaceTopicLastRead, StringComparer.OrdinalIgnoreCase),
+                SpaceMutedIds = _state.SpaceMutedIds.ToList()
+            };
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Сливает архив с локальной историей: сообщения объединяются по Id,
+    /// диалоги — по логину. Ничего не удаляется, недостающее добавляется.
+    /// </summary>
+    public async Task<HistoryImportResult> ImportHistoryAsync(HistoryArchive archive)
+    {
+        var result = new HistoryImportResult();
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+
+            foreach (var incoming in archive.Conversations)
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Username))
+                {
+                    continue;
+                }
+
+                var local = _state!.Conversations.FirstOrDefault(item =>
+                    string.Equals(item.Username, incoming.Username, StringComparison.OrdinalIgnoreCase));
+
+                if (local is null)
+                {
+                    incoming.Messages = incoming.Messages
+                        .Select(PrepareImportedMessage)
+                        .OrderBy(item => item.SentAtUnixMs)
+                        .ToList();
+                    _state.Conversations.Add(incoming);
+                    result.AddedConversations++;
+                    continue;
+                }
+
+                if (incoming.LastMessageAtUnixMs > local.LastMessageAtUnixMs)
+                {
+                    local.LastMessage = incoming.LastMessage;
+                    local.LastMessageAtUnixMs = incoming.LastMessageAtUnixMs;
+                }
+
+                local.UnreadCount = Math.Max(local.UnreadCount, incoming.UnreadCount);
+                local.IsMuted |= incoming.IsMuted;
+                if (local.TtlMinutes <= 0) local.TtlMinutes = incoming.TtlMinutes;
+
+                if (string.IsNullOrWhiteSpace(local.DraftText) &&
+                    !string.IsNullOrWhiteSpace(incoming.DraftText))
+                {
+                    local.DraftText = incoming.DraftText;
+                }
+
+                if (string.IsNullOrWhiteSpace(local.Bio)) local.Bio = incoming.Bio;
+                if (string.IsNullOrWhiteSpace(local.Fingerprint)) local.Fingerprint = incoming.Fingerprint;
+                if (string.IsNullOrWhiteSpace(local.EncryptionPublicKey))
+                {
+                    local.EncryptionPublicKey = incoming.EncryptionPublicKey;
+                    local.SigningPublicKey = incoming.SigningPublicKey;
+                }
+
+                result.AddedMessages += MergeMessages(local, incoming.Messages);
+            }
+
+            foreach (var incoming in archive.ChatFolders)
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Name)) continue;
+                var local = _state!.ChatFolders.FirstOrDefault(item =>
+                    string.Equals(item.Name, incoming.Name, StringComparison.OrdinalIgnoreCase));
+
+                if (local is null)
+                {
+                    _state.ChatFolders.Add(new StoredChatFolder
+                    {
+                        Name = incoming.Name,
+                        Icon = incoming.Icon,
+                        Color = incoming.Color,
+                        Usernames = incoming.Usernames.ToList()
+                    });
+                    result.AddedFolders++;
+                    continue;
+                }
+
+                foreach (var name in incoming.Usernames)
+                {
+                    if (!local.Usernames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        local.Usernames.Add(name);
+                    }
+                }
+            }
+
+            var knownSpaceMessages = new HashSet<string>(
+                _state!.SpaceMessages.Select(item => item.Id), StringComparer.Ordinal);
+            foreach (var incoming in archive.SpaceMessages)
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Id) ||
+                    !knownSpaceMessages.Add(incoming.Id))
+                {
+                    continue;
+                }
+
+                _state.SpaceMessages.Add(CloneSpaceMessage(incoming));
+                result.AddedSpaceMessages++;
+            }
+
+            foreach (var (key, value) in archive.SpaceTopicLastRead)
+            {
+                var current = _state.SpaceTopicLastRead.TryGetValue(key, out var existing)
+                    ? existing
+                    : 0;
+                if (value > current)
+                {
+                    _state.SpaceTopicLastRead[key] = value;
+                }
+            }
+
+            foreach (var spaceId in archive.SpaceMutedIds)
+            {
+                if (!_state.SpaceMutedIds.Contains(spaceId, StringComparer.OrdinalIgnoreCase))
+                {
+                    _state.SpaceMutedIds.Add(spaceId);
+                }
+            }
+
+            if (result.AddedConversations > 0 ||
+                result.AddedMessages > 0 ||
+                result.AddedFolders > 0 ||
+                result.AddedSpaceMessages > 0)
+            {
+                await SaveAsync();
+            }
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        return result;
+    }
+
+    private static int MergeMessages(StoredConversation local, IEnumerable<StoredMessage> incoming)
+    {
+        var known = new Dictionary<string, StoredMessage>(StringComparer.Ordinal);
+        foreach (var message in local.Messages)
+        {
+            known[message.Id] = message;
+        }
+
+        var added = 0;
+        foreach (var message in incoming)
+        {
+            if (string.IsNullOrWhiteSpace(message.Id)) continue;
+
+            if (!known.TryGetValue(message.Id, out var existing))
+            {
+                local.Messages.Add(PrepareImportedMessage(message));
+                known[message.Id] = message;
+                added++;
+                continue;
+            }
+
+            // Редактирование не имеет отдельного времени в хранилище:
+            // предпочитаем вариант, где оно уже есть.
+            if (message.IsEdited && !existing.IsEdited)
+            {
+                existing.IsEdited = true;
+                existing.EditedText = message.EditedText;
+                existing.Text = message.Text;
+            }
+
+            existing.IsPinned |= message.IsPinned;
+            existing.IsFavorite |= message.IsFavorite;
+            existing.IsBookmarked |= message.IsBookmarked;
+        }
+
+        if (added > 0)
+        {
+            local.Messages.Sort((left, right) => left.SentAtUnixMs.CompareTo(right.SentAtUnixMs));
+        }
+
+        return added;
+    }
+
+    /// <summary>Медиафайлы не переносятся, поэтому отметку «скачано» сбрасываем.</summary>
+    private static StoredMessage PrepareImportedMessage(StoredMessage source)
+    {
+        var copy = CloneMessage(source);
+        copy.MediaDownloaded = false;
+        return copy;
+    }
+
+    private static StoredSpaceMessage CloneSpaceMessage(StoredSpaceMessage source) => new()
+    {
+        Id = source.Id,
+        SpaceId = source.SpaceId,
+        TopicId = source.TopicId,
+        SenderId = source.SenderId,
+        SenderUsername = source.SenderUsername,
+        SentAtUnixMs = source.SentAtUnixMs,
+        EditedAtUnixMs = source.EditedAtUnixMs,
+        IsPinned = source.IsPinned,
+        ViewCount = source.ViewCount,
+        PayloadJson = source.PayloadJson
+    };
 
     private void EnsureInitialized()
     {

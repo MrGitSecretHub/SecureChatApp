@@ -447,6 +447,29 @@
                 </VerticalStackLayout>
             </Border>
 
+            <!-- СИНХРОНИЗАЦИЯ ИСТОРИИ -->
+            <Border x:Name="SectionSync" Style="{DynamicResource Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="{DynamicResource s_sync_title}" Style="{DynamicResource H2}" />
+                    <Label Text="{DynamicResource s_sync_hint}" Style="{DynamicResource Caption}" />
+                    <Label x:Name="SyncStatusLabel"
+                           Text="{DynamicResource s_sync_none}"
+                           Style="{DynamicResource Caption}" />
+                    <Button x:Name="SyncUploadButton"
+                            Text="{DynamicResource s_sync_upload}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnSyncUploadClicked" />
+                    <Button x:Name="SyncDownloadButton"
+                            Text="{DynamicResource s_sync_download}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnSyncDownloadClicked" />
+                    <Button x:Name="SyncDeleteButton"
+                            Text="{DynamicResource s_sync_delete}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnSyncDeleteClicked" />
+                </VerticalStackLayout>
+            </Border>
+
             <!-- ============================================================
                  ДИАГНОСТИКА
                  ============================================================ -->
