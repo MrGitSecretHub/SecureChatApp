@@ -418,7 +418,31 @@ public partial class SpaceChatPage : ContentPage
             var cachedTask = _localStore.GetCachedSpaceMessagesAsync(_spaceId, _topicId);
             var remoteTask = _spaces.GetMessagesAsync(_spaceId, _topicId);
 
-            var pending = new List<Task> { membersTask, mutedTask, spacesTask, keyTask, cachedTask };
+            // Кэш показываем сразу, не дожидаясь сети: открытие becomes instant.
+            var cachedPrecheck = await cachedTask;
+            if (cachedPrecheck.Count > 0)
+            {
+                var cachedFeed = new List<SpaceMessageVm>();
+                foreach (var cached in cachedPrecheck.TakeLast(200))
+                {
+                    SpaceMessagePayload payload;
+                    try { payload = SpacePayloadCodec.Decode(cached.PayloadJson); }
+                    catch { continue; }
+                    if (payload.CommentToMessageId is not null) continue;
+                    cachedFeed.Add(CreateVm(cached.Message, payload));
+                }
+                if (cachedFeed.Count > 0)
+                {
+                    _messages.Clear();
+                    foreach (var item in cachedFeed) _messages.Add(item);
+                    _loadedTopicId = _topicId;
+                    RefreshDateLabels();
+                    LoadingPlaceholder.IsVisible = false;
+                    ((ActivityIndicator)LoadingPlaceholder.Content).IsRunning = false;
+                }
+            }
+
+            var pending = new List<Task> { membersTask, mutedTask, spacesTask, keyTask };
             if (topicsTask is not null) pending.Add(topicsTask);
             await Task.WhenAll(pending);
 
@@ -457,8 +481,6 @@ public partial class SpaceChatPage : ContentPage
             // Статус темы форума: закрытая тема не принимает новых сообщений.
             _currentTopicClosed = topicsTask is not null &&
                 (await topicsTask).FirstOrDefault(item => item.Id == _topicId)?.IsClosed == true;
-
-            var cachedPrecheck = await cachedTask;
 
             // Публичное пространство после вступления: ключа может ещё не быть —
             // тогда лента не читается, показываем баннер ожидания.

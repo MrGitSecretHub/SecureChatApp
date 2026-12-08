@@ -7,6 +7,7 @@ namespace SecureChat.App.Pages;
 public sealed class GroupChatPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
+    private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly AppSession _session = AppServices.Get<AppSession>();
     private readonly string _spaceId;
     private readonly SpaceDto _space;
@@ -125,31 +126,53 @@ public sealed class GroupChatPage : ContentPage
         _loading = true;
         try
         {
+            // Сначала показываем уже расшифрованный кэш — без сети и без крипто.
+            var cached = await _localStore.GetCachedSpaceMessagesAsync(_spaceId, null);
+            if (cached.Count > 0 && _bubbles.Children.Count == 0)
+            {
+                var cachedItems = cached.TakeLast(120)
+                    .Select(item => (
+                        item.Message,
+                        Payload: DecodeCached(item.PayloadJson)))
+                    .ToList();
+                Render(cachedItems);
+                await ScrollToEndAsync();
+            }
+
             var items = await _spaces.GetMessagesAsync(_spaceId, null);
             var fresh = items
                 .Where(item => string.IsNullOrWhiteSpace(item.TopicId))
                 .OrderBy(item => item.SentAtUnixMs)
+                .TakeLast(120)
                 .ToList();
             CrashLog.Step($"group load {_spaceId}: {fresh.Count} messages");
             if (_messages.Select(m => m.Id).SequenceEqual(fresh.Select(m => m.Id))) return;
 
-            _messages.Clear();
-            _messages.AddRange(fresh);
-            _bubbles.Children.Clear();
-
-            foreach (var item in _messages)
+            // Дешифруем параллельно: последовательный вызов тормозил открытие.
+            var decrypted = await Task.WhenAll(fresh.Select(async item =>
             {
-                SpaceMessagePayload payload;
-                try { payload = await _spaces.DecryptPayloadAsync(_spaceId, item); }
+                try { return await _spaces.DecryptPayloadAsync(_spaceId, item); }
                 catch (Exception ex)
                 {
                     CrashLog.Step($"group decrypt {item.Id}: {ex.Message}");
-                    payload = new SpaceMessagePayload { Text = "[не удалось расшифровать]" };
+                    return new SpaceMessagePayload { Text = "[не удалось расшифровать]" };
                 }
+            }));
 
-                var mine = string.Equals(item.SenderId, _session.User?.Id, StringComparison.Ordinal);
-                _bubbles.Children.Add(BuildBubble(item, payload, mine));
+            var cacheItems = new List<(SpaceMessageDto, string)>();
+            var rendered = new List<(SpaceMessageDto, SpaceMessagePayload)>();
+            for (var i = 0; i < fresh.Count; i++)
+            {
+                rendered.Add((fresh[i], decrypted[i]));
+                cacheItems.Add((fresh[i], SpacePayloadCodec.Encode(decrypted[i])));
             }
+
+            if (cacheItems.Count > 0)
+            {
+                _ = _localStore.CacheSpaceMessagesAsync(_spaceId, cacheItems);
+            }
+
+            Render(rendered);
             await ScrollToEndAsync();
         }
         catch (Exception ex)
@@ -159,6 +182,24 @@ public sealed class GroupChatPage : ContentPage
         finally
         {
             _loading = false;
+        }
+    }
+
+    private static SpaceMessagePayload DecodeCached(string payloadJson)
+    {
+        try { return SpacePayloadCodec.Decode(payloadJson); }
+        catch { return new SpaceMessagePayload { Text = "[не удалось расшифровать]" }; }
+    }
+
+    private void Render(IReadOnlyList<(SpaceMessageDto Message, SpaceMessagePayload Payload)> items)
+    {
+        _messages.Clear();
+        _messages.AddRange(items.Select(item => item.Message));
+        _bubbles.Children.Clear();
+        foreach (var item in items)
+        {
+            var mine = string.Equals(item.Message.SenderId, _session.User?.Id, StringComparison.Ordinal);
+            _bubbles.Children.Add(BuildBubble(item.Message, item.Payload, mine));
         }
     }
 

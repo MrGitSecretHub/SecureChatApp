@@ -95,7 +95,14 @@ public sealed class GroupsPage : ContentPage
                 _ => string.Empty
             };
 
-            var groups = (await _spaces.ListAsync())
+            var listTask = _spaces.ListAsync();
+            var unreadTask = _localStore.GetSpaceUnreadCountsAsync(
+                _session.User?.Id ?? string.Empty);
+
+            await Task.WhenAll(listTask, unreadTask);
+            var unreadBySpace = await unreadTask;
+
+            var groups = listTask.Result
                 .Where(item => string.IsNullOrWhiteSpace(typeFilter) ||
                     string.Equals(item.Type, typeFilter, StringComparison.OrdinalIgnoreCase))
                 .GroupBy(item => item.Id, StringComparer.Ordinal)
@@ -117,7 +124,8 @@ public sealed class GroupsPage : ContentPage
 
             foreach (var group in groups)
             {
-                _list.Children.Add(await BuildRowAsync(group));
+                unreadBySpace.TryGetValue(group.Id, out var unread);
+                _list.Children.Add(BuildRow(group, unread));
             }
         }
         catch (Exception ex)
@@ -130,16 +138,8 @@ public sealed class GroupsPage : ContentPage
         }
     }
 
-    private async Task<View> BuildRowAsync(SpaceDto space)
+    private View BuildRow(SpaceDto space, int unread)
     {
-        var unread = 0;
-        try
-        {
-            unread = await _localStore.GetSpaceTopicUnreadCountAsync(
-                space.Id, null, _session.User?.Id ?? string.Empty);
-        }
-        catch { }
-
         var preview = string.IsNullOrWhiteSpace(space.LastMessageText)
             ? Loc.T("vs_nomessages", "Нет сообщений")
             : space.LastMessageText;

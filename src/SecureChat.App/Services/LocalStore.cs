@@ -2910,6 +2910,40 @@ public sealed class LocalStore
         finally { _lock.Release(); }
     }
 
+    /// <summary>Число непрочитанных сообщений всех пространств одним проходом по кэшу.</summary>
+    public async Task<Dictionary<string, int>> GetSpaceUnreadCountsAsync(string myUserId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var message in _state!.SpaceMessages)
+            {
+                if (message.TopicId is not null ||
+                    string.Equals(message.SenderId, myUserId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var key = TopicReadKey(message.SpaceId, null);
+                var lastRead = _state.SpaceTopicLastRead.TryGetValue(key, out var value) ? value : 0;
+                if (message.SentAtUnixMs <= lastRead)
+                {
+                    continue;
+                }
+
+                result.TryGetValue(message.SpaceId, out var current);
+                result[message.SpaceId] = current + 1;
+            }
+            return result;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     /// <summary>Число непрочитанных сообщений темы форума из локального кэша.</summary>
     public async Task<int> GetSpaceTopicUnreadCountAsync(
         string spaceId,
