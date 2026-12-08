@@ -13,11 +13,15 @@ public sealed class DiscoverPage : ContentPage
 
     private readonly SearchBar _search = new() { Placeholder = Loc.T("discover_search", "Логин, имя или пространство") };
     private readonly Picker _scope = new() { Title = Loc.T("discover_scope", "Искать") };
+    private readonly VerticalStackLayout _peopleList = new() { Spacing = 4 };
+    private readonly VerticalStackLayout _spacesList = new() { Spacing = 4 };
     private readonly VerticalStackLayout _results = new() { Spacing = 4, Padding = 12 };
-    private CancellationTokenSource? _debounce;
+
+    private readonly List<(UserProfileDto User, View Row)> _userRows = new();
+    private readonly List<(SpaceDto Space, View Row)> _spaceRows = new();
     private List<UserProfileDto>? _cachedUsers;
     private List<SpaceDto>? _cachedSpaces;
-    private int _applyVersion;
+    private int _loadVersion;
 
     public DiscoverPage()
     {
@@ -26,9 +30,11 @@ public sealed class DiscoverPage : ContentPage
         _scope.Items.Add(Loc.T("discover_people", "Люди"));
         _scope.Items.Add(Loc.T("discover_spaces", "Пространства"));
         _scope.SelectedIndex = 0;
-        _scope.SelectedIndexChanged += (_, _) => _ = ApplyAsync();
+        _scope.SelectedIndexChanged += (_, _) => SwitchScope();
 
-        _search.TextChanged += (_, _) => Debounced();
+        // Фильтр только переключает IsVisible уже созданных строк —
+        // никаких запросов и пересборки списка на каждую букву.
+        _search.TextChanged += (_, _) => FilterRows();
 
         var scroll = new ScrollView
         {
@@ -53,6 +59,8 @@ public sealed class DiscoverPage : ContentPage
         root.Children.Add(scroll);
         Grid.SetRow(scroll, 2);
         Content = root;
+
+        SwitchScope();
     }
 
     protected override void OnAppearing()
@@ -60,39 +68,21 @@ public sealed class DiscoverPage : ContentPage
         base.OnAppearing();
         _cachedUsers = null;
         _cachedSpaces = null;
-        _ = ApplyAsync();
+        _ = LoadAllAsync();
     }
 
-    private async void Debounced()
+    private async Task LoadAllAsync()
     {
-        _debounce?.Cancel();
-        var cts = new CancellationTokenSource();
-        _debounce = cts;
-        try
-        {
-            await Task.Delay(250, cts.Token);
-        }
-        catch (TaskCanceledException)
-        {
-            return;
-        }
-        await ApplyAsync();
-    }
+        var version = ++_loadVersion;
+        var usersTask = GetUsersAsync();
+        var spacesTask = GetSpacesAsync();
+        await Task.WhenAll(usersTask, spacesTask);
+        if (version != _loadVersion) return;
 
-    private async Task ApplyAsync()
-    {
-        var version = ++_applyVersion;
-        _results.Children.Clear();
-        var query = (_search.Text ?? string.Empty).Trim().TrimStart('@');
-
-        if (_scope.SelectedIndex == 0)
-        {
-            await RenderPeopleAsync(query, version);
-        }
-        else
-        {
-            await RenderSpacesAsync(query, version);
-        }
+        BuildPeopleRows(await usersTask);
+        BuildSpacesRows(await spacesTask);
+        SwitchScope();
+        FilterRows();
     }
 
     private async Task<List<UserProfileDto>> GetUsersAsync()
@@ -123,54 +113,66 @@ public sealed class DiscoverPage : ContentPage
         return _cachedSpaces;
     }
 
-    private async Task RenderPeopleAsync(string query, int version)
+    private void BuildPeopleRows(IReadOnlyList<UserProfileDto> users)
     {
-        var users = await GetUsersAsync();
-        if (version != _applyVersion) return;
-
-        var matches = users
-            .Where(item => !string.Equals(item.Id, _session.User?.Id, StringComparison.Ordinal))
-            .Where(item => string.IsNullOrWhiteSpace(query) ||
-                item.Username.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrWhiteSpace(item.Nickname) &&
-                 item.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase)))
-            .Take(50)
-            .ToList();
-
-        foreach (var user in matches)
+        _userRows.Clear();
+        _peopleList.Children.Clear();
+        foreach (var user in users
+                     .Where(item => !string.Equals(item.Id, _session.User?.Id, StringComparison.Ordinal))
+                     .Take(200))
         {
-            if (version != _applyVersion) return;
-            _results.Children.Add(BuildRow(
+            var row = BuildRow(
                 "@" + user.Username,
                 user.Nickname,
                 user.AvatarBase64,
-                async () => await Navigation.PushAsync(new UserProfilePage(user.Username))));
+                async () => await Navigation.PushAsync(new UserProfilePage(user.Username)));
+            _userRows.Add((user, row));
+            _peopleList.Children.Add(row);
         }
     }
 
-    private async Task RenderSpacesAsync(string query, int version)
+    private void BuildSpacesRows(IReadOnlyList<SpaceDto> spaces)
     {
-        var spaces = await GetSpacesAsync();
-        if (version != _applyVersion) return;
-
-        var matches = spaces
-            .Where(item => string.IsNullOrWhiteSpace(query) ||
-                item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrWhiteSpace(item.Description) &&
-                 item.Description.Contains(query, StringComparison.OrdinalIgnoreCase)))
-            .Take(50)
-            .ToList();
-
-        foreach (var space in matches)
+        _spaceRows.Clear();
+        _spacesList.Children.Clear();
+        foreach (var space in spaces.Take(200))
         {
-            if (version != _applyVersion) return;
             var spaceRef = space;
-            _results.Children.Add(BuildRow(
+            var row = BuildRow(
                 space.Name,
                 $"{space.Type} · {space.MemberCount} · {space.TopicCount}",
                 null,
                 async () => await Navigation.PushAsync(new SpaceChatPage(
-                    spaceRef.Id, spaceRef.Name, spaceRef.Type, spaceRef.CanPost))));
+                    spaceRef.Id, spaceRef.Name, spaceRef.Type, spaceRef.CanPost)));
+            _spaceRows.Add((space, row));
+            _spacesList.Children.Add(row);
+        }
+    }
+
+    private void SwitchScope()
+    {
+        _results.Children.Clear();
+        _results.Children.Add(_scope.SelectedIndex == 0 ? _peopleList : _spacesList);
+    }
+
+    private void FilterRows()
+    {
+        var query = (_search.Text ?? string.Empty).Trim().TrimStart('@');
+
+        foreach (var (user, row) in _userRows)
+        {
+            row.IsVisible = string.IsNullOrWhiteSpace(query) ||
+                user.Username.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(user.Nickname) &&
+                 user.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        foreach (var (space, row) in _spaceRows)
+        {
+            row.IsVisible = string.IsNullOrWhiteSpace(query) ||
+                space.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(space.Description) &&
+                 space.Description.Contains(query, StringComparison.OrdinalIgnoreCase));
         }
     }
 
