@@ -418,11 +418,13 @@ public partial class SpaceChatPage : ContentPage
             var cachedTask = _localStore.GetCachedSpaceMessagesAsync(_spaceId, _topicId);
             var remoteTask = _spaces.GetMessagesAsync(_spaceId, _topicId);
 
-            // Кэш показываем сразу, не дожидаясь сети: открытие becomes instant.
+            // Кэш показываем сразу, но только если сеть ещё не ответила —
+            // иначе получаем двойную сборку ленты и лишнюю нагрузку на UI.
             var cachedPrecheck = await cachedTask;
-            if (cachedPrecheck.Count > 0)
+            if (cachedPrecheck.Count > 0 && !remoteTask.IsCompletedSuccessfully)
             {
                 var cachedFeed = new List<SpaceMessageVm>();
+                var cachedIndex = 0;
                 foreach (var cached in cachedPrecheck.TakeLast(200))
                 {
                     SpaceMessagePayload payload;
@@ -430,6 +432,9 @@ public partial class SpaceChatPage : ContentPage
                     catch { continue; }
                     if (payload.CommentToMessageId is not null) continue;
                     cachedFeed.Add(CreateVm(cached.Message, payload));
+                    // Отдаём главный поток каждые 40 сообщений — Android не
+                    // показывает «Приложение не отвечает» на длинной ленте.
+                    if (++cachedIndex % 40 == 0) await Task.Yield();
                 }
                 if (cachedFeed.Count > 0)
                 {
@@ -536,6 +541,7 @@ KeyWaitBanner.IsVisible = false;
             var feed = new List<SpaceMessageVm>();
             _spaceVotes.Clear();
 
+            var feedIndex = 0;
             foreach (var (message, payload) in source)
             {
                 if (payload?.CommentToMessageId is not null)
@@ -544,6 +550,7 @@ KeyWaitBanner.IsVisible = false;
                         commentCounts.TryGetValue(payload.CommentToMessageId, out var count)
                             ? count + 1
                             : 1;
+                    if (++feedIndex % 40 == 0) await Task.Yield();
                     continue;
                 }
 
@@ -554,6 +561,7 @@ KeyWaitBanner.IsVisible = false;
                         Kind = "text",
                         Text = Loc.T("rs_216", "🔒 Сообщение не удалось расшифровать")
                     }));
+                if (++feedIndex % 40 == 0) await Task.Yield();
             }
 
             // Сервер иногда отдаёт пустой список — не стираем показанные сообщения.
@@ -1581,17 +1589,28 @@ KeyWaitBanner.IsVisible = false;
             if (messages.Count == 0) return;
 
             var added = false;
-            foreach (var message in messages)
+            var known = new HashSet<string>(_messages.Select(item => item.Id), StringComparer.Ordinal);
+            var fresh = messages.Where(message => !known.Contains(message.Id)).ToList();
+            if (fresh.Count == 0) return;
+
+            var decrypted = await Task.WhenAll(fresh.Select(async message =>
             {
-                if (_messages.Any(item => item.Id == message.Id)) continue;
-                var payload = await _spaces.DecryptPayloadAsync(_spaceId, message);
+                try { return await _spaces.DecryptPayloadAsync(_spaceId, message); }
+                catch { return (SpaceMessagePayload?)null; }
+            }));
+
+            var mergeIndex = 0;
+            for (var i = 0; i < fresh.Count; i++)
+            {
+                var payload = decrypted[i];
                 if (payload?.CommentToMessageId is not null) continue;
-                _messages.Add(CreateVm(message, payload ?? new SpaceMessagePayload
+                _messages.Add(CreateVm(fresh[i], payload ?? new SpaceMessagePayload
                 {
                     Kind = "text",
                     Text = Loc.T("rs_216", "🔒 Сообщение не удалось расшифровать")
                 }));
                 added = true;
+                if (++mergeIndex % 40 == 0) await Task.Yield();
             }
             if (added)
             {

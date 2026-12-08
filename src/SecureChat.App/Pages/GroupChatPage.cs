@@ -135,7 +135,7 @@ public sealed class GroupChatPage : ContentPage
                         item.Message,
                         Payload: DecodeCached(item.PayloadJson)))
                     .ToList();
-                Render(cachedItems);
+                await RenderAsync(cachedItems);
                 await ScrollToEndAsync();
             }
 
@@ -172,7 +172,7 @@ public sealed class GroupChatPage : ContentPage
                 _ = _localStore.CacheSpaceMessagesAsync(_spaceId, cacheItems);
             }
 
-            Render(rendered);
+            await RenderAsync(rendered);
             await ScrollToEndAsync();
         }
         catch (Exception ex)
@@ -191,15 +191,17 @@ public sealed class GroupChatPage : ContentPage
         catch { return new SpaceMessagePayload { Text = "[не удалось расшифровать]" }; }
     }
 
-    private void Render(IReadOnlyList<(SpaceMessageDto Message, SpaceMessagePayload Payload)> items)
+    private async Task RenderAsync(IReadOnlyList<(SpaceMessageDto Message, SpaceMessagePayload Payload)> items)
     {
         _messages.Clear();
         _messages.AddRange(items.Select(item => item.Message));
         _bubbles.Children.Clear();
+        var index = 0;
         foreach (var item in items)
         {
             var mine = string.Equals(item.Message.SenderId, _session.User?.Id, StringComparison.Ordinal);
             _bubbles.Children.Add(BuildBubble(item.Message, item.Payload, mine));
+            if (++index % 20 == 0) await Task.Yield();
         }
     }
 
