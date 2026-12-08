@@ -42,10 +42,14 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private bool _windowHooked;
     private bool _promptOpen;
     private bool _disposed;
+    private bool? _compactMode;
 
     public DesktopMainPage()
     {
         InitializeComponent();
+
+        MainRoot.SizeChanged += (_, _) => ApplyResponsiveLayout();
+        ApplyResponsiveLayout();
 
         Resources.Add("BoolToSidebarColorConverter", new BoolToSidebarColorConverter());
         Resources.Add("InvertedBoolConverter", new Views.InvertedBoolConverter());
@@ -80,6 +84,61 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         "Занят" => Loc.T("vs_busy", "Занят"),
         _ => status
     };
+
+    /// <summary>
+    /// Узкое окно: одна колонка со списком чатов. Широкое — сайдбар + переписка.
+    /// Отдельный рельс иконок убран: все его кнопки есть в шапке и нижней панели.
+    /// </summary>
+    private void ApplyResponsiveLayout()
+    {
+        if (MainRoot.Width <= 0) return;
+        var compact = MainRoot.Width < 720;
+        if (_compactMode == compact) return;
+        _compactMode = compact;
+
+        if (compact)
+        {
+            MainRoot.ColumnDefinitions = new ColumnDefinitionCollection { new() };
+            SidebarPanel.SetValue(Grid.ColumnProperty, 0);
+            SidebarPanel.IsVisible = true;
+            ChatSplitter.IsVisible = false;
+            ChatAreaPanel.IsVisible = false;
+            BackToListButton.IsVisible = false;
+        }
+        else
+        {
+            MainRoot.ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new(300), new(1), new()
+            };
+            SidebarPanel.SetValue(Grid.ColumnProperty, 0);
+            ChatSplitter.SetValue(Grid.ColumnProperty, 1);
+            ChatAreaPanel.SetValue(Grid.ColumnProperty, 2);
+            SidebarPanel.IsVisible = true;
+            ChatSplitter.IsVisible = true;
+            ChatAreaPanel.IsVisible = true;
+            BackToListButton.IsVisible = false;
+        }
+    }
+
+    private void ShowCompactChat()
+    {
+        if (_compactMode != true) return;
+        SidebarPanel.IsVisible = false;
+        ChatAreaPanel.SetValue(Grid.ColumnProperty, 0);
+        ChatAreaPanel.IsVisible = true;
+        BackToListButton.IsVisible = true;
+    }
+
+    private void ShowCompactList()
+    {
+        if (_compactMode != true) return;
+        SidebarPanel.IsVisible = true;
+        ChatAreaPanel.IsVisible = false;
+        BackToListButton.IsVisible = false;
+    }
+
+    private void OnBackToListClicked(object? sender, EventArgs e) => CloseChat();
 
     protected override async void OnAppearing()
     {
@@ -456,6 +515,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
             EmptyState.IsVisible = false;
             ChatHost.IsVisible = true;
+            ShowCompactChat();
 
             await RefreshAsync();
         }
@@ -477,6 +537,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         ChatHost.Close();
         ChatHost.IsVisible = false;
         EmptyState.IsVisible = true;
+        ShowCompactList();
         _selectedUsername = null;
 
         _suppressSelection = true;

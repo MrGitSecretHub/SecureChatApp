@@ -5,35 +5,12 @@
              x:Class="SecureChat.App.Pages.DesktopMainPage"
              NavigationPage.HasNavigationBar="False"
              Title="SecureChat">
-    <Grid ColumnDefinitions="64,300,1,*" RowDefinitions="*">
-
-        <!-- УЗКИЙ РЕЛЬС ИКОНОК -->
-        <VerticalStackLayout Grid.Column="0"
-                             Spacing="6"
-                             Padding="6,10"
-                             BackgroundColor="{DynamicResource PageBackground}">
-            <Border WidthRequest="40" HeightRequest="40" StrokeThickness="0"
-                    BackgroundColor="{DynamicResource Accent}" HorizontalOptions="Center">
-                <Border.StrokeShape><RoundRectangle CornerRadius="12" /></Border.StrokeShape>
-                <Label Text="🔒" FontSize="17" TextColor="White"
-                       HorizontalTextAlignment="Center" VerticalTextAlignment="Center" />
-            </Border>
-            <Button Text="💬" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
-                    Clicked="OnNewChatClicked" ToolTipProperties.Text="{DynamicResource s_chats_title}" />
-            <Button Text="👥" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
-                    Clicked="OnSpacesClicked" ToolTipProperties.Text="{DynamicResource s_ui_025}" />
-            <Button Text="🔍" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
-                    Clicked="OnSearchUsersClicked" ToolTipProperties.Text="{DynamicResource s_ui_122}" />
-            <Button Text="🌐" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
-                    Clicked="OnBrowserClicked" ToolTipProperties.Text="{DynamicResource s_ui_017}" />
-            <Button Text="⚙" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
-                    Clicked="OnSettingsClicked" ToolTipProperties.Text="{DynamicResource s_ui_067}" />
-            <Button Text="🚪" FontSize="19" Style="{DynamicResource IconButton}" HeightRequest="44"
-                    Clicked="OnLogoutClicked" ToolTipProperties.Text="{DynamicResource s_vs_logout}" />
-        </VerticalStackLayout>
+    <Grid x:Name="MainRoot"
+          ColumnDefinitions="300,1,*" RowDefinitions="*">
 
         <!-- САЙДБАР -->
-        <Grid Grid.Column="1"
+        <Grid x:Name="SidebarPanel"
+              Grid.Column="0"
               BackgroundColor="{DynamicResource Surface}"
               RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
 
@@ -416,12 +393,12 @@
         </Grid>
 
         <!-- Разделитель -->
-        <BoxView Grid.Column="2"
+        <BoxView x:Name="ChatSplitter" Grid.Column="1"
                  WidthRequest="1"
                  BackgroundColor="{DynamicResource BorderColor}" />
 
         <!-- ОБЛАСТЬ ЧАТА -->
-        <Grid Grid.Column="3"
+        <Grid x:Name="ChatAreaPanel" Grid.Column="2"
               BackgroundColor="{DynamicResource PageBackground}">
 
             <!-- Пустое состояние -->
@@ -532,6 +509,18 @@
                        HorizontalOptions="End"
                        IsVisible="False" />
             </VerticalStackLayout>
+
+            <!-- Узкое окно: возврат из чата к списку -->
+            <Button x:Name="BackToListButton"
+                    Text="← Чаты"
+                    FontSize="13"
+                    HorizontalOptions="Start"
+                    VerticalOptions="Start"
+                    Margin="10,10,0,0"
+                    Padding="10,4"
+                    IsVisible="False"
+                    Clicked="OnBackToListClicked"
+                    ZIndex="10" />
         </Grid>
     </Grid>
 </ContentPage>
