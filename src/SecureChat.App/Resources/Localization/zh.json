@@ -1218,5 +1218,5 @@
     "s_sync_delete_confirm":  "从服务器删除历史备份？",
     "s_sync_deleted":  "备份已删除。",
     "s_sync_busy":  "请稍候…",
-    "poll_created_by":  "æŠ•ç¥¨åˆ›å»ºè€…ï¼š{0}"
+    "poll_created_by":  "投票创建者：{0}"
 }
