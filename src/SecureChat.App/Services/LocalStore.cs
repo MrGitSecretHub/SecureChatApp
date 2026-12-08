@@ -210,7 +210,7 @@ public sealed class PendingOutgoingMessage
 public sealed class LocalStore
 {
     private static readonly byte[] Magic = Encoding.ASCII.GetBytes("SCST");
-    private static readonly byte[] Aad = Encoding.UTF8.GetBytes("SecureChat.LocalStore.v1");
+    private static readonly byte[] Aad = Encoding.UTF8.GetBytes("RTCH.LocalStore.v1");
     private const byte Version = 2;
     private const string DeviceKeyPrefix = "local.key";
 
@@ -2073,7 +2073,7 @@ public sealed class LocalStore
     }
 
     private static byte[] PackAad(string itemId) =>
-        Encoding.UTF8.GetBytes($"SecureChat.LocalPack.v1|{itemId}");
+        Encoding.UTF8.GetBytes($"RTCH.LocalPack.v1|{itemId}");
 
     /// <summary>Сколько места занимает кэш вложений: байты и число файлов.</summary>
     public async Task<(long Bytes, int Files)> GetMediaCacheInfoAsync()
@@ -2600,7 +2600,7 @@ public sealed class LocalStore
     }
 
     private static byte[] MediaAad(string messageId) =>
-        Encoding.UTF8.GetBytes($"SecureChat.LocalMedia.v1|{messageId}");
+        Encoding.UTF8.GetBytes($"RTCH.LocalMedia.v1|{messageId}");
 
     private LocalState Decrypt(byte[] protectedBytes)
     {

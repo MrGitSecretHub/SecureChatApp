@@ -66,6 +66,7 @@ public partial class SettingsPage : ContentPage
     {
         base.OnAppearing();
         UsernameLabel.Text = _session.Username;
+        EndpointPicker.SelectedIndex = _session.UseMirror ? 1 : 0;
         ServerLabel.Text = _session.ServerUrl;
         FingerprintLabel.Text = string.Format(Loc.T("set_fmt_001"), _session.Fingerprint);
         NicknameEntry.Text = _session.Nickname;
@@ -1074,6 +1075,39 @@ public partial class SettingsPage : ContentPage
         };
 
         _ = SyncProfileAsync();
+    }
+
+    private async void OnEndpointChanged(object sender, EventArgs e)
+    {
+        if (EndpointPicker.SelectedIndex != 1)
+        {
+            _session.UsePrimaryEndpoint();
+            ServerLabel.Text = _session.ServerUrl;
+            return;
+        }
+
+        // Зеркало ещё не задано — спрашиваем адрес один раз.
+        if (string.IsNullOrWhiteSpace(_session.MirrorServerUrl))
+        {
+            var entered = await DisplayPromptAsync(
+                "Зеркало за рубежом",
+                "Адрес зеркала (https://host:port). Зеркало только ретранслирует трафик.",
+                "Сохранить",
+                "Отмена",
+                placeholder: "https://mirror.example.com:5443");
+
+            if (string.IsNullOrWhiteSpace(entered) ||
+                !AppSession.IsValidServerUrl(entered))
+            {
+                EndpointPicker.SelectedIndex = 0;
+                return;
+            }
+
+            _session.SetMirror(entered);
+        }
+
+        _session.UseMirrorEndpoint();
+        ServerLabel.Text = _session.ServerUrl;
     }
 
     private async void OnCheckServerClicked(object sender, EventArgs e)

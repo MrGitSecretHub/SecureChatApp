@@ -490,7 +490,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         var unread = _regular.Sum(item => item.UnreadCount) +
                      _archived.Sum(item => item.UnreadCount);
-        Window.Title = unread > 0 ? $"SecureChat ({unread})" : "SecureChat";
+        Window.Title = unread > 0 ? $"РТЧ ({unread})" : "РТЧ";
 #if WINDOWS
         TrayService.Update(unread);
 #endif

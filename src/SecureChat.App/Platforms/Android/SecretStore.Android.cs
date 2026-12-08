@@ -11,7 +11,7 @@ namespace SecureChat.App.Services;
 public sealed partial class SecretStore
 {
     private const string KeyAlias = "securechat.secretstore.v2";
-    private static readonly byte[] Aad = Encoding.UTF8.GetBytes("SecureChat.SecretStore.v1");
+    private static readonly byte[] Aad = Encoding.UTF8.GetBytes("RTCH.SecretStore.v1");
 
     private partial byte[] Protect(byte[] plaintext)
     {

@@ -26,7 +26,7 @@ public sealed partial class BackgroundKeepAlive
             try
             {
                 var power = (PowerManager?)context.GetSystemService(Context.PowerService);
-                _wakeLock = power?.NewWakeLock(WakeLockFlags.Partial, "SecureChat:background");
+                _wakeLock = power?.NewWakeLock(WakeLockFlags.Partial, "RTCH:background");
                 _wakeLock?.SetReferenceCounted(false);
                 _wakeLock?.Acquire();
             }
@@ -44,7 +44,7 @@ public sealed partial class BackgroundKeepAlive
                     ? WifiMode.FullLowLatency
                     : WifiMode.FullHighPerf;
 
-                _wifiLock = wifi?.CreateWifiLock(mode, "SecureChat:background-wifi");
+                _wifiLock = wifi?.CreateWifiLock(mode, "RTCH:background-wifi");
                 _wifiLock?.SetReferenceCounted(false);
                 _wifiLock?.Acquire();
             }

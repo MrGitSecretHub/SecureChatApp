@@ -16,7 +16,7 @@ namespace SecureChat.App.Services;
 public sealed partial class NotificationService
 {
     private const string ChannelIdBase = "securechat.messages";
-    private const string ChannelName = "Сообщения SecureChat";
+    private const string ChannelName = "Сообщения РТЧ";
     private const string GroupKey = "securechat.messages.group";
     private const int SummaryNotificationId = 1;
     private const int PermissionRequestCode = 4501;
@@ -209,7 +209,7 @@ public sealed partial class NotificationService
                 if (ActiveChats.Count > 1)
                 {
                     var summary = new NotificationCompat.Builder(context, ChannelId)
-                        .SetContentTitle("SecureChat")
+                        .SetContentTitle("РТЧ")
                         .SetContentText("Новые сообщения")
                         .SetSmallIcon(Resource.Drawable.ic_notification)
                         .SetColor(AndroidColor.ParseColor("#0088CC"))

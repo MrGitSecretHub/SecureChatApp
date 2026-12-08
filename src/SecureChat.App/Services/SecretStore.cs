@@ -12,7 +12,7 @@ namespace SecureChat.App.Services;
 public sealed partial class SecretStore
 {
     private static readonly byte[] Entropy =
-        SHA256.HashData(Encoding.UTF8.GetBytes("SecureChat.SecretStore.v1"));
+        SHA256.HashData(Encoding.UTF8.GetBytes("RTCH.SecretStore.v1"));
 
     private readonly SemaphoreSlim _lock = new(1, 1);
     private Dictionary<string, string>? _values;

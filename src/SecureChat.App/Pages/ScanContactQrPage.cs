@@ -95,7 +95,7 @@ public sealed class ScanContactQrPage : ContentPage
         if (!ContactQrPayload.TryDecode(raw, out var data))
         {
             await DisplayAlert(Loc.T("update_title", "Ошибка"),
-                Loc.T("qr_invalid", "Это не QR-код контакта SecureChat."), "OK");
+                Loc.T("qr_invalid", "Это не QR-код контакта РТЧ."), "OK");
             await Navigation.PopAsync();
             return;
         }

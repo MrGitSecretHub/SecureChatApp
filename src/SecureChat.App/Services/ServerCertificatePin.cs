@@ -11,8 +11,15 @@ namespace SecureChat.App.Services;
 /// </summary>
 public static class ServerCertificatePin
 {
-    /// <summary>Отпечаток текущего LAN-сертификата (CN=SecureChat LAN server).</summary>
+    /// <summary>Отпечаток базового сертификата (перенесён из SecureChat).</summary>
     public const string Thumbprint = "D51699FADDAE05F1C013BB489BC87529545DADE2";
+
+    /// <summary>
+    /// Дополнительные отпечатки для РФ-сервера и зарубежного зеркала.
+    /// Заполняются при развёртывании; пустой список означает, что работает
+    /// только базовый сертификат.
+    /// </summary>
+    public static readonly string[] AdditionalThumbprints = Array.Empty<string>();
 
     public static bool Validate(
         object? sender,
@@ -25,9 +32,12 @@ public static class ServerCertificatePin
             return errors == SslPolicyErrors.None;
         }
 
-        // Наш сертификат — принимаем всегда (в том числе при несовпадении
+        // Наши сертификаты — принимаем всегда (в том числе при несовпадении
         // имени узла или отсутствии в системных корнях).
-        if (string.Equals(certificate.GetCertHashString(), Thumbprint, StringComparison.OrdinalIgnoreCase))
+        var hash = certificate.GetCertHashString();
+        if (string.Equals(hash, Thumbprint, StringComparison.OrdinalIgnoreCase) ||
+            AdditionalThumbprints.Any(item =>
+                string.Equals(item, hash, StringComparison.OrdinalIgnoreCase)))
         {
             return true;
         }

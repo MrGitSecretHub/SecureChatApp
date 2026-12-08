@@ -43,7 +43,7 @@ public sealed class LocalizationService
 
     public event Action? LanguageChanged;
 
-    public string Language { get; private set; } = "en";
+    public string Language { get; private set; } = "ru";
 
     public LocalizationService(SecretStore secrets)
     {
@@ -54,7 +54,7 @@ public sealed class LocalizationService
     /// безопасно вызывать в конструкторе приложения.</summary>
     public void InitializeDefault()
     {
-        Language = "en";
+        Language = "ru";
         Apply();
     }
 
@@ -74,7 +74,7 @@ public sealed class LocalizationService
         }
         catch
         {
-            // Хранилище недоступно — остаётся английский.
+            // Хранилище недоступно — остаётся русский.
         }
     }
 

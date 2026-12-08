@@ -280,9 +280,17 @@ public sealed class ChatService : IDisposable
         var host = "localhost";
         var port = 5444;
 
+        // При работе через зеркало TCP тоже идёт на зеркало, иначе трафик
+        // уйдёт на домашний туннель основного сервера.
+        if (_session.UseMirror &&
+            Uri.TryCreate(serverUrl, UriKind.Absolute, out var mirrorUri) &&
+            !string.IsNullOrWhiteSpace(mirrorUri.Host))
+        {
+            host = mirrorUri.Host;
+        }
         // Явно заданный хост TCP-туннеля (например, домен Playit) имеет приоритет
         // над хостом из ServerUrl — у туннелей HTTP и TCP разные адреса.
-        if (!string.IsNullOrWhiteSpace(_session.TcpHost))
+        else if (!string.IsNullOrWhiteSpace(_session.TcpHost))
         {
             host = _session.TcpHost.Trim();
         }

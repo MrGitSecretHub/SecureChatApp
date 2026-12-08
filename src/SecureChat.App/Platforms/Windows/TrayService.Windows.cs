@@ -125,10 +125,10 @@ public static partial class TrayService
             {
                 lpfnWndProc = WndProcHandler,
                 hInstance = Process.GetCurrentProcess().Handle,
-                lpszClassName = "SecureChatTrayWindow"
+                lpszClassName = "RTCHTrayWindow"
             };
             RegisterClassW(ref cls);
-            _hwnd = CreateWindowExW(0, cls.lpszClassName, "SecureChat Tray", 0,
+            _hwnd = CreateWindowExW(0, cls.lpszClassName, "РТЧ Tray", 0,
                 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, cls.hInstance, IntPtr.Zero);
             try
             {
@@ -148,7 +148,7 @@ public static partial class TrayService
                 uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
                 uCallbackMessage = WM_TRAY,
                 hIcon = _icon,
-                szTip = "SecureChat"
+                szTip = "РТЧ"
             };
             _added = Shell_NotifyIconW(NIM_ADD, ref data);
 
@@ -176,7 +176,7 @@ public static partial class TrayService
                 uID = 1,
                 uFlags = NIF_ICON | NIF_TIP,
                 hIcon = IconForUnread(unread),
-                szTip = unread > 0 ? $"SecureChat ({unread})" : "SecureChat"
+                szTip = unread > 0 ? $"РТЧ ({unread})" : "РТЧ"
             };
             Shell_NotifyIconW(NIM_MODIFY, ref data);
         }
@@ -284,12 +284,12 @@ public static partial class TrayService
                 if (menu != IntPtr.Zero)
                 {
                     var session = AppServices.Get<AppSession>();
-                    AppendMenuW(menu, 0, 1, Loc.T("tray_open", "Open SecureChat"));
+                    AppendMenuW(menu, 0, 1, Loc.T("tray_open", "Open РТЧ"));
                     var notifyText = session.NotificationsEnabled
                         ? Loc.T("tray_disable", "Disable notifications")
                         : Loc.T("tray_enable", "Enable notifications");
                     AppendMenuW(menu, session.NotificationsEnabled ? 0x8u : 0u, 3, notifyText);
-                    AppendMenuW(menu, 0, 2, Loc.T("tray_exit", "Exit SecureChat"));
+                    AppendMenuW(menu, 0, 2, Loc.T("tray_exit", "Exit РТЧ"));
                     SetForegroundWindow(hWnd);
                     GetCursorPos(out var pt);
                     var cmd = TrackPopupMenu(menu, TPM_RETURNCMD, pt.X, pt.Y, 0, hWnd, IntPtr.Zero);

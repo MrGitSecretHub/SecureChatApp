@@ -15,7 +15,7 @@ namespace SecureChat.App.Services;
 public sealed class UpdateService
 {
     private const string LatestReleaseUrl =
-        "https://api.github.com/repos/MrGitSecretHub/SecureChatApp/releases/latest";
+        "https://api.github.com/repos/MrGitSecretHub/RTCH/releases/latest";
     private const string LastCheckKey = "update.last.check";
     private const long CheckIntervalSeconds = 24 * 60 * 60;
 
@@ -25,7 +25,7 @@ public sealed class UpdateService
     private static HttpClient CreateClient()
     {
         var client = new HttpClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd($"SecureChatApp/{AppVersion.Display}");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"RTCH/{AppVersion.Display}");
         client.DefaultRequestHeaders.Accept.Add(
             new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;

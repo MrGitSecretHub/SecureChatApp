@@ -4,7 +4,7 @@
              xmlns:views="clr-namespace:SecureChat.App.Views"
              x:Class="SecureChat.App.Pages.DesktopMainPage"
              NavigationPage.HasNavigationBar="False"
-             Title="SecureChat">
+             Title="РТЧ">
     <Grid x:Name="MainRoot"
           ColumnDefinitions="300,1,*" RowDefinitions="*">
 
@@ -34,7 +34,7 @@
                            VerticalTextAlignment="Center" />
                 </Border>
                 <Label Grid.Column="1"
-                       Text="SecureChat"
+                       Text="РТЧ"
                        FontSize="17"
                        FontAttributes="Bold"
                        LineBreakMode="NoWrap"

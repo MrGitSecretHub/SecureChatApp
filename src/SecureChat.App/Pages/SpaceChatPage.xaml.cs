@@ -1098,7 +1098,7 @@ KeyWaitBanner.IsVisible = false;
             }
             catch (Exception ex)
             {
-                await DisplayAlert("SecureChat", string.Format(Loc.T("uc_035"), ex.Message), "OK");
+                await DisplayAlert("РТЧ", string.Format(Loc.T("uc_035"), ex.Message), "OK");
             }
 
             return;
@@ -1117,7 +1117,7 @@ KeyWaitBanner.IsVisible = false;
             }
             catch (Exception ex)
             {
-                await DisplayAlert("SecureChat", string.Format(Loc.T("uc_035"), ex.Message), "OK");
+                await DisplayAlert("РТЧ", string.Format(Loc.T("uc_035"), ex.Message), "OK");
             }
         }
     }

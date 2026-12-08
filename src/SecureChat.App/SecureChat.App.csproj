@@ -12,9 +12,9 @@
     <MauiVersion>9.0.120</MauiVersion>
 
     <ApplicationTitle>SecureChat</ApplicationTitle>
-    <ApplicationId>com.securechat.app</ApplicationId>
-    <ApplicationDisplayVersion>2.22.15</ApplicationDisplayVersion>
-    <ApplicationVersion>79</ApplicationVersion>
+    <ApplicationId>ru.rtch.chat</ApplicationId>
+    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
     <!-- Для обычной сборки — только arm64: APK меньше почти вдвое.

@@ -718,7 +718,7 @@ public partial class App : Application
 
         var window = new Window(new NavigationPage(AppServices.Get<LoginPage>()))
         {
-            Title = "SecureChat"
+            Title = "РТЧ"
         };
         _trayWindow = window;
 
@@ -795,7 +795,7 @@ public partial class App : Application
         DisposeRootPages(window.Page);
 
         window.Page = page;
-        window.Title = "SecureChat";
+        window.Title = "РТЧ";
     }
 
     private static void DisposeRootPages(Page? page)

@@ -333,7 +333,7 @@ public sealed class AiChatPage : ContentPage
 
         if (_current is null || _current.Messages.Count == 0)
         {
-            AddBubble(Loc.T("ai_welcome", "Привет! Я ассистент SecureChat. Задайте вопрос."), mine: false);
+            AddBubble(Loc.T("ai_welcome", "Привет! Я ассистент РТЧ. Задайте вопрос."), mine: false);
             return;
         }
 

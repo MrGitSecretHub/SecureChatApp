@@ -56,7 +56,7 @@ public sealed class ContactQrPage : ContentPage
             {
                 await Share.Default.RequestAsync(new ShareTextRequest
                 {
-                    Title = "SecureChat",
+                    Title = "РТЧ",
                     Text = encoded
                 });
             }
