@@ -166,7 +166,7 @@ $src = '{staging.Replace("'", "''")}'
 while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}
 Start-Sleep -Milliseconds 800
 Copy-Item -Path (Join-Path $src '*') -Destination $app -Recurse -Force
-Start-Process -FilePath (Join-Path $app 'SecureChat.App.exe')
+Start-Process -FilePath (Join-Path $app 'RTCH.exe')
 Remove-Item -Recurse -Force $src -ErrorAction SilentlyContinue
 Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue
 ";

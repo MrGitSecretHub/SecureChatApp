@@ -1,16 +1,32 @@
 <svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="bgGradient" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#0066ff;stop-opacity:1" />
-      <stop offset="100%" style="stop-color:#0044aa;stop-opacity:1" />
+      <stop offset="0%" stop-color="#2B6CF6"/>
+      <stop offset="55%" stop-color="#12408F"/>
+      <stop offset="100%" stop-color="#081A38"/>
     </linearGradient>
+    <linearGradient id="bubbleGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#DCE6F8"/>
+    </linearGradient>
+    <clipPath id="flagClip">
+      <rect x="390" y="372" width="244" height="178" rx="20"/>
+    </clipPath>
   </defs>
-  <rect width="1024" height="1024" fill="url(#bgGradient)" />
-  
-  <!-- Пузырь -->
-  <path d="M300 340 C300 280 360 240 420 240 H700 C760 240 820 280 820 340 V600 C820 660 760 700 700 700 H420 C360 700 300 660 300 600 V340 Z" fill="#ffffff" />
-  
-  <!-- Замочек -->
-  <path d="M460 460 L660 460 L660 540 L460 540 Z" fill="#0066ff" />
-  <circle cx="560" cy="580" r="35" fill="#ffffff" />
+
+  <rect width="1024" height="1024" fill="#0B1220"/>
+
+  <!-- Фон иконки -->
+  <rect x="212" y="212" width="600" height="600" rx="132" fill="url(#bgGradient)"/>
+
+  <!-- Пузырь сообщения с хвостиком -->
+  <path d="M412 351H612A56 56 0 0 1 668 407V551A56 56 0 0 1 612 607H491L407 664V607A56 56 0 0 1 356 551V407A56 56 0 0 1 412 351Z"
+        fill="url(#bubbleGradient)"/>
+
+  <!-- Флаг России -->
+  <g clip-path="url(#flagClip)">
+    <rect x="390" y="372" width="244" height="59" fill="#FFFFFF"/>
+    <rect x="390" y="431" width="244" height="59" fill="#0039A6"/>
+    <rect x="390" y="490" width="244" height="60" fill="#D52B1E"/>
+  </g>
 </svg>
