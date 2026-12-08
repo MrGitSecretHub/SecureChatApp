@@ -8,7 +8,21 @@ public sealed class AppSession
     public UserProfileDto? User { get; private set; }
     public IdentityKeys? Identity { get; private set; }
     public string? Token { get; private set; }
-    public string ServerUrl { get; private set; } = DefaultServerUrl;
+
+    private const string MirrorUrlKey = "rtch.mirror.url";
+    private const string MirrorUseKey = "rtch.mirror.use";
+
+    private string _primaryServerUrl = DefaultServerUrl;
+    private string _mirrorServerUrl = Preferences.Get(MirrorUrlKey, string.Empty);
+
+    /// <summary>Активная конечная точка. Basic РФ; зеркало — только ретранслятор без БД.</summary>
+    public string ServerUrl => UseMirror && !string.IsNullOrWhiteSpace(_mirrorServerUrl)
+        ? _mirrorServerUrl
+        : _primaryServerUrl;
+
+    public string PrimaryServerUrl => _primaryServerUrl;
+    public string MirrorServerUrl => _mirrorServerUrl;
+    public bool UseMirror { get; private set; } = Preferences.Get(MirrorUseKey, false);
 
     public bool IsAuthenticated =>
         User is not null && Identity is not null && !string.IsNullOrEmpty(Token);
@@ -236,8 +250,42 @@ public sealed class AppSession
         User = auth.User;
         Identity = identity;
         Token = auth.Token;
-        ServerUrl = NormalizeServerUrl(serverUrl);
+        _primaryServerUrl = NormalizeServerUrl(serverUrl);
+        // Выбор точки подключения запоминается между запусками.
+        UseMirror = Preferences.Get(MirrorUseKey, false) &&
+                    !string.IsNullOrWhiteSpace(_mirrorServerUrl);
         RestoredOffline = false;
+    }
+
+    /// <summary>Задаёт зарубежное зеркало (ретранслятор). Пустая строка — зеркало выключено.</summary>
+    public void SetMirror(string? serverUrl)
+    {
+        _mirrorServerUrl = string.IsNullOrWhiteSpace(serverUrl)
+            ? string.Empty
+            : NormalizeServerUrl(serverUrl);
+        Preferences.Set(MirrorUrlKey, _mirrorServerUrl);
+
+        if (string.IsNullOrWhiteSpace(_mirrorServerUrl))
+        {
+            UseMirror = false;
+            Preferences.Set(MirrorUseKey, false);
+        }
+    }
+
+    public void UsePrimaryEndpoint()
+    {
+        UseMirror = false;
+        Preferences.Set(MirrorUseKey, false);
+    }
+
+    public void UseMirrorEndpoint()
+    {
+        if (string.IsNullOrWhiteSpace(_mirrorServerUrl))
+        {
+            return;
+        }
+        UseMirror = true;
+        Preferences.Set(MirrorUseKey, true);
     }
 
     public void SignOut()

@@ -436,6 +436,14 @@
                     <Label Text="{DynamicResource s_settings_server}" Style="{DynamicResource H2}" />
                     <Label Text="{DynamicResource s_set_012}"
                            Style="{DynamicResource Caption}" />
+                    <Picker x:Name="EndpointPicker"
+                            Title="Точка подключения"
+                            SelectedIndexChanged="OnEndpointChanged">
+                        <Picker.Items>
+                            <x:String>Основной сервер (РФ)</x:String>
+                            <x:String>Зеркало за рубежом</x:String>
+                        </Picker.Items>
+                    </Picker>
                     <Button Text="{DynamicResource s_set_125}"
                             Style="{DynamicResource SecondaryButton}"
                             HorizontalOptions="Start"

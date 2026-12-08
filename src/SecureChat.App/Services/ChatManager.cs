@@ -132,7 +132,7 @@ public sealed class ChatManager
         _ = PurgeExpiredMessagesAsync();
         // Не позволяем кэшу вложений расти бесконечно (лимит 500 МБ).
         _ = _localStore.TrimMediaCacheAsync(500L * 1024 * 1024);
-        AppServices.Get<NtfyPushService>().Start();
+        // Внешние push-сервисы в РТЧ не используются.
         await RefreshMuteCacheAsync();
 
         IsOffline = _session.RestoredOffline;

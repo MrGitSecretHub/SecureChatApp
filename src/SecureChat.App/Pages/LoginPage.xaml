@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="SecureChat.App.Pages.LoginPage"
              Shell.NavBarIsVisible="False"
-             Title="SecureChat">
+             Title="РТЧ">
     <ScrollView>
         <VerticalStackLayout Padding="24,12"
                              Spacing="10"
@@ -18,7 +18,7 @@
                                            Spacing="6"
                                            HorizontalOptions="Center" />
                 </ScrollView>
-                <Label Text="SecureChat"
+                <Label Text="РТЧ"
                        FontSize="32"
                        FontAttributes="Bold"
                        TextColor="{DynamicResource Accent}"

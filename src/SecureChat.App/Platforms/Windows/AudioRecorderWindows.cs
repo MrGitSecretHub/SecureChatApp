@@ -45,7 +45,7 @@ public sealed class AudioRecorderWindows : IAudioRecorder
             throw new InvalidOperationException("Микрофон недоступен или права на запись аудио не предоставлены.", ex);
         }
 
-        var dir = Path.Combine(Path.GetTempPath(), "SecureChat");
+        var dir = Path.Combine(Path.GetTempPath(), "RTCH");
         Directory.CreateDirectory(dir);
         var voicePath = Path.Combine(dir, $"voice_{Guid.NewGuid():N}.m4a");
         await using (var stream = File.Create(voicePath))

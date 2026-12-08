@@ -69,20 +69,20 @@ public sealed partial class MediaSaveService
 
         if (mime.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
         {
-            return (MediaStore.Images.Media.ExternalContentUri!, "Pictures/SecureChat", mime);
+            return (MediaStore.Images.Media.ExternalContentUri!, "Pictures/RTCH", mime);
         }
 
         if (mime.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
         {
-            return (MediaStore.Video.Media.ExternalContentUri!, "Movies/SecureChat", mime);
+            return (MediaStore.Video.Media.ExternalContentUri!, "Movies/RTCH", mime);
         }
 
         if (mime.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
         {
-            return (MediaStore.Audio.Media.ExternalContentUri!, "Music/SecureChat", mime);
+            return (MediaStore.Audio.Media.ExternalContentUri!, "Music/RTCH", mime);
         }
 
         // Остальные файлы — в общую папку загрузок.
-        return (MediaStore.Downloads.ExternalContentUri!, "Download/SecureChat", mime);
+        return (MediaStore.Downloads.ExternalContentUri!, "Download/RTCH", mime);
     }
 }

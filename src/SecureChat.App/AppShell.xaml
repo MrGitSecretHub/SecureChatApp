@@ -3,7 +3,7 @@
        xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
        xmlns:pages="clr-namespace:SecureChat.App.Pages"
        x:Class="SecureChat.App.AppShell"
-       Title="SecureChat"
+       Title="РТЧ"
        FlyoutBehavior="Flyout"
        FlyoutBackgroundColor="{DynamicResource Surface}">
     <Shell.ItemTemplate>
@@ -19,7 +19,7 @@
     <Shell.FlyoutHeader>
         <Grid Padding="20,32,20,20" RowDefinitions="Auto,Auto,Auto" RowSpacing="6"
               BackgroundColor="{DynamicResource Surface}">
-            <Label Text="SecureChat"
+            <Label Text="РТЧ"
                    FontSize="26"
                    FontAttributes="Bold"
                    TextColor="{DynamicResource Accent}" />

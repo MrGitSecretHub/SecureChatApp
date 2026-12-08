@@ -58,7 +58,7 @@ public sealed class SearchUserVm
         {
             var date = HasCreatedAt ? CreatedAtText : string.Empty;
             if (string.IsNullOrWhiteSpace(Nickname))
-                return string.IsNullOrWhiteSpace(date) ? "Пользователь SecureChat" : "На SecureChat с " + date;
+                return string.IsNullOrWhiteSpace(date) ? "Пользователь РТЧ" : "В РТЧ с " + date;
             return string.IsNullOrWhiteSpace(date) ? Nickname : Nickname + " • " + date;
         }
     }

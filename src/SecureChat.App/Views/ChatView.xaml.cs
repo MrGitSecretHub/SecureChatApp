@@ -1506,7 +1506,7 @@ public partial class ChatView : ContentView
     {
         var fp = ProfileFingerprint.Text;
         if (string.IsNullOrWhiteSpace(fp)) return;
-        var text = string.Format(Loc.T("s_fp_share_text", "Отпечаток ключа SecureChat {0}: {1}"), _username, fp);
+        var text = string.Format(Loc.T("s_fp_share_text", "Отпечаток ключа РТЧ {0}: {1}"), _username, fp);
         await Share.Default.RequestAsync(new ShareTextRequest
         {
             Text = text,
@@ -2130,7 +2130,7 @@ public partial class ChatView : ContentView
         try
         {
             var html = BuildExportHtml(user, _messages.ToList());
-            var fileName = $"SecureChat_{user}_{DateTime.Now:yyyyMMdd_HHmm}.html";
+            var fileName = $"RTCH_{user}_{DateTime.Now:yyyyMMdd_HHmm}.html";
             var path = Path.Combine(FileSystem.CacheDirectory, fileName);
             await File.WriteAllTextAsync(path, html, System.Text.Encoding.UTF8);
 

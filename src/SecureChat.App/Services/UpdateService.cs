@@ -15,7 +15,7 @@ namespace SecureChat.App.Services;
 public sealed class UpdateService
 {
     private const string LatestReleaseUrl =
-        "https://api.github.com/repos/MrGitSecretHub/SecureChatApp/releases/latest";
+        "https://api.github.com/repos/MrGitSecretHub/RTCH/releases/latest";
     private const string LastCheckKey = "update.last.check";
     private const long CheckIntervalSeconds = 24 * 60 * 60;
 
@@ -25,7 +25,7 @@ public sealed class UpdateService
     private static HttpClient CreateClient()
     {
         var client = new HttpClient();
-        client.DefaultRequestHeaders.UserAgent.ParseAdd($"SecureChatApp/{AppVersion.Display}");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd($"RTCH/{AppVersion.Display}");
         client.DefaultRequestHeaders.Accept.Add(
             new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         return client;
@@ -166,7 +166,7 @@ $src = '{staging.Replace("'", "''")}'
 while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}
 Start-Sleep -Milliseconds 800
 Copy-Item -Path (Join-Path $src '*') -Destination $app -Recurse -Force
-Start-Process -FilePath (Join-Path $app 'SecureChat.App.exe')
+Start-Process -FilePath (Join-Path $app 'RTCH.exe')
 Remove-Item -Recurse -Force $src -ErrorAction SilentlyContinue
 Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue
 ";

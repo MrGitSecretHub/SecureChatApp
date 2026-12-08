@@ -29,7 +29,7 @@ public sealed class AiSettingsService
     // Ключ от старых версий (до разделения по провайдерам).
     private const string LegacyApiKeyEntry = "ai.apiKey";
 
-    /// <summary>Переносит ключ старой версии в хранилище провайдера OpenAI.</summary>
+    /// <summary>Переносит ключ старой версии в хранилище текущего провайдера.</summary>
     public async Task MigrateLegacyAsync()
     {
         var legacy = await _secrets.GetAsync(LegacyApiKeyEntry);

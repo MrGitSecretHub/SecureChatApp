@@ -95,22 +95,22 @@ jobs:
         run: |
           mkdir -p artifacts/release
           version="${RELEASE_TAG#v}"
-          cp artifacts/android-arm64/com.securechat.app-Signed.apk \
-             "artifacts/release/SecureChat-${version}-arm64.apk"
-          cp artifacts/android-universal/com.securechat.app-Signed.apk \
-             "artifacts/release/SecureChat-${version}-universal.apk"
+          cp artifacts/android-arm64/ru.rtch.chat-Signed.apk \
+             "artifacts/release/RTCH-${version}-arm64.apk"
+          cp artifacts/android-universal/ru.rtch.chat-Signed.apk \
+             "artifacts/release/RTCH-${version}-universal.apk"
           ls -lh artifacts/release
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-arm64
-          path: artifacts/release/SecureChat-*-arm64.apk
+          path: artifacts/release/RTCH-*-arm64.apk
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
           name: android-universal
-          path: artifacts/release/SecureChat-*-universal.apk
+          path: artifacts/release/RTCH-*-universal.apk
           if-no-files-found: error
 
   windows:
@@ -139,12 +139,12 @@ jobs:
         run: |
           $version = $env:RELEASE_TAG -replace '^v', ''
           Compress-Archive -Path "artifacts\win\*" `
-            -DestinationPath "artifacts\release\SecureChat-$version-win-x64.zip"
+            -DestinationPath "artifacts\release\RTCH-$version-win-x64.zip"
 
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: artifacts/release/SecureChat-*-win-x64.zip
+          path: artifacts/release/RTCH-*-win-x64.zip
           if-no-files-found: error
 
   publish:
@@ -176,10 +176,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: SecureChat ${{ env.RELEASE_TAG }}
+          name: РТЧ ${{ env.RELEASE_TAG }}
           files: |
-            artifacts/SecureChat-*-arm64.apk
-            artifacts/SecureChat-*-universal.apk
-            artifacts/SecureChat-*-win-x64.zip
+            artifacts/RTCH-*-arm64.apk
+            artifacts/RTCH-*-universal.apk
+            artifacts/RTCH-*-win-x64.zip
           generate_release_notes: false
           body_path: release_body.md

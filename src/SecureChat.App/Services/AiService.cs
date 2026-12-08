@@ -10,7 +10,7 @@ public sealed record AiChatMessage(string Role, string Content);
 public sealed class AiService
 {
     private const string SystemPrompt =
-        "Ты — ассистент внутри SecureChat, защищённого мессенджера с сквозным " +
+        "Ты — ассистент внутри РТЧ, защищённого мессенджера со сквозным " +
         "шифрованием. Отвечай кратко и по делу. Если пользователь пишет по-русски, " +
         "отвечай по-русски. Не запрашивай приватные ключи и пароли.";
 

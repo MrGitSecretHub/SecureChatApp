@@ -37,7 +37,7 @@ public sealed class LinkPreviewService
     public LinkPreviewService()
     {
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "Mozilla/5.0 (compatible; SecureChat/1.0; +https://secure.chat/bot)");
+            "RTCH/1.0");
     }
 
     /// <summary>Возвращает кэшированное превью или загружает его с сайта.</summary>

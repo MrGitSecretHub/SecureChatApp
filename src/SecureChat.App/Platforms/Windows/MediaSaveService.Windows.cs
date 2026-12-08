@@ -26,7 +26,7 @@ public sealed partial class MediaSaveService
             var videos = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
             if (!string.IsNullOrWhiteSpace(videos))
             {
-                return Path.Combine(videos, "SecureChat");
+                return Path.Combine(videos, "RTCH");
             }
         }
 
@@ -35,11 +35,11 @@ public sealed partial class MediaSaveService
             var music = Environment.GetFolderPath(Environment.SpecialFolder.MyMusic);
             if (!string.IsNullOrWhiteSpace(music))
             {
-                return Path.Combine(music, "SecureChat");
+                return Path.Combine(music, "RTCH");
             }
         }
 
-        return Path.Combine(root, "SecureChat");
+        return Path.Combine(root, "RTCH");
     }
 
     /// <summary>Имя файла без недопустимых символов.</summary>
