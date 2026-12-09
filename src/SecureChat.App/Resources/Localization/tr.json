@@ -1220,5 +1220,8 @@
     "s_sync_busy":  "Lütfen bekleyin…",
     "poll_created_by":  "Anketi oluşturan: {0}",
     "poll_title":  "Anket",
-    "poll_voters_private":  "Kimin oy verdiğini yalnızca anketi oluşturan görür."
+    "poll_voters_private":  "Kimin oy verdiğini yalnızca anketi oluşturan görür.",
+    "s_login_new_device":  "Yeni cihazda giriş yap (yeni anahtarlar oluştur)",
+    "s_login_new_device_title":  "Yeni cihaz",
+    "s_login_new_device_warn":  "Yeni anahtarlar oluşturulacak. Eski cihaz yeni mesajları çözemez. Geçmişi Geçmiş eşitleme ile taşıyabilirsiniz. Devam?"
 }

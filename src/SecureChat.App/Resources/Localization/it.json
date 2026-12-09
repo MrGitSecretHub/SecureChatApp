@@ -1220,5 +1220,8 @@
     "s_sync_busy":  "Attendi…",
     "poll_created_by":  "Sondaggio creato da {0}",
     "poll_title":  "Sondaggio",
-    "poll_voters_private":  "Solo chi ha creato il sondaggio vede chi ha votato."
+    "poll_voters_private":  "Solo chi ha creato il sondaggio vede chi ha votato.",
+    "s_login_new_device":  "Accedi da un nuovo dispositivo (crea nuove chiavi)",
+    "s_login_new_device_title":  "Nuovo dispositivo",
+    "s_login_new_device_warn":  "Verranno create nuove chiavi. Il vecchio dispositivo non potrà decrittare i nuovi messaggi. Puoi trasferire la cronologia con la sincronizzazione. Continuare?"
 }

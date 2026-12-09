@@ -1220,5 +1220,8 @@
     "s_sync_busy":  "Patientez…",
     "poll_created_by":  "Sondage créé par {0}",
     "poll_title":  "Sondage",
-    "poll_voters_private":  "Seul l’auteur du sondage voit qui a voté."
+    "poll_voters_private":  "Seul l’auteur du sondage voit qui a voté.",
+    "s_login_new_device":  "Se connecter sur un nouvel appareil (créer de nouvelles clés)",
+    "s_login_new_device_title":  "Nouvel appareil",
+    "s_login_new_device_warn":  "De nouvelles clés seront créées. L’ancien appareil ne pourra plus déchiffrer les nouveaux messages. Vous pouvez transférer l’historique via la synchronisation. Continuer ?"
 }

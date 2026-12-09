@@ -1220,5 +1220,8 @@
     "s_sync_busy":  "Bitte warten…",
     "poll_created_by":  "Umfrage erstellt von {0}",
     "poll_title":  "Umfrage",
-    "poll_voters_private":  "Nur der Ersteller der Umfrage sieht, wer abgestimmt hat."
+    "poll_voters_private":  "Nur der Ersteller der Umfrage sieht, wer abgestimmt hat.",
+    "s_login_new_device":  "Auf neuem Gerät anmelden (neue Schlüssel erstellen)",
+    "s_login_new_device_title":  "Neues Gerät",
+    "s_login_new_device_warn":  "Es werden neue Schlüssel erstellt. Das alte Gerät kann neue Nachrichten nicht mehr entschlüsseln. Den Verlauf kannst du über die Verlaufssynchronisierung übertragen. Fortfahren?"
 }

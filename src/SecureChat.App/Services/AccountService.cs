@@ -69,7 +69,8 @@ public sealed class AccountService
         string serverUrl,
         string username,
         string password,
-        string? emailCode = null)
+        string? emailCode = null,
+        bool allowNewDevice = false)
     {
         Validate(serverUrl, username, password);
 
@@ -78,9 +79,24 @@ public sealed class AccountService
 
         if (identity is null)
         {
-            throw new InvalidOperationException(
-                "На этом устройстве нет ключей для этого аккаунта. " +
-                "Вход возможен только с устройства, где была создана идентичность.");
+            if (!allowNewDevice)
+            {
+                throw new InvalidOperationException(
+                    "На этом устройстве нет ключей для этого аккаунта. " +
+                    "Восстановите ключи из бэкапа или включите вход с нового устройства.");
+            }
+
+            // Новое устройство: создаём свежую идентичность и регистрируем её
+            // на сервере по уже проверенному паролю.
+            identity = IdentityKeys.Create();
+            await _apiClient.UpdateDeviceKeysAsync(
+                serverUrl, auth.Token, identity);
+
+            auth.User.EncryptionPublicKey = identity.EncryptionPublicKey;
+            auth.User.SigningPublicKey = identity.SigningPublicKey;
+            auth.User.Fingerprint = identity.Fingerprint;
+
+            await _sessionStore.SaveIdentityAsync(auth.User.Username, identity);
         }
 
         _session.SignIn(auth, identity, serverUrl);

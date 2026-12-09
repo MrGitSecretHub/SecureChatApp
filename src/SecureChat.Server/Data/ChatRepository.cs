@@ -556,6 +556,37 @@ public sealed class ChatRepository
         }
     }
 
+    /// <summary>Заменяет Identity-ключи аккаунта при входе с нового устройства.</summary>
+    public async Task<bool> UpdateIdentityKeysAsync(
+        string userId,
+        string encryptionPublicKey,
+        string signingPublicKey,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE Users
+                SET EncryptionPublicKey = $enc, SigningPublicKey = $sign
+                WHERE Id = $userId;
+                """;
+            command.Parameters.AddWithValue("$enc", encryptionPublicKey);
+            command.Parameters.AddWithValue("$sign", signingPublicKey);
+            command.Parameters.AddWithValue("$userId", userId);
+
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     /// <summary>
     /// Полностью удаляет аккаунт: переписку, вложения, членство в пространствах
     /// и созданные пользователем пространства. Файлы вложений удаляются

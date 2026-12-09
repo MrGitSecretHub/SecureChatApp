@@ -1220,5 +1220,8 @@
     "s_sync_busy":  "Please wait…",
     "poll_created_by":  "Poll created by {0}",
     "poll_title":  "Poll",
-    "poll_voters_private":  "Only the poll creator can see who voted."
+    "poll_voters_private":  "Only the poll creator can see who voted.",
+    "s_login_new_device":  "Sign in on a new device (create new keys)",
+    "s_login_new_device_title":  "New device",
+    "s_login_new_device_warn":  "New keys will be created. The old device will not be able to decrypt new messages. You can move history via History sync. Continue?"
 }

@@ -136,6 +136,30 @@ public sealed class ApiException : Exception
         return await ReadAsync<AuthResponse>(response, cancellationToken);
     }
 
+    /// <summary>Регистрирует ключи нового устройства после входа по паролю.</summary>
+    public async Task UpdateDeviceKeysAsync(
+        string serverUrl,
+        string token,
+        SecureChat.Core.Crypto.IdentityKeys identity,
+        CancellationToken cancellationToken = default)
+    {
+        var request = new DeviceKeysRequest
+        {
+            EncryptionPublicKey = identity.EncryptionPublicKey,
+            SigningPublicKey = identity.SigningPublicKey
+        };
+
+        using var message = new HttpRequestMessage(
+            HttpMethod.Put,
+            BuildUri(serverUrl, "api/auth/device-keys"));
+        message.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        message.Content = JsonContent.Create(request);
+
+        using var response = await _http.SendAsync(message, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
     public async Task ChangePasswordAsync(
         string serverUrl,
         string token,

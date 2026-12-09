@@ -233,6 +233,41 @@ public sealed class AuthController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// Регистрация новых ключей устройства. Пароль уже проверен при входе,
+    /// поэтому достаточно действующего токена.
+    /// </summary>
+    [HttpPut("device-keys")]
+    [Authorize]
+    public async Task<IActionResult> UpdateDeviceKeys(
+        [FromBody] DeviceKeysRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId)) return Unauthorized();
+
+        if (request is null ||
+            !PublicKeyValidator.IsValidEncryptionKey(request.EncryptionPublicKey) ||
+            !PublicKeyValidator.IsValidSigningKey(request.SigningPublicKey))
+        {
+            return BadRequest(new ApiError { Error = "Некорректные ключи устройства." });
+        }
+
+        var updated = await _repository.UpdateIdentityKeysAsync(
+            userId,
+            request.EncryptionPublicKey,
+            request.SigningPublicKey,
+            cancellationToken);
+
+        if (!updated) return NotFound();
+
+        // Токен версии не меняем: только что выданный токен нового устройства
+        // должен остаться действительным. Старые устройства продолжат работать
+        // со старыми ключами, но новые сообщения для них шифроваться не будут.
+        _logger.LogInformation("Обновлены ключи устройства для пользователя {UserId}", userId);
+        return Ok(new { ok = true });
+    }
+
     [HttpPost("login")]
     [AllowAnonymous]
     public async Task<IActionResult> Login(
