@@ -770,6 +770,23 @@
                             Clicked="OnOpenMediaManagerClicked" />
                     </Grid>
 
+                    <!-- GIPHY: бесплатные наборы GIF и стикеров -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="{DynamicResource s_giphy_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                        <Label Text="{DynamicResource s_giphy_hint}" Style="{DynamicResource Caption}" />
+                        <Entry x:Name="GiphyKeyEntry"
+                               Placeholder="{DynamicResource s_giphy_placeholder}"
+                               IsSpellCheckEnabled="False" />
+                        <HorizontalStackLayout Spacing="8">
+                            <Button Text="{DynamicResource s_giphy_save}"
+                                    Style="{DynamicResource SecondaryButton}"
+                                    Clicked="OnGiphyKeySaveClicked" />
+                            <Label x:Name="GiphyKeyStatusLabel"
+                                   Style="{DynamicResource Caption}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </VerticalStackLayout>
+
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Grid.Column="0" Spacing="2">
                             <Label Text="{DynamicResource s_set_011}" Style="{DynamicResource SectionTitle}" Margin="0" />

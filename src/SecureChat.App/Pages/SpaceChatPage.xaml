@@ -1141,7 +1141,8 @@
                                        EmojiPicked="OnEmojiPicked" />
                 <views:StickerPickerView x:Name="StickerPicker"
                                          IsVisible="False"
-                                         StickerPicked="OnStickerPicked" />
+                                         StickerPicked="OnStickerPicked"
+                                         StickerMediaPicked="OnStickerMediaPicked" />
                 <views:GifPickerView x:Name="GifPicker"
                                      IsVisible="False"
                                      GifPicked="OnGifPicked" />

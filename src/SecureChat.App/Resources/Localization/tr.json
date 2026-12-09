@@ -1228,5 +1228,18 @@
     "msg_delete_for_all":  "Mesaj sizin ve karşı tarafın cihazında silinecek.",
     "chat_status_connecting":  "Bağlanıyor…",
     "chat_status_updating":  "Güncelleniyor…",
-    "chat_status_online":  "Çevrimiçi"
+    "chat_status_online":  "Çevrimiçi",
+    "gif_loading":  "GIF\u0027ler yükleniyor…",
+    "gif_offline_recent":  "Katalog kullanılamıyor — son GIF\u0027ler gösteriliyor.",
+    "gif_offline":  "GIF\u0027ler yüklenemedi. Bağlantınızı kontrol edin.",
+    "gif_empty":  "Henüz GIF yok. Yukarıdan ücretsiz bir set açın.",
+    "gif_download_error":  "GIF indirilemedi.",
+    "stickers_giphy_offline":  "Çıkartmalar yüklenemedi. Bağlantınızı kontrol edin.",
+    "s_giphy_title":  "GIPHY GIF ve çıkartmaları",
+    "s_giphy_hint":  "Ücretsiz GIPHY anahtarı: giphy.com/developers. Setleri açmak için anahtarı yapıştırın.",
+    "s_giphy_placeholder":  "GIPHY API anahtarı",
+    "s_giphy_save":  "Anahtarı kaydet",
+    "s_giphy_enabled":  "Setler etkin.",
+    "s_giphy_disabled":  "Anahtar yok.",
+    "gif_need_key":  "Ücretsiz setleri açmak için Ayarlar → Medya bölümüne GIPHY anahtarı yapıştırın."
 }

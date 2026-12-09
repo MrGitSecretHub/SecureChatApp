@@ -1228,5 +1228,18 @@
     "msg_delete_for_all":  "संदेश आपके और दूसरे व्यक्ति के डिवाइस से हटाया जाएगा।",
     "chat_status_connecting":  "कनेक्ट हो रहा है…",
     "chat_status_updating":  "अपडेट हो रहा है…",
-    "chat_status_online":  "ऑनलाइन"
+    "chat_status_online":  "ऑनलाइन",
+    "gif_loading":  "GIF लोड हो रहे हैं…",
+    "gif_offline_recent":  "कैटलॉग उपलब्ध नहीं — हाल के GIF दिखाए जा रहे हैं।",
+    "gif_offline":  "GIF लोड नहीं हो सके। कनेक्शन जाँचें।",
+    "gif_empty":  "अभी कोई GIF नहीं है। ऊपर मुफ़्त सेट खोलें।",
+    "gif_download_error":  "GIF डाउनलोड नहीं हो सका।",
+    "stickers_giphy_offline":  "स्टिकर लोड नहीं हो सके। कनेक्शन जाँचें।",
+    "s_giphy_title":  "GIPHY GIF और स्टिकर",
+    "s_giphy_hint":  "मुफ़्त GIPHY कुंजी: giphy.com/developers. मुफ़्त सेट चालू करने के लिए कुंजी चिपकाएँ।",
+    "s_giphy_placeholder":  "GIPHY API कुंजी",
+    "s_giphy_save":  "कुंजी सहेजें",
+    "s_giphy_enabled":  "सेट चालू हैं।",
+    "s_giphy_disabled":  "कुंजी सेट नहीं है।",
+    "gif_need_key":  "मुफ़्त सेट चालू करने के लिए सेटिंग्स → मीडिया में GIPHY कुंजी चिपकाएँ।"
 }

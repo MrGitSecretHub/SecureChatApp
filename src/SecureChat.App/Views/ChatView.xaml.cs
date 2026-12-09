@@ -346,6 +346,47 @@ public partial class ChatView : ContentView
         }
     }
 
+    /// <summary>GIF-стикер GIPHY: отправляем как шифрованное вложение.</summary>
+    private async void OnStickerMediaPicked(StickerPickerView.StickerMedia media)
+    {
+        var user = _username;
+        if (user is null || _sendingAttachment || media.Bytes is not { Length: > 0 })
+        {
+            return;
+        }
+
+        _sendingAttachment = true;
+        try
+        {
+            MediaPanel.IsVisible = false;
+
+            var reply = _replyingTo;
+            _replyingTo = null;
+            ReplyBar.IsVisible = false;
+
+            await _chatManager.SendMediaAsync(
+                user,
+                media.FileName,
+                media.ContentType,
+                media.Bytes,
+                replyToMessageId: reply?.Id,
+                replyToText: reply?.Text,
+                replyToFileName: reply?.FileName,
+                replyToSender: reply?.ReplyAuthorName,
+                isOnce: _viewOnceNext);
+            ResetViewOnce();
+            ScrollToBottom();
+        }
+        catch (Exception ex)
+        {
+            ShowHint(string.Format(Loc.T("uc_038"), ex.Message), isError: true);
+        }
+        finally
+        {
+            _sendingAttachment = false;
+        }
+    }
+
     /// <summary>Файл из своего пака: отправляем как шифрованное вложение.</summary>
     private async void OnCustomPackItemPicked(CustomPackPickerView.PackItem item)
     {

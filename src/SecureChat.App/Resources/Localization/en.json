@@ -1228,5 +1228,18 @@
     "msg_delete_for_all":  "The message will be deleted for you and the other person.",
     "chat_status_connecting":  "Connecting…",
     "chat_status_updating":  "Updating…",
-    "chat_status_online":  "Online"
+    "chat_status_online":  "Online",
+    "gif_loading":  "Loading GIFs…",
+    "gif_offline_recent":  "Catalog unavailable — showing recent GIFs.",
+    "gif_offline":  "Could not load GIFs. Check your connection.",
+    "gif_empty":  "No GIFs yet. Open a free set above.",
+    "gif_download_error":  "Could not download the GIF.",
+    "stickers_giphy_offline":  "Could not load stickers. Check your connection.",
+    "s_giphy_title":  "GIPHY GIFs and stickers",
+    "s_giphy_hint":  "Free GIPHY key: giphy.com/developers. Paste the key to enable free sets.",
+    "s_giphy_placeholder":  "GIPHY API key",
+    "s_giphy_save":  "Save key",
+    "s_giphy_enabled":  "Sets enabled.",
+    "s_giphy_disabled":  "Key not set.",
+    "gif_need_key":  "To enable free sets, paste a GIPHY key in Settings → Media."
 }

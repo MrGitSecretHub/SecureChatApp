@@ -70,6 +70,7 @@ public partial class SettingsPage : ContentPage
         base.OnAppearing();
         UsernameLabel.Text = _session.Username;
         ServerLabel.Text = _session.ServerUrl;
+        UpdateGiphyStatus();
         _ = RefreshSyncStatusAsync();
         FingerprintLabel.Text = string.Format(Loc.T("set_fmt_001"), _session.Fingerprint);
         NicknameEntry.Text = _session.Nickname;
@@ -1078,6 +1079,25 @@ public partial class SettingsPage : ContentPage
         };
 
         _ = SyncProfileAsync();
+    }
+
+    // ================================================================
+    // GIPHY
+    // ================================================================
+
+    private void OnGiphyKeySaveClicked(object sender, EventArgs e)
+    {
+        var key = GiphyKeyEntry.Text?.Trim() ?? string.Empty;
+        GiphyService.SetApiKey(key);
+        GiphyKeyEntry.Text = string.Empty;
+        UpdateGiphyStatus();
+    }
+
+    private void UpdateGiphyStatus()
+    {
+        GiphyKeyStatusLabel.Text = GiphyService.HasApiKey
+            ? Loc.T("s_giphy_enabled", "Наборы включены.")
+            : Loc.T("s_giphy_disabled", "Ключ не задан.");
     }
 
     // ================================================================

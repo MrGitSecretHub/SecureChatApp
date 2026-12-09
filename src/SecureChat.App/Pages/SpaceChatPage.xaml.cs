@@ -2359,6 +2359,17 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
+    /// <summary>GIF-стикер GIPHY — ставим в очередь как медиа-вложение.</summary>
+    private void OnStickerMediaPicked(StickerPickerView.StickerMedia media)
+    {
+        if (media.Bytes.Length == 0) return;
+        EmojiPicker.IsVisible = false;
+        StickerPicker.IsVisible = false;
+        GifPicker.IsVisible = false;
+
+        EnqueueMediaItem(media.FileName, media.ContentType, media.Bytes, MessageKinds.Sticker);
+    }
+
     /// <summary>GIF из панели — отправляем как медиа-вложение.</summary>
     private async void OnGifPicked(GifPickerView.GifItem item)
     {

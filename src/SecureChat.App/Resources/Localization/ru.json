@@ -1228,5 +1228,18 @@
     "msg_delete_for_all":  "Сообщение будет удалено у вас и у собеседника.",
     "chat_status_connecting":  "Соединение…",
     "chat_status_updating":  "Обновление…",
-    "chat_status_online":  "Онлайн"
+    "chat_status_online":  "Онлайн",
+    "gif_loading":  "Загрузка GIF…",
+    "gif_offline_recent":  "Каталог недоступен — показаны недавние GIF.",
+    "gif_offline":  "Не удалось загрузить GIF. Проверьте связь.",
+    "gif_empty":  "Пока нет GIF. Откройте бесплатные наборы выше.",
+    "gif_download_error":  "Не удалось скачать GIF.",
+    "stickers_giphy_offline":  "Не удалось загрузить стикеры. Проверьте связь.",
+    "s_giphy_title":  "GIF и стикеры GIPHY",
+    "s_giphy_hint":  "Бесплатный ключ GIPHY: giphy.com/developers. Вставьте ключ, чтобы включить бесплатные наборы.",
+    "s_giphy_placeholder":  "API-ключ GIPHY",
+    "s_giphy_save":  "Сохранить ключ",
+    "s_giphy_enabled":  "Наборы включены.",
+    "s_giphy_disabled":  "Ключ не задан.",
+    "gif_need_key":  "Чтобы включить бесплатные наборы, вставьте ключ GIPHY в Настройки → Медиа."
 }

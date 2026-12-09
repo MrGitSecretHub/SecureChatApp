@@ -1228,5 +1228,18 @@
     "msg_delete_for_all":  "A mensagem será excluída para você e para o outro participante.",
     "chat_status_connecting":  "Conectando…",
     "chat_status_updating":  "Atualizando…",
-    "chat_status_online":  "Online"
+    "chat_status_online":  "Online",
+    "gif_loading":  "Carregando GIFs…",
+    "gif_offline_recent":  "Catálogo indisponível — mostrando GIFs recentes.",
+    "gif_offline":  "Não foi possível carregar os GIFs. Verifique a conexão.",
+    "gif_empty":  "Ainda não há GIFs. Abra um pacote gratuito acima.",
+    "gif_download_error":  "Não foi possível baixar o GIF.",
+    "stickers_giphy_offline":  "Não foi possível carregar as figurinhas. Verifique a conexão.",
+    "s_giphy_title":  "GIFs e figurinhas GIPHY",
+    "s_giphy_hint":  "Chave GIPHY gratuita: giphy.com/developers. Cole a chave para ativar os pacotes gratuitos.",
+    "s_giphy_placeholder":  "Chave da API GIPHY",
+    "s_giphy_save":  "Salvar chave",
+    "s_giphy_enabled":  "Pacotes ativados.",
+    "s_giphy_disabled":  "Chave não definida.",
+    "gif_need_key":  "Para ativar os pacotes gratuitos, cole uma chave GIPHY em Configurações → Mídia."
 }

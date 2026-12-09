@@ -1228,5 +1228,18 @@
     "msg_delete_for_all":  "该消息将从你和对方的设备上删除。",
     "chat_status_connecting":  "正在连接…",
     "chat_status_updating":  "正在更新…",
-    "chat_status_online":  "在线"
+    "chat_status_online":  "在线",
+    "gif_loading":  "正在加载 GIF…",
+    "gif_offline_recent":  "目录不可用——显示最近的 GIF。",
+    "gif_offline":  "无法加载 GIF，请检查网络连接。",
+    "gif_empty":  "还没有 GIF，请打开上方的免费套装。",
+    "gif_download_error":  "无法下载 GIF。",
+    "stickers_giphy_offline":  "无法加载贴纸，请检查网络连接。",
+    "s_giphy_title":  "GIPHY GIF 与贴纸",
+    "s_giphy_hint":  "免费 GIPHY 密钥：giphy.com/developers。粘贴密钥即可启用免费套装。",
+    "s_giphy_placeholder":  "GIPHY API 密钥",
+    "s_giphy_save":  "保存密钥",
+    "s_giphy_enabled":  "套装已启用。",
+    "s_giphy_disabled":  "未设置密钥。",
+    "gif_need_key":  "要启用免费套装，请在 设置 → 媒体 中粘贴 GIPHY 密钥。"
 }

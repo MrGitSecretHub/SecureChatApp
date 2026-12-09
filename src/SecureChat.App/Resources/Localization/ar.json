@@ -1228,5 +1228,18 @@
     "msg_delete_for_all":  "سيُحذف الرسالة لديك ولدى الطرف الآخر.",
     "chat_status_connecting":  "جارٍ الاتصال…",
     "chat_status_updating":  "جارٍ التحديث…",
-    "chat_status_online":  "متصل"
+    "chat_status_online":  "متصل",
+    "gif_loading":  "جارٍ تحميل ملفات GIF…",
+    "gif_offline_recent":  "الكتالوج غير متاح — يتم عرض أحدث ملفات GIF.",
+    "gif_offline":  "تعذر تحميل ملفات GIF. تحقق من الاتصال.",
+    "gif_empty":  "لا توجد ملفات GIF بعد. افتح مجموعة مجانية بالأعلى.",
+    "gif_download_error":  "تعذر تنزيل ملف GIF.",
+    "stickers_giphy_offline":  "تعذر تحميل الملصقات. تحقق من الاتصال.",
+    "s_giphy_title":  "ملفات GIF والملصقات من GIPHY",
+    "s_giphy_hint":  "مفتاح GIPHY مجاني: giphy.com/developers. الصق المفتاح لتفعيل المجموعات المجانية.",
+    "s_giphy_placeholder":  "مفتاح GIPHY",
+    "s_giphy_save":  "حفظ المفتاح",
+    "s_giphy_enabled":  "المجموعات مفعّلة.",
+    "s_giphy_disabled":  "المفتاح غير محدد.",
+    "gif_need_key":  "لتفعيل المجموعات المجانية، الصق مفتاح GIPHY في الإعدادات ← الوسائط."
 }

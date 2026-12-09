@@ -1228,5 +1228,18 @@
     "msg_delete_for_all":  "El mensaje se eliminará para ti y para el otro participante.",
     "chat_status_connecting":  "Conectando…",
     "chat_status_updating":  "Actualizando…",
-    "chat_status_online":  "En línea"
+    "chat_status_online":  "En línea",
+    "gif_loading":  "Cargando GIF…",
+    "gif_offline_recent":  "Catálogo no disponible: se muestran GIF recientes.",
+    "gif_offline":  "No se pudieron cargar los GIF. Comprueba la conexión.",
+    "gif_empty":  "Aún no hay GIF. Abre un set gratuito arriba.",
+    "gif_download_error":  "No se pudo descargar el GIF.",
+    "stickers_giphy_offline":  "No se pudieron cargar los stickers. Comprueba la conexión.",
+    "s_giphy_title":  "GIF y stickers de GIPHY",
+    "s_giphy_hint":  "Clave gratuita de GIPHY: giphy.com/developers. Pega la clave para activar los sets gratuitos.",
+    "s_giphy_placeholder":  "Clave API de GIPHY",
+    "s_giphy_save":  "Guardar clave",
+    "s_giphy_enabled":  "Sets activados.",
+    "s_giphy_disabled":  "Clave no configurada.",
+    "gif_need_key":  "Para activar los sets gratuitos, pega una clave GIPHY en Ajustes → Medios."
 }
