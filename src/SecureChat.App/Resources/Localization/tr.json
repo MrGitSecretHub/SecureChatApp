@@ -1223,5 +1223,7 @@
     "poll_voters_private":  "Kimin oy verdiğini yalnızca anketi oluşturan görür.",
     "s_login_new_device":  "Yeni cihazda giriş yap (yeni anahtarlar oluştur)",
     "s_login_new_device_title":  "Yeni cihaz",
-    "s_login_new_device_warn":  "Yeni anahtarlar oluşturulacak. Eski cihaz yeni mesajları çözemez. Geçmişi Geçmiş eşitleme ile taşıyabilirsiniz. Devam?"
+    "s_login_new_device_warn":  "Yeni anahtarlar oluşturulacak. Eski cihaz yeni mesajları çözemez. Geçmişi Geçmiş eşitleme ile taşıyabilirsiniz. Devam?",
+    "msg_delete_for_me":  "Mesaj sadece cihazınızda silinecek.",
+    "msg_delete_for_all":  "Mesaj sizin ve karşı tarafın cihazında silinecek."
 }

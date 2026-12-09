@@ -3430,11 +3430,37 @@ public partial class ChatView : ContentView
         }
     }
 
-    private async Task DeleteAsync(MessageVm message)
+    private Task DeleteForMeAsync(MessageVm message) => DeleteAsync(message, false);
+
+    private Task DeleteForEveryoneAsync(MessageVm message) => DeleteAsync(message, true);
+
+    private async Task DeleteAsync(MessageVm message, bool? directDeleteForEveryone = null)
     {
         var page = HostPage;
         if (page is null)
         {
+            return;
+        }
+
+        if (message.IsMine && directDeleteForEveryone.HasValue)
+        {
+            var directConfirm = await page.DisplayAlert(
+                Loc.T("dg_078", "Удалить сообщение?"),
+                directDeleteForEveryone.Value
+                    ? Loc.T("msg_delete_for_all", "Сообщение будет удалено у вас и у собеседника.")
+                    : Loc.T("msg_delete_for_me", "Сообщение будет удалено только у вас."),
+                Loc.T("common_delete", "Удалить"),
+                Loc.T("common_cancel", "Отмена"));
+            if (!directConfirm) return;
+
+            try
+            {
+                await _chatManager.DeleteMessageAsync(message.Id, directDeleteForEveryone.Value);
+            }
+            catch (Exception ex)
+            {
+                ShowHint(string.Format(Loc.T("rs_097"), ex.Message), isError: true);
+            }
             return;
         }
 
@@ -3951,7 +3977,15 @@ public partial class ChatView : ContentView
                 AddMenuItem(Loc.T("rs_192", "✏️ Редактировать"), () => { StartEdit(message); return Task.CompletedTask; });
             }
 
-            AddMenuItem(Loc.T("rs_222", "🗑️ Удалить"), () => DeleteAsync(message));
+            AddMenuItem("🗑️ " + Loc.T("dg_075", "Удалить для себя"),
+                () => DeleteForMeAsync(message), isDanger: true);
+            AddMenuItem("🗑️ " + Loc.T("dg_074", "Удалить для всех"),
+                () => DeleteForEveryoneAsync(message), isDanger: true);
+        }
+        else
+        {
+            AddMenuItem("🗑️ " + Loc.T("dg_060", "Скрыть у себя"),
+                () => DeleteForMeAsync(message), isDanger: true);
         }
         if (message.HasUrls)
         {

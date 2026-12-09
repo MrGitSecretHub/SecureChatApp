@@ -1223,5 +1223,7 @@
     "poll_voters_private":  "只有投票创建者能看到谁投了票。",
     "s_login_new_device":  "在新设备登录（创建新密钥）",
     "s_login_new_device_title":  "新设备",
-    "s_login_new_device_warn":  "将创建新密钥。旧设备将无法解密新消息。可通过历史同步转移记录。继续？"
+    "s_login_new_device_warn":  "将创建新密钥。旧设备将无法解密新消息。可通过历史同步转移记录。继续？",
+    "msg_delete_for_me":  "该消息只会从你的设备上删除。",
+    "msg_delete_for_all":  "该消息将从你和对方的设备上删除。"
 }

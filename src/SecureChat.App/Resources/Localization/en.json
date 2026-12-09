@@ -1223,5 +1223,7 @@
     "poll_voters_private":  "Only the poll creator can see who voted.",
     "s_login_new_device":  "Sign in on a new device (create new keys)",
     "s_login_new_device_title":  "New device",
-    "s_login_new_device_warn":  "New keys will be created. The old device will not be able to decrypt new messages. You can move history via History sync. Continue?"
+    "s_login_new_device_warn":  "New keys will be created. The old device will not be able to decrypt new messages. You can move history via History sync. Continue?",
+    "msg_delete_for_me":  "The message will be deleted only on your device.",
+    "msg_delete_for_all":  "The message will be deleted for you and the other person."
 }

@@ -1223,5 +1223,7 @@
     "poll_voters_private":  "Solo el autor de la encuesta ve quién votó.",
     "s_login_new_device":  "Entrar desde un dispositivo nuevo (crear claves nuevas)",
     "s_login_new_device_title":  "Dispositivo nuevo",
-    "s_login_new_device_warn":  "Se crearán claves nuevas. El dispositivo antiguo no podrá descifrar los mensajes nuevos. Puedes transferir el historial con Sincronización del historial. ¿Continuar?"
+    "s_login_new_device_warn":  "Se crearán claves nuevas. El dispositivo antiguo no podrá descifrar los mensajes nuevos. Puedes transferir el historial con Sincronización del historial. ¿Continuar?",
+    "msg_delete_for_me":  "El mensaje se eliminará solo en tu dispositivo.",
+    "msg_delete_for_all":  "El mensaje se eliminará para ti y para el otro participante."
 }
