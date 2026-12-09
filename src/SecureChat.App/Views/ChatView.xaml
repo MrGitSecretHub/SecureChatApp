@@ -1017,18 +1017,6 @@
                                                 <RoundRectangle CornerRadius="14" />
                                             </Border.StrokeShape>
                                             <HorizontalStackLayout Spacing="2">
-                                                <Button Style="{StaticResource BubbleActionButton}"
-                                                        Text="👍" FontSize="13"
-                                                        CommandParameter="👍"
-                                                        Clicked="OnQuickReactionClicked" />
-                                                <Button Style="{StaticResource BubbleActionButton}"
-                                                        Text="❤️" FontSize="13"
-                                                        CommandParameter="❤️"
-                                                        Clicked="OnQuickReactionClicked" />
-                                                <Button Style="{StaticResource BubbleActionButton}"
-                                                        Text="😂" FontSize="13"
-                                                        CommandParameter="😂"
-                                                        Clicked="OnQuickReactionClicked" />
                                             <Button Style="{StaticResource BubbleActionButton}"
                                                     Text="📋"
                                                     CommandParameter="{Binding .}"
@@ -1073,7 +1061,6 @@
                                                 <Button Style="{StaticResource BubbleActionButton}"
                                                         Text="🗑️"
                                                         TextColor="{DynamicResource Danger}"
-                                                        IsVisible="{Binding IsMine}"
                                                         CommandParameter="{Binding .}"
                                                         Clicked="OnActionDeleteClicked"
                                                         ToolTipProperties.Text="Удалить" />
