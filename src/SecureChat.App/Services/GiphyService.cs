@@ -32,9 +32,28 @@ public sealed class GiphyService
 
     public const string ApiKeyPreference = "giphy.apiKey";
 
-    /// <summary>Ключ GIPHY задан пользователем (бесплатная регистрация).</summary>
+    private static readonly string BuiltInKey = ReadBuiltInKey();
+
+    private static string ReadBuiltInKey()
+    {
+        try
+        {
+            return typeof(GiphyService).Assembly
+                .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+                .Cast<System.Reflection.AssemblyMetadataAttribute>()
+                .FirstOrDefault(attribute => attribute.Key == "GiphyApiKey")
+                ?.Value?.Trim() ?? string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>Ключ GIPHY задан пользователем или встроен при сборке.</summary>
     public static bool HasApiKey =>
-        !string.IsNullOrWhiteSpace(Preferences.Get(ApiKeyPreference, string.Empty));
+        !string.IsNullOrWhiteSpace(Preferences.Get(ApiKeyPreference, string.Empty)) ||
+        !string.IsNullOrWhiteSpace(BuiltInKey);
 
     public static void SetApiKey(string? key) =>
         Preferences.Set(ApiKeyPreference, key?.Trim() ?? string.Empty);
@@ -62,7 +81,14 @@ public sealed class GiphyService
         ("Любовь", "love")
     };
 
-    private static string ApiKey => Preferences.Get(ApiKeyPreference, string.Empty).Trim();
+    private static string ApiKey
+    {
+        get
+        {
+            var custom = Preferences.Get(ApiKeyPreference, string.Empty).Trim();
+            return string.IsNullOrWhiteSpace(custom) ? BuiltInKey : custom;
+        }
+    }
 
     private static string CacheDirectory =>
         Path.Combine(FileSystem.CacheDirectory, "giphy");

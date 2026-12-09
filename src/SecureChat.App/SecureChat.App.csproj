@@ -13,8 +13,8 @@
 
     <ApplicationTitle>SecureChat</ApplicationTitle>
     <ApplicationId>com.securechat.app</ApplicationId>
-    <ApplicationDisplayVersion>2.27.0</ApplicationDisplayVersion>
-    <ApplicationVersion>90</ApplicationVersion>
+    <ApplicationDisplayVersion>2.27.1</ApplicationDisplayVersion>
+    <ApplicationVersion>91</ApplicationVersion>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
     <!-- Для обычной сборки — только arm64: APK меньше почти вдвое.
@@ -60,6 +60,15 @@
     <EmbeddedResource Include="Platforms\Android\Resources\raw\ringtone_*.wav">
       <LogicalName>%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- GIPHY API-ключ передаётся при сборке: локально из gitignored giphy.props,
+       в CI — из секрета GIPHY_API_KEY. В репозиторий ключ не попадает. -->
+  <Import Project="giphy.props" Condition="Exists('giphy.props')" />
+
+  <!-- Ключ попадает в AssemblyMetadata и читается во время работы. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="GiphyApiKey" Value="$(GiphyApiKey)" />
   </ItemGroup>
 
   <ItemGroup>
