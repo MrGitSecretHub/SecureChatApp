@@ -1225,5 +1225,8 @@
     "s_login_new_device_title":  "Nuovo dispositivo",
     "s_login_new_device_warn":  "Verranno create nuove chiavi. Il vecchio dispositivo non potrà decrittare i nuovi messaggi. Puoi trasferire la cronologia con la sincronizzazione. Continuare?",
     "msg_delete_for_me":  "Il messaggio verrà eliminato solo sul tuo dispositivo.",
-    "msg_delete_for_all":  "Il messaggio verrà eliminato per te e per l’altro partecipante."
+    "msg_delete_for_all":  "Il messaggio verrà eliminato per te e per l’altro partecipante.",
+    "chat_status_connecting":  "Connessione…",
+    "chat_status_updating":  "Aggiornamento…",
+    "chat_status_online":  "Online"
 }

@@ -1225,5 +1225,8 @@
     "s_login_new_device_title":  "Neues Gerät",
     "s_login_new_device_warn":  "Es werden neue Schlüssel erstellt. Das alte Gerät kann neue Nachrichten nicht mehr entschlüsseln. Den Verlauf kannst du über die Verlaufssynchronisierung übertragen. Fortfahren?",
     "msg_delete_for_me":  "Die Nachricht wird nur auf deinem Gerät gelöscht.",
-    "msg_delete_for_all":  "Die Nachricht wird für dich und den anderen Teilnehmer gelöscht."
+    "msg_delete_for_all":  "Die Nachricht wird für dich und den anderen Teilnehmer gelöscht.",
+    "chat_status_connecting":  "Verbinde…",
+    "chat_status_updating":  "Aktualisiere…",
+    "chat_status_online":  "Online"
 }

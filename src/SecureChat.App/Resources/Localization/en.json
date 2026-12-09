@@ -1225,5 +1225,8 @@
     "s_login_new_device_title":  "New device",
     "s_login_new_device_warn":  "New keys will be created. The old device will not be able to decrypt new messages. You can move history via History sync. Continue?",
     "msg_delete_for_me":  "The message will be deleted only on your device.",
-    "msg_delete_for_all":  "The message will be deleted for you and the other person."
+    "msg_delete_for_all":  "The message will be deleted for you and the other person.",
+    "chat_status_connecting":  "Connecting…",
+    "chat_status_updating":  "Updating…",
+    "chat_status_online":  "Online"
 }

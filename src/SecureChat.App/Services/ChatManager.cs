@@ -99,6 +99,10 @@ public sealed class ChatManager
     public event Action<string, string>? TypingReceived;
     public event Action<string>? Error;
     public event Action<bool>? ConnectionStateChanged;
+
+    /// <summary>Началась попытка переподключения к серверу.</summary>
+    public event Action? ReconnectStarted;
+
     public event Action<string>? ConversationDeleted;
     public event Action<string>? ConversationCleared;
 
@@ -107,6 +111,9 @@ public sealed class ChatManager
 
     /// <summary>Приложение работает без сервера: показана локальная история.</summary>
     public bool IsOffline { get; private set; }
+
+    /// <summary>Идёт попытка восстановить соединение.</summary>
+    public bool IsReconnecting => _chatService.IsReconnecting;
     /// <summary>Пользователь сверил отпечаток: принимаем новые ключи и снимаем флаг.</summary>
     public async Task AcceptNewKeysAsync(string username)
     {
@@ -273,6 +280,7 @@ public sealed class ChatManager
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
 
         _silentConnect = true;
+        ReconnectStarted?.Invoke();
         try
         {
             await _chatService.ConnectAsync(timeout.Token);

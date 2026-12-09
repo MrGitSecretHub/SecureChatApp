@@ -1225,5 +1225,8 @@
     "s_login_new_device_title":  "Yeni cihaz",
     "s_login_new_device_warn":  "Yeni anahtarlar oluşturulacak. Eski cihaz yeni mesajları çözemez. Geçmişi Geçmiş eşitleme ile taşıyabilirsiniz. Devam?",
     "msg_delete_for_me":  "Mesaj sadece cihazınızda silinecek.",
-    "msg_delete_for_all":  "Mesaj sizin ve karşı tarafın cihazında silinecek."
+    "msg_delete_for_all":  "Mesaj sizin ve karşı tarafın cihazında silinecek.",
+    "chat_status_connecting":  "Bağlanıyor…",
+    "chat_status_updating":  "Güncelleniyor…",
+    "chat_status_online":  "Çevrimiçi"
 }

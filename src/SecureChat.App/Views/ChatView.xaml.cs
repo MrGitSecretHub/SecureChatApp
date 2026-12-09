@@ -161,6 +161,10 @@ public partial class ChatView : ContentView
         CrashLog.Step("ShowChatLoading overlay visible");
         ChatLoadingSpinner.IsRunning = true;
         CrashLog.Step("ShowChatLoading spinner running");
+        SetConnectionStatus(
+            _chatManager.IsOnline
+                ? Loc.T("chat_status_updating", "Обновление…")
+                : Loc.T("chat_status_connecting", "Соединение…"));
     }
 
     private int MediaPrefetchCount => _session.LowResourceMode ? 2 : MediaLoadWindow;
@@ -170,6 +174,7 @@ public partial class ChatView : ContentView
         ChatLoadingOverlay.IsVisible = false;
         ChatLoadingSpinner.IsRunning = false;
         CrashLog.Step("HideChatLoading done");
+        ApplyConnectionState(_chatManager.IsOnline, offline: _chatManager.IsOffline);
     }
 
 #if ANDROID || WINDOWS
@@ -668,6 +673,7 @@ public partial class ChatView : ContentView
         _chatManager.TypingReceived += OnTypingReceived;
         _chatManager.Error += OnError;
         _chatManager.ConnectionStateChanged += OnConnectionStateChanged;
+        _chatManager.ReconnectStarted += OnReconnectStarted;
     }
 
     private void Unsubscribe()
@@ -688,6 +694,7 @@ public partial class ChatView : ContentView
         _chatManager.TypingReceived -= OnTypingReceived;
         _chatManager.Error -= OnError;
         _chatManager.ConnectionStateChanged -= OnConnectionStateChanged;
+        _chatManager.ReconnectStarted -= OnReconnectStarted;
     }
 
     private bool IsCurrent(string username) =>
@@ -1271,6 +1278,16 @@ public partial class ChatView : ContentView
     private void OnConnectionStateChanged(bool connected) =>
         MainThread.BeginInvokeOnMainThread(() => ApplyConnectionState(connected, offline: !connected));
 
+    private void OnReconnectStarted() => MainThread.BeginInvokeOnMainThread(() =>
+        SetConnectionStatus(Loc.T("chat_status_connecting", "Соединение…")));
+
+    private void SetConnectionStatus(string text)
+    {
+        if (_username is null) return;
+        ContactStatusLabel.Text = text;
+        ContactStatusLabel.TextColor = Res("TextMuted");
+    }
+
     private void ApplyConnectionState(bool connected, bool offline)
     {
         if (_username is null)
@@ -1279,7 +1296,28 @@ public partial class ChatView : ContentView
         }
 
         OfflineBanner.IsVisible = offline;
-        ContactStatusLabel.Text = connected ? "Онлайн" : offline ? Loc.T("uc_056", "Офлайн") : Loc.T("uc_058", "Подключение…");
+
+        // Пока открывается чат или идёт переподключение — показываем
+        // понятный прогресс, как в Telegram, а не резкую смену статуса.
+        if (ChatLoadingOverlay.IsVisible)
+        {
+            SetConnectionStatus(connected
+                ? Loc.T("chat_status_updating", "Обновление…")
+                : Loc.T("chat_status_connecting", "Соединение…"));
+            return;
+        }
+
+        if (!connected && _chatManager.IsReconnecting)
+        {
+            SetConnectionStatus(Loc.T("chat_status_connecting", "Соединение…"));
+            return;
+        }
+
+        ContactStatusLabel.Text = connected
+            ? Loc.T("chat_status_online", "Онлайн")
+            : offline
+                ? Loc.T("uc_056", "Офлайн")
+                : Loc.T("chat_status_connecting", "Соединение…");
         ContactStatusLabel.TextColor = Res(offline && !connected ? "Warning" : "TextMuted");
     }
 

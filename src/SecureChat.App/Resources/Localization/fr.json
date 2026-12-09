@@ -1225,5 +1225,8 @@
     "s_login_new_device_title":  "Nouvel appareil",
     "s_login_new_device_warn":  "De nouvelles clés seront créées. L’ancien appareil ne pourra plus déchiffrer les nouveaux messages. Vous pouvez transférer l’historique via la synchronisation. Continuer ?",
     "msg_delete_for_me":  "Le message sera supprimé uniquement sur votre appareil.",
-    "msg_delete_for_all":  "Le message sera supprimé pour vous et pour l’autre participant."
+    "msg_delete_for_all":  "Le message sera supprimé pour vous et pour l’autre participant.",
+    "chat_status_connecting":  "Connexion…",
+    "chat_status_updating":  "Mise à jour…",
+    "chat_status_online":  "En ligne"
 }
