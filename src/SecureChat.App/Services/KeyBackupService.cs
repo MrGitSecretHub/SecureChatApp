@@ -18,9 +18,16 @@ public sealed class KeyBackupService
     public async Task<string> ExportAsync(string password)
     {
         var identity = _session.Identity ?? throw new InvalidOperationException("Нет ключей устройства.");
+        return EncryptIdentity(identity, _session.Username, password);
+    }
+
+    /// <summary>Шифрует произвольную идентичность для переноса на другое устройство.</summary>
+    public static string EncryptIdentity(IdentityKeys identity, string username, string password)
+    {
+        if (string.IsNullOrWhiteSpace(password)) throw new ArgumentException("Пароль пуст.", nameof(password));
         var wrapper = new KeyBackupPayload
         {
-            Username = _session.Username,
+            Username = username,
             CreatedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             Identity = identity
         };

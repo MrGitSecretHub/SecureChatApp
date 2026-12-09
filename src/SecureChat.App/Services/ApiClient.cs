@@ -136,30 +136,6 @@ public sealed class ApiException : Exception
         return await ReadAsync<AuthResponse>(response, cancellationToken);
     }
 
-    /// <summary>Регистрирует ключи нового устройства после входа по паролю.</summary>
-    public async Task UpdateDeviceKeysAsync(
-        string serverUrl,
-        string token,
-        SecureChat.Core.Crypto.IdentityKeys identity,
-        CancellationToken cancellationToken = default)
-    {
-        var request = new DeviceKeysRequest
-        {
-            EncryptionPublicKey = identity.EncryptionPublicKey,
-            SigningPublicKey = identity.SigningPublicKey
-        };
-
-        using var message = new HttpRequestMessage(
-            HttpMethod.Put,
-            BuildUri(serverUrl, "api/auth/device-keys"));
-        message.Headers.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
-        message.Content = JsonContent.Create(request);
-
-        using var response = await _http.SendAsync(message, cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
-    }
-
     public async Task ChangePasswordAsync(
         string serverUrl,
         string token,
@@ -574,6 +550,42 @@ public sealed class ApiException : Exception
         }
 
         return output.ToArray();
+    }
+
+    // ================================================================
+    // РЕЗЕРВНАЯ КОПИЯ КЛЮЧЕЙ (МУЛЬТИУСТРОЙСТВА)
+    // ================================================================
+
+    /// <summary>Скачивает зашифрованный бэкап Identity; null — бэкапа нет.</summary>
+    public async Task<byte[]?> DownloadIdentityBackupAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/identity"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NoContent) return null;
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    /// <summary>Сохраняет зашифрованный бэкап Identity на сервере.</summary>
+    public async Task UploadIdentityBackupAsync(
+        string serverUrl,
+        string token,
+        byte[] backup,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildUri(serverUrl, "api/users/me/identity"));
+        Authorize(request, token);
+        request.Content = new ByteArrayContent(backup);
+        request.Content.Headers.ContentType =
+            new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
     }
 
     // ================================================================

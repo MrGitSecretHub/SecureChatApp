@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -16,17 +17,23 @@ public sealed class AccountService
     private readonly SessionStore _sessionStore;
     private readonly AppSession _session;
     private readonly LocalStore _localStore;
+    private readonly KeyBackupService _keyBackup;
+    private readonly HistorySyncService _historySync;
 
     public AccountService(
         ApiClient apiClient,
         SessionStore sessionStore,
         AppSession session,
-        LocalStore localStore)
+        LocalStore localStore,
+        KeyBackupService keyBackup,
+        HistorySyncService historySync)
     {
         _apiClient = apiClient;
         _sessionStore = sessionStore;
         _session = session;
         _localStore = localStore;
+        _keyBackup = keyBackup;
+        _historySync = historySync;
     }
 
     public async Task RegisterAsync(
@@ -63,14 +70,25 @@ public sealed class AccountService
             Username = auth.User.Username,
             UserId = auth.User.Id
         });
+
+        // Копия ключей на сервере нужна для входа с других устройств.
+        try
+        {
+            var backup = KeyBackupService.EncryptIdentity(identity, username, password);
+            await _apiClient.UploadIdentityBackupAsync(
+                serverUrl, auth.Token, Encoding.UTF8.GetBytes(backup));
+        }
+        catch
+        {
+            // Старый сервер может не иметь эндпоинта — регистрация не ломается.
+        }
     }
 
     public async Task LoginAsync(
         string serverUrl,
         string username,
         string password,
-        string? emailCode = null,
-        bool allowNewDevice = false)
+        string? emailCode = null)
     {
         Validate(serverUrl, username, password);
 
@@ -79,24 +97,54 @@ public sealed class AccountService
 
         if (identity is null)
         {
-            if (!allowNewDevice)
+            // Новое устройство: достаём зашифрованную копию ключей с сервера.
+            // Пароль уже проверен сервером при входе.
+            byte[]? backup = null;
+            try
+            {
+                backup = await _apiClient.DownloadIdentityBackupAsync(
+                    serverUrl, auth.Token);
+            }
+            catch { }
+
+            if (backup is null || backup.Length == 0)
             {
                 throw new InvalidOperationException(
-                    "На этом устройстве нет ключей для этого аккаунта. " +
-                    "Восстановите ключи из бэкапа или включите вход с нового устройства.");
+                    "На сервере нет зашифрованной копии ключей. " +
+                    "Восстановите идентичность из SCKEY1-бэкапа на экране входа.");
             }
 
-            // Новое устройство: создаём свежую идентичность и регистрируем её
-            // на сервере по уже проверенному паролю.
-            identity = IdentityKeys.Create();
-            await _apiClient.UpdateDeviceKeysAsync(
-                serverUrl, auth.Token, identity);
+            try
+            {
+                await _keyBackup.ImportAsync(
+                    Encoding.UTF8.GetString(backup), password, auth.User.Username);
+            }
+            catch (CryptographicException)
+            {
+                throw new InvalidOperationException(
+                    "Не удалось расшифровать ключи. Проверьте пароль аккаунта " +
+                    "или восстановите идентичность из SCKEY1-бэкапа.");
+            }
 
-            auth.User.EncryptionPublicKey = identity.EncryptionPublicKey;
-            auth.User.SigningPublicKey = identity.SigningPublicKey;
-            auth.User.Fingerprint = identity.Fingerprint;
-
-            await _sessionStore.SaveIdentityAsync(auth.User.Username, identity);
+            identity = await _sessionStore.LoadIdentityAsync(auth.User.Username)
+                ?? throw new InvalidOperationException("Ключи устройства не загружены.");
+        }
+        else
+        {
+            // Если копии на сервере нет — создаём её с текущего устройства.
+            try
+            {
+                var existing = await _apiClient.DownloadIdentityBackupAsync(
+                    serverUrl, auth.Token);
+                if (existing is null || existing.Length == 0)
+                {
+                    var payload = KeyBackupService.EncryptIdentity(
+                        identity, auth.User.Username, password);
+                    await _apiClient.UploadIdentityBackupAsync(
+                        serverUrl, auth.Token, Encoding.UTF8.GetBytes(payload));
+                }
+            }
+            catch { }
         }
 
         _session.SignIn(auth, identity, serverUrl);
@@ -287,6 +335,24 @@ public sealed class AccountService
             _session.Username,
             currentPassword,
             newPassword);
+
+        // Бэкапы шифруются паролем — после его смены их нужно перезаписать.
+        try
+        {
+            if (_session.Identity is not null)
+            {
+                var payload = KeyBackupService.EncryptIdentity(
+                    _session.Identity, _session.Username, newPassword);
+                await _apiClient.UploadIdentityBackupAsync(
+                    _session.ServerUrl, RequireToken(), Encoding.UTF8.GetBytes(payload));
+            }
+
+            await _historySync.UploadAsync(newPassword);
+        }
+        catch
+        {
+            // Сеть/старый сервер — пароль уже изменён, бэкапы можно обновить позже.
+        }
     }
 
     /// <summary>

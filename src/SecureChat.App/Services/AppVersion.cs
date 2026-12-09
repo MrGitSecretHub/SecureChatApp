@@ -6,7 +6,7 @@ namespace SecureChat.App.Services;
 /// </summary>
 public static class AppVersion
 {
-    public const string Display = "2.24.0";
+    public const string Display = "2.25.0";
 
     public static Version Parsed
     {

@@ -232,26 +232,13 @@ public partial class LoginPage : ContentPage
             return;
         }
 
-        var newDevice = NewDeviceCheck.IsChecked;
-        if (newDevice)
-        {
-            var confirmed = await DisplayAlert(
-                Loc.T("s_login_new_device_title", "Новое устройство"),
-                Loc.T("s_login_new_device_warn",
-                    "Будут созданы новые ключи. Старое устройство не сможет расшифровывать новые сообщения. Продолжить?"),
-                Loc.T("common_yes", "Да"),
-                Loc.T("common_cancel", "Отмена"));
-            if (!confirmed) return;
-        }
-
         SetBusy(true, Loc.T("login_002", "Вход…"));
 
         try
         {
             await _account.LoginAsync(
                 server, username, password,
-                string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim(),
-                allowNewDevice: newDevice);
+                string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
             await LaunchChatsAsync();
         }
         catch (Exception ex)
