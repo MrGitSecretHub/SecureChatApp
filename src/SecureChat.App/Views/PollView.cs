@@ -72,11 +72,13 @@ public sealed class PollVm : INotifyPropertyChanged
         string question,
         IEnumerable<string> options,
         Action<int> onVote,
-        string? creator = null)
+        string? creator = null,
+        bool canSeeVoters = false)
     {
         Id = id;
         Question = question;
         Creator = string.IsNullOrWhiteSpace(creator) ? null : creator.Trim().TrimStart('@');
+        CanSeeVoters = canSeeVoters;
         var list = options.ToList();
         Options = new ObservableCollection<PollOptionVm>(
             list.Select((text, i) => new PollOptionVm(text, onVote, i)));
@@ -93,6 +95,9 @@ public sealed class PollVm : INotifyPropertyChanged
         : string.Format(Loc.T("poll_created_by", "Опрос создал {0}"), "@" + Creator);
 
     public bool HasCreator => !string.IsNullOrWhiteSpace(Creator);
+
+    /// <summary>Кто голосовал, видит только автор опроса.</summary>
+    public bool CanSeeVoters { get; }
     public ObservableCollection<PollOptionVm> Options { get; }
     public int TotalVotes => Options.Sum(o => o.Votes);
     public string TotalVotesText => string.Format(Loc.T("poll_votes", "{0} votes"), TotalVotes);
@@ -224,6 +229,14 @@ public sealed class PollView : ContentView
     {
         var page = Application.Current?.Windows.LastOrDefault()?.Page;
         if (page is null) return;
+        if (Poll?.CanSeeVoters != true)
+        {
+            await page.DisplayAlert(
+                Loc.T("poll_title", "Опрос"),
+                Loc.T("poll_voters_private", "Кто голосовал, видит только автор опроса."),
+                "OK");
+            return;
+        }
         var names = option.Voters.Count == 0
             ? new[] { Loc.T("poll_no_votes", "Пока нет голосов") }
             : option.Voters.ToArray();
@@ -236,6 +249,15 @@ public sealed class PollView : ContentView
         var page = Application.Current?.Windows.LastOrDefault()?.Page;
         var poll = Poll;
         if (page is null || poll is null) return;
+
+        if (!poll.CanSeeVoters)
+        {
+            await page.DisplayAlert(
+                Loc.T("poll_title", "Опрос"),
+                Loc.T("poll_voters_private", "Кто голосовал, видит только автор опроса."),
+                "OK");
+            return;
+        }
 
         var lines = poll.Options
             .Where(option => option.Voters.Count > 0)

@@ -1218,5 +1218,7 @@
     "s_sync_delete_confirm":  "Sicherung vom Server löschen?",
     "s_sync_deleted":  "Sicherung gelöscht.",
     "s_sync_busy":  "Bitte warten…",
-    "poll_created_by":  "Umfrage erstellt von {0}"
+    "poll_created_by":  "Umfrage erstellt von {0}",
+    "poll_title":  "Umfrage",
+    "poll_voters_private":  "Nur der Ersteller der Umfrage sieht, wer abgestimmt hat."
 }

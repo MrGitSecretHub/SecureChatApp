@@ -1218,5 +1218,7 @@
     "s_sync_delete_confirm":  "Eliminare la copia della cronologia dal server?",
     "s_sync_deleted":  "Copia eliminata.",
     "s_sync_busy":  "Attendi…",
-    "poll_created_by":  "Sondaggio creato da {0}"
+    "poll_created_by":  "Sondaggio creato da {0}",
+    "poll_title":  "Sondaggio",
+    "poll_voters_private":  "Solo chi ha creato il sondaggio vede chi ha votato."
 }

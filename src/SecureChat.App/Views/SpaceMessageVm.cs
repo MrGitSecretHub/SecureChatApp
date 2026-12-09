@@ -740,7 +740,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
                 var vmForVote = vm;
                 vm.Poll = new PollVm(data.Id, data.Question, data.Options,
                     index => vm.PollVoteRequested?.Invoke(vmForVote, index),
-                    source.SenderUsername);
+                    source.SenderUsername, canSeeVoters: mine);
             }
         }
 
@@ -755,7 +755,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             var vmForVote = vm;
             vm.Poll = new PollVm(pollData.Id, pollData.Question, pollData.Options,
                 index => vm.PollVoteRequested?.Invoke(vmForVote, index),
-                source.SenderUsername);
+                source.SenderUsername, canSeeVoters: mine);
         }
         vm._isEdited = source.EditedAtUnixMs > 0;
         vm._isPinned = source.IsPinned;

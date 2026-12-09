@@ -1218,5 +1218,7 @@
     "s_sync_delete_confirm":  "Supprimer la sauvegarde de l’historique du serveur ?",
     "s_sync_deleted":  "Sauvegarde supprimée.",
     "s_sync_busy":  "Patientez…",
-    "poll_created_by":  "Sondage créé par {0}"
+    "poll_created_by":  "Sondage créé par {0}",
+    "poll_title":  "Sondage",
+    "poll_voters_private":  "Seul l’auteur du sondage voit qui a voté."
 }

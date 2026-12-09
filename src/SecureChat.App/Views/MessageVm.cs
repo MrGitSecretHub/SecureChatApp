@@ -98,7 +98,8 @@ public sealed class MessageVm : INotifyPropertyChanged
                     ? message.SenderUsername
                     : peerName;
             Poll = new PollVm(pollData.Id, pollData.Question, pollData.Options,
-                index => PollVoteRequested?.Invoke(this, index), pollCreator);
+                index => PollVoteRequested?.Invoke(this, index), pollCreator,
+                canSeeVoters: message.IsMine);
         }
         Update(message, ownName, peerName, peerAvatar);
     }

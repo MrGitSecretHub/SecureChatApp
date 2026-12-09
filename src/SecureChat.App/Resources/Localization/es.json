@@ -1218,5 +1218,7 @@
     "s_sync_delete_confirm":  "¿Eliminar la copia del historial del servidor?",
     "s_sync_deleted":  "Copia eliminada.",
     "s_sync_busy":  "Espera…",
-    "poll_created_by":  "Encuesta creada por {0}"
+    "poll_created_by":  "Encuesta creada por {0}",
+    "poll_title":  "Encuesta",
+    "poll_voters_private":  "Solo el autor de la encuesta ve quién votó."
 }

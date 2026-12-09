@@ -1218,5 +1218,7 @@
     "s_sync_delete_confirm":  "حذف نسخة السجل من الخادم؟",
     "s_sync_deleted":  "تم حذف النسخة الاحتياطية.",
     "s_sync_busy":  "يرجى الانتظار…",
-    "poll_created_by":  "أنشأ الاستطلاع {0}"
+    "poll_created_by":  "أنشأ الاستطلاع {0}",
+    "poll_title":  "استطلاع",
+    "poll_voters_private":  "من صوّت يراه فقط منشئ الاستطلاع."
 }

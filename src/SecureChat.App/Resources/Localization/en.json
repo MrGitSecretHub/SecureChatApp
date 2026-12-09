@@ -1218,5 +1218,7 @@
     "s_sync_delete_confirm":  "Delete the history backup from the server?",
     "s_sync_deleted":  "Backup deleted.",
     "s_sync_busy":  "Please wait…",
-    "poll_created_by":  "Poll created by {0}"
+    "poll_created_by":  "Poll created by {0}",
+    "poll_title":  "Poll",
+    "poll_voters_private":  "Only the poll creator can see who voted."
 }

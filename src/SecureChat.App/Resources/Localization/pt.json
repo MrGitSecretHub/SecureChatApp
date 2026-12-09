@@ -1218,5 +1218,7 @@
     "s_sync_delete_confirm":  "Excluir a cópia do histórico do servidor?",
     "s_sync_deleted":  "Cópia excluída.",
     "s_sync_busy":  "Aguarde…",
-    "poll_created_by":  "Enquete criada por {0}"
+    "poll_created_by":  "Enquete criada por {0}",
+    "poll_title":  "Enquete",
+    "poll_voters_private":  "Só o criador da enquete vê quem votou."
 }
