@@ -1039,6 +1039,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         ToastInitial.Text = username.Length == 0 ? "?" : username[..1].ToUpperInvariant();
         ToastAvatar.Source = null;
         InAppToast.IsVisible = true;
+        _ = UiMotion.FadeInAsync(InAppToast);
         _ = LoadToastAvatarAsync(username);
 
         _toastCts?.Cancel();

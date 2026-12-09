@@ -161,6 +161,7 @@ public partial class ChatView : ContentView
         CrashLog.Step("ShowChatLoading overlay visible");
         ChatLoadingSpinner.IsRunning = true;
         CrashLog.Step("ShowChatLoading spinner running");
+        _ = UiMotion.FadeInAsync(ChatLoadingOverlay);
         SetConnectionStatus(
             _chatManager.IsOnline
                 ? Loc.T("chat_status_updating", "Обновление…")
@@ -1563,7 +1564,7 @@ public partial class ChatView : ContentView
     private void StartSendLongPress()
     {
         _sendLongPressTriggered = false;
-        _ = SendButton.ScaleTo(0.88, 100, Easing.CubicOut);
+        _ = UiMotion.PressAsync(SendButton, 0.9);
         _sendLongPressCts?.Cancel();
         _sendLongPressCts = new CancellationTokenSource();
         var token = _sendLongPressCts.Token;
@@ -1584,7 +1585,7 @@ public partial class ChatView : ContentView
     {
         _sendLongPressCts?.Cancel();
         _sendLongPressCts = null;
-        _ = SendButton.ScaleTo(1, 120, Easing.CubicOut);
+        _ = UiMotion.ReleaseAsync(SendButton);
     }
 
     private async Task ShowScheduleDialogAsync()
@@ -1827,14 +1828,24 @@ public partial class ChatView : ContentView
             return;
         }
 
-        AttachMenuPanel.IsVisible = !AttachMenuPanel.IsVisible;
         CancelHideAttachMenu();
+        if (AttachMenuPanel.IsVisible)
+        {
+            _ = UiMotion.FadeOutAsync(AttachMenuPanel);
+            AttachMenuPanel.IsVisible = false;
+            AttachMenuPanel.Opacity = 1;
+            return;
+        }
+
+        AttachMenuPanel.IsVisible = true;
+        _ = UiMotion.PopInAsync(AttachMenuPanel);
     }
 
     private void ShowAttachMenu()
     {
         CancelHideAttachMenu();
         AttachMenuPanel.IsVisible = true;
+        _ = UiMotion.PopInAsync(AttachMenuPanel);
     }
 
     private void HideAttachMenuDelayed()
@@ -2796,6 +2807,7 @@ public partial class ChatView : ContentView
         ContextMenuBorder.WidthRequest = width;
         ContextMenuBorder.Margin = new Thickness(x, 62, 0, 0);
         ContextMenuOverlay.IsVisible = true;
+        _ = UiMotion.PopInAsync(ContextMenuBorder);
     }
 
     /// <summary>Обои переписки: выбор картинки из галереи или файла.</summary>
@@ -4048,6 +4060,7 @@ public partial class ChatView : ContentView
 
         ClampContextMenuPosition();
         ContextMenuOverlay.IsVisible = true;
+        _ = UiMotion.PopInAsync(ContextMenuBorder);
     }
 
     /// <summary>Сохраняет вложение сообщения в галерею или в папку на устройстве.</summary>
@@ -4252,6 +4265,7 @@ public partial class ChatView : ContentView
         HintLabel.Text = text;
         HintLabel.TextColor = Res(isError ? "Danger" : "TextMuted");
         HintLabel.IsVisible = true;
+        _ = UiMotion.FadeInAsync(HintLabel);
 
         _hintCts?.Cancel();
         _hintCts = new CancellationTokenSource();

@@ -1355,7 +1355,7 @@ KeyWaitBanner.IsVisible = false;
     private void StartSendLongPress()
     {
         _sendLongPressTriggered = false;
-        _ = SendButton.ScaleTo(0.88, 100, Easing.CubicOut);
+        _ = UiMotion.PressAsync(SendButton, 0.9);
         _sendLongPressCts?.Cancel();
         _sendLongPressCts = new CancellationTokenSource();
         var token = _sendLongPressCts.Token;
@@ -1382,7 +1382,7 @@ KeyWaitBanner.IsVisible = false;
     {
         _sendLongPressCts?.Cancel();
         _sendLongPressCts = null;
-        _ = SendButton.ScaleTo(1, 120, Easing.CubicOut);
+        _ = UiMotion.ReleaseAsync(SendButton);
     }
 
     /// <summary>Отложить пост канала: выбрать время публикации.</summary>
@@ -2380,9 +2380,9 @@ KeyWaitBanner.IsVisible = false;
     {
         if (AttachMenuPanel.IsVisible)
         {
-            await AttachMenuPanel.ScaleTo(0.85, 100, Easing.CubicIn);
+            await UiMotion.FadeOutAsync(AttachMenuPanel);
             AttachMenuPanel.IsVisible = false;
-            AttachMenuPanel.Scale = 1;
+            AttachMenuPanel.Opacity = 1;
             return;
         }
 
@@ -2391,9 +2391,8 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
-        AttachMenuPanel.Scale = 0.85;
         AttachMenuPanel.IsVisible = true;
-        await AttachMenuPanel.ScaleTo(1, 160, Easing.CubicOut);
+        await UiMotion.PopInAsync(AttachMenuPanel);
     }
 
     /// <summary>Выбор пункта меню скрепки: фото/видео, файл, музыка, голосовое, кружок.</summary>
