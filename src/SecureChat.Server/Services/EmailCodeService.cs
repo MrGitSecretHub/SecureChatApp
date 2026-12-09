@@ -63,9 +63,10 @@ public sealed class EmailCodeService
 
         if (!sent) return false;
 
+        // Адрес почты — персональные данные, в логи попадает только его хеш.
         _logger.LogInformation(
-            "Код для {Purpose} отправлен на {Email} через {Provider}",
-            purpose, email, _brevo.IsConfigured ? "Brevo API" : "SMTP");
+            "Код для {Purpose} отправлен получателю {Recipient} через {Provider}",
+            purpose, MaskEmail(email), _brevo.IsConfigured ? "Brevo API" : "SMTP");
         return true;
     }
 
@@ -102,7 +103,7 @@ public sealed class EmailCodeService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Не удалось отправить код через Brevo API на {Email}", email);
+            _logger.LogWarning(ex, "Не удалось отправить код через Brevo API получателю {Recipient}", MaskEmail(email));
             return false;
         }
     }
@@ -140,9 +141,17 @@ public sealed class EmailCodeService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Не удалось отправить код через SMTP на {Email}", email);
+            _logger.LogWarning(ex, "Не удалось отправить код через SMTP получателю {Recipient}", MaskEmail(email));
             return false;
         }
+    }
+
+    /// <summary>Необратимый идентификатор адреса для логов: без самого адреса.</summary>
+    private static string MaskEmail(string email)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(email));
+        return "sha256:" + Convert.ToHexString(hash)[..8].ToLowerInvariant();
     }
 
     public Task<bool> VerifyAsync(
