@@ -1081,6 +1081,9 @@ public partial class SettingsPage : ContentPage
         _ = SyncProfileAsync();
     }
 
+    private async void OnOpenTelegramDemoClicked(object sender, EventArgs e) =>
+        await Navigation.PushAsync(new TelegramWebDemoPage());
+
     // ================================================================
     // РЕЗЕРВНЫЙ КОД
     // ================================================================

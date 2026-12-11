@@ -486,6 +486,9 @@
                     <Button Text="{DynamicResource s_crash_log_clear}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnClearCrashLogClicked" />
+                    <Button Text="Открыть демо UI (Telegram Web)"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnOpenTelegramDemoClicked" />
                 </VerticalStackLayout>
             </Border>
 
