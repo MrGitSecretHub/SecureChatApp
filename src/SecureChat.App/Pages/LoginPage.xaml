@@ -58,12 +58,6 @@
                                IsSpellCheckEnabled="False"
                                MaxLength="32" />
 
-                        <Label Text="{DynamicResource s_login_email}" Style="{DynamicResource FieldLabel}" />
-                        <Entry x:Name="EmailEntry"
-                               Placeholder="alice@example.com"
-                               Keyboard="Email"
-                               IsSpellCheckEnabled="False" />
-
                         <Label Text="{DynamicResource s_login_password}" Style="{DynamicResource FieldLabel}" />
                         <Entry x:Name="PasswordEntry"
                                Placeholder="{DynamicResource s_login_003}"
@@ -74,24 +68,6 @@
                                Placeholder="{DynamicResource s_login_006}"
                                IsPassword="True" />
 
-                        <Label Text="{DynamicResource s_login_code_purpose}" Style="{DynamicResource FieldLabel}" Margin="0,6,0,0" />
-                        <Picker x:Name="CodePurposePicker"
-                                TextColor="{DynamicResource TextPrimary}" />
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,4,0,0">
-                            <Entry x:Name="CodeEntry"
-                                   Placeholder="{DynamicResource s_login_email_code}"
-                                   Keyboard="Numeric"
-                                   IsSpellCheckEnabled="False" />
-                            <Button Grid.Column="1"
-                                    x:Name="SendCodeButton"
-                                    Text="{DynamicResource s_login_send_code}"
-                                    Style="{DynamicResource SecondaryButton}"
-                                    Clicked="OnSendCodeClicked" />
-                        </Grid>
-                        <Button x:Name="ResetButton"
-                                Text="{DynamicResource s_login_reset}"
-                                Style="{DynamicResource GhostButton}"
-                                Clicked="OnResetClicked" />
                         <Button x:Name="RecoverCodeButton"
                                 Text="{DynamicResource s_login_recover_code}"
                                 Style="{DynamicResource GhostButton}"

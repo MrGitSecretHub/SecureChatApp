@@ -17,7 +17,6 @@ public partial class LoginPage : ContentPage
         InitializeComponent();
         ServerEntry.Text = _session.ServerUrl;
         BuildLanguageButtons();
-        RebuildPurposePicker();
     }
 
     /// <summary>Кнопки языков вверху экрана входа: EN, RU, ES, DE, …</summary>
@@ -54,17 +53,6 @@ public partial class LoginPage : ContentPage
         if (sender is not Button { CommandParameter: string code }) return;
         await _localization.SetLanguageAsync(code);
         BuildLanguageButtons();
-        RebuildPurposePicker();
-    }
-
-    private void RebuildPurposePicker()
-    {
-        var selected = CodePurposePicker.SelectedIndex;
-        CodePurposePicker.Items.Clear();
-        CodePurposePicker.Items.Add(Loc.T("login_purpose_login", "Sign in"));
-        CodePurposePicker.Items.Add(Loc.T("login_purpose_register", "Registration"));
-        CodePurposePicker.Items.Add(Loc.T("login_purpose_reset", "Password reset"));
-        CodePurposePicker.SelectedIndex = selected < 0 ? 0 : selected;
     }
 
     protected override async void OnAppearing()
@@ -74,7 +62,6 @@ public partial class LoginPage : ContentPage
         // Язык мог быть восстановлен из хранилища уже после создания страницы.
         await _localization.RestoreAsync();
         BuildLanguageButtons();
-        RebuildPurposePicker();
 
         if (_startupChecked)
         {
@@ -147,65 +134,6 @@ public partial class LoginPage : ContentPage
         }
     }
 
-    private async void OnSendCodeClicked(object sender, EventArgs e)
-    {
-        var server = ServerEntry.Text?.Trim() ?? string.Empty;
-        var email = EmailEntry.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(email))
-        {
-            ShowStatus(Loc.T("set_017", "Введите сервер и e-mail."));
-            return;
-        }
-        var purpose = CodePurposePicker.SelectedIndex switch
-        {
-            1 => "register",
-            2 => "reset",
-            _ => "login"
-        };
-        try
-        {
-            SetBusy(true, Loc.T("login_002", "Отправка кода…"));
-            await _account.RequestEmailCodeAsync(server, email, purpose);
-            ShowStatus(Loc.T("login_code_sent", "Код отправлен"), isError: false);
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(ex.Message);
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-    }
-
-    private async void OnResetClicked(object sender, EventArgs e)
-    {
-        var server = ServerEntry.Text?.Trim() ?? string.Empty;
-        var email = EmailEntry.Text?.Trim() ?? string.Empty;
-        var code = CodeEntry.Text?.Trim() ?? string.Empty;
-        var password = PasswordEntry.Text ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(email) ||
-            string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(password))
-        {
-            ShowStatus("Введите сервер, e-mail, код и новый пароль.");
-            return;
-        }
-        try
-        {
-            SetBusy(true, "Сброс пароля…");
-            await _account.ResetPasswordAsync(server, email, code, password);
-            ShowStatus("Пароль сброшен. Войдите с новым паролем.", isError: false);
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(ex.Message);
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-    }
-
     private async void OnLoginClicked(object sender, EventArgs e)
     {
         StatusLabel.IsVisible = false;
@@ -236,9 +164,7 @@ public partial class LoginPage : ContentPage
 
         try
         {
-            var recoveryCode = await _account.LoginAsync(
-                server, username, password,
-                string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
+            var recoveryCode = await _account.LoginAsync(server, username, password);
 
             if (!string.IsNullOrWhiteSpace(recoveryCode))
             {
@@ -350,8 +276,7 @@ public partial class LoginPage : ContentPage
         try
         {
             var recoveryCode = await _account.RegisterAsync(
-                server, username, EmailEntry.Text?.Trim(), password,
-                string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
+                server, username, email: null, password, emailCode: null);
 
             if (!string.IsNullOrWhiteSpace(recoveryCode))
             {
