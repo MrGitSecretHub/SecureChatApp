@@ -193,7 +193,9 @@ public sealed class ChatRepository
             ("TokenVersion", "INTEGER NOT NULL DEFAULT 0"),
             ("CoverBase64", "TEXT NOT NULL DEFAULT ''"),
             ("StatusText", "TEXT NOT NULL DEFAULT ''"),
-            ("StatusExpiresAtUnixMs", "INTEGER NOT NULL DEFAULT 0")
+            ("StatusExpiresAtUnixMs", "INTEGER NOT NULL DEFAULT 0"),
+            ("RecoveryHash", "BLOB"),
+            ("RecoverySalt", "BLOB")
         };
 
         foreach (var column in columns)
@@ -337,7 +339,8 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs
+                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
+                   RecoveryHash, RecoverySalt
             FROM Users
             ORDER BY Username;
             """;
@@ -359,7 +362,8 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs
+                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
+                   RecoveryHash, RecoverySalt
             FROM Users
             WHERE Username = $username COLLATE NOCASE
             LIMIT 1;
@@ -382,7 +386,8 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs
+                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
+                   RecoveryHash, RecoverySalt
             FROM Users
             WHERE Email = $email COLLATE NOCASE
             LIMIT 1;
@@ -405,7 +410,8 @@ public sealed class ChatRepository
             SELECT Id, Username, Email, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs
+                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
+                   RecoveryHash, RecoverySalt
             FROM Users
             WHERE Id = $id
             LIMIT 1;
@@ -546,6 +552,37 @@ public sealed class ChatRepository
                 """;
             command.Parameters.AddWithValue("$hash", authHash);
             command.Parameters.AddWithValue("$salt", authSalt);
+            command.Parameters.AddWithValue("$userId", userId);
+
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>Сохраняет новый хеш резервного кода восстановления.</summary>
+    public async Task<bool> UpdateRecoveryCodeAsync(
+        string userId,
+        byte[]? recoveryHash,
+        byte[]? recoverySalt,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE Users
+                SET RecoveryHash = $hash, RecoverySalt = $salt
+                WHERE Id = $userId;
+                """;
+            command.Parameters.AddWithValue("$hash", (object?)recoveryHash ?? DBNull.Value);
+            command.Parameters.AddWithValue("$salt", (object?)recoverySalt ?? DBNull.Value);
             command.Parameters.AddWithValue("$userId", userId);
 
             return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
@@ -834,10 +871,12 @@ public sealed class ChatRepository
             command.CommandText = """
                 INSERT INTO Users
                     (Id, Username, Email, AuthHash, AuthSalt,
-                     EncryptionPublicKey, SigningPublicKey, CreatedAt, PushTopic)
+                     EncryptionPublicKey, SigningPublicKey, CreatedAt, PushTopic,
+                     RecoveryHash, RecoverySalt)
                 VALUES
                     ($id, $username, $email, $hash, $salt,
-                     $encryptionKey, $signingKey, $createdAt, $pushTopic);
+                     $encryptionKey, $signingKey, $createdAt, $pushTopic,
+                     $recoveryHash, $recoverySalt);
                 """;
             command.Parameters.AddWithValue("$id", user.Id);
             command.Parameters.AddWithValue("$username", user.Username);
@@ -848,6 +887,8 @@ public sealed class ChatRepository
             command.Parameters.AddWithValue("$signingKey", user.SigningPublicKey);
             command.Parameters.AddWithValue("$createdAt", user.CreatedAt.ToString("O"));
             command.Parameters.AddWithValue("$pushTopic", user.PushTopic);
+            command.Parameters.AddWithValue("$recoveryHash", (object?)user.RecoveryHash ?? DBNull.Value);
+            command.Parameters.AddWithValue("$recoverySalt", (object?)user.RecoverySalt ?? DBNull.Value);
 
             await command.ExecuteNonQueryAsync(cancellationToken);
             return true;
@@ -1391,7 +1432,9 @@ public sealed class ChatRepository
         TokenVersion = reader.IsDBNull(15) ? 0 : reader.GetInt32(15),
         CoverBase64 = reader.IsDBNull(16) ? string.Empty : reader.GetString(16),
         StatusText = reader.IsDBNull(17) ? string.Empty : reader.GetString(17),
-        StatusExpiresAtUnixMs = reader.IsDBNull(18) ? 0 : reader.GetInt64(18)
+        StatusExpiresAtUnixMs = reader.IsDBNull(18) ? 0 : reader.GetInt64(18),
+        RecoveryHash = reader.IsDBNull(19) ? null : reader.GetFieldValue<byte[]>(19),
+        RecoverySalt = reader.IsDBNull(20) ? null : reader.GetFieldValue<byte[]>(20)
     };
 
     /// <summary>Создаёт индекс для быстрого удаления всей переписки между двумя пользователями.</summary>

@@ -136,6 +136,54 @@ public sealed class ApiException : Exception
         return await ReadAsync<AuthResponse>(response, cancellationToken);
     }
 
+    /// <summary>Сброс пароля по резервному коду, без e-mail.</summary>
+    public async Task<string> RecoverAsync(
+        string serverUrl,
+        string username,
+        string recoveryCode,
+        string newPassword,
+        CancellationToken cancellationToken = default)
+    {
+        var request = new RecoverRequest
+        {
+            Username = username,
+            RecoveryCode = recoveryCode,
+            NewAuthSecret = Core.Crypto.AuthSecret.Derive(newPassword, username)
+        };
+
+        using var response = await _http.PostAsJsonAsync(
+            BuildUri(serverUrl, "api/auth/recover"),
+            request,
+            cancellationToken);
+        var result = await ReadAsync<RecoverResponse>(response, cancellationToken);
+        return result.RecoveryCode;
+    }
+
+    /// <summary>Перевыпуск резервного кода для действующей сессии.</summary>
+    public async Task<string> RegenerateRecoveryAsync(
+        string serverUrl,
+        string token,
+        string username,
+        string currentPassword,
+        CancellationToken cancellationToken = default)
+    {
+        var request = new RegenerateRecoveryRequest
+        {
+            CurrentAuthSecret = Core.Crypto.AuthSecret.Derive(currentPassword, username)
+        };
+
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post,
+            BuildUri(serverUrl, "api/auth/recovery/regenerate"));
+        message.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        message.Content = JsonContent.Create(request);
+
+        using var response = await _http.SendAsync(message, cancellationToken);
+        var result = await ReadAsync<RegenerateRecoveryResponse>(response, cancellationToken);
+        return result.RecoveryCode;
+    }
+
     public async Task ChangePasswordAsync(
         string serverUrl,
         string token,

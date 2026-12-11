@@ -92,6 +92,10 @@
                                 Text="{DynamicResource s_login_reset}"
                                 Style="{DynamicResource GhostButton}"
                                 Clicked="OnResetClicked" />
+                        <Button x:Name="RecoverCodeButton"
+                                Text="{DynamicResource s_login_recover_code}"
+                                Style="{DynamicResource GhostButton}"
+                                Clicked="OnRecoverByCodeClicked" />
 
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="10" Margin="0,8,0,0">
                             <Button x:Name="LoginButton"

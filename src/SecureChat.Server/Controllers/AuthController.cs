@@ -206,6 +206,10 @@ public sealed class AuthController : ControllerBase
 
         var (hash, salt) = _hasher.Hash(request.AuthSecret);
 
+        // Резервный код восстановления: показывается один раз, на сервере — только хеш.
+        var recoveryCode = RecoveryCode.Generate();
+        var (recoveryHash, recoverySalt) = _hasher.Hash(RecoveryCode.Normalize(recoveryCode));
+
         var user = new UserRecord
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -216,7 +220,9 @@ public sealed class AuthController : ControllerBase
             EncryptionPublicKey = request.EncryptionPublicKey,
             SigningPublicKey = request.SigningPublicKey,
             PushTopic = "sc-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(),
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow,
+            RecoveryHash = recoveryHash,
+            RecoverySalt = recoverySalt
         };
 
         if (!await _repository.CreateUserAsync(user, cancellationToken))
@@ -229,7 +235,8 @@ public sealed class AuthController : ControllerBase
         return Ok(new AuthResponse
         {
             Token = _tokens.CreateToken(user),
-            User = ToProfile(user)
+            User = ToProfile(user),
+            RecoveryCode = recoveryCode
         });
     }
 
@@ -288,11 +295,108 @@ public sealed class AuthController : ControllerBase
             await _repository.SetPushTopicAsync(user.Id, user.PushTopic, cancellationToken);
         }
 
+        // Старые аккаунты могли не иметь резервного кода: выдаём при первом входе,
+        // чтобы пользователь сохранил его и мог восстановить доступ без почты.
+        var recoveryCode = await EnsureRecoveryCodeAsync(user, cancellationToken);
+
         return Ok(new AuthResponse
         {
             Token = _tokens.CreateToken(user),
-            User = ToProfile(user)
+            User = ToProfile(user),
+            RecoveryCode = recoveryCode
         });
+    }
+
+    /// <summary>Сброс пароля по резервному коду — без e-mail и SMTP.</summary>
+    [HttpPost("recover")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Recover(
+        [FromBody] RecoverRequest request,
+        CancellationToken cancellationToken)
+    {
+        var username = request.Username?.Trim() ?? string.Empty;
+        var guardKey = $"recover:{username.ToLowerInvariant()}";
+        var locked = CheckLocked(guardKey);
+        if (locked is not null) return locked;
+
+        if (string.IsNullOrWhiteSpace(username) ||
+            !IsValidAuthSecret(request.NewAuthSecret))
+        {
+            return BadRequest(new ApiError { Error = "Некорректные данные восстановления." });
+        }
+
+        var user = username.Contains('@') && IsValidEmail(username)
+            ? await _repository.GetUserByEmailAsync(username, cancellationToken)
+            : await _repository.GetUserByUsernameAsync(username, cancellationToken);
+
+        var normalized = RecoveryCode.Normalize(request.RecoveryCode);
+        if (user?.RecoveryHash is null || user.RecoverySalt is null ||
+            string.IsNullOrEmpty(normalized) ||
+            !_hasher.Verify(normalized, user.RecoveryHash, user.RecoverySalt))
+        {
+            _hasher.VerifyDummy(normalized);
+            _guard.RecordFailure(guardKey);
+            return Unauthorized(new ApiError
+            {
+                Error = "Неверный логин или резервный код."
+            });
+        }
+
+        _guard.Reset(guardKey);
+
+        var (hash, salt) = _hasher.Hash(request.NewAuthSecret);
+        await _repository.UpdateUserPasswordAsync(user.Id, hash, salt, cancellationToken);
+        await _repository.IncrementTokenVersionAsync(user.Id, cancellationToken);
+
+        // Код одноразовый: после успешного сброса выдаём новый.
+        var newCode = await EnsureRecoveryCodeAsync(user, cancellationToken, forceNew: true);
+
+        _logger.LogInformation("Пароль восстановлен по резервному коду: {Username}", user.Username);
+        return Ok(new RecoverResponse { RecoveryCode = newCode });
+    }
+
+    /// <summary>Перевыпуск резервного кода для действующей сессии.</summary>
+    [HttpPost("recovery/regenerate")]
+    [Authorize]
+    public async Task<IActionResult> RegenerateRecovery(
+        [FromBody] RegenerateRecoveryRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId)) return Unauthorized();
+
+        var user = await _repository.GetUserByIdAsync(userId, cancellationToken);
+        if (user is null) return NotFound();
+
+        if (!IsValidAuthSecret(request.CurrentAuthSecret) ||
+            !_hasher.Verify(request.CurrentAuthSecret, user.AuthHash, user.AuthSalt))
+        {
+            return Unauthorized(new ApiError { Error = "Текущий пароль неверен." });
+        }
+
+        var code = await EnsureRecoveryCodeAsync(user, cancellationToken, forceNew: true);
+        return Ok(new RegenerateRecoveryResponse { RecoveryCode = code });
+    }
+
+    /// <summary>
+    /// Возвращает действующий резервный код, если его ещё нет.
+    /// forceNew = true всегда перевыпускает код (старый перестаёт работать).
+    /// </summary>
+    private async Task<string?> EnsureRecoveryCodeAsync(
+        UserRecord user,
+        CancellationToken cancellationToken,
+        bool forceNew = false)
+    {
+        if (!forceNew && user.RecoveryHash is not null && user.RecoverySalt is not null)
+        {
+            // Код уже есть, но открытым текстом его никто не хранит.
+            return null;
+        }
+
+        var code = RecoveryCode.Generate();
+        var (hash, salt) = _hasher.Hash(RecoveryCode.Normalize(code));
+        await _repository.UpdateRecoveryCodeAsync(user.Id, hash, salt, cancellationToken);
+        return code;
     }
 
     [HttpPost("change-password")]

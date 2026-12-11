@@ -236,9 +236,15 @@ public partial class LoginPage : ContentPage
 
         try
         {
-            await _account.LoginAsync(
+            var recoveryCode = await _account.LoginAsync(
                 server, username, password,
                 string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
+
+            if (!string.IsNullOrWhiteSpace(recoveryCode))
+            {
+                await PresentRecoveryCodeAsync(username, recoveryCode);
+            }
+
             await LaunchChatsAsync();
         }
         catch (Exception ex)
@@ -248,6 +254,63 @@ public partial class LoginPage : ContentPage
         finally
         {
             SetBusy(false);
+        }
+    }
+
+    /// <summary>Показывает одноразовый резервный код и предлагает скачать TXT.</summary>
+    private Task PresentRecoveryCodeAsync(string username, string code) =>
+        RecoveryCodeFile.PresentAsync(this, username, code);
+
+    /// <summary>Сброс пароля по резервному коду (без SMTP).</summary>
+    private async void OnRecoverByCodeClicked(object sender, EventArgs e)
+    {
+        var server = ServerEntry.Text?.Trim() ?? string.Empty;
+        var username = await DisplayPromptAsync(
+            Loc.T("recovery_title", "Резервный код"),
+            Loc.T("recovery_username_prompt", "Логин аккаунта"),
+            Loc.T("common_ok", "OK"),
+            Loc.T("common_cancel", "Отмена"));
+        if (string.IsNullOrWhiteSpace(username)) return;
+
+        var code = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("recovery_title", "Резервный код"),
+            Loc.T("recovery_code_prompt", "Введите резервный код из TXT-файла"),
+            Loc.T("recovery_next", "Далее"));
+        if (string.IsNullOrWhiteSpace(code)) return;
+
+        var password = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("recovery_title", "Резервный код"),
+            Loc.T("recovery_new_password", "Новый пароль (не менее 8 символов)"),
+            Loc.T("recovery_next", "Далее"));
+        if (string.IsNullOrWhiteSpace(password)) return;
+
+        var confirm = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("recovery_title", "Резервный код"),
+            Loc.T("recovery_repeat_password", "Повторите новый пароль"),
+            Loc.T("recovery_apply", "Сбросить пароль"));
+        if (string.IsNullOrWhiteSpace(confirm)) return;
+
+        if (!string.Equals(password, confirm, StringComparison.Ordinal))
+        {
+            ShowStatus(Loc.T("login_005", "Пароли не совпадают."));
+            return;
+        }
+
+        try
+        {
+            SetBusy(true, Loc.T("recovery_busy", "Сброс пароля…"));
+            var newCode = await _account.RecoverAsync(server, username, code, password);
+            SetBusy(false);
+            await PresentRecoveryCodeAsync(username, newCode);
+            ShowStatus(Loc.T("recovery_done", "Пароль изменён. Войдите с новым паролем."), isError: false);
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false);
+            ShowStatus(ex.Message);
         }
     }
 
@@ -286,9 +349,15 @@ public partial class LoginPage : ContentPage
 
         try
         {
-            await _account.RegisterAsync(
+            var recoveryCode = await _account.RegisterAsync(
                 server, username, EmailEntry.Text?.Trim(), password,
                 string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
+
+            if (!string.IsNullOrWhiteSpace(recoveryCode))
+            {
+                await PresentRecoveryCodeAsync(username, recoveryCode);
+            }
+
             await LaunchChatsAsync();
         }
         catch (Exception ex)

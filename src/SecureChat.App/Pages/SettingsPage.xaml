@@ -498,6 +498,12 @@
                     <Button Text="{DynamicResource s_set_153}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnChangeAccountPasswordClicked" />
+                    <Button Text="{DynamicResource s_recovery_download_saved}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnDownloadRecoveryCodeClicked" />
+                    <Button Text="{DynamicResource s_recovery_regenerate}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnRegenerateRecoveryCodeClicked" />
                     <Button Text="{DynamicResource s_auth_revoke_all}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnRevokeAllClicked" />

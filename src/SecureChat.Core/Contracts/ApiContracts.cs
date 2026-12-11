@@ -49,6 +49,12 @@ public sealed class AuthResponse
 {
     public required string Token { get; set; }
     public required UserProfileDto User { get; set; }
+
+    /// <summary>
+    /// Резервный код восстановления. Приходит только при регистрации:
+    /// сохраните его, без него сброс пароля невозможен.
+    /// </summary>
+    public string? RecoveryCode { get; set; }
 }
 
 public sealed class UserProfileDto

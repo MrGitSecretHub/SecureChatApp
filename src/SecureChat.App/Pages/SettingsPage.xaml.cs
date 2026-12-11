@@ -1082,6 +1082,46 @@ public partial class SettingsPage : ContentPage
     }
 
     // ================================================================
+    // РЕЗЕРВНЫЙ КОД
+    // ================================================================
+
+    private async void OnDownloadRecoveryCodeClicked(object sender, EventArgs e)
+    {
+        var code = await _account.GetSavedRecoveryCodeAsync();
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            await DisplayAlert(
+                Loc.T("recovery_title", "Резервный код"),
+                Loc.T("recovery_not_saved",
+                    "На этом устройстве код не сохранён. Выпустите новый — старый перестанет работать."),
+                Loc.T("common_ok", "OK"));
+            return;
+        }
+
+        await RecoveryCodeFile.PresentAsync(this, _session.Username, code!);
+    }
+
+    private async void OnRegenerateRecoveryCodeClicked(object sender, EventArgs e)
+    {
+        var password = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("recovery_regenerate", "Новый резервный код"),
+            Loc.T("recovery_current_password", "Введите текущий пароль"),
+            Loc.T("recovery_regenerate_action", "Выпустить новый код"));
+        if (string.IsNullOrEmpty(password)) return;
+
+        try
+        {
+            var code = await _account.RegenerateRecoveryCodeAsync(password);
+            await RecoveryCodeFile.PresentAsync(this, _session.Username, code);
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+        }
+    }
+
+    // ================================================================
     // GIPHY
     // ================================================================
 

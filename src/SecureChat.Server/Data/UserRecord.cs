@@ -22,6 +22,10 @@ public sealed class UserRecord
     public long StatusExpiresAtUnixMs { get; init; }
     /// <summary>Увеличивается при смене пароля/выходе со всех устройств — старые токены становятся недействительными.</summary>
     public int TokenVersion { get; set; }
+
+    /// <summary>Хеш резервного кода восстановления (PBKDF2), null — код не выпущен.</summary>
+    public byte[]? RecoveryHash { get; init; }
+    public byte[]? RecoverySalt { get; init; }
 }
 
 public sealed record PendingEnvelope(string Id, string Json);

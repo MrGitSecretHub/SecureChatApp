@@ -19,6 +19,9 @@ public sealed class AccountService
     private readonly LocalStore _localStore;
     private readonly KeyBackupService _keyBackup;
     private readonly HistorySyncService _historySync;
+    private readonly SecretStore _secrets;
+
+    private const string RecoveryCodeKey = "recovery.code";
 
     public AccountService(
         ApiClient apiClient,
@@ -26,7 +29,8 @@ public sealed class AccountService
         AppSession session,
         LocalStore localStore,
         KeyBackupService keyBackup,
-        HistorySyncService historySync)
+        HistorySyncService historySync,
+        SecretStore secrets)
     {
         _apiClient = apiClient;
         _sessionStore = sessionStore;
@@ -34,9 +38,10 @@ public sealed class AccountService
         _localStore = localStore;
         _keyBackup = keyBackup;
         _historySync = historySync;
+        _secrets = secrets;
     }
 
-    public async Task RegisterAsync(
+    public async Task<string?> RegisterAsync(
         string serverUrl,
         string username,
         string? email,
@@ -82,9 +87,12 @@ public sealed class AccountService
         {
             // Старый сервер может не иметь эндпоинта — регистрация не ломается.
         }
+
+        await SaveRecoveryCodeAsync(auth.RecoveryCode);
+        return auth.RecoveryCode;
     }
 
-    public async Task LoginAsync(
+    public async Task<string?> LoginAsync(
         string serverUrl,
         string username,
         string password,
@@ -156,6 +164,64 @@ public sealed class AccountService
             Username = auth.User.Username,
             UserId = auth.User.Id
         });
+
+        // Сервер может выдать код для старого аккаунта — сохраняем и отдаём в UI.
+        await SaveRecoveryCodeAsync(auth.RecoveryCode);
+        return auth.RecoveryCode;
+    }
+
+    /// <summary>Сброс пароля по резервному коду; возвращает новый код.</summary>
+    public async Task<string> RecoverAsync(
+        string serverUrl,
+        string username,
+        string recoveryCode,
+        string newPassword)
+    {
+        if (string.IsNullOrWhiteSpace(username) ||
+            string.IsNullOrWhiteSpace(recoveryCode))
+        {
+            throw new ArgumentException("Введите логин и резервный код.");
+        }
+
+        if (newPassword.Length < 8)
+        {
+            throw new ArgumentException("Новый пароль должен содержать не менее 8 символов.");
+        }
+
+        var code = await _apiClient.RecoverAsync(
+            serverUrl, username.Trim(), recoveryCode, newPassword);
+        await SaveRecoveryCodeAsync(code, username.Trim());
+        return code;
+    }
+
+    /// <summary>Перевыпуск кода из настроек; текущий код перестаёт работать.</summary>
+    public async Task<string> RegenerateRecoveryCodeAsync(string currentPassword)
+    {
+        var code = await _apiClient.RegenerateRecoveryAsync(
+            _session.ServerUrl,
+            RequireToken(),
+            _session.Username,
+            currentPassword);
+        await SaveRecoveryCodeAsync(code);
+        return code;
+    }
+
+    /// <summary>Сохранённый на устройстве код (для повторного скачивания TXT).</summary>
+    public Task<string?> GetSavedRecoveryCodeAsync() =>
+        _secrets.GetAsync(RecoveryCodeKey + "." + _session.Username.ToLowerInvariant());
+
+    private async Task SaveRecoveryCodeAsync(string? code, string? username = null)
+    {
+        var owner = string.IsNullOrWhiteSpace(username)
+            ? _session.Username
+            : username;
+
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return;
+        }
+
+        await _secrets.SetAsync(RecoveryCodeKey + "." + owner.ToLowerInvariant(), code);
     }
 
     public Task RequestEmailCodeAsync(string serverUrl, string email, string purpose) =>
