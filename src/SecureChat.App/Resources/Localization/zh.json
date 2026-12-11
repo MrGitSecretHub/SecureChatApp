@@ -1294,5 +1294,11 @@
     "presence_yesterday":  "昨天 {0} 在线",
     "presence_date":  "{0} 在线",
     "presence_long_ago":  "很久以前在线",
-    "gif_too_large":  "GIF 太大了，请选择另一个。"
+    "gif_too_large":  "GIF 太大了，请选择另一个。",
+    "ai_think_1":  "🤖 正在思考…",
+    "ai_think_2":  "🔎 正在寻找答案…",
+    "ai_think_3":  "🧠 正在整理思路…",
+    "ai_think_web":  "🌐 正在搜索网络…",
+    "ai_web_context":  "请使用以下搜索结果并注明来源：\n",
+    "ai_empty_reply":  "助手返回了空回答。"
 }

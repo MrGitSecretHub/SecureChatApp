@@ -101,6 +101,10 @@ public sealed class AiChatPage : ContentPage
         Color = (Color)Application.Current!.Resources["Accent"]
     };
     private System.Diagnostics.Stopwatch? _thinkTimer;
+    private CancellationTokenSource? _thinkingCts;
+    private Button? _webButton;
+    private bool _webSearchEnabled;
+    private readonly WebSearchService _webSearch = new();
 
     public AiChatPage()
     {
@@ -207,7 +211,10 @@ public sealed class AiChatPage : ContentPage
 
         var header = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitionCollection { new(), new(GridLength.Auto), new(GridLength.Auto) },
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new(), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)
+            },
             ColumnSpacing = 8,
             Padding = new Thickness(18, 12),
             HorizontalOptions = LayoutOptions.Center,
@@ -222,6 +229,22 @@ public sealed class AiChatPage : ContentPage
         titles.Children.Add(_modelInfo);
         header.Children.Add(titles);
 
+        _webButton = new Button
+        {
+            Text = "🌐",
+            FontSize = 18,
+            WidthRequest = 38,
+            HeightRequest = 38,
+            Padding = 0,
+            CornerRadius = 19,
+            BackgroundColor = Colors.Transparent,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"],
+            VerticalOptions = LayoutOptions.Center
+        };
+        _webButton.Clicked += (_, _) => ToggleWebSearch();
+        header.Children.Add(_webButton);
+        Grid.SetColumn(_webButton, 1);
+
         var modelChip = new Label
         {
             Text = "✨",
@@ -233,7 +256,7 @@ public sealed class AiChatPage : ContentPage
         modelTap.Tapped += (_, _) => _ = Navigation.PushAsync(new AiSettingsPage());
         modelChip.GestureRecognizers.Add(modelTap);
         header.Children.Add(modelChip);
-        Grid.SetColumn(modelChip, 1);
+        Grid.SetColumn(modelChip, 2);
 
         var plus = new Button
         {
@@ -249,7 +272,7 @@ public sealed class AiChatPage : ContentPage
         };
         plus.Clicked += OnNewChatClicked;
         header.Children.Add(plus);
-        Grid.SetColumn(plus, 2);
+        Grid.SetColumn(plus, 3);
 
         var inputPanel = new VerticalStackLayout
         {
@@ -439,6 +462,66 @@ public sealed class AiChatPage : ContentPage
         }
     }
 
+    private void ToggleWebSearch()
+    {
+        _webSearchEnabled = !_webSearchEnabled;
+        if (_webButton is null) return;
+        _webButton.BackgroundColor = _webSearchEnabled
+            ? (Color)Application.Current!.Resources["AccentSoft"]
+            : Colors.Transparent;
+        _webButton.TextColor = _webSearchEnabled
+            ? (Color)Application.Current!.Resources["Accent"]
+            : (Color)Application.Current!.Resources["TextMuted"];
+    }
+
+    private async Task CycleThinkingTextAsync(CancellationToken token)
+    {
+        var phrases = new[]
+        {
+            Loc.T("ai_think_1", "🤖 Думаю…"),
+            Loc.T("ai_think_2", "🔎 Пытаюсь найти ответ…"),
+            Loc.T("ai_think_3", "🧠 Собираю мысли…")
+        };
+
+        var index = 0;
+        while (!token.IsCancellationRequested)
+        {
+            var phrase = phrases[index % phrases.Length];
+            MainThread.BeginInvokeOnMainThread(() => _thinkingLabel.Text = phrase);
+            index++;
+            try { await Task.Delay(900, token); }
+            catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private Label AddStreamingPlaceholder()
+    {
+        var normal = (Color)Application.Current!.Resources["TextPrimary"];
+        var label = new Label
+        {
+            LineBreakMode = LineBreakMode.WordWrap,
+            FontSize = 15,
+            TextColor = normal,
+            FormattedText = AiMarkdown.ToFormatted(string.Empty, normal,
+                (Color)Application.Current!.Resources["Accent"])
+        };
+
+        var bubble = new Border
+        {
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 18 },
+            StrokeThickness = 0,
+            Padding = new Thickness(16, 12),
+            MaximumWidthRequest = Math.Min(720, _chatWidth - 40),
+            HorizontalOptions = LayoutOptions.Start,
+            Margin = new Thickness(4, 6, 80, 6)
+        };
+        bubble.SetDynamicResource(Border.BackgroundColorProperty, "MessageThem");
+        bubble.Content = label;
+        _bubbles.Children.Add(bubble);
+        _ = ScrollToEndAsync();
+        return label;
+    }
+
     private void AddSuggestion(string label, string prompt)
     {
         var button = new Button
@@ -573,6 +656,9 @@ public sealed class AiChatPage : ContentPage
         _thinkingBorder.IsVisible = true;
         _thinkingSpinner.IsRunning = true;
         _thinkTimer = System.Diagnostics.Stopwatch.StartNew();
+        _thinkingCts?.Cancel();
+        _thinkingCts = new CancellationTokenSource();
+        _ = CycleThinkingTextAsync(_thinkingCts.Token);
         _busy = true;
         _current.Messages.Add(new AiChatMessage("user", text));
         if (_current.Messages.Count(item => item.Role == "user") == 1)
@@ -586,24 +672,75 @@ public sealed class AiChatPage : ContentPage
         AddBubble(text, mine: true);
         RefreshChatList();
 
+        var placeholder = AddStreamingPlaceholder();
+        var streamed = string.Empty;
+
         try
         {
+            var prompt = text;
+            if (_webSearchEnabled)
+            {
+                MainThread.BeginInvokeOnMainThread(() => _thinkingLabel.Text =
+                    Loc.T("ai_think_web", "🌐 Ищу в интернете…"));
+
+                var web = await _webSearch.SearchAsync(text);
+                if (web.Count > 0)
+                {
+                    var lines = web.Select(item =>
+                        $"- {item.Title}: {item.Snippet}\n  {item.Url}");
+                    prompt = text + "\n\n" +
+                        Loc.T("ai_web_context", "Используй результаты веб-поиска и укажи источники:\n") +
+                        string.Join("\n", lines);
+                }
+            }
+
             var history = _current.Messages
                 .Take(_current.Messages.Count - 1)
                 .ToList();
-            var reply = await _ai.SendAsync(text, history);
-            _current.Messages.Add(new AiChatMessage("assistant", reply));
+
+            try
+            {
+                streamed = await _ai.SendStreamAsync(prompt, history, chunk =>
+                {
+                    streamed += chunk;
+                    var normal = (Color)Application.Current!.Resources["TextPrimary"];
+                    MainThread.BeginInvokeOnMainThread(() =>
+                        placeholder.FormattedText = AiMarkdown.ToFormatted(
+                            streamed, normal,
+                            (Color)Application.Current!.Resources["Accent"]));
+                });
+            }
+            catch
+            {
+                // Некоторые провайдеры не поддерживают stream — обычный запрос.
+                streamed = await _ai.SendAsync(prompt, history);
+            }
+
+            if (string.IsNullOrWhiteSpace(streamed))
+            {
+                throw new InvalidOperationException(
+                    Loc.T("ai_empty_reply", "Ассистент вернул пустой ответ."));
+            }
+
+            var normalColor = (Color)Application.Current!.Resources["TextPrimary"];
+            MainThread.BeginInvokeOnMainThread(() =>
+                placeholder.FormattedText = AiMarkdown.ToFormatted(
+                    streamed, normalColor,
+                    (Color)Application.Current!.Resources["Accent"]));
+
+            _current.Messages.Add(new AiChatMessage("assistant", streamed));
             await _store.TouchAsync(_current);
-            AddBubble(reply, mine: false);
             RefreshChatList();
         }
         catch (Exception ex)
         {
+            _bubbles.Children.Remove(placeholder);
             AddBubble(ex.Message, mine: false, error: true);
         }
         finally
         {
             _thinkTimer?.Stop();
+            _thinkingCts?.Cancel();
             var seconds = _thinkTimer?.Elapsed.TotalSeconds ?? 0;
             _thinkingBorder.IsVisible = false;
             _thinkingSpinner.IsRunning = false;

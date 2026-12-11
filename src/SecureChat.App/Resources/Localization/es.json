@@ -1294,5 +1294,11 @@
     "presence_yesterday":  "Visto ayer a las {0}",
     "presence_date":  "Visto el {0}",
     "presence_long_ago":  "Visto hace mucho",
-    "gif_too_large":  "El GIF es demasiado grande: elige otro."
+    "gif_too_large":  "El GIF es demasiado grande: elige otro.",
+    "ai_think_1":  "🤖 Pensando…",
+    "ai_think_2":  "🔎 Intentando encontrar la respuesta…",
+    "ai_think_3":  "🧠 Ordenando ideas…",
+    "ai_think_web":  "🌐 Buscando en internet…",
+    "ai_web_context":  "Usa estos resultados de búsqueda y cita las fuentes:\n",
+    "ai_empty_reply":  "El asistente devolvió una respuesta vacía."
 }
