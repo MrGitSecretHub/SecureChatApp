@@ -1288,5 +1288,10 @@
     "ai_suggest_short_prompt":  "لخّص هذا النص إلى جوهره: ",
     "ai_hero_title":  "كيف يمكنني المساعدة؟",
     "ai_hero_subtitle":  "اطرح سؤالًا — سأجيب وفق النموذج والإعدادات المختارة.",
-    "ai_thought_time":  "استغرق المساعد {0:0.0} ث"
+    "ai_thought_time":  "استغرق المساعد {0:0.0} ث",
+    "presence_online":  "متصل",
+    "presence_today":  "آخر ظهور اليوم الساعة {0}",
+    "presence_yesterday":  "آخر ظهور أمس الساعة {0}",
+    "presence_date":  "آخر ظهور {0}",
+    "presence_long_ago":  "آخر ظهور منذ زمن طويل"
 }

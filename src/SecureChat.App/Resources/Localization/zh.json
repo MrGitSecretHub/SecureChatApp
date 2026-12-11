@@ -1288,5 +1288,10 @@
     "ai_suggest_short_prompt":  "把这段文字精简到要点：",
     "ai_hero_title":  "我能帮你什么？",
     "ai_hero_subtitle":  "提出问题 —— 我会根据所选模型和设置作答。",
-    "ai_thought_time":  "助手思考了 {0:0.0} 秒"
+    "ai_thought_time":  "助手思考了 {0:0.0} 秒",
+    "presence_online":  "在线",
+    "presence_today":  "今天 {0} 在线",
+    "presence_yesterday":  "昨天 {0} 在线",
+    "presence_date":  "{0} 在线",
+    "presence_long_ago":  "很久以前在线"
 }

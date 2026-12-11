@@ -124,22 +124,11 @@ public partial class UserProfilePage : ContentPage
         UsernameLabel.Text = "@" + profile.Username;
         InitialLabel.Text = displayName[..1].ToUpperInvariant();
 
-        if (!string.IsNullOrWhiteSpace(profile.StatusMessage))
-        {
-            StatusLabel.Text = profile.StatusMessage!;
-            StatusDot.IsVisible = true;
-            StatusDot.BackgroundColor = ParseColor(profile.OnlineStatusColor, "#3BA55D");
-            if (profile.LastSeenUnixMs > 0)
-            {
-                StatusLabel.Text += $" · был в сети {FormatLastSeen(profile.LastSeenUnixMs)}";
-            }
-        }
-        else
-        {
-            StatusLabel.Text = "Онлайн";
-            StatusDot.IsVisible = true;
-            StatusDot.BackgroundColor = ParseColor(profile.OnlineStatusColor, "#3BA55D");
-        }
+        // Приватность важнее ручного статуса: показываем реальную активность
+        // по времени последнего входа, а не «неактивен/занят».
+        StatusLabel.Text = PresenceText.Format(profile.LastSeenUnixMs);
+        StatusDot.IsVisible = profile.LastSeenUnixMs > 0 &&
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - profile.LastSeenUnixMs < 5 * 60 * 1000;
 
         if (!string.IsNullOrWhiteSpace(profile.StatusText))
         {

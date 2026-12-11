@@ -1288,5 +1288,10 @@
     "ai_suggest_short_prompt":  "Bu metni özüne indirge: ",
     "ai_hero_title":  "Nasıl yardımcı olabilirim?",
     "ai_hero_subtitle":  "Bir soru sor — seçilen model ve ayarlara göre yanıtlayacağım.",
-    "ai_thought_time":  "Asistan {0:0.0} s düşündü"
+    "ai_thought_time":  "Asistan {0:0.0} s düşündü",
+    "presence_online":  "Çevrimiçi",
+    "presence_today":  "Bugün {0} tarihinde görüldü",
+    "presence_yesterday":  "Dün {0} tarihinde görüldü",
+    "presence_date":  "{0} tarihinde görüldü",
+    "presence_long_ago":  "Uzun zaman önce görüldü"
 }

@@ -1288,5 +1288,10 @@
     "ai_suggest_short_prompt":  "इस टेक्स्ट को मुख्य बिंदुओं तक घटाएँ: ",
     "ai_hero_title":  "मैं क्या मदद कर सकता हूँ?",
     "ai_hero_subtitle":  "प्रश्न पूछें — मैं चुने गए मॉडल और सेटिंग्स के अनुसार उत्तर दूँगा।",
-    "ai_thought_time":  "सहायक ने {0:0.0} सेकंड सोचा"
+    "ai_thought_time":  "सहायक ने {0:0.0} सेकंड सोचा",
+    "presence_online":  "ऑनलाइन",
+    "presence_today":  "आज {0} देखा गया",
+    "presence_yesterday":  "कल {0} देखा गया",
+    "presence_date":  "{0} को देखा गया",
+    "presence_long_ago":  "बहुत समय पहले देखा गया"
 }

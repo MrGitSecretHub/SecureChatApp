@@ -69,7 +69,7 @@ public sealed class ConversationVm
             ? GetAvatar(source.AvatarBase64)
             : null,
         AvatarBase64 = source.AvatarBase64,
-        OnlineStatus = source.OnlineStatus ?? "Онлайн",
+        OnlineStatus = SecureChat.App.Services.PresenceText.Format(source.LastSeenUnixMs),
         OnlineStatusColor = source.OnlineStatusColor ?? "#3BA55D"
     };
 }

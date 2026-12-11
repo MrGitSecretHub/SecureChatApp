@@ -230,17 +230,6 @@ public partial class SettingsPage : ContentPage
         AutoNightSwitch.IsToggled = _session.AutoNightMode;
         UpdateWallpaperUI();
 
-        StatusPicker.Items.Clear();
-        StatusPicker.Items.Add(Loc.T("set_098", "Онлайн"));
-        StatusPicker.Items.Add(Loc.T("set_086", "Неактивен"));
-        StatusPicker.Items.Add(Loc.T("set_042", "Занят"));
-        StatusPicker.SelectedIndex = _session.StatusMessage switch
-        {
-            "Неактивен" => 1,
-            "Занят" => 2,
-            _ => 0
-        };
-
         StatusTextEntry.Text = _session.User?.StatusText ?? string.Empty;
         _coverBase64 = _session.User?.CoverBase64 ?? string.Empty;
         StatusDurationPicker.Items.Clear();
@@ -1068,21 +1057,6 @@ public partial class SettingsPage : ContentPage
             await DisplayAlert(Loc.T("set_109"), string.Format(Loc.T("set_fmt_009"), ex.Message), "OK");
         }
     }
-
-    private void OnStatusChanged(object sender, EventArgs e)
-    {
-        _session.StatusMessage = StatusPicker.SelectedIndex switch
-        {
-            1 => Loc.T("set_086", "Неактивен"),
-            2 => Loc.T("set_042", "Занят"),
-            _ => Loc.T("set_098", "Онлайн")
-        };
-
-        _ = SyncProfileAsync();
-    }
-
-    private async void OnOpenTelegramDemoClicked(object sender, EventArgs e) =>
-        await Navigation.PushAsync(new TelegramWebDemoPage());
 
     // ================================================================
     // РЕЗЕРВНЫЙ КОД

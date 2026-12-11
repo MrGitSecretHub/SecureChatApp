@@ -1288,5 +1288,10 @@
     "ai_suggest_short_prompt":  "Сократи текст до главного: ",
     "ai_hero_title":  "Чем могу помочь?",
     "ai_hero_subtitle":  "Задайте вопрос — я отвечу с учётом выбранной модели и настроек.",
-    "ai_thought_time":  "Ассистент подумал {0:0.0} с"
+    "ai_thought_time":  "Ассистент подумал {0:0.0} с",
+    "presence_online":  "Онлайн",
+    "presence_today":  "Был в сети в {0}",
+    "presence_yesterday":  "Был в сети вчера в {0}",
+    "presence_date":  "Был в сети {0}",
+    "presence_long_ago":  "Был в сети"
 }

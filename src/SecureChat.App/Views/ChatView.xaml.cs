@@ -1356,7 +1356,9 @@ public partial class ChatView : ContentView
         }
 
         ContactStatusLabel.Text = connected
-            ? Loc.T("chat_status_online", "Онлайн")
+            ? _conversation is null
+                ? Loc.T("chat_status_online", "Онлайн")
+                : PresenceText.Format(_conversation.LastSeenUnixMs)
             : offline
                 ? Loc.T("uc_056", "Офлайн")
                 : Loc.T("chat_status_connecting", "Соединение…");

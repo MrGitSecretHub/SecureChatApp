@@ -65,6 +65,7 @@ public sealed class StoredConversation
     public string Fingerprint { get; set; } = string.Empty;
     public string OnlineStatus { get; set; } = "Онлайн";
     public string OnlineStatusColor { get; set; } = "#3BA55D";
+    public long LastSeenUnixMs { get; set; }
     public string Bio { get; set; } = string.Empty;
     public string? AvatarBase64 { get; set; }
     public string DraftText { get; set; } = string.Empty;
@@ -1300,7 +1301,8 @@ public sealed class LocalStore
                     AvatarBase64 = profile.AvatarBase64 ?? string.Empty,
                     Bio = profile.Bio ?? string.Empty,
                     OnlineStatus = profile.OnlineStatus ?? "Онлайн",
-                    OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D"
+                    OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D",
+                    LastSeenUnixMs = profile.LastSeenUnixMs
                 };
                 _state!.Conversations.Add(conversation);
             }
@@ -1326,6 +1328,7 @@ public sealed class LocalStore
                 conversation.Fingerprint = profile.Fingerprint;
                 conversation.OnlineStatus = profile.OnlineStatus ?? "Онлайн";
                 conversation.OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D";
+                conversation.LastSeenUnixMs = profile.LastSeenUnixMs;
                 conversation.AvatarBase64 = profile.AvatarBase64;
                 conversation.Bio = profile.Bio ?? string.Empty;
             }
@@ -2923,6 +2926,7 @@ public sealed class LocalStore
         Fingerprint = source.Fingerprint,
         OnlineStatus = source.OnlineStatus,
         OnlineStatusColor = source.OnlineStatusColor,
+        LastSeenUnixMs = source.LastSeenUnixMs,
         Bio = source.Bio,
         AvatarBase64 = source.AvatarBase64,
         DraftText = source.DraftText,

@@ -1288,5 +1288,10 @@
     "ai_suggest_short_prompt":  "Resume este texto a lo esencial: ",
     "ai_hero_title":  "¿En qué puedo ayudar?",
     "ai_hero_subtitle":  "Haz una pregunta: responderé con el modelo y los ajustes elegidos.",
-    "ai_thought_time":  "El asistente tardó {0:0.0} s"
+    "ai_thought_time":  "El asistente tardó {0:0.0} s",
+    "presence_online":  "En línea",
+    "presence_today":  "Visto hoy a las {0}",
+    "presence_yesterday":  "Visto ayer a las {0}",
+    "presence_date":  "Visto el {0}",
+    "presence_long_ago":  "Visto hace mucho"
 }
