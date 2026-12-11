@@ -1300,5 +1300,6 @@
     "ai_think_3":  "🧠 Ordenando ideas…",
     "ai_think_web":  "🌐 Buscando en internet…",
     "ai_web_context":  "Usa estos resultados de búsqueda y cita las fuentes:\n",
-    "ai_empty_reply":  "El asistente devolvió una respuesta vacía."
+    "ai_empty_reply":  "El asistente devolvió una respuesta vacía.",
+    "ai_model_changed_new_chat":  "Modelo cambiado: se inició un chat nuevo."
 }

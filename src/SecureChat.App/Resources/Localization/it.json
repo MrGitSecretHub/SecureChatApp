@@ -1300,5 +1300,6 @@
     "ai_think_3":  "🧠 Metto insieme le idee…",
     "ai_think_web":  "🌐 Cerco sul web…",
     "ai_web_context":  "Usa questi risultati e cita le fonti:\n",
-    "ai_empty_reply":  "L’assistente ha restituito una risposta vuota."
+    "ai_empty_reply":  "L’assistente ha restituito una risposta vuota.",
+    "ai_model_changed_new_chat":  "Modello cambiato — nuova chat avviata."
 }

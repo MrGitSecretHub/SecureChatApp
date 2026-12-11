@@ -1300,5 +1300,6 @@
     "ai_think_3":  "🧠 Putting thoughts together…",
     "ai_think_web":  "🌐 Searching the web…",
     "ai_web_context":  "Use these web search results and cite the sources:\n",
-    "ai_empty_reply":  "The assistant returned an empty answer."
+    "ai_empty_reply":  "The assistant returned an empty answer.",
+    "ai_model_changed_new_chat":  "Model changed — started a new chat."
 }

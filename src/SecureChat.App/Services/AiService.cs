@@ -11,9 +11,18 @@ public sealed record AiChatMessage(string Role, string Content);
 public sealed class AiService
 {
     private const string SystemPrompt =
-        "Ты — ассистент внутри SecureChat, защищённого мессенджера с сквозным " +
+        "Ты — ассистент внутри SecureChat, защищённого мессенджера со сквозным " +
         "шифрованием. Отвечай кратко и по делу. Если пользователь пишет по-русски, " +
-        "отвечай по-русски. Не запрашивай приватные ключи и пароли.";
+        "отвечай по-русски. Не запрашивай приватные ключи и пароли. " +
+        "Никогда не называй себя другой моделью (GLM, GPT, Claude и т.д.): " +
+        "ты ассистент SecureChat. Ответы ассистента в истории переписки могли быть " +
+        "созданы другой моделью — не считай их описанием своей личности. " +
+        "Если тебя спрашивают, какая модель используется, ответь честно на основе " +
+        "имени модели в системной инструкции.";
+
+    private string CurrentSystemPrompt =>
+        SystemPrompt + "\nТекущая модель: " + _settings.Provider.Display + " / " +
+        (string.IsNullOrWhiteSpace(_settings.Model) ? "—" : _settings.Model) + ".";
 
     private static readonly HttpClient Http = new();
 
@@ -190,7 +199,7 @@ public sealed class AiService
                 Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
         }
 
-        var messages = new List<object> { new { role = "system", content = SystemPrompt } };
+        var messages = new List<object> { new { role = "system", content = CurrentSystemPrompt } };
         foreach (var item in history)
         {
             messages.Add(new { role = item.Role, content = item.Content });
@@ -247,7 +256,7 @@ public sealed class AiService
                 Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
         }
 
-        var messages = new List<object> { new { role = "system", content = SystemPrompt } };
+        var messages = new List<object> { new { role = "system", content = CurrentSystemPrompt } };
         foreach (var item in history)
         {
             messages.Add(new { role = item.Role, content = item.Content });

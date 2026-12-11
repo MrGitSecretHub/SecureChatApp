@@ -1300,5 +1300,6 @@
     "ai_think_3":  "🧠 Sammle Gedanken…",
     "ai_think_web":  "🌐 Suche im Internet…",
     "ai_web_context":  "Nutze diese Suchergebnisse und nenne die Quellen:\n",
-    "ai_empty_reply":  "Der Assistent hat eine leere Antwort geliefert."
+    "ai_empty_reply":  "Der Assistent hat eine leere Antwort geliefert.",
+    "ai_model_changed_new_chat":  "Modell geändert — neuer Chat gestartet."
 }
