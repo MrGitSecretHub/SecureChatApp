@@ -46,9 +46,15 @@ public sealed class HistorySyncService
 
         var archive = await _store.ExportHistoryAsync(
             _session.Username, AppVersion.Display);
-        var json = ChatJson.Serialize(archive);
-        var sealedPayload = KeyBackupCrypto.Encrypt(json, password);
-        var bytes = Encoding.UTF8.GetBytes(sealedPayload);
+
+        // PBKDF2 на 210 000 итераций и сериализация всей истории — секунды
+        // работы. Выполняем в пуле, иначе интерфейс замирает.
+        var bytes = await Task.Run(() =>
+        {
+            var json = ChatJson.Serialize(archive);
+            var sealedPayload = KeyBackupCrypto.Encrypt(json, password);
+            return Encoding.UTF8.GetBytes(sealedPayload);
+        }, cancellationToken);
 
         return await _api.UploadHistoryAsync(
             _session.ServerUrl, _session.Token!, bytes, cancellationToken);
@@ -75,7 +81,9 @@ public sealed class HistorySyncService
         string json;
         try
         {
-            json = KeyBackupCrypto.Decrypt(Encoding.UTF8.GetString(bytes), password);
+            json = await Task.Run(
+                () => KeyBackupCrypto.Decrypt(Encoding.UTF8.GetString(bytes), password),
+                cancellationToken);
         }
         catch (CryptographicException)
         {

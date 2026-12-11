@@ -2531,7 +2531,9 @@ public sealed class LocalStore
         try
         {
             EnsureInitialized();
-            return new HistoryArchive
+
+            // Клонирование всей истории — тяжёлая операция, уводим с UI-потока.
+            return await Task.Run(() => new HistoryArchive
             {
                 Username = username,
                 CreatedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
@@ -2548,7 +2550,7 @@ public sealed class LocalStore
                 SpaceTopicLastRead = new Dictionary<string, long>(
                     _state.SpaceTopicLastRead, StringComparer.OrdinalIgnoreCase),
                 SpaceMutedIds = _state.SpaceMutedIds.ToList()
-            };
+            });
         }
         finally
         {
@@ -2770,33 +2772,43 @@ public sealed class LocalStore
     private async Task SaveAsync()
     {
         EnsureInitialized();
-        var plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
-        var nonce = RandomNumberGenerator.GetBytes(12);
-        var tag = new byte[16];
-        var ciphertext = new byte[plain.Length];
 
-        using (var aes = new AesGcm(_deviceKey, 16))
+        // Сериализация всей истории и AES — тяжёлая синхронная работа.
+        // Уводим её в пул, чтобы отправка сообщения не подвешивала интерфейс.
+        var result = await Task.Run(() =>
         {
-            aes.Encrypt(nonce, plain, ciphertext, tag, Aad);
-        }
+            var plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
+            var nonce = RandomNumberGenerator.GetBytes(12);
+            var tag = new byte[16];
+            var ciphertext = new byte[plain.Length];
 
-        var result = new byte[Magic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
-        var offset = 0;
-        Magic.CopyTo(result, offset);
-        offset += Magic.Length;
-        result[offset++] = Version;
-        nonce.CopyTo(result, offset);
-        offset += nonce.Length;
-        tag.CopyTo(result, offset);
-        offset += tag.Length;
-        ciphertext.CopyTo(result, offset);
+            try
+            {
+                using var aes = new AesGcm(_deviceKey, 16);
+                aes.Encrypt(nonce, plain, ciphertext, tag, Aad);
+
+                var buffer = new byte[Magic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
+                var offset = 0;
+                Magic.CopyTo(buffer, offset);
+                offset += Magic.Length;
+                buffer[offset++] = Version;
+                nonce.CopyTo(buffer, offset);
+                offset += nonce.Length;
+                tag.CopyTo(buffer, offset);
+                offset += tag.Length;
+                ciphertext.CopyTo(buffer, offset);
+                return buffer;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+        });
 
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         var tempPath = FilePath + ".tmp";
         await File.WriteAllBytesAsync(tempPath, result);
         File.Move(tempPath, FilePath, overwrite: true);
-
-        CryptographicOperations.ZeroMemory(plain);
     }
 
     private async Task SaveMediaFileAsync(string messageId, byte[] plaintext)
