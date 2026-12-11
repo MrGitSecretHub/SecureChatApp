@@ -1293,5 +1293,6 @@
     "presence_today":  "آخر ظهور اليوم الساعة {0}",
     "presence_yesterday":  "آخر ظهور أمس الساعة {0}",
     "presence_date":  "آخر ظهور {0}",
-    "presence_long_ago":  "آخر ظهور منذ زمن طويل"
+    "presence_long_ago":  "آخر ظهور منذ زمن طويل",
+    "gif_too_large":  "ملف GIF كبير جدًا — اختر غيره."
 }

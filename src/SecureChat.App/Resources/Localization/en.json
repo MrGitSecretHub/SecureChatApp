@@ -1293,5 +1293,6 @@
     "presence_today":  "Last seen today at {0}",
     "presence_yesterday":  "Last seen yesterday at {0}",
     "presence_date":  "Last seen {0}",
-    "presence_long_ago":  "Last seen a long time ago"
+    "presence_long_ago":  "Last seen a long time ago",
+    "gif_too_large":  "The GIF is too large — choose another one."
 }

@@ -30,6 +30,9 @@ public sealed class GiphyService
 {
     private const string BaseUrl = "https://api.giphy.com/v1";
 
+    /// <summary>Не качаем гигантские оригиналы: они роняют ленту на телефоне.</summary>
+    private const int MaxGifBytes = 12 * 1024 * 1024;
+
     public const string ApiKeyPreference = "giphy.apiKey";
 
     private static readonly string BuiltInKey = ReadBuiltInKey();
@@ -154,10 +157,12 @@ public sealed class GiphyService
         var result = new List<GiphyItem>();
         foreach (var item in response.Data)
         {
-            var preview = item.Images?.FixedWidthSmall?.Url
-                ?? item.Images?.FixedWidth?.Url
-                ?? item.Images?.Original?.Url;
-            var full = item.Images?.Original?.Url;
+            var fixedWidth = item.Images?.FixedWidth?.Url;
+            var original = item.Images?.Original?.Url;
+            var preview = item.Images?.FixedWidthSmall?.Url ?? fixedWidth ?? original;
+            // Для отправки берём фиксированную ширину: оригинал может быть
+            // в десятки мегабайт и закрывает приложение при повторном входе.
+            var full = fixedWidth ?? original;
             if (string.IsNullOrWhiteSpace(preview) || string.IsNullOrWhiteSpace(full))
             {
                 continue;
@@ -196,6 +201,11 @@ public sealed class GiphyService
         try
         {
             var bytes = await Http.GetByteArrayAsync(url, cancellationToken);
+            if (bytes.Length > MaxGifBytes)
+            {
+                return null;
+            }
+
             Directory.CreateDirectory(CacheDirectory);
             await File.WriteAllBytesAsync(path, bytes, cancellationToken);
             return bytes;

@@ -1293,5 +1293,6 @@
     "presence_today":  "Был в сети в {0}",
     "presence_yesterday":  "Был в сети вчера в {0}",
     "presence_date":  "Был в сети {0}",
-    "presence_long_ago":  "Был в сети"
+    "presence_long_ago":  "Был в сети",
+    "gif_too_large":  "GIF слишком большой — выберите другой."
 }

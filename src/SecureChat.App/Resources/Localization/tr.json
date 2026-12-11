@@ -1293,5 +1293,6 @@
     "presence_today":  "Bugün {0} tarihinde görüldü",
     "presence_yesterday":  "Dün {0} tarihinde görüldü",
     "presence_date":  "{0} tarihinde görüldü",
-    "presence_long_ago":  "Uzun zaman önce görüldü"
+    "presence_long_ago":  "Uzun zaman önce görüldü",
+    "gif_too_large":  "GIF çok büyük — başka bir tane seçin."
 }

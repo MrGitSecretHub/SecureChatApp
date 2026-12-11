@@ -1088,14 +1088,13 @@ public partial class ChatView : ContentView
                             return;
                         }
                         var data = bytes;
-                        // В ленте показываем уменьшенную копию: оригинал
-                        // на несколько мегабайт держит в памяти всю страницу
-                        // сообщений и приводит к OOM на слабых телефонах.
-                        if (copyItem.IsStaticImage)
-                        {
-                            data = await Task.Run(() => MediaCompression.MakeThumbnail(
-                                bytes, copyItem.ContentType, 720));
-                        }
+                        // В ленте показываем лёгкий кадр: полный GIF/фото
+                        // на несколько мегабайт при повторном открытии чата
+                        // декодируется заново и роняет приложение на телефоне.
+                        data = await Task.Run(() =>
+                            MediaCompression.MakeStaticPreview(
+                                bytes, copyItem.ContentType, copyItem.IsStaticImage ? 720 : 480)
+                            ?? bytes);
                         MainThread.BeginInvokeOnMainThread(() =>
                             copyItem.SetImageBytes(data));
                     }

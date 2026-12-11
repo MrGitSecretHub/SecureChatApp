@@ -218,7 +218,8 @@ public partial class GifPickerView : ContentView
             var bytes = await GiphyService.DownloadAsync(cell.Remote.FullUrl);
             if (bytes is null || bytes.Length == 0)
             {
-                StatusLabel.Text = Loc.T("gif_download_error", "Не удалось скачать GIF.");
+                StatusLabel.Text = Loc.T("gif_too_large",
+                    "GIF слишком большой — выберите другой.");
                 StatusLabel.IsVisible = true;
                 return;
             }

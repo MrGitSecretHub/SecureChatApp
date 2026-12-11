@@ -57,6 +57,44 @@ public static class MediaCompression
     }
 
     /// <summary>
+    /// Статичный кадр анимированного GIF для ленты. Полный GIF на несколько
+    /// мегабайт при повторном открытии чата декодируется CollectionView и
+    /// роняет приложение на телефоне — показываем лёгкий JPEG-превью.
+    /// Возвращает null, если кадр не удалось извлечь.
+    /// </summary>
+    public static byte[]? MakeStaticPreview(byte[] data, string contentType, int maxSide = 480)
+    {
+        if (!contentType.Contains("gif", StringComparison.OrdinalIgnoreCase))
+        {
+            return MakeThumbnail(data, contentType, maxSide);
+        }
+
+        try
+        {
+            // SKBitmap.Decode берёт первый кадр анимированного GIF.
+            using var decoded = SKBitmap.Decode(data);
+            if (decoded is null) return null;
+
+            var scale = Math.Min(1.0, (double)maxSide / Math.Max(decoded.Width, decoded.Height));
+            var width = Math.Max(1, (int)Math.Round(decoded.Width * scale));
+            var height = Math.Max(1, (int)Math.Round(decoded.Height * scale));
+            using var resized = decoded.Resize(new SKImageInfo(width, height), SKFilterQuality.Low);
+            if (resized is null) return null;
+
+            using var image = SKImage.FromBitmap(resized);
+            using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 70);
+            using var target = new MemoryStream();
+            encoded.SaveTo(target);
+            var preview = target.ToArray();
+            return preview.Length > 0 && preview.Length < data.Length ? preview : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Небольшая копия для предпросмотра в ленте: full-size картинка после
     /// закрытия просмотрщика заставляла CollectionView заново декодировать
     /// многомегабайтный файл, и окно могло зависнуть.

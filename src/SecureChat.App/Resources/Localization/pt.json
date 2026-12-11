@@ -1293,5 +1293,6 @@
     "presence_today":  "Visto hoje às {0}",
     "presence_yesterday":  "Visto ontem às {0}",
     "presence_date":  "Visto em {0}",
-    "presence_long_ago":  "Visto há muito tempo"
+    "presence_long_ago":  "Visto há muito tempo",
+    "gif_too_large":  "O GIF é muito grande — escolha outro."
 }

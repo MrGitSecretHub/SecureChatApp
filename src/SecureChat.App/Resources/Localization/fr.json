@@ -1293,5 +1293,6 @@
     "presence_today":  "Vu aujourd’hui à {0}",
     "presence_yesterday":  "Vu hier à {0}",
     "presence_date":  "Vu le {0}",
-    "presence_long_ago":  "Vu il y a longtemps"
+    "presence_long_ago":  "Vu il y a longtemps",
+    "gif_too_large":  "Le GIF est trop volumineux — choisissez-en un autre."
 }

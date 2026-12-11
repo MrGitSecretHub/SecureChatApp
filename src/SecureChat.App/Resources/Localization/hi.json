@@ -1293,5 +1293,6 @@
     "presence_today":  "आज {0} देखा गया",
     "presence_yesterday":  "कल {0} देखा गया",
     "presence_date":  "{0} को देखा गया",
-    "presence_long_ago":  "बहुत समय पहले देखा गया"
+    "presence_long_ago":  "बहुत समय पहले देखा गया",
+    "gif_too_large":  "GIF बहुत बड़ा है — दूसरा चुनें।"
 }
