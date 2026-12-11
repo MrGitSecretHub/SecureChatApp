@@ -1262,5 +1262,20 @@
     "s_recovery_regenerate":  "Yeni kurtarma kodu",
     "recovery_not_saved":  "Bu cihazda kayıtlı kod yok. Yeni bir kod oluşturun — eski kod geçersiz olacak.",
     "recovery_current_password":  "Mevcut parolayı girin",
-    "recovery_regenerate_action":  "Yeni kod oluştur"
+    "recovery_regenerate_action":  "Yeni kod oluştur",
+    "common_copy":  "Kopyala",
+    "ai_action_hint":  "Yanıt seçilen model tarafından oluşturulur. Göndermeden önce kontrol edin.",
+    "ai_action_apply":  "Giriş alanına ekle",
+    "ai_action_empty":  "Asistan yanıt döndürmedi.",
+    "ai_action_error":  "Yanıt alınamadı: {0}",
+    "ai_action_privacy_title":  "Yapay zekâ ve gizlilik",
+    "ai_action_privacy_body":  "Sohbet metni «{0}» sağlayıcısına gönderilecek. Devam edilsin mi?",
+    "ai_action_continue":  "Devam et",
+    "ai_action_summary":  "Sohbeti özetle",
+    "ai_action_explain":  "Mesajı açıkla",
+    "ai_action_reply":  "Yanıt taslağı",
+    "ai_action_me":  "ben",
+    "ai_action_summary_prompt":  "Aşağıdaki sohbeti kısaca özetle. Önemli noktaları, kararları ve açık soruları vurgula. Türkçe yanıt ver.\n\n",
+    "ai_action_explain_prompt":  "Mesajı bağlamı dikkate alarak sade bir dille açıkla. Türkçe yanıt ver.\n\nBağlam:\n",
+    "ai_action_reply_prompt":  "Son mesaja kısa ve nazik bir yanıt yaz. Sadece yanıt metni, açıklama yok.\n\nBağlam:\n"
 }

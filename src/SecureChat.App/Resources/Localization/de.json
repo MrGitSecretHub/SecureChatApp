@@ -1262,5 +1262,20 @@
     "s_recovery_regenerate":  "Neuer Wiederherstellungscode",
     "recovery_not_saved":  "Auf diesem Gerät ist kein Code gespeichert. Erstelle einen neuen — der alte wird ungültig.",
     "recovery_current_password":  "Aktuelles Passwort eingeben",
-    "recovery_regenerate_action":  "Neuen Code erstellen"
+    "recovery_regenerate_action":  "Neuen Code erstellen",
+    "common_copy":  "Kopieren",
+    "ai_action_hint":  "Die Antwort wird vom gewählten Modell erzeugt. Vor dem Senden prüfen.",
+    "ai_action_apply":  "Ins Eingabefeld einfügen",
+    "ai_action_empty":  "Der Assistent hat keine Antwort geliefert.",
+    "ai_action_error":  "Antwort konnte nicht abgerufen werden: {0}",
+    "ai_action_privacy_title":  "KI und Datenschutz",
+    "ai_action_privacy_body":  "Der Gesprächstext wird an Anbieter «{0}» gesendet. Fortfahren?",
+    "ai_action_continue":  "Fortfahren",
+    "ai_action_summary":  "Gespräch zusammenfassen",
+    "ai_action_explain":  "Nachricht erklären",
+    "ai_action_reply":  "Antwort entwerfen",
+    "ai_action_me":  "ich",
+    "ai_action_summary_prompt":  "Fasse das Gespräch kurz zusammen. Nenne das Wichtigste, Entscheidungen und offene Fragen. Antworte auf Deutsch.\n\n",
+    "ai_action_explain_prompt":  "Erkläre die Nachricht einfach und unter Berücksichtigung des Kontexts. Antworte auf Deutsch.\n\nKontext:\n",
+    "ai_action_reply_prompt":  "Schreibe eine kurze höfliche Antwort auf die letzte Nachricht. Nur der Antworttext, keine Erklärungen.\n\nKontext:\n"
 }

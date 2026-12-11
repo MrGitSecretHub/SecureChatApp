@@ -1262,5 +1262,20 @@
     "s_recovery_regenerate":  "Nuovo codice di recupero",
     "recovery_not_saved":  "Nessun codice salvato su questo dispositivo. Creane uno nuovo — il vecchio smetterà di funzionare.",
     "recovery_current_password":  "Inserisci la password attuale",
-    "recovery_regenerate_action":  "Crea un nuovo codice"
+    "recovery_regenerate_action":  "Crea un nuovo codice",
+    "common_copy":  "Copia",
+    "ai_action_hint":  "La risposta è generata dal modello scelto. Controllala prima di inviare.",
+    "ai_action_apply":  "Inserisci nel campo",
+    "ai_action_empty":  "L’assistente non ha restituito una risposta.",
+    "ai_action_error":  "Impossibile ottenere la risposta: {0}",
+    "ai_action_privacy_title":  "IA e privacy",
+    "ai_action_privacy_body":  "Il testo della conversazione verrà inviato al provider «{0}». Continuare?",
+    "ai_action_continue":  "Continua",
+    "ai_action_summary":  "Riassumi la chat",
+    "ai_action_explain":  "Spiega il messaggio",
+    "ai_action_reply":  "Scrivi una risposta",
+    "ai_action_me":  "io",
+    "ai_action_summary_prompt":  "Riassumi brevemente la conversazione. Evidenzia i punti chiave, le decisioni e le domande aperte. Rispondi in italiano.\n\n",
+    "ai_action_explain_prompt":  "Spiega il messaggio con parole semplici, tenendo conto del contesto. Rispondi in italiano.\n\nContesto:\n",
+    "ai_action_reply_prompt":  "Scrivi una risposta breve e gentile all’ultimo messaggio. Solo il testo, senza spiegazioni.\n\nContesto:\n"
 }

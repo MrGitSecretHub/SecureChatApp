@@ -1262,5 +1262,20 @@
     "s_recovery_regenerate":  "Nouveau code de récupération",
     "recovery_not_saved":  "Aucun code enregistré sur cet appareil. Créez-en un nouveau — l’ancien cessera de fonctionner.",
     "recovery_current_password":  "Saisissez votre mot de passe actuel",
-    "recovery_regenerate_action":  "Créer un nouveau code"
+    "recovery_regenerate_action":  "Créer un nouveau code",
+    "common_copy":  "Copier",
+    "ai_action_hint":  "La réponse est générée par le modèle choisi. Vérifiez-la avant d’envoyer.",
+    "ai_action_apply":  "Insérer dans le champ",
+    "ai_action_empty":  "L’assistant n’a pas renvoyé de réponse.",
+    "ai_action_error":  "Impossible d’obtenir la réponse : {0}",
+    "ai_action_privacy_title":  "IA et confidentialité",
+    "ai_action_privacy_body":  "Le texte de la conversation sera envoyé au fournisseur «{0}». Continuer ?",
+    "ai_action_continue":  "Continuer",
+    "ai_action_summary":  "Résumer la conversation",
+    "ai_action_explain":  "Expliquer le message",
+    "ai_action_reply":  "Rédiger une réponse",
+    "ai_action_me":  "moi",
+    "ai_action_summary_prompt":  "Résumez brièvement la conversation. Mettez en avant l’essentiel, les décisions et les questions ouvertes. Répondez en français.\n\n",
+    "ai_action_explain_prompt":  "Expliquez le message simplement en tenant compte du contexte. Répondez en français.\n\nContexte :\n",
+    "ai_action_reply_prompt":  "Écrivez une réponse courte et polie au dernier message. Uniquement le texte, sans explications.\n\nContexte :\n"
 }

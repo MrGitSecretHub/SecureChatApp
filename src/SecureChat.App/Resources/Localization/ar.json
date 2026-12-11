@@ -1262,5 +1262,20 @@
     "s_recovery_regenerate":  "رمز استعادة جديد",
     "recovery_not_saved":  "لا يوجد رمز محفوظ على هذا الجهاز. أنشئ رمزًا جديدًا — سيتوقف القديم.",
     "recovery_current_password":  "أدخل كلمة المرور الحالية",
-    "recovery_regenerate_action":  "إنشاء رمز جديد"
+    "recovery_regenerate_action":  "إنشاء رمز جديد",
+    "common_copy":  "نسخ",
+    "ai_action_hint":  "تُنشأ الإجابة بواسطة النموذج المحدد. راجعها قبل الإرسال.",
+    "ai_action_apply":  "إدراج في حقل الإدخال",
+    "ai_action_empty":  "لم يُرجع المساعد إجابة.",
+    "ai_action_error":  "تعذر الحصول على الإجابة: {0}",
+    "ai_action_privacy_title":  "الذكاء الاصطناعي والخصوصية",
+    "ai_action_privacy_body":  "سيُرسل نص المحادثة إلى المزوّد «{0}». المتابعة؟",
+    "ai_action_continue":  "متابعة",
+    "ai_action_summary":  "تلخيص المحادثة",
+    "ai_action_explain":  "شرح الرسالة",
+    "ai_action_reply":  "صياغة رد",
+    "ai_action_me":  "أنا",
+    "ai_action_summary_prompt":  "لخّص المحادثة أدناه بإيجاز. أبرز المهم والقرارات والأسئلة المفتوحة. أجب بالعربية.\n\n",
+    "ai_action_explain_prompt":  "اشرح الرسالة بعبارات بسيطة مع مراعاة السياق. أجب بالعربية.\n\nالسياق:\n",
+    "ai_action_reply_prompt":  "اكتب ردًا قصيرًا ومهذبًا على آخر رسالة. نص الرد فقط بلا شروحات.\n\nالسياق:\n"
 }

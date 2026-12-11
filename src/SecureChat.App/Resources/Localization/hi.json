@@ -1262,5 +1262,20 @@
     "s_recovery_regenerate":  "नया रिकवरी कोड",
     "recovery_not_saved":  "इस डिवाइस पर कोड सहेजा नहीं है। नया बनाएँ — पुराना काम नहीं करेगा।",
     "recovery_current_password":  "मौजूदा पासवर्ड डालें",
-    "recovery_regenerate_action":  "नया कोड बनाएँ"
+    "recovery_regenerate_action":  "नया कोड बनाएँ",
+    "common_copy":  "कॉपी करें",
+    "ai_action_hint":  "उत्तर चुने गए मॉडल द्वारा बनाया जाता है। भेजने से पहले जाँचें।",
+    "ai_action_apply":  "इनपुट में डालें",
+    "ai_action_empty":  "सहायक ने कोई उत्तर नहीं दिया।",
+    "ai_action_error":  "उत्तर प्राप्त नहीं हो सका: {0}",
+    "ai_action_privacy_title":  "AI और गोपनीयता",
+    "ai_action_privacy_body":  "बातचीत का टेक्स्ट प्रदाता «{0}» को भेजा जाएगा। जारी रखें?",
+    "ai_action_continue":  "जारी रखें",
+    "ai_action_summary":  "बातचीत का सारांश",
+    "ai_action_explain":  "संदेश समझाएँ",
+    "ai_action_reply":  "जवाब तैयार करें",
+    "ai_action_me":  "मैं",
+    "ai_action_summary_prompt":  "नीचे की बातचीत का संक्षेप में सारांश दें। मुख्य बातें, निर्णय और खुले प्रश्न बताएँ। हिंदी में उत्तर दें।\n\n",
+    "ai_action_explain_prompt":  "संदेश को संदर्भ के साथ सरल भाषा में समझाएँ। हिंदी में उत्तर दें।\n\nसंदर्भ:\n",
+    "ai_action_reply_prompt":  "अंतिम संदेश का छोटा विनम्र उत्तर लिखें। केवल उत्तर टेक्स्ट, कोई स्पष्टीकरण नहीं।\n\nसंदर्भ:\n"
 }

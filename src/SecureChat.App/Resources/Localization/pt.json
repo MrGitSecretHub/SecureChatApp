@@ -1262,5 +1262,20 @@
     "s_recovery_regenerate":  "Novo código de recuperação",
     "recovery_not_saved":  "Nenhum código salvo neste dispositivo. Gere um novo — o antigo deixará de funcionar.",
     "recovery_current_password":  "Digite sua senha atual",
-    "recovery_regenerate_action":  "Gerar novo código"
+    "recovery_regenerate_action":  "Gerar novo código",
+    "common_copy":  "Copiar",
+    "ai_action_hint":  "A resposta é gerada pelo modelo escolhido. Revise antes de enviar.",
+    "ai_action_apply":  "Inserir no campo",
+    "ai_action_empty":  "O assistente não retornou uma resposta.",
+    "ai_action_error":  "Não foi possível obter a resposta: {0}",
+    "ai_action_privacy_title":  "IA e privacidade",
+    "ai_action_privacy_body":  "O texto da conversa será enviado ao provedor «{0}». Continuar?",
+    "ai_action_continue":  "Continuar",
+    "ai_action_summary":  "Resumir conversa",
+    "ai_action_explain":  "Explicar mensagem",
+    "ai_action_reply":  "Redigir resposta",
+    "ai_action_me":  "eu",
+    "ai_action_summary_prompt":  "Resuma brevemente a conversa abaixo. Destaque o essencial, decisões e perguntas em aberto. Responda em português.\n\n",
+    "ai_action_explain_prompt":  "Explique a mensagem em palavras simples, considerando o contexto. Responda em português.\n\nContexto:\n",
+    "ai_action_reply_prompt":  "Escreva uma resposta curta e educada para a última mensagem. Apenas o texto, sem explicações.\n\nContexto:\n"
 }

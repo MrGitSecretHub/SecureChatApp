@@ -4061,6 +4061,9 @@ public partial class ChatView : ContentView
         AddMenuItem(Loc.T("rs_210", "🔄 Переслать"), () => ForwardAsync(message));
         AddMenuItem(message.IsPinned ? Loc.T("rs_204", "📌 Открепить") : Loc.T("rs_203", "📌 Закрепить"), () => TogglePinAsync(message));
         AddMenuItem(message.IsBookmarked ? Loc.T("bookmark_remove", "🔖 Remove bookmark") : Loc.T("bookmark_add", "🔖 Add to bookmarks"), () => ToggleBookmarkAsync(message));
+        AddMenuItem("🧠 " + Loc.T("ai_action_summary", "Кратко о переписке"), () => AiSummarizeAsync());
+        AddMenuItem("💡 " + Loc.T("ai_action_explain", "Объяснить сообщение"), () => AiExplainAsync(message));
+        AddMenuItem("✍️ " + Loc.T("ai_action_reply", "Ответить за меня"), () => AiDraftReplyAsync(message));
         if (message.IsMine)
         {
             if (message.Kind == MessageKinds.Text)
@@ -4102,6 +4105,95 @@ public partial class ChatView : ContentView
         ClampContextMenuPosition();
         ContextMenuOverlay.IsVisible = true;
         _ = UiMotion.PopInAsync(ContextMenuBorder);
+    }
+
+    /// <summary>Контекст переписки для ИИ: последние сообщения в хронологическом порядке.</summary>
+    private string AiChatContext(int count)
+    {
+        var lines = _messages
+            .Where(item => item.ShowText && !string.IsNullOrWhiteSpace(item.Text))
+            .OrderByDescending(item => item.SentAtUnixMs)
+            .Take(count)
+            .Reverse()
+            .Select(item =>
+            {
+                var text = item.Text.Replace('\r', ' ').Replace('\n', ' ');
+                if (text.Length > 300) text = text[..300] + "…";
+                var author = item.IsMine
+                    ? Loc.T("ai_action_me", "я")
+                    : "@" + item.SenderDisplay;
+                return $"{author}: {text}";
+            });
+        return string.Join("\n", lines);
+    }
+
+    private async Task<bool> ConfirmAiActionAsync()
+    {
+        var provider = AppServices.Get<AiSettingsService>().Provider;
+        if (provider.Code == "ollama")
+        {
+            return true;
+        }
+
+        var page = HostPage;
+        if (page is null) return false;
+
+        return await page.DisplayAlert(
+            Loc.T("ai_action_privacy_title", "ИИ и приватность"),
+            string.Format(
+                Loc.T("ai_action_privacy_body",
+                    "Текст переписки будет отправлен провайдеру «{0}». Продолжить?"),
+                provider.Display),
+            Loc.T("ai_action_continue", "Продолжить"),
+            Loc.T("common_cancel", "Отмена"));
+    }
+
+    private async Task OpenAiActionAsync(string title, string prompt, Action<string>? onApply = null)
+    {
+        if (!await ConfirmAiActionAsync()) return;
+
+        var page = HostPage;
+        if (page is null) return;
+        HideContextMenu();
+        await page.Navigation.PushAsync(new AiActionPage(title, prompt, onApply));
+    }
+
+    private Task AiSummarizeAsync() => OpenAiActionAsync(
+        Loc.T("ai_action_summary", "Кратко о переписке"),
+        Loc.T("ai_action_summary_prompt",
+            "Кратко перескажи переписку ниже. Выдели главное, решения и открытые вопросы. Отвечай по-русски.\n\n") +
+        AiChatContext(40));
+
+    private Task AiExplainAsync(MessageVm message)
+    {
+        var text = message.Text?.Replace('\r', ' ').Replace('\n', ' ') ?? string.Empty;
+        if (text.Length > 1500) text = text[..1500] + "…";
+
+        return OpenAiActionAsync(
+            Loc.T("ai_action_explain", "Объяснить сообщение"),
+            Loc.T("ai_action_explain_prompt",
+                "Объясни сообщение простыми словами, учти контекст переписки. Отвечай по-русски.\n\nКонтекст:\n") +
+            AiChatContext(8) +
+            "\n\nСообщение: " + text);
+    }
+
+    private Task AiDraftReplyAsync(MessageVm message)
+    {
+        var text = message.Text?.Replace('\r', ' ').Replace('\n', ' ') ?? string.Empty;
+        if (text.Length > 1500) text = text[..1500] + "…";
+
+        return OpenAiActionAsync(
+            Loc.T("ai_action_reply", "Ответить за меня"),
+            Loc.T("ai_action_reply_prompt",
+                "Напиши короткий вежливый ответ на последнее сообщение. Только текст ответа, без пояснений. Учитывай контекст.\n\nКонтекст:\n") +
+            AiChatContext(10) +
+            "\n\nПоследнее сообщение: " + text,
+            answer =>
+            {
+                MessageEntry.Text = answer;
+                MessageEntry.CursorPosition = answer.Length;
+                MessageEntry.Focus();
+            });
     }
 
     /// <summary>Сохраняет вложение сообщения в галерею или в папку на устройстве.</summary>

@@ -1262,5 +1262,20 @@
     "s_recovery_regenerate":  "新的恢复码",
     "recovery_not_saved":  "此设备没有保存恢复码。请生成新的——旧码将失效。",
     "recovery_current_password":  "输入当前密码",
-    "recovery_regenerate_action":  "生成新恢复码"
+    "recovery_regenerate_action":  "生成新恢复码",
+    "common_copy":  "复制",
+    "ai_action_hint":  "回答由所选模型生成，发送前请检查。",
+    "ai_action_apply":  "插入输入框",
+    "ai_action_empty":  "助手没有返回回答。",
+    "ai_action_error":  "无法获取回答：{0}",
+    "ai_action_privacy_title":  "AI 与隐私",
+    "ai_action_privacy_body":  "聊天内容将发送给提供商「{0}」。继续吗？",
+    "ai_action_continue":  "继续",
+    "ai_action_summary":  "总结聊天",
+    "ai_action_explain":  "解释消息",
+    "ai_action_reply":  "代写回复",
+    "ai_action_me":  "我",
+    "ai_action_summary_prompt":  "简要总结下面的对话，突出要点、决定和未决问题。请用中文回答。\n\n",
+    "ai_action_explain_prompt":  "结合上下文用简单的话解释这条消息。请用中文回答。\n\n上下文：\n",
+    "ai_action_reply_prompt":  "为最后一条消息写一条简短礼貌的回复。只输出回复文本，不要解释。\n\n上下文：\n"
 }
