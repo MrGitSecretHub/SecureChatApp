@@ -1902,8 +1902,11 @@
                 <Border.StrokeShape>
                     <RoundRectangle CornerRadius="10" />
                 </Border.StrokeShape>
-                <VerticalStackLayout x:Name="ContextMenuItems"
-                                     Spacing="2" />
+                <ScrollView MaximumHeightRequest="360"
+                            VerticalScrollBarVisibility="Always">
+                    <VerticalStackLayout x:Name="ContextMenuItems"
+                                         Spacing="2" />
+                </ScrollView>
             </Border>
         </Grid>
     

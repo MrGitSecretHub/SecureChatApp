@@ -4058,12 +4058,12 @@ public partial class ChatView : ContentView
         AddMenuItem(Loc.T("rs_201", "📋 Копировать"), () => CopyMessageAsync(message));
         AddMenuItem(Loc.T("rs_185", "↩ Ответить"), () => { ReplyTo(message); return Task.CompletedTask; });
         AddMenuItem(Loc.T("rs_223", "😊 Реакция"), () => PickReactionAsync(message));
-        AddMenuItem(Loc.T("rs_210", "🔄 Переслать"), () => ForwardAsync(message));
-        AddMenuItem(message.IsPinned ? Loc.T("rs_204", "📌 Открепить") : Loc.T("rs_203", "📌 Закрепить"), () => TogglePinAsync(message));
-        AddMenuItem(message.IsBookmarked ? Loc.T("bookmark_remove", "🔖 Remove bookmark") : Loc.T("bookmark_add", "🔖 Add to bookmarks"), () => ToggleBookmarkAsync(message));
         AddMenuItem("🧠 " + Loc.T("ai_action_summary", "Кратко о переписке"), () => AiSummarizeAsync());
         AddMenuItem("💡 " + Loc.T("ai_action_explain", "Объяснить сообщение"), () => AiExplainAsync(message));
         AddMenuItem("✍️ " + Loc.T("ai_action_reply", "Ответить за меня"), () => AiDraftReplyAsync(message));
+        AddMenuItem(Loc.T("rs_210", "🔄 Переслать"), () => ForwardAsync(message));
+        AddMenuItem(message.IsPinned ? Loc.T("rs_204", "📌 Открепить") : Loc.T("rs_203", "📌 Закрепить"), () => TogglePinAsync(message));
+        AddMenuItem(message.IsBookmarked ? Loc.T("bookmark_remove", "🔖 Remove bookmark") : Loc.T("bookmark_add", "🔖 Add to bookmarks"), () => ToggleBookmarkAsync(message));
         if (message.IsMine)
         {
             if (message.Kind == MessageKinds.Text)
@@ -4276,7 +4276,7 @@ public partial class ChatView : ContentView
         }
 
         var x = Math.Clamp(_menuPosition.X, 0, Math.Max(0, Width - 260));
-        var y = Math.Clamp(_menuPosition.Y, 0, Math.Max(0, Height - 260));
+        var y = Math.Clamp(_menuPosition.Y, 0, Math.Max(0, Height - 400));
         ContextMenuBorder.Margin = new Thickness(x, y, 0, 0);
     }
 
