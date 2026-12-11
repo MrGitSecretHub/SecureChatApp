@@ -782,7 +782,7 @@
     "rs_065":  "Channel",
     "rs_066":  "Channel — announcements",
     "rs_067":  "Picture in picture",
-    "rs_068":  "Contact not found.",
+    "rs_068":  "Kontakt nicht gefunden.",
     "rs_069":  "Short description (optional):",
     "rs_070":  "Short bio (optional):",
     "rs_071":  "Faces",
@@ -1241,5 +1241,7 @@
     "s_giphy_save":  "Schlüssel speichern",
     "s_giphy_enabled":  "Sets aktiviert.",
     "s_giphy_disabled":  "Kein Schlüssel.",
-    "gif_need_key":  "Um kostenlose Sets zu aktivieren, GIPHY-Schlüssel unter Einstellungen → Medien einfügen."
+    "gif_need_key":  "Um kostenlose Sets zu aktivieren, GIPHY-Schlüssel unter Einstellungen → Medien einfügen.",
+    "chat_unavailable_title":  "Chat",
+    "chat_unavailable_body":  "Dieser Chat ist nicht verfügbar: Kontakt fehlt oder die Unterhaltung wurde gelöscht."
 }

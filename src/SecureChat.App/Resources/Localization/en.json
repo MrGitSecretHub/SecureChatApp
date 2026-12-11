@@ -1241,5 +1241,7 @@
     "s_giphy_save":  "Save key",
     "s_giphy_enabled":  "Sets enabled.",
     "s_giphy_disabled":  "Key not set.",
-    "gif_need_key":  "To enable free sets, paste a GIPHY key in Settings → Media."
+    "gif_need_key":  "To enable free sets, paste a GIPHY key in Settings → Media.",
+    "chat_unavailable_title":  "Chat",
+    "chat_unavailable_body":  "This chat is unavailable: the contact was not found or the conversation was deleted."
 }

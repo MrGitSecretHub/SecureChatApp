@@ -782,7 +782,7 @@
     "rs_065":  "Channel",
     "rs_066":  "Channel — announcements",
     "rs_067":  "Picture in picture",
-    "rs_068":  "Contact not found.",
+    "rs_068":  "Kişi bulunamadı.",
     "rs_069":  "Short description (optional):",
     "rs_070":  "Short bio (optional):",
     "rs_071":  "Faces",
@@ -1241,5 +1241,7 @@
     "s_giphy_save":  "Anahtarı kaydet",
     "s_giphy_enabled":  "Setler etkin.",
     "s_giphy_disabled":  "Anahtar yok.",
-    "gif_need_key":  "Ücretsiz setleri açmak için Ayarlar → Medya bölümüne GIPHY anahtarı yapıştırın."
+    "gif_need_key":  "Ücretsiz setleri açmak için Ayarlar → Medya bölümüne GIPHY anahtarı yapıştırın.",
+    "chat_unavailable_title":  "Sohbet",
+    "chat_unavailable_body":  "Bu sohbet kullanılamıyor: kişi bulunamadı veya konuşma silindi."
 }

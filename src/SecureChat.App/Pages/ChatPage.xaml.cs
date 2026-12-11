@@ -6,6 +6,7 @@ public partial class ChatPage : ContentPage
 {
     private readonly string _username;
     private readonly string? _scrollToMessageId;
+    private bool _closing;
 
     public ChatPage(string username, string? scrollToMessageId = null)
     {
@@ -28,14 +29,49 @@ public partial class ChatPage : ContentPage
             Title = Chat.Username ?? _username;
             CrashLog.Step("ChatPage.OpenAsync completed");
         }
+        catch (InvalidOperationException ex)
+        {
+            // Контакт удалён, переписка очищена или ещё не загружена
+            // (например, на новом устройстве без истории).
+            CrashLog.Step($"ChatPage contact unavailable user={_username}: {ex.Message}");
+            await CloseUnavailableChatAsync();
+        }
         catch (Exception ex)
         {
             CrashLog.Write(ex);
-            await DisplayAlert("Чат", ex.Message, "OK");
-            if (Navigation.NavigationStack.Count > 1)
-            {
-                await Navigation.PopAsync();
-            }
+            await DisplayAlert(
+                Loc.T("chat_unavailable_title", "Чат"),
+                ex.Message,
+                Loc.T("common_ok", "OK"));
+            await PopChatAsync();
+        }
+    }
+
+    private async Task CloseUnavailableChatAsync()
+    {
+        await DisplayAlert(
+            Loc.T("chat_unavailable_title", "Чат"),
+            Loc.T("chat_unavailable_body",
+                "Чат недоступен: контакт не найден или переписка удалена."),
+            Loc.T("common_ok", "OK"));
+        await PopChatAsync();
+    }
+
+    private async Task PopChatAsync()
+    {
+        if (_closing || Navigation.NavigationStack.Count <= 1)
+        {
+            return;
+        }
+
+        _closing = true;
+        try
+        {
+            await Navigation.PopAsync();
+        }
+        finally
+        {
+            _closing = false;
         }
     }
 

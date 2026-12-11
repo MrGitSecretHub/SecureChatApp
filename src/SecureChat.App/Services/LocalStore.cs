@@ -256,6 +256,9 @@ public sealed class LocalStore
 
     public LocalStore(SecretStore secrets) => _secrets = secrets;
 
+    /// <summary>История аккаунта уже загружена и готова к работе.</summary>
+    public bool IsInitialized => _state is not null;
+
     /// <summary>Файл истории отдельный для каждого аккаунта на этом устройстве.</summary>
     private string FilePath =>
         Path.Combine(FileSystem.AppDataDirectory, $"securechat.local.{_owner}.bin");

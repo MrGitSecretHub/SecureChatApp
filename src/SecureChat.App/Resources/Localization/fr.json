@@ -782,7 +782,7 @@
     "rs_065":  "Channel",
     "rs_066":  "Channel — announcements",
     "rs_067":  "Picture in picture",
-    "rs_068":  "Contact not found.",
+    "rs_068":  "Contact introuvable.",
     "rs_069":  "Short description (optional):",
     "rs_070":  "Short bio (optional):",
     "rs_071":  "Faces",
@@ -1241,5 +1241,7 @@
     "s_giphy_save":  "Enregistrer la clé",
     "s_giphy_enabled":  "Sets activés.",
     "s_giphy_disabled":  "Clé non définie.",
-    "gif_need_key":  "Pour activer les sets gratuits, collez une clé GIPHY dans Réglages → Médias."
+    "gif_need_key":  "Pour activer les sets gratuits, collez une clé GIPHY dans Réglages → Médias.",
+    "chat_unavailable_title":  "Discussion",
+    "chat_unavailable_body":  "Cette discussion est indisponible : contact introuvable ou conversation supprimée."
 }

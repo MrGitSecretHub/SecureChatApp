@@ -782,7 +782,7 @@
     "rs_065":  "Channel",
     "rs_066":  "Channel — announcements",
     "rs_067":  "Picture in picture",
-    "rs_068":  "Contact not found.",
+    "rs_068":  "لم يتم العثور على جهة الاتصال.",
     "rs_069":  "Short description (optional):",
     "rs_070":  "Short bio (optional):",
     "rs_071":  "Faces",
@@ -1241,5 +1241,7 @@
     "s_giphy_save":  "حفظ المفتاح",
     "s_giphy_enabled":  "المجموعات مفعّلة.",
     "s_giphy_disabled":  "المفتاح غير محدد.",
-    "gif_need_key":  "لتفعيل المجموعات المجانية، الصق مفتاح GIPHY في الإعدادات ← الوسائط."
+    "gif_need_key":  "لتفعيل المجموعات المجانية، الصق مفتاح GIPHY في الإعدادات ← الوسائط.",
+    "chat_unavailable_title":  "محادثة",
+    "chat_unavailable_body":  "هذه المحادثة غير متاحة: لم يتم العثور على جهة الاتصال أو تم حذف المحادثة."
 }

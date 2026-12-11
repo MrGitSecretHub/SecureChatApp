@@ -782,7 +782,7 @@
     "rs_065":  "Channel",
     "rs_066":  "Channel — announcements",
     "rs_067":  "Picture in picture",
-    "rs_068":  "Contact not found.",
+    "rs_068":  "संपर्क नहीं मिला।",
     "rs_069":  "Short description (optional):",
     "rs_070":  "Short bio (optional):",
     "rs_071":  "Faces",
@@ -1241,5 +1241,7 @@
     "s_giphy_save":  "कुंजी सहेजें",
     "s_giphy_enabled":  "सेट चालू हैं।",
     "s_giphy_disabled":  "कुंजी सेट नहीं है।",
-    "gif_need_key":  "मुफ़्त सेट चालू करने के लिए सेटिंग्स → मीडिया में GIPHY कुंजी चिपकाएँ।"
+    "gif_need_key":  "मुफ़्त सेट चालू करने के लिए सेटिंग्स → मीडिया में GIPHY कुंजी चिपकाएँ।",
+    "chat_unavailable_title":  "चैट",
+    "chat_unavailable_body":  "यह चैट उपलब्ध नहीं है: संपर्क नहीं मिला या बातचीत हटा दी गई।"
 }
