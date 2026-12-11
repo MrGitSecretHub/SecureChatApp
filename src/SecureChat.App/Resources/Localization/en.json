@@ -1277,5 +1277,13 @@
     "ai_action_me":  "me",
     "ai_action_summary_prompt":  "Briefly summarize the conversation below. Highlight key points, decisions and open questions. Answer in English.\n\n",
     "ai_action_explain_prompt":  "Explain the message in simple words, considering the conversation context. Answer in English.\n\nContext:\n",
-    "ai_action_reply_prompt":  "Write a short polite reply to the last message. Only the reply text, no explanations. Consider the context.\n\nContext:\n"
+    "ai_action_reply_prompt":  "Write a short polite reply to the last message. Only the reply text, no explanations. Consider the context.\n\nContext:\n",
+    "ai_suggest_explain":  "Explain code",
+    "ai_suggest_explain_prompt":  "Explain this code in simple words: ",
+    "ai_suggest_translate":  "Translate text",
+    "ai_suggest_translate_prompt":  "Translate to English: ",
+    "ai_suggest_idea":  "Give me an idea",
+    "ai_suggest_idea_prompt":  "Suggest 5 ideas for: ",
+    "ai_suggest_short":  "Make it short",
+    "ai_suggest_short_prompt":  "Shorten this text to the essentials: "
 }

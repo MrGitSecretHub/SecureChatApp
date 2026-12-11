@@ -1277,5 +1277,13 @@
     "ai_action_me":  "eu",
     "ai_action_summary_prompt":  "Resuma brevemente a conversa abaixo. Destaque o essencial, decisões e perguntas em aberto. Responda em português.\n\n",
     "ai_action_explain_prompt":  "Explique a mensagem em palavras simples, considerando o contexto. Responda em português.\n\nContexto:\n",
-    "ai_action_reply_prompt":  "Escreva uma resposta curta e educada para a última mensagem. Apenas o texto, sem explicações.\n\nContexto:\n"
+    "ai_action_reply_prompt":  "Escreva uma resposta curta e educada para a última mensagem. Apenas o texto, sem explicações.\n\nContexto:\n",
+    "ai_suggest_explain":  "Explicar código",
+    "ai_suggest_explain_prompt":  "Explique este código de forma simples: ",
+    "ai_suggest_translate":  "Traduzir texto",
+    "ai_suggest_translate_prompt":  "Traduza para o português: ",
+    "ai_suggest_idea":  "Sugira uma ideia",
+    "ai_suggest_idea_prompt":  "Sugira 5 ideias para: ",
+    "ai_suggest_short":  "Resumir",
+    "ai_suggest_short_prompt":  "Reduza este texto ao essencial: "
 }

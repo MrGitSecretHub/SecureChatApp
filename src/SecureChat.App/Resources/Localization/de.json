@@ -1277,5 +1277,13 @@
     "ai_action_me":  "ich",
     "ai_action_summary_prompt":  "Fasse das Gespräch kurz zusammen. Nenne das Wichtigste, Entscheidungen und offene Fragen. Antworte auf Deutsch.\n\n",
     "ai_action_explain_prompt":  "Erkläre die Nachricht einfach und unter Berücksichtigung des Kontexts. Antworte auf Deutsch.\n\nKontext:\n",
-    "ai_action_reply_prompt":  "Schreibe eine kurze höfliche Antwort auf die letzte Nachricht. Nur der Antworttext, keine Erklärungen.\n\nKontext:\n"
+    "ai_action_reply_prompt":  "Schreibe eine kurze höfliche Antwort auf die letzte Nachricht. Nur der Antworttext, keine Erklärungen.\n\nKontext:\n",
+    "ai_suggest_explain":  "Code erklären",
+    "ai_suggest_explain_prompt":  "Erkläre diesen Code einfach: ",
+    "ai_suggest_translate":  "Text übersetzen",
+    "ai_suggest_translate_prompt":  "Ins Deutsche übersetzen: ",
+    "ai_suggest_idea":  "Idee vorschlagen",
+    "ai_suggest_idea_prompt":  "Schlage 5 Ideen vor für: ",
+    "ai_suggest_short":  "Kurz fassen",
+    "ai_suggest_short_prompt":  "Fasse diesen Text kurz zusammen: "
 }

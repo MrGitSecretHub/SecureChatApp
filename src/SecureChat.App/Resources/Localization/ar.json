@@ -1277,5 +1277,13 @@
     "ai_action_me":  "أنا",
     "ai_action_summary_prompt":  "لخّص المحادثة أدناه بإيجاز. أبرز المهم والقرارات والأسئلة المفتوحة. أجب بالعربية.\n\n",
     "ai_action_explain_prompt":  "اشرح الرسالة بعبارات بسيطة مع مراعاة السياق. أجب بالعربية.\n\nالسياق:\n",
-    "ai_action_reply_prompt":  "اكتب ردًا قصيرًا ومهذبًا على آخر رسالة. نص الرد فقط بلا شروحات.\n\nالسياق:\n"
+    "ai_action_reply_prompt":  "اكتب ردًا قصيرًا ومهذبًا على آخر رسالة. نص الرد فقط بلا شروحات.\n\nالسياق:\n",
+    "ai_suggest_explain":  "اشرح الكود",
+    "ai_suggest_explain_prompt":  "اشرح هذا الكود بعبارات بسيطة: ",
+    "ai_suggest_translate":  "ترجمة النص",
+    "ai_suggest_translate_prompt":  "ترجم إلى العربية: ",
+    "ai_suggest_idea":  "اقترح فكرة",
+    "ai_suggest_idea_prompt":  "اقترح 5 أفكار لـ: ",
+    "ai_suggest_short":  "لخّص",
+    "ai_suggest_short_prompt":  "لخّص هذا النص إلى جوهره: "
 }

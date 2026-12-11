@@ -59,16 +59,33 @@ public sealed class AiChatPage : ContentPage
         FontSize = 11,
         TextColor = (Color)Application.Current!.Resources["TextMuted"]
     };
+    private readonly HorizontalStackLayout _suggestions = new()
+    {
+        Spacing = 6,
+        IsVisible = false,
+        HorizontalOptions = LayoutOptions.Center
+    };
+    private double _chatWidth = 820;
 
     public AiChatPage()
     {
         Title = Loc.T("ai_title", "ИИ-ассистент");
 
+        var screenWidth = DeviceDisplay.MainDisplayInfo.Width /
+                          DeviceDisplay.MainDisplayInfo.Density;
+        _chatWidth = _isMobile ? Math.Max(280, screenWidth - 24) : 820;
+
+        _bubbles.Spacing = 18;
+        _bubbles.Padding = new Thickness(4, 20);
+        _bubbles.WidthRequest = _chatWidth;
+        _bubbles.HorizontalOptions = LayoutOptions.Center;
+
         _chatsScroll = new ScrollView { Content = _chatList };
         _messagesScroll = new ScrollView
         {
             Content = _bubbles,
-            VerticalOptions = LayoutOptions.FillAndExpand
+            VerticalOptions = LayoutOptions.FillAndExpand,
+            HorizontalOptions = LayoutOptions.Center
         };
 
         Grid.SetColumn(_entry, 0);
@@ -97,7 +114,7 @@ public sealed class AiChatPage : ContentPage
         {
             Text = "＋ " + Loc.T("ai_new_chat", "Новый чат"),
             Style = (Style)Application.Current!.Resources["SecondaryButton"],
-            Margin = new Thickness(6, 6, 6, 0)
+            Margin = new Thickness(10, 10, 10, 4)
         };
         newChat.Clicked += OnNewChatClicked;
 
@@ -109,30 +126,86 @@ public sealed class AiChatPage : ContentPage
         };
         if (_isMobile)
         {
-            var screenWidth = DeviceDisplay.MainDisplayInfo.Width /
-                              DeviceDisplay.MainDisplayInfo.Density;
             _leftPanel.WidthRequest = Math.Min(320, screenWidth * 0.82);
             _leftPanel.IsVisible = false;
         }
-
-        var header = new VerticalStackLayout
+        else
         {
-            Spacing = 0,
-            Padding = new Thickness(10, 8),
-            Children = { _chatTitle, _modelInfo }
+            _leftPanel.WidthRequest = 280;
+        }
+
+        AddSuggestion(Loc.T("ai_suggest_explain", "Объясни код"),
+            Loc.T("ai_suggest_explain_prompt", "Объясни этот код простыми словами: "));
+        AddSuggestion(Loc.T("ai_suggest_translate", "Переведи текст"),
+            Loc.T("ai_suggest_translate_prompt", "Переведи на русский: "));
+        AddSuggestion(Loc.T("ai_suggest_idea", "Придумай идею"),
+            Loc.T("ai_suggest_idea_prompt", "Предложи 5 идей для: "));
+        AddSuggestion(Loc.T("ai_suggest_short", "Сделай кратко"),
+            Loc.T("ai_suggest_short_prompt", "Сократи текст до главного: "));
+
+        var header = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection { new(), new(GridLength.Auto), new(GridLength.Auto) },
+            ColumnSpacing = 8,
+            Padding = new Thickness(18, 12),
+            HorizontalOptions = LayoutOptions.Center,
+            WidthRequest = _chatWidth
         };
+        var titles = new VerticalStackLayout
+        {
+            Spacing = 2,
+            VerticalOptions = LayoutOptions.Center
+        };
+        titles.Children.Add(_chatTitle);
+        titles.Children.Add(_modelInfo);
+        header.Children.Add(titles);
+
+        var modelChip = new Label
+        {
+            Text = "✨",
+            FontSize = 18,
+            VerticalOptions = LayoutOptions.Center,
+            HorizontalTextAlignment = TextAlignment.Center
+        };
+        var modelTap = new TapGestureRecognizer();
+        modelTap.Tapped += (_, _) => _ = Navigation.PushAsync(new AiSettingsPage());
+        modelChip.GestureRecognizers.Add(modelTap);
+        header.Children.Add(modelChip);
+        Grid.SetColumn(modelChip, 1);
+
+        var plus = new Button
+        {
+            Text = "＋",
+            FontSize = 20,
+            WidthRequest = 38,
+            HeightRequest = 38,
+            Padding = 0,
+            CornerRadius = 19,
+            BackgroundColor = (Color)Application.Current!.Resources["AccentSoft"],
+            TextColor = (Color)Application.Current!.Resources["Accent"],
+            VerticalOptions = LayoutOptions.Center
+        };
+        plus.Clicked += OnNewChatClicked;
+        header.Children.Add(plus);
+        Grid.SetColumn(plus, 2);
 
         var inputPanel = new VerticalStackLayout
         {
-            Spacing = 2,
+            Spacing = 6,
+            WidthRequest = _chatWidth,
+            HorizontalOptions = LayoutOptions.Center,
+            Padding = new Thickness(8, 4, 8, 14),
             Children =
             {
+                _suggestions,
                 _typing,
                 new Border
                 {
-                    BackgroundColor = Colors.Transparent,
-                    StrokeThickness = 0,
-                    Padding = new Thickness(12, 8),
+                    BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
+                    StrokeThickness = 1,
+                    Stroke = (Color)Application.Current!.Resources["BorderColor"],
+                    Padding = new Thickness(14, 8),
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 18 },
                     Content = new Grid
                     {
                         ColumnDefinitions = new ColumnDefinitionCollection { new(), new(GridLength.Auto) },
@@ -143,7 +216,7 @@ public sealed class AiChatPage : ContentPage
             }
         };
 
-        // Строки: шапка / Messages (*) / ввод — поле всегда закреплено внизу.
+        // Строки: шапка / лента (*) / ввод — ввод всегда закреплён внизу.
         var right = new Grid
         {
             RowDefinitions = new RowDefinitionCollection
@@ -159,11 +232,10 @@ public sealed class AiChatPage : ContentPage
         Grid.SetRow(_messagesScroll, 1);
         right.Children.Add(inputPanel);
         Grid.SetRow(inputPanel, 2);
+        right.SizeChanged += (_, _) => UpdateChatWidth(right.Width);
 
         if (_isMobile)
         {
-            // На телефоне переписка занимает весь экран, список диалогов —
-            // выдвижная панель по кнопке ☰, а не вторая колонка.
             _backdrop = new Button
             {
                 BackgroundColor = Color.FromArgb("#99000000"),
@@ -301,6 +373,35 @@ public sealed class AiChatPage : ContentPage
         }
     }
 
+    private void AddSuggestion(string label, string prompt)
+    {
+        var button = new Button
+        {
+            Text = label,
+            FontSize = 12,
+            Padding = new Thickness(10, 4),
+            CornerRadius = 12,
+            BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
+            TextColor = (Color)Application.Current!.Resources["TextMuted"]
+        };
+        button.Clicked += (_, _) =>
+        {
+            _entry.Text = prompt;
+            _entry.CursorPosition = prompt.Length;
+            _entry.Focus();
+        };
+        _suggestions.Children.Add(button);
+    }
+
+    private void UpdateChatWidth(double hostWidth)
+    {
+        if (hostWidth <= 0) return;
+        var target = Math.Min(820, hostWidth - 32);
+        if (Math.Abs(target - _chatWidth) < 1) return;
+        _chatWidth = target;
+        _bubbles.WidthRequest = target;
+    }
+
     private void ToggleSessions(bool show)
     {
         if (!_isMobile) return;
@@ -330,6 +431,7 @@ public sealed class AiChatPage : ContentPage
     {
         _bubbles.Children.Clear();
         _chatTitle.Text = _current?.Title ?? Loc.T("ai_new_chat", "Новый чат");
+        _suggestions.IsVisible = _current is null || _current.Messages.Count == 0;
 
         if (_current is null || _current.Messages.Count == 0)
         {
@@ -350,36 +452,21 @@ public sealed class AiChatPage : ContentPage
         {
             Text = string.IsNullOrWhiteSpace(text) ? "…" : text,
             LineBreakMode = LineBreakMode.WordWrap,
-            FontSize = 14,
+            FontSize = 15,
             TextColor = error
                 ? Color.FromArgb("#FF8A80")
                 : (Color)Application.Current!.Resources["TextPrimary"]
         };
 
-        // Grid, а не HorizontalStackLayout: label получает ограниченную ширину
-        // и переносит длинный текст, вместо того чтобы обрезаться по краю.
-        var row = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitionCollection
-            {
-                new(GridLength.Auto),
-                new()
-            },
-            ColumnSpacing = 8
-        };
-        row.Children.Add(new Label { Text = mine ? "👤" : "🤖", FontSize = 15 });
-        row.Children.Add(label);
-        Grid.SetColumn(label, 1);
-
         var border = new Border
         {
-            StrokeShape = new RoundRectangle { CornerRadius = 14 },
+            StrokeShape = new RoundRectangle { CornerRadius = 18 },
             StrokeThickness = 0,
-            Padding = new Thickness(12, 10),
-            MaximumWidthRequest = 620,
+            Padding = new Thickness(16, 12),
+            MaximumWidthRequest = Math.Min(720, _chatWidth - 40),
             HorizontalOptions = mine ? LayoutOptions.End : LayoutOptions.Start,
-            Margin = mine ? new Thickness(60, 4, 8, 4) : new Thickness(8, 4, 60, 4),
-            Content = row
+            Margin = mine ? new Thickness(80, 6, 4, 6) : new Thickness(4, 6, 80, 6),
+            Content = label
         };
         if (error)
         {
@@ -401,11 +488,14 @@ public sealed class AiChatPage : ContentPage
         catch { }
     }
 
-    private async void OnSendClicked(object? sender, EventArgs e)
+    private async void OnSendClicked(object? sender, EventArgs e) =>
+        await SendTextAsync(_entry.Text?.Trim() ?? string.Empty);
+
+    private async Task SendTextAsync(string text)
     {
-        var text = _entry.Text?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(text) || _busy || _current is null) return;
 
+        _suggestions.IsVisible = false;
         _busy = true;
         _current.Messages.Add(new AiChatMessage("user", text));
         if (_current.Messages.Count(item => item.Role == "user") == 1)

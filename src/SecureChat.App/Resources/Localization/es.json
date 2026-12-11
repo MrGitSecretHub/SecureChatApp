@@ -1277,5 +1277,13 @@
     "ai_action_me":  "yo",
     "ai_action_summary_prompt":  "Resume brevemente la conversación. Destaca lo importante, las decisiones y las preguntas abiertas. Responde en español.\n\n",
     "ai_action_explain_prompt":  "Explica el mensaje con palabras sencillas, teniendo en cuenta el contexto. Responde en español.\n\nContexto:\n",
-    "ai_action_reply_prompt":  "Escribe una respuesta breve y cortés al último mensaje. Solo el texto, sin explicaciones. Ten en cuenta el contexto.\n\nContexto:\n"
+    "ai_action_reply_prompt":  "Escribe una respuesta breve y cortés al último mensaje. Solo el texto, sin explicaciones. Ten en cuenta el contexto.\n\nContexto:\n",
+    "ai_suggest_explain":  "Explicar código",
+    "ai_suggest_explain_prompt":  "Explica este código con palabras simples: ",
+    "ai_suggest_translate":  "Traducir texto",
+    "ai_suggest_translate_prompt":  "Traduce al español: ",
+    "ai_suggest_idea":  "Dame una idea",
+    "ai_suggest_idea_prompt":  "Sugiere 5 ideas para: ",
+    "ai_suggest_short":  "Resumir",
+    "ai_suggest_short_prompt":  "Resume este texto a lo esencial: "
 }

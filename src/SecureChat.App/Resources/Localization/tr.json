@@ -1277,5 +1277,13 @@
     "ai_action_me":  "ben",
     "ai_action_summary_prompt":  "Aşağıdaki sohbeti kısaca özetle. Önemli noktaları, kararları ve açık soruları vurgula. Türkçe yanıt ver.\n\n",
     "ai_action_explain_prompt":  "Mesajı bağlamı dikkate alarak sade bir dille açıkla. Türkçe yanıt ver.\n\nBağlam:\n",
-    "ai_action_reply_prompt":  "Son mesaja kısa ve nazik bir yanıt yaz. Sadece yanıt metni, açıklama yok.\n\nBağlam:\n"
+    "ai_action_reply_prompt":  "Son mesaja kısa ve nazik bir yanıt yaz. Sadece yanıt metni, açıklama yok.\n\nBağlam:\n",
+    "ai_suggest_explain":  "Kodu açıkla",
+    "ai_suggest_explain_prompt":  "Bu kodu sade bir dille açıkla: ",
+    "ai_suggest_translate":  "Metni çevir",
+    "ai_suggest_translate_prompt":  "Türkçeye çevir: ",
+    "ai_suggest_idea":  "Fikir öner",
+    "ai_suggest_idea_prompt":  "Şunun için 5 fikir öner: ",
+    "ai_suggest_short":  "Kısalt",
+    "ai_suggest_short_prompt":  "Bu metni özüne indirge: "
 }

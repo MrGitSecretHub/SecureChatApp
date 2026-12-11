@@ -1277,5 +1277,13 @@
     "ai_action_me":  "io",
     "ai_action_summary_prompt":  "Riassumi brevemente la conversazione. Evidenzia i punti chiave, le decisioni e le domande aperte. Rispondi in italiano.\n\n",
     "ai_action_explain_prompt":  "Spiega il messaggio con parole semplici, tenendo conto del contesto. Rispondi in italiano.\n\nContesto:\n",
-    "ai_action_reply_prompt":  "Scrivi una risposta breve e gentile all’ultimo messaggio. Solo il testo, senza spiegazioni.\n\nContesto:\n"
+    "ai_action_reply_prompt":  "Scrivi una risposta breve e gentile all’ultimo messaggio. Solo il testo, senza spiegazioni.\n\nContesto:\n",
+    "ai_suggest_explain":  "Spiega il codice",
+    "ai_suggest_explain_prompt":  "Spiega questo codice in parole semplici: ",
+    "ai_suggest_translate":  "Traduci il testo",
+    "ai_suggest_translate_prompt":  "Traduci in italiano: ",
+    "ai_suggest_idea":  "Proponi un\u0027idea",
+    "ai_suggest_idea_prompt":  "Proponi 5 idee per: ",
+    "ai_suggest_short":  "Accorcia",
+    "ai_suggest_short_prompt":  "Riduci il testo all\u0027essenziale: "
 }

@@ -1277,5 +1277,13 @@
     "ai_action_me":  "我",
     "ai_action_summary_prompt":  "简要总结下面的对话，突出要点、决定和未决问题。请用中文回答。\n\n",
     "ai_action_explain_prompt":  "结合上下文用简单的话解释这条消息。请用中文回答。\n\n上下文：\n",
-    "ai_action_reply_prompt":  "为最后一条消息写一条简短礼貌的回复。只输出回复文本，不要解释。\n\n上下文：\n"
+    "ai_action_reply_prompt":  "为最后一条消息写一条简短礼貌的回复。只输出回复文本，不要解释。\n\n上下文：\n",
+    "ai_suggest_explain":  "解释代码",
+    "ai_suggest_explain_prompt":  "用简单的话解释这段代码：",
+    "ai_suggest_translate":  "翻译文本",
+    "ai_suggest_translate_prompt":  "翻译成中文：",
+    "ai_suggest_idea":  "给个创意",
+    "ai_suggest_idea_prompt":  "为以下内容提出 5 个点子：",
+    "ai_suggest_short":  "精简一下",
+    "ai_suggest_short_prompt":  "把这段文字精简到要点："
 }
