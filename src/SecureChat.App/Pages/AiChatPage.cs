@@ -67,6 +67,41 @@ public sealed class AiChatPage : ContentPage
     };
     private double _chatWidth = 820;
 
+    private readonly Border _thinkingBorder = new()
+    {
+        Padding = new Thickness(12, 6),
+        StrokeThickness = 0,
+        IsVisible = false,
+        HorizontalOptions = LayoutOptions.Start
+    };
+    private readonly Label _thinkingLabel = new()
+    {
+        Text = "🤖 Думаю…",
+        FontSize = 13,
+        TextColor = (Color)Application.Current!.Resources["TextMuted"]
+    };
+    private readonly Label _thoughtTime = new()
+    {
+        FontSize = 11,
+        TextColor = (Color)Application.Current!.Resources["TextMuted"],
+        IsVisible = false
+    };
+    private readonly VerticalStackLayout _emptyHero = new()
+    {
+        Spacing = 8,
+        HorizontalOptions = LayoutOptions.Center,
+        VerticalOptions = LayoutOptions.Center,
+        IsVisible = false
+    };
+    private readonly ActivityIndicator _thinkingSpinner = new()
+    {
+        IsRunning = false,
+        HeightRequest = 16,
+        WidthRequest = 16,
+        Color = (Color)Application.Current!.Resources["Accent"]
+    };
+    private System.Diagnostics.Stopwatch? _thinkTimer;
+
     public AiChatPage()
     {
         Title = Loc.T("ai_title", "ИИ-ассистент");
@@ -143,6 +178,33 @@ public sealed class AiChatPage : ContentPage
         AddSuggestion(Loc.T("ai_suggest_short", "Сделай кратко"),
             Loc.T("ai_suggest_short_prompt", "Сократи текст до главного: "));
 
+        _thinkingBorder.Content = new HorizontalStackLayout
+        {
+            Spacing = 8,
+            VerticalOptions = LayoutOptions.Center,
+            Children = { _thinkingSpinner, _thinkingLabel }
+        };
+
+        var heroTitle = new Label
+        {
+            Text = Loc.T("ai_hero_title", "Чем могу помочь?"),
+            FontSize = 26,
+            FontAttributes = FontAttributes.Bold,
+            HorizontalTextAlignment = TextAlignment.Center,
+            TextColor = (Color)Application.Current!.Resources["TextPrimary"]
+        };
+        var heroSubtitle = new Label
+        {
+            Text = Loc.T("ai_hero_subtitle",
+                "Задайте вопрос — я отвечу с учётом выбранной модели и настроек."),
+            FontSize = 13,
+            HorizontalTextAlignment = TextAlignment.Center,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"]
+        };
+        _emptyHero.Children.Add(heroTitle);
+        _emptyHero.Children.Add(heroSubtitle);
+        _emptyHero.WidthRequest = Math.Min(520, _chatWidth);
+
         var header = new Grid
         {
             ColumnDefinitions = new ColumnDefinitionCollection { new(), new(GridLength.Auto), new(GridLength.Auto) },
@@ -198,7 +260,9 @@ public sealed class AiChatPage : ContentPage
             Children =
             {
                 _suggestions,
+                _thinkingBorder,
                 _typing,
+                _thoughtTime,
                 new Border
                 {
                     BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
@@ -230,6 +294,8 @@ public sealed class AiChatPage : ContentPage
         Grid.SetRow(header, 0);
         right.Children.Add(_messagesScroll);
         Grid.SetRow(_messagesScroll, 1);
+        right.Children.Add(_emptyHero);
+        Grid.SetRow(_emptyHero, 1);
         right.Children.Add(inputPanel);
         Grid.SetRow(inputPanel, 2);
         right.SizeChanged += (_, _) => UpdateChatWidth(right.Width);
@@ -431,9 +497,11 @@ public sealed class AiChatPage : ContentPage
     {
         _bubbles.Children.Clear();
         _chatTitle.Text = _current?.Title ?? Loc.T("ai_new_chat", "Новый чат");
-        _suggestions.IsVisible = _current is null || _current.Messages.Count == 0;
+        var empty = _current is null || _current.Messages.Count == 0;
+        _suggestions.IsVisible = true;
+        _emptyHero.IsVisible = empty;
 
-        if (_current is null || _current.Messages.Count == 0)
+        if (empty)
         {
             AddBubble(Loc.T("ai_welcome", "Привет! Я ассистент SecureChat. Задайте вопрос."), mine: false);
             return;
@@ -448,14 +516,18 @@ public sealed class AiChatPage : ContentPage
 
     private void AddBubble(string text, bool mine, bool error = false)
     {
+        var normalColor = error
+            ? Color.FromArgb("#FF8A80")
+            : (Color)Application.Current!.Resources["TextPrimary"];
         var label = new Label
         {
-            Text = string.IsNullOrWhiteSpace(text) ? "…" : text,
             LineBreakMode = LineBreakMode.WordWrap,
             FontSize = 15,
-            TextColor = error
-                ? Color.FromArgb("#FF8A80")
-                : (Color)Application.Current!.Resources["TextPrimary"]
+            TextColor = normalColor,
+            FormattedText = AiMarkdown.ToFormatted(
+                string.IsNullOrWhiteSpace(text) ? "…" : text,
+                normalColor,
+                (Color)Application.Current!.Resources["Accent"])
         };
 
         var border = new Border
@@ -495,7 +567,12 @@ public sealed class AiChatPage : ContentPage
     {
         if (string.IsNullOrWhiteSpace(text) || _busy || _current is null) return;
 
-        _suggestions.IsVisible = false;
+        _emptyHero.IsVisible = false;
+        _suggestions.IsVisible = true;
+        _thoughtTime.IsVisible = false;
+        _thinkingBorder.IsVisible = true;
+        _thinkingSpinner.IsRunning = true;
+        _thinkTimer = System.Diagnostics.Stopwatch.StartNew();
         _busy = true;
         _current.Messages.Add(new AiChatMessage("user", text));
         if (_current.Messages.Count(item => item.Role == "user") == 1)
@@ -526,6 +603,13 @@ public sealed class AiChatPage : ContentPage
         }
         finally
         {
+            _thinkTimer?.Stop();
+            var seconds = _thinkTimer?.Elapsed.TotalSeconds ?? 0;
+            _thinkingBorder.IsVisible = false;
+            _thinkingSpinner.IsRunning = false;
+            _thoughtTime.Text = string.Format(
+                Loc.T("ai_thought_time", "Ассистент подумал {0:0.0} с"), seconds);
+            _thoughtTime.IsVisible = seconds > 0.3;
             _typing.IsVisible = false;
             _send.IsEnabled = true;
             _busy = false;

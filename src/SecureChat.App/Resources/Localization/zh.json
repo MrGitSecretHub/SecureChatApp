@@ -1285,5 +1285,8 @@
     "ai_suggest_idea":  "给个创意",
     "ai_suggest_idea_prompt":  "为以下内容提出 5 个点子：",
     "ai_suggest_short":  "精简一下",
-    "ai_suggest_short_prompt":  "把这段文字精简到要点："
+    "ai_suggest_short_prompt":  "把这段文字精简到要点：",
+    "ai_hero_title":  "我能帮你什么？",
+    "ai_hero_subtitle":  "提出问题 —— 我会根据所选模型和设置作答。",
+    "ai_thought_time":  "助手思考了 {0:0.0} 秒"
 }

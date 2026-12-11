@@ -1285,5 +1285,8 @@
     "ai_suggest_idea":  "اقترح فكرة",
     "ai_suggest_idea_prompt":  "اقترح 5 أفكار لـ: ",
     "ai_suggest_short":  "لخّص",
-    "ai_suggest_short_prompt":  "لخّص هذا النص إلى جوهره: "
+    "ai_suggest_short_prompt":  "لخّص هذا النص إلى جوهره: ",
+    "ai_hero_title":  "كيف يمكنني المساعدة؟",
+    "ai_hero_subtitle":  "اطرح سؤالًا — سأجيب وفق النموذج والإعدادات المختارة.",
+    "ai_thought_time":  "استغرق المساعد {0:0.0} ث"
 }

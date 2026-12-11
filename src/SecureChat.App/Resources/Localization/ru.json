@@ -1285,5 +1285,8 @@
     "ai_suggest_idea":  "Придумай идею",
     "ai_suggest_idea_prompt":  "Предложи 5 идей для: ",
     "ai_suggest_short":  "Сделай кратко",
-    "ai_suggest_short_prompt":  "Сократи текст до главного: "
+    "ai_suggest_short_prompt":  "Сократи текст до главного: ",
+    "ai_hero_title":  "Чем могу помочь?",
+    "ai_hero_subtitle":  "Задайте вопрос — я отвечу с учётом выбранной модели и настроек.",
+    "ai_thought_time":  "Ассистент подумал {0:0.0} с"
 }

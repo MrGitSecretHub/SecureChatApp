@@ -1285,5 +1285,8 @@
     "ai_suggest_idea":  "Fikir öner",
     "ai_suggest_idea_prompt":  "Şunun için 5 fikir öner: ",
     "ai_suggest_short":  "Kısalt",
-    "ai_suggest_short_prompt":  "Bu metni özüne indirge: "
+    "ai_suggest_short_prompt":  "Bu metni özüne indirge: ",
+    "ai_hero_title":  "Nasıl yardımcı olabilirim?",
+    "ai_hero_subtitle":  "Bir soru sor — seçilen model ve ayarlara göre yanıtlayacağım.",
+    "ai_thought_time":  "Asistan {0:0.0} s düşündü"
 }

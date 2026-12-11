@@ -1285,5 +1285,8 @@
     "ai_suggest_idea":  "Idee vorschlagen",
     "ai_suggest_idea_prompt":  "Schlage 5 Ideen vor für: ",
     "ai_suggest_short":  "Kurz fassen",
-    "ai_suggest_short_prompt":  "Fasse diesen Text kurz zusammen: "
+    "ai_suggest_short_prompt":  "Fasse diesen Text kurz zusammen: ",
+    "ai_hero_title":  "Wie kann ich helfen?",
+    "ai_hero_subtitle":  "Stelle eine Frage — ich antworte mit dem gewählten Modell und den Einstellungen.",
+    "ai_thought_time":  "Assistent brauchte {0:0.0} s"
 }

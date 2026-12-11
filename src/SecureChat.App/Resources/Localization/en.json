@@ -1285,5 +1285,8 @@
     "ai_suggest_idea":  "Give me an idea",
     "ai_suggest_idea_prompt":  "Suggest 5 ideas for: ",
     "ai_suggest_short":  "Make it short",
-    "ai_suggest_short_prompt":  "Shorten this text to the essentials: "
+    "ai_suggest_short_prompt":  "Shorten this text to the essentials: ",
+    "ai_hero_title":  "How can I help?",
+    "ai_hero_subtitle":  "Ask a question — I’ll answer using the selected model and settings.",
+    "ai_thought_time":  "Assistant thought for {0:0.0} s"
 }

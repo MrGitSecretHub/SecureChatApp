@@ -1285,5 +1285,8 @@
     "ai_suggest_idea":  "Sugira uma ideia",
     "ai_suggest_idea_prompt":  "Sugira 5 ideias para: ",
     "ai_suggest_short":  "Resumir",
-    "ai_suggest_short_prompt":  "Reduza este texto ao essencial: "
+    "ai_suggest_short_prompt":  "Reduza este texto ao essencial: ",
+    "ai_hero_title":  "Como posso ajudar?",
+    "ai_hero_subtitle":  "Faça uma pergunta — responderei com o modelo e as configurações escolhidos.",
+    "ai_thought_time":  "O assistente levou {0:0.0} s"
 }
