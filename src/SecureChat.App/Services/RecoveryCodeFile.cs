@@ -22,8 +22,8 @@ public static class RecoveryCodeFile
 
         try
         {
-            var path = await SaveAsync(username, code);
-            await ShareAsync(path);
+            var path = await SaveToUserFolderAsync(username, code);
+            await RevealAsync(path);
         }
         catch (Exception ex)
         {
@@ -51,6 +51,59 @@ public static class RecoveryCodeFile
             "Никому его не передавайте. После сброса пароля выдаётся новый код.";
         await File.WriteAllTextAsync(path, text);
         return path;
+    }
+
+    /// <summary>
+    /// Сохраняет файл туда, где пользователь легко его найдёт:
+    /// на Windows — в «Загрузки», на Android — во временный каталог с шарингом.
+    /// </summary>
+    public static async Task<string> SaveToUserFolderAsync(string username, string code)
+    {
+#if WINDOWS
+        var downloads = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        if (!Directory.Exists(downloads))
+        {
+            downloads = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        }
+
+        Directory.CreateDirectory(downloads);
+        var safeName = string.Concat(username.Where(char.IsLetterOrDigit));
+        if (string.IsNullOrWhiteSpace(safeName)) safeName = "account";
+        var path = Path.Combine(downloads, $"SecureChat-recovery-{safeName}.txt");
+
+        var text =
+            "SecureChat — резервный код восстановления\r\n" +
+            $"Аккаунт: {username}\r\n" +
+            $"Код: {code}\r\n\r\n" +
+            "Сохраните файл в надёжном месте. Код позволяет сбросить пароль.\r\n" +
+            "Никому его не передавайте. После сброса пароля выдаётся новый код.";
+        await File.WriteAllTextAsync(path, text);
+        return path;
+#else
+        return await SaveAsync(username, code);
+#endif
+    }
+
+    /// <summary>Показывает файл пользователю: на Windows открывает Проводник с выделенным файлом.</summary>
+    public static async Task RevealAsync(string path)
+    {
+#if WINDOWS
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+                "explorer.exe", $"/select,\"{path}\"")
+            {
+                UseShellExecute = true
+            });
+            return;
+        }
+        catch
+        {
+            // Ниже — обычный шаринг, если Проводник недоступен.
+        }
+#endif
+        await ShareAsync(path);
     }
 
     public static async Task ShareAsync(string path)
