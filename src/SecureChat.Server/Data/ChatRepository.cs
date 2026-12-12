@@ -1030,31 +1030,6 @@ public sealed class ChatRepository
         }
     }
 
-    public async Task<bool> ResetPasswordAsync(
-        string email,
-        byte[] hash,
-        byte[] salt,
-        CancellationToken cancellationToken = default)
-    {
-        await _writeLock.WaitAsync(cancellationToken);
-        try
-        {
-            await using var connection = new SqliteConnection(_connectionString);
-            await connection.OpenAsync(cancellationToken);
-            await using var command = connection.CreateCommand();
-            command.CommandText =
-                "UPDATE Users SET AuthHash = $hash, AuthSalt = $salt WHERE Email = $email COLLATE NOCASE;";
-            command.Parameters.AddWithValue("$hash", hash);
-            command.Parameters.AddWithValue("$salt", salt);
-            command.Parameters.AddWithValue("$email", email);
-            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
-
     public async Task<bool> SaveMessageAsync(
         string id,
         string senderId,

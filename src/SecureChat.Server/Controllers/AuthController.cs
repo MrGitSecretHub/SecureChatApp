@@ -23,7 +23,6 @@ public sealed class AuthController : ControllerBase
     private readonly ChatRepository _repository;
     private readonly PasswordHasher _hasher;
     private readonly JwtTokenService _tokens;
-    private readonly EmailCodeService _emailCodes;
     private readonly LoginGuard _guard;
     private readonly ILogger<AuthController> _logger;
 
@@ -31,14 +30,12 @@ public sealed class AuthController : ControllerBase
         ChatRepository repository,
         PasswordHasher hasher,
         JwtTokenService tokens,
-        EmailCodeService emailCodes,
         LoginGuard guard,
         ILogger<AuthController> logger)
     {
         _repository = repository;
         _hasher = hasher;
         _tokens = tokens;
-        _emailCodes = emailCodes;
         _guard = guard;
         _logger = logger;
     }
@@ -51,88 +48,6 @@ public sealed class AuthController : ControllerBase
         {
             Error = $"Слишком много неудачных попыток. Повторите через {minutes} мин."
         });
-    }
-
-    [HttpPost("email/request")]
-    [AllowAnonymous]
-    public async Task<IActionResult> RequestEmailCode(
-        [FromBody] EmailCodeRequest request,
-        CancellationToken cancellationToken)
-    {
-        var email = (request.Email ?? string.Empty).Trim();
-        var purpose = request.Purpose?.Trim() ?? string.Empty;
-        if (!IsValidEmail(email))
-        {
-            return BadRequest(new ApiError { Error = "Некорректный e-mail." });
-        }
-        if (purpose is not ("register" or "login" or "reset"))
-        {
-            return BadRequest(new ApiError { Error = "Неизвестная цель кода." });
-        }
-        if (!_emailCodes.IsConfigured)
-        {
-            return BadRequest(new ApiError { Error = "SMTP-сервер не настроен на сервере." });
-        }
-
-        var existing = await _repository.GetUserByEmailAsync(email, cancellationToken);
-        if (purpose == "register" && existing is not null)
-            return Conflict(new ApiError { Error = "Этот e-mail уже занят." });
-        if (purpose is "login" or "reset" && existing is null)
-            return NotFound(new ApiError { Error = "Пользователь с таким e-mail не найден." });
-
-        if (!_guard.CanRequestCode(email))
-        {
-            return StatusCode(StatusCodes.Status429TooManyRequests, new ApiError
-            {
-                Error = "Слишком много запросов кода. Повторите позже."
-            });
-        }
-
-        if (!await _emailCodes.SendAsync(email, purpose, cancellationToken))
-        {
-            return BadRequest(new ApiError
-            {
-                Error = "Не удалось отправить письмо. Проверьте SMTP-настройки и разрешённый IP-адрес сервера в Brevo."
-            });
-        }
-        return Ok(new { status = "ok" });
-    }
-
-    [HttpPost("reset")]
-    [AllowAnonymous]
-    public async Task<IActionResult> ResetPassword(
-        [FromBody] ResetPasswordRequest request,
-        CancellationToken cancellationToken)
-    {
-        var email = (request.Email ?? string.Empty).Trim();
-        var code = (request.Code ?? string.Empty).Trim();
-        if (!IsValidEmail(email) || !IsValidAuthSecret(request.NewAuthSecret))
-        {
-            return BadRequest(new ApiError { Error = "Некорректные данные." });
-        }
-
-        var codeKey = $"code:{email}:reset";
-        var locked = CheckLocked(codeKey);
-        if (locked is not null) return locked;
-
-        if (!await _emailCodes.VerifyAsync(email, "reset", code, cancellationToken))
-        {
-            _guard.RecordFailure(codeKey);
-            return BadRequest(new ApiError { Error = "Неверный или истёкший код." });
-        }
-        _guard.Reset(codeKey);
-
-        var (hash, salt) = _hasher.Hash(request.NewAuthSecret);
-        if (!await _repository.ResetPasswordAsync(email, hash, salt, cancellationToken))
-            return NotFound(new ApiError { Error = "Пользователь не найден." });
-
-        // Сброс пароля отзывает все старые сессии.
-        var resetUser = await _repository.GetUserByEmailAsync(email, cancellationToken);
-        if (resetUser is not null)
-        {
-            await _repository.IncrementTokenVersionAsync(resetUser.Id, cancellationToken);
-        }
-        return Ok(new { status = "ok" });
     }
 
     [HttpPost("register")]
@@ -151,22 +66,8 @@ public sealed class AuthController : ControllerBase
             });
         }
 
-        var email = string.IsNullOrWhiteSpace(request.Email)
-            ? null
-            : request.Email.Trim();
-
-        if (email is not null)
-        {
-            if (!IsValidEmail(email))
-            {
-                return BadRequest(new ApiError { Error = "Некорректный адрес электронной почты." });
-            }
-
-            if (await _repository.GetUserByEmailAsync(email, cancellationToken) is not null)
-            {
-                return Conflict(new ApiError { Error = "Эта почта уже зарегистрирована." });
-            }
-        }
+        // E-mail больше не используется: восстановление только по сид-коду.
+        string? email = null;
 
         if (!IsValidAuthSecret(request.AuthSecret))
         {
@@ -186,22 +87,6 @@ public sealed class AuthController : ControllerBase
         if (await _repository.GetUserByUsernameAsync(username, cancellationToken) is not null)
         {
             return Conflict(new ApiError { Error = "Это имя уже занято." });
-        }
-
-        var emailValue = request.Email?.Trim();
-        if (!string.IsNullOrWhiteSpace(emailValue))
-        {
-            var codeKey = $"code:{emailValue}:register";
-            var locked = CheckLocked(codeKey);
-            if (locked is not null) return locked;
-
-            if (string.IsNullOrWhiteSpace(request.EmailCode) ||
-                !await _emailCodes.VerifyAsync(emailValue, "register", request.EmailCode!, cancellationToken))
-            {
-                _guard.RecordFailure(codeKey);
-                return BadRequest(new ApiError { Error = "Неверный или истёкший код из письма." });
-            }
-            _guard.Reset(codeKey);
         }
 
         var (hash, salt) = _hasher.Hash(request.AuthSecret);
@@ -272,16 +157,6 @@ public sealed class AuthController : ControllerBase
         {
             _guard.RecordFailure(guardKey);
             return Unauthorized(new ApiError { Error = "Неверное имя пользователя/почта или пароль." });
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.EmailCode))
-        {
-            if (string.IsNullOrWhiteSpace(user.Email) ||
-                !await _emailCodes.VerifyAsync(user.Email, "login", request.EmailCode!, cancellationToken))
-            {
-                _guard.RecordFailure(guardKey);
-                return Unauthorized(new ApiError { Error = "Неверный или истёкший код из письма." });
-            }
         }
 
         _guard.Reset(guardKey);

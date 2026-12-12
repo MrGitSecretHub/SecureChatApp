@@ -44,25 +44,16 @@ public sealed class AccountService
     public async Task<string?> RegisterAsync(
         string serverUrl,
         string username,
-        string? email,
-        string password,
-        string? emailCode = null)
+        string password)
     {
         Validate(serverUrl, username, password);
-
-        if (email is not null && !IsValidEmail(email.Trim()))
-        {
-            throw new ArgumentException("Некорректный адрес электронной почты.");
-        }
 
         var identity = IdentityKeys.Create();
         var auth = await _apiClient.RegisterAsync(
             serverUrl,
             username.Trim(),
-            email is null ? null : email.Trim(),
             password,
-            identity,
-            emailCode);
+            identity);
 
         await _sessionStore.SaveIdentityAsync(username, identity);
 
@@ -95,12 +86,11 @@ public sealed class AccountService
     public async Task<string?> LoginAsync(
         string serverUrl,
         string username,
-        string password,
-        string? emailCode = null)
+        string password)
     {
         Validate(serverUrl, username, password);
 
-        var auth = await _apiClient.LoginAsync(serverUrl, username.Trim(), password, emailCode);
+        var auth = await _apiClient.LoginAsync(serverUrl, username.Trim(), password);
         var identity = await _sessionStore.LoadIdentityAsync(auth.User.Username);
 
         if (identity is null)
@@ -223,16 +213,6 @@ public sealed class AccountService
 
         await _secrets.SetAsync(RecoveryCodeKey + "." + owner.ToLowerInvariant(), code);
     }
-
-    public Task RequestEmailCodeAsync(string serverUrl, string email, string purpose) =>
-        _apiClient.RequestEmailCodeAsync(serverUrl, email, purpose);
-
-    public Task ResetPasswordAsync(
-        string serverUrl,
-        string email,
-        string code,
-        string newPassword) =>
-        _apiClient.ResetPasswordAsync(serverUrl, email, code, newPassword);
 
     public async Task<bool> TryRestoreAsync()
     {

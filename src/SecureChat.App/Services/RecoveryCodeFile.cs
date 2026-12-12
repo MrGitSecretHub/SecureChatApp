@@ -44,7 +44,7 @@ public static class RecoveryCodeFile
 
         var path = Path.Combine(directory, $"SecureChat-recovery-{safeName}.txt");
         var text =
-            "SecureChat — резервный код восстановления\r\n" +
+            "SecureChat — сид-код восстановления\r\n" +
             $"Аккаунт: {username}\r\n" +
             $"Код: {code}\r\n\r\n" +
             "Сохраните файл в надёжном месте. Код позволяет сбросить пароль.\r\n" +
@@ -73,7 +73,7 @@ public static class RecoveryCodeFile
         var path = Path.Combine(downloads, $"SecureChat-recovery-{safeName}.txt");
 
         var text =
-            "SecureChat — резервный код восстановления\r\n" +
+            "SecureChat — сид-код восстановления\r\n" +
             $"Аккаунт: {username}\r\n" +
             $"Код: {code}\r\n\r\n" +
             "Сохраните файл в надёжном месте. Код позволяет сбросить пароль.\r\n" +

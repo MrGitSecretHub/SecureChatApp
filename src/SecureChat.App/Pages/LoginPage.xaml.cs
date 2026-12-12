@@ -275,8 +275,7 @@ public partial class LoginPage : ContentPage
 
         try
         {
-            var recoveryCode = await _account.RegisterAsync(
-                server, username, email: null, password, emailCode: null);
+            var recoveryCode = await _account.RegisterAsync(server, username, password);
 
             if (!string.IsNullOrWhiteSpace(recoveryCode))
             {

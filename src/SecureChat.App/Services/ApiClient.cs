@@ -55,52 +55,17 @@ public sealed class ApiException : Exception
         previous.Dispose();
     }
 
-    public async Task RequestEmailCodeAsync(
-        string serverUrl,
-        string email,
-        string purpose,
-        CancellationToken cancellationToken = default)
-    {
-        using var response = await _http.PostAsJsonAsync(
-            BuildUri(serverUrl, "api/auth/email/request"),
-            new EmailCodeRequest { Email = email, Purpose = purpose },
-            cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
-    }
-
-    public async Task ResetPasswordAsync(
-        string serverUrl,
-        string email,
-        string code,
-        string newPassword,
-        CancellationToken cancellationToken = default)
-    {
-        using var response = await _http.PostAsJsonAsync(
-            BuildUri(serverUrl, "api/auth/reset"),
-            new ResetPasswordRequest
-            {
-                Email = email,
-                Code = code,
-                NewAuthSecret = Core.Crypto.AuthSecret.Derive(newPassword, email)
-            },
-            cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
-    }
-
     public async Task<AuthResponse> RegisterAsync(
         string serverUrl,
         string username,
-        string? email,
         string password,
         Core.Crypto.IdentityKeys identity,
-        string? emailCode = null,
         CancellationToken cancellationToken = default)
     {
         var request = new RegisterRequest
         {
             Username = username,
-            Email = email,
-            EmailCode = emailCode,
+            Email = null,
             AuthSecret = Core.Crypto.AuthSecret.Derive(password, username),
             EncryptionPublicKey = identity.EncryptionPublicKey,
             SigningPublicKey = identity.SigningPublicKey
@@ -118,14 +83,12 @@ public sealed class ApiException : Exception
         string serverUrl,
         string username,
         string password,
-        string? emailCode = null,
         CancellationToken cancellationToken = default)
     {
         var request = new LoginRequest
         {
             Username = username,
-            AuthSecret = Core.Crypto.AuthSecret.Derive(password, username),
-            EmailCode = emailCode
+            AuthSecret = Core.Crypto.AuthSecret.Derive(password, username)
         };
 
         using var response = await _http.PostAsJsonAsync(
