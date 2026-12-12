@@ -25,3 +25,9 @@ public sealed class RegenerateRecoveryResponse
 {
     public required string RecoveryCode { get; set; }
 }
+
+/// <summary>Ответ на смену пароля: новый токен для текущего устройства.</summary>
+public sealed class ChangePasswordResponse
+{
+    public required string Token { get; set; }
+}

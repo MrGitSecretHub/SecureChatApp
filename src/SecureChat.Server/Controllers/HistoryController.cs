@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SecureChat.Core.Crypto;
 using SecureChat.Server.Data;
 
 namespace SecureChat.Server.Controllers;
@@ -18,10 +19,12 @@ public sealed class HistoryController : ControllerBase
     private const long MaxArchiveBytes = 32L * 1024 * 1024;
 
     private readonly IHostEnvironment _environment;
+    private readonly ChatRepository _repository;
 
-    public HistoryController(IHostEnvironment environment)
+    public HistoryController(IHostEnvironment environment, ChatRepository repository)
     {
         _environment = environment;
+        _repository = repository;
     }
 
     private string BackupDirectory =>
@@ -74,8 +77,18 @@ public sealed class HistoryController : ControllerBase
     [RequestSizeLimit(MaxArchiveBytes + 1024 * 1024)]
     public async Task<IActionResult> Upload(CancellationToken cancellationToken)
     {
-        var path = BackupPath(out _);
+        var path = BackupPath(out var userId);
         if (path is null) return Unauthorized();
+
+        var user = await _repository.GetUserByIdAsync(userId, cancellationToken);
+        var supplied = Request.Headers["X-Identity-Fingerprint"].ToString();
+        if (user is null ||
+            string.IsNullOrWhiteSpace(supplied) ||
+            !string.Equals(supplied, Fingerprint.Compute(user.SigningPublicKey),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return Forbid();
+        }
 
         using var buffer = new MemoryStream();
         await Request.Body.CopyToAsync(buffer, cancellationToken);

@@ -395,12 +395,17 @@ public sealed class AccountService
             throw new ArgumentException("Новый пароль должен отличаться от текущего.");
         }
 
-        await _apiClient.ChangePasswordAsync(
+        var newToken = await _apiClient.ChangePasswordAsync(
             _session.ServerUrl,
             RequireToken(),
             _session.Username,
             currentPassword,
             newPassword);
+
+        // Сервер отозвал старые сессии: сохраняем токен новой версии,
+        // иначе перезапись бэкапов упадёт с 401.
+        _session.UpdateToken(newToken);
+        await _sessionStore.UpdateSessionTokenAsync(newToken);
 
         // Бэкапы шифруются паролем — после его смены их нужно перезаписать.
         try

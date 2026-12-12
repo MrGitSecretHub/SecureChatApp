@@ -184,7 +184,7 @@ public sealed class ApiException : Exception
         return result.RecoveryCode;
     }
 
-    public async Task ChangePasswordAsync(
+    public async Task<string> ChangePasswordAsync(
         string serverUrl,
         string token,
         string username,
@@ -208,7 +208,8 @@ public sealed class ApiException : Exception
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
 
         using var response = await _http.SendAsync(message, cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
+        var result = await ReadAsync<ChangePasswordResponse>(response, cancellationToken);
+        return result.Token;
     }
 
     /// <summary>Выход со всех устройств: сервер увеличивает версию сессии.</summary>
@@ -632,6 +633,7 @@ public sealed class ApiException : Exception
         request.Content = new ByteArrayContent(backup);
         request.Content.Headers.ContentType =
             new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", AppServices.Get<AppSession>().Fingerprint);
         using var response = await _http.SendAsync(request, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
     }
@@ -687,6 +689,7 @@ public sealed class ApiException : Exception
         request.Content = new ByteArrayContent(archive);
         request.Content.Headers.ContentType =
             new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", AppServices.Get<AppSession>().Fingerprint);
 
         using var response = await _http.SendAsync(request, cancellationToken);
         return await ReadAsync<HistoryBackupInfo>(response, cancellationToken);

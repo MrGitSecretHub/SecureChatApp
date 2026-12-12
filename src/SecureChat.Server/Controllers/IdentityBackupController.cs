@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SecureChat.Core.Crypto;
 using SecureChat.Server.Data;
 
 namespace SecureChat.Server.Controllers;
@@ -17,10 +18,12 @@ public sealed class IdentityBackupController : ControllerBase
 {
     private const long MaxBackupBytes = 16 * 1024;
     private readonly IHostEnvironment _environment;
+    private readonly ChatRepository _repository;
 
-    public IdentityBackupController(IHostEnvironment environment)
+    public IdentityBackupController(IHostEnvironment environment, ChatRepository repository)
     {
         _environment = environment;
+        _repository = repository;
     }
 
     private string BackupDirectory =>
@@ -51,6 +54,19 @@ public sealed class IdentityBackupController : ControllerBase
     {
         var path = BackupPath();
         if (path is null) return Unauthorized();
+
+        // Только владелец ключей может перезаписать бэкап. Сам JWT украсть
+        // можно, приватный ключ — нельзя; отпечаток привязывает бэкап к аккаунту.
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
+        var user = await _repository.GetUserByIdAsync(userId, cancellationToken);
+        var supplied = Request.Headers["X-Identity-Fingerprint"].ToString();
+        if (user is null ||
+            string.IsNullOrWhiteSpace(supplied) ||
+            !string.Equals(supplied, Fingerprint.Compute(user.SigningPublicKey),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            return Forbid();
+        }
 
         using var buffer = new MemoryStream();
         await Request.Body.CopyToAsync(buffer, cancellationToken);

@@ -250,7 +250,7 @@ public sealed class TcpChatServer : BackgroundService
 
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
                 var space = await _spaces.GetAsync(request.SpaceId, userId, cancellationToken);
-                if (space is null)
+                if (space is null || string.IsNullOrEmpty(space.MyRole))
                 {
                     await SendErrorAsync(principal, frame.Id, "Пространство недоступно", cancellationToken);
                     return;
@@ -602,6 +602,26 @@ public sealed class TcpChatServer : BackgroundService
                 var existing = await _spaces.GetSpaceKeyAsync(req.SpaceId, req.UserId, cancellationToken);
                 if (!string.IsNullOrWhiteSpace(existing) && space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin))
                 { await SendErrorAsync(principal, frame.Id, "Ключ уже выдан", cancellationToken); return; }
+
+                // Без проверки конверта участник может навсегда записать мусор
+                // вместо ключа и сломать пространство получателю (перманентный DoS).
+                if (string.IsNullOrWhiteSpace(req.EnvelopeJson) || req.EnvelopeJson.Length > 16_384)
+                { await SendErrorAsync(principal, frame.Id, "Некорректный ключ", cancellationToken); return; }
+                try
+                {
+                    var parsed = ChatJson.Deserialize<SpaceKeyEnvelope>(req.EnvelopeJson);
+                    if (parsed is null)
+                    {
+                        await SendErrorAsync(principal, frame.Id, "Некорректный ключ", cancellationToken);
+                        return;
+                    }
+                }
+                catch (JsonException)
+                {
+                    await SendErrorAsync(principal, frame.Id, "Некорректный ключ", cancellationToken);
+                    return;
+                }
+
                 await _spaces.SaveSpaceKeyAsync(req.SpaceId, req.UserId, req.EnvelopeJson, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.keySave.result", Id = frame.Id, Accepted = true }, cancellationToken);
                 return;
@@ -907,6 +927,24 @@ public sealed class TcpChatServer : BackgroundService
             };
 
             var principal = handler.ValidateToken(frame.Token, parameters, out _);
+
+            // HTTP-путь проверяет token_version в JwtBearerEvents — TCP должен
+            // отзывать сессии так же после смены пароля и revoke-all.
+            var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier);
+            var rawVersion = principal.FindFirstValue("token_version");
+            if (string.IsNullOrEmpty(userId) ||
+                !int.TryParse(rawVersion, out var tokenVersion))
+            {
+                return null;
+            }
+
+            var currentVersion = await _repository.GetTokenVersionAsync(userId, cancellationToken);
+            if (currentVersion != tokenVersion)
+            {
+                _logger.LogWarning("TCP-токен отклонён: версия сессии отозвана ({UserId})", userId);
+                return null;
+            }
+
             return principal;
         }
         catch (Exception ex)

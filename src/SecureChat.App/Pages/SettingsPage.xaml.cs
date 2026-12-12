@@ -1411,7 +1411,7 @@ public partial class SettingsPage : ContentPage
             await _account.ChangePasswordAsync(current, next);
             await DisplayAlert(
                 Loc.T("set_111", "Пароль изменён"),
-                Loc.T("set_053", "Используйте новый пароль при следующем входе. Текущая сессия остаётся активной."),
+                Loc.T("set_053", "Пароль изменён. Другие устройства отозваны; на этом устройстве сессия обновлена автоматически."),
                 "OK");
         }
         catch (Exception ex)

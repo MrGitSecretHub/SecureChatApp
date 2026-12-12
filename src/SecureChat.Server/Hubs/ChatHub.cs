@@ -65,7 +65,7 @@ public sealed class ChatHub : Hub
 
         // Добавляем пользователя во все группы его пространств, чтобы
         // приглашённые участники получали сообщения в реальном времени.
-        var mySpaces = await _spaces.ListForUserAsync(userId);
+        var mySpaces = await _spaces.ListMemberSpacesAsync(userId);
         foreach (var space in mySpaces)
         {
             await Groups.AddToGroupAsync($"space:{space.Id}", userId);
@@ -259,19 +259,9 @@ public sealed class ChatHub : Hub
                 userId,
                 owner.EncryptionPublicKey)));
 
-        // Заготавливаем конверты для ВСЕХ пользователей заранее: новый участник
-        // получит ключ сразу, даже если при вступлении никто не в сети.
-        var allUsers = await _repository.ListUsersAsync();
-        foreach (var user in allUsers.Take(500))
-        {
-            if (string.IsNullOrWhiteSpace(user.EncryptionPublicKey)) continue;
-            await _spaces.SaveSpaceKeyAsync(
-                space.Id,
-                user.Id,
-                ChatJson.Serialize(SpaceCrypto.EncryptSpaceKey(
-                    spaceKey, space.Id, user.Id, user.EncryptionPublicKey)));
-        }
-
+        // Ключ получают только реальные участники. Публичность пространства
+        // не означает доступ к его шифрованию — иначе любой пользователь мог бы
+        // расшифровать чужую переписку, получив конверт по GUID пространства.
         foreach (var member in request.Members.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(member) || string.Equals(member, userId, StringComparison.Ordinal))
@@ -307,6 +297,11 @@ public sealed class ChatHub : Hub
     {
         var userId = Context.UserIdentifier;
         if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return null;
+        }
+
+        if (!await _spaces.IsMemberAsync(spaceId, userId))
         {
             return null;
         }
@@ -545,7 +540,7 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        var spaces = await _spaces.ListForUserAsync(userId);
+        var spaces = await _spaces.ListMemberSpacesAsync(userId);
         foreach (var space in spaces)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, $"space:{space.Id}");

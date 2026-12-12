@@ -15,6 +15,9 @@ public sealed class AppSession
 
     public void SetIdentity(IdentityKeys identity) => Identity = identity;
 
+    /// <summary>Обновляет токен текущего устройства после смены пароля.</summary>
+    public void UpdateToken(string token) => Token = token;
+
     public string Username => User?.Username ?? string.Empty;
     public string Fingerprint => User?.Fingerprint ?? string.Empty;
 

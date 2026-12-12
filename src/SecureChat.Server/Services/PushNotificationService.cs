@@ -1,4 +1,6 @@
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace SecureChat.Server.Services;
 
@@ -36,8 +38,12 @@ public sealed class PushNotificationService
             request.Headers.TryAddWithoutValidation("X-Message", $"New message from {senderName}");
             request.Headers.TryAddWithoutValidation("X-Tags", "envelope");
             using var response = await _http.SendAsync(request, cancellationToken);
+            // topic — это bearer-капабилити: зная его, можно слушать уведомления.
+            var topicHash = Convert.ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes(topic)))[..8].ToLowerInvariant();
             _logger.LogInformation(
-                "ntfy push: topic={Topic}, status={Status}", topic, (int)response.StatusCode);
+                "ntfy push: recipient={Recipient}, status={Status}",
+                topicHash, (int)response.StatusCode);
         }
         catch (Exception ex)
         {

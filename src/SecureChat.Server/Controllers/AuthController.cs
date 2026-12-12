@@ -230,7 +230,7 @@ public sealed class AuthController : ControllerBase
             return Conflict(new ApiError { Error = "Это имя уже занято." });
         }
 
-        _logger.LogInformation("Зарегистрирован пользователь {Username} ({Email})", username, email);
+        _logger.LogInformation("Зарегистрирован пользователь {Username}", username);
 
         return Ok(new AuthResponse
         {
@@ -446,8 +446,13 @@ public sealed class AuthController : ControllerBase
         }
         await _repository.IncrementTokenVersionAsync(user.Id, cancellationToken);
 
+        // Текущее устройство получает токен новой версии: остальные сессии
+        // отозваны, а бэкапы можно сразу перезаписать новым паролем.
+        var updated = await _repository.GetUserByIdAsync(userId, cancellationToken) ?? user;
+        var token = _tokens.CreateToken(updated);
+
         _logger.LogInformation("Пользователь {Username} сменил пароль", user.Username);
-        return NoContent();
+        return Ok(new ChangePasswordResponse { Token = token });
     }
 
     /// <summary>Отзывает все токены пользователя (выход со всех устройств).</summary>

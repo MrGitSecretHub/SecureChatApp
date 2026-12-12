@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Data.Sqlite;
 using SecureChat.Server.Data;
 
@@ -13,6 +14,7 @@ namespace SecureChat.Server.Controllers;
 /// Позволяет просматривать таблицы, выполнять SELECT и менять отдельные записи.
 /// </summary>
 [ApiController]
+[EnableRateLimiting("auth")]
 [Route("api/admin/db")]
 public sealed class AdminDbController : ControllerBase
 {

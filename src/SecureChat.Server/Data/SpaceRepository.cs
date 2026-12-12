@@ -637,6 +637,74 @@ public sealed class SpaceRepository
         return result;
     }
 
+    /// <summary>Только пространства, где пользователь реально состоит.</summary>
+    public async Task<List<SpaceDto>> ListMemberSpacesAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT s.Id, s.Name, s.Type, s.Description, s.IsPublic, s.IsHidden, s.OwnerId,
+                   COALESCE(m.Role, ''), COALESCE(m.CanPost, 0),
+                   (SELECT COUNT(*) FROM SpaceMembers sm WHERE sm.SpaceId = s.Id),
+                   (SELECT COUNT(*) FROM Topics t WHERE t.SpaceId = s.Id),
+                   (SELECT COALESCE(MAX(SentAtUnixMs), 0) FROM SpaceMessages sm WHERE sm.SpaceId = s.Id),
+                   (SELECT COALESCE(Text, '') FROM SpaceMessages sm
+                       WHERE sm.SpaceId = s.Id ORDER BY SentAtUnixMs DESC LIMIT 1),
+                   (SELECT Username FROM Users WHERE Users.Id = s.OwnerId),
+                   s.SignMessages
+            FROM Spaces s
+            INNER JOIN SpaceMembers m ON m.SpaceId = s.Id AND m.UserId = $userId
+            ORDER BY 11 DESC, s.Name COLLATE NOCASE;
+            """;
+        command.Parameters.AddWithValue("$userId", userId);
+
+        var result = new List<SpaceDto>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(new SpaceDto
+            {
+                Id = reader.GetString(0),
+                Name = reader.GetString(1),
+                Type = reader.GetString(2),
+                Description = reader.GetString(3),
+                IsPublic = reader.GetInt64(4) == 1,
+                IsHidden = reader.GetInt64(5) == 1,
+                OwnerId = reader.GetString(6),
+                MyRole = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                CanPost = !reader.IsDBNull(8) && reader.GetInt64(8) == 1,
+                MemberCount = reader.GetInt32(9),
+                TopicCount = reader.GetInt32(10),
+                LastMessageAtUnixMs = reader.GetInt64(11),
+                LastMessageText = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
+                OwnerUsername = reader.IsDBNull(13) ? reader.GetString(6) : reader.GetString(13),
+                SignMessages = reader.GetInt64(14) == 1
+            });
+        }
+        return result;
+    }
+
+    /// <summary>Реальное членство в пространстве — пропуск только для участников.</summary>
+    public async Task<bool> IsMemberAsync(
+        string spaceId,
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM SpaceMembers WHERE SpaceId = $spaceId AND UserId = $userId);
+            """;
+        command.Parameters.AddWithValue("$spaceId", spaceId);
+        command.Parameters.AddWithValue("$userId", userId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) != 0;
+    }
+
     public async Task<List<SpaceMemberDto>> GetMembersAsync(
         string spaceId,
         CancellationToken cancellationToken = default)

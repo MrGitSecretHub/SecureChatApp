@@ -93,7 +93,9 @@ public sealed class AccountEndpointsTests : IAsyncLifetime
             },
             CancellationToken.None);
 
-        Assert.IsType<NoContentResult>(result);
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var response = Assert.IsType<ChangePasswordResponse>(ok.Value);
+        Assert.False(string.IsNullOrWhiteSpace(response.Token));
 
         var updated = await _chats.GetUserByIdAsync(user.Id);
         Assert.NotNull(updated);

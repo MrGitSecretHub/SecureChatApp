@@ -37,6 +37,15 @@ public sealed class SessionStore
     public Task SaveSessionAsync(SavedSession session) =>
         _secrets.SetAsync(SessionKey, ChatJson.Serialize(session));
 
+    /// <summary>Сохраняет новый токен после смены пароля.</summary>
+    public async Task UpdateSessionTokenAsync(string token)
+    {
+        var session = await LoadSessionAsync();
+        if (session is null) return;
+        session.Token = token;
+        await SaveSessionAsync(session);
+    }
+
     /// <summary>Сохраняет профиль для входа в офлайн-режиме без сервера.</summary>
     public Task SaveProfileAsync(UserProfileDto profile) =>
         _secrets.SetAsync(
