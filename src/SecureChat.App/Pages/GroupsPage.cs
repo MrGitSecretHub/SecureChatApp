@@ -142,11 +142,8 @@ public sealed class GroupsPage : ContentPage
     {
         var preview = string.IsNullOrWhiteSpace(space.LastMessageText)
             ? Loc.T("vs_nomessages", "Нет сообщений")
-            : space.LastMessageText;
-        var time = space.LastMessageAtUnixMs > 0
-            ? DateTimeOffset.FromUnixTimeMilliseconds(space.LastMessageAtUnixMs)
-                .ToLocalTime().ToString("dd.MM HH:mm")
-            : string.Empty;
+            : SecureChat.App.Services.MessagePreview.Build(space.LastMessageText, 80);
+        var time = SecureChat.App.Views.ConversationVm.FormatTime(space.LastMessageAtUnixMs);
 
         var avatar = new Border
         {

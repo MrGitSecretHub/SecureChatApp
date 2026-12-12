@@ -22,17 +22,17 @@
         </ResourceDictionary>
     </ContentPage.Resources>
 
-    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto">
+    <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto">
 
         <!-- Обои пространства (настройки → «Обои чата»); слои под всем контентом -->
         <Image Grid.Row="0"
-               Grid.RowSpan="6"
+               Grid.RowSpan="8"
                x:Name="SpaceWallpaperImage"
                Aspect="AspectFill"
                IsVisible="False"
                InputTransparent="True" />
         <BoxView Grid.Row="0"
-                 Grid.RowSpan="6"
+                 Grid.RowSpan="8"
                  x:Name="SpaceWallpaperShade"
                  InputTransparent="True" />
 
@@ -1414,7 +1414,7 @@
         </Border>
 
         <!-- Баннер "только чтение" для каналов -->
-        <Border Grid.Row="5"
+        <Border Grid.Row="7"
                 x:Name="ReadOnlyBanner"
                 IsVisible="False"
                 BackgroundColor="{DynamicResource SurfaceAlt}"
@@ -1437,7 +1437,7 @@
         </Border>
 
         <!-- Баннер «тема закрыта» -->
-        <Border Grid.Row="5"
+        <Border Grid.Row="7"
                 x:Name="TopicClosedBanner"
                 IsVisible="False"
                 BackgroundColor="{DynamicResource SurfaceAlt}"
@@ -1461,7 +1461,7 @@
         </Border>
 
         <!-- Баннер «нет связи»: показывается вместо модального окна -->
-        <Border Grid.Row="5"
+        <Border Grid.Row="7"
                 x:Name="OfflineBanner"
                 IsVisible="False"
                 BackgroundColor="{DynamicResource SurfaceAlt}"
@@ -1485,7 +1485,7 @@
         </Border>
 
         <!-- Баннер ожидания E2E-ключа после вступления в публичное пространство -->
-        <Border Grid.Row="5"
+        <Border Grid.Row="7"
                 x:Name="KeyWaitBanner"
                 IsVisible="False"
                 BackgroundColor="{DynamicResource SurfaceAlt}"

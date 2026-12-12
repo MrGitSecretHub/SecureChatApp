@@ -408,10 +408,41 @@ public partial class App : Application
             : ParseColor(accent, palette.Accent);
 
         res["Accent"] = color;
-        res["AccentText"] = Colors.White;
+        res["AccentText"] = TextOn(color);
         res["AccentSoft"] = color.WithAlpha(0x22);
         res["SelectionOverlay"] = color.WithAlpha(0x33);
-        res["MessageMe"] = color;
+
+        // Свой пузырь берёт цвет из палитры (как в превью темы), а не из акцента.
+        var messageMe = palette.MessageMeColor;
+        res["MessageMe"] = messageMe;
+        res["MessageMeText"] = TextOn(messageMe);
+    }
+
+    /// <summary>Выбирает белый или тёмный текст с максимальным контрастом на фоне.</summary>
+    private static Color TextOn(Color background)
+    {
+        var white = Colors.White;
+        var dark = Color.FromArgb("#10151C");
+        return Contrast(background, white) >= Contrast(background, dark) ? white : dark;
+    }
+
+    private static double Contrast(Color first, Color second)
+    {
+        var a = RelativeLuminance(first);
+        var b = RelativeLuminance(second);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+    }
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Channel(float value)
+        {
+            var v = value;
+            return v <= 0.03928f ? v / 12.92f : Math.Pow((v + 0.055f) / 1.055f, 2.4);
+        }
+        return 0.2126 * Channel(color.Red) +
+               0.7152 * Channel(color.Green) +
+               0.0722 * Channel(color.Blue);
     }
 
     /// <summary>Значение акцента, означающее «использовать акцент темы».</summary>
@@ -447,11 +478,17 @@ public partial class App : Application
             var accent = (Color)res["Accent"];
             res["AccentSoft"] = accent.WithAlpha(0x22);
             res["SelectionOverlay"] = accent.WithAlpha(0x33);
+            res["AccentText"] = TextOn(accent);
 
             if (!applied.Contains("MessageMe"))
             {
                 res["MessageMe"] = accent;
             }
+        }
+
+        if (applied.Contains("MessageMe"))
+        {
+            res["MessageMeText"] = TextOn((Color)res["MessageMe"]);
         }
 
         // Полупрозрачные варианты статусов следуют за своим цветом.

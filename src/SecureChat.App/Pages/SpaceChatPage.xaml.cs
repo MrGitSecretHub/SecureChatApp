@@ -190,6 +190,7 @@ public partial class SpaceChatPage : ContentPage
         _scheduledPosts.PostSent += OnScheduledPostSent;
 
         AppServices.Get<AppSession>().AppearanceChanged += OnAppearanceChanged;
+        _chat.ConnectionStateChanged += OnConnectionStateChanged;
         RefreshSenderNameColors();
         ApplySpaceWallpaper();
         if (_skipNextLoad)
@@ -251,6 +252,15 @@ public partial class SpaceChatPage : ContentPage
         _scheduledPosts.PostSent -= OnScheduledPostSent;
         _chatService.Tcp.SpaceEventReceived -= OnTcpSpaceEvent;
         AppServices.Get<AppSession>().AppearanceChanged -= OnAppearanceChanged;
+        _chat.ConnectionStateChanged -= OnConnectionStateChanged;
+    }
+
+    private void OnConnectionStateChanged(bool connected)
+    {
+        if (connected)
+        {
+            MainThread.BeginInvokeOnMainThread(() => OfflineBanner.IsVisible = false);
+        }
     }
 
     /// <summary>Тему переименовали, закрыли или переставили — обновляем ленту.</summary>

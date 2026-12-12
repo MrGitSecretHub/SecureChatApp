@@ -51,11 +51,7 @@ public sealed class ConversationVm
         Username = source.Username,
         LastMessage = string.IsNullOrWhiteSpace(source.LastMessage)
             ? Loc.T("vs_nomessages", "Нет сообщений")
-            : source.LastMessage,
-        TimeText = source.LastMessageAtUnixMs > 0
-            ? DateTimeOffset.FromUnixTimeMilliseconds(source.LastMessageAtUnixMs)
-                .ToLocalTime().ToString("dd.MM HH:mm")
-            : string.Empty,
+            : MessagePreview.Build(source.LastMessage, 80),
         HasUnread = source.UnreadCount > 0,
         UnreadText = source.UnreadCount > 99 ? "99+" : source.UnreadCount.ToString(),
         KeysChanged = source.KeysChanged,
@@ -69,7 +65,26 @@ public sealed class ConversationVm
             ? GetAvatar(source.AvatarBase64)
             : null,
         AvatarBase64 = source.AvatarBase64,
+        TimeText = FormatTime(source.LastMessageAtUnixMs),
         OnlineStatus = SecureChat.App.Services.PresenceText.Format(source.LastSeenUnixMs),
         OnlineStatusColor = source.OnlineStatusColor ?? "#3BA55D"
     };
+
+    /// <summary>Компактное время списка: сегодня — ЧЧ:мм, вчера, дни недели, дата.</summary>
+    public static string FormatTime(long unixMs)
+    {
+        if (unixMs <= 0) return string.Empty;
+
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(unixMs).ToLocalTime();
+        var today = DateTimeOffset.Now.Date;
+        var day = time.Date;
+
+        if (day == today) return time.ToString("HH:mm");
+        if (day == today.AddDays(-1)) return Loc.T("time_yesterday", "вчера");
+        if ((today - day).TotalDays < 7)
+        {
+            return day.ToString("ddd", CultureInfo.CurrentCulture);
+        }
+        return day.ToString("d.MM.yy", CultureInfo.CurrentCulture);
+    }
 }

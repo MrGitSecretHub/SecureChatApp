@@ -754,23 +754,27 @@
 
                     <Label Text="{DynamicResource s_set_075}" Style="{DynamicResource H2}" />
 
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <VerticalStackLayout Grid.Column="0" Spacing="2">
+                    <Grid ColumnDefinitions="*,Auto"
+                          RowDefinitions="Auto,Auto"
+                          ColumnSpacing="12"
+                          RowSpacing="4">
+                        <VerticalStackLayout Grid.Column="0" Grid.Row="0" Spacing="2">
                             <Label Text="{DynamicResource s_set_043}" Style="{DynamicResource SectionTitle}" Margin="0" />
                             <Label x:Name="MediaCacheLabel"
                                    Text="{DynamicResource s_set_162}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button Grid.Column="1"
+                        <Button Grid.Column="1" Grid.Row="0"
                                 x:Name="ClearMediaCacheButton"
                                 Text="{DynamicResource s_set_100}"
                                 Style="{DynamicResource SecondaryButton}"
                                 VerticalOptions="Center"
                                 Clicked="OnClearMediaCacheClicked" />
-                    <Button x:Name="OpenMediaManagerButton"
-                            Text="{DynamicResource s_media_manager_title}"
-                            Style="{DynamicResource SecondaryButton}"
-                            Clicked="OnOpenMediaManagerClicked" />
+                        <Button Grid.Row="1" Grid.ColumnSpan="2"
+                                x:Name="OpenMediaManagerButton"
+                                Text="{DynamicResource s_media_manager_title}"
+                                Style="{DynamicResource SecondaryButton}"
+                                Clicked="OnOpenMediaManagerClicked" />
                     </Grid>
 
                     <!-- GIPHY: бесплатные наборы GIF и стикеров -->

@@ -158,6 +158,7 @@
                   RowSpacing="8">
                 <Picker Grid.Row="0"
                         x:Name="StatusPicker"
+                        IsVisible="False"
                         Title="{DynamicResource s_vs_status}"
                         SelectedIndexChanged="OnStatusChanged"
                         TextColor="{DynamicResource TextPrimary}" />
@@ -336,7 +337,7 @@
             <!-- Нижняя панель: быстрые действия и выход -->
             <Grid Grid.Row="6"
                   Padding="12,8,12,12"
-                  RowDefinitions="Auto,Auto"
+                  RowDefinitions="Auto"
                   RowSpacing="8">
                 <Grid Grid.Row="0"
                       ColumnDefinitions="*,*,*,*,*"
@@ -382,13 +383,6 @@
                             Clicked="OnAiChatClicked"
                             ToolTipProperties.Text="{DynamicResource ai_title}" />
                 </Grid>
-                <Button Grid.Row="1"
-                        Text="{DynamicResource s_vs_logout}"
-                        FontSize="13"
-                        Style="{DynamicResource GhostButton}"
-                        TextColor="{DynamicResource Danger}"
-                        Clicked="OnLogoutClicked"
-                        ToolTipProperties.Text="{DynamicResource s_vs_logout}" />
             </Grid>
         </Grid>
 
