@@ -6,21 +6,35 @@ namespace SecureChat.App.Pages;
 public partial class DesktopSpacesPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
+    private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private List<SpaceDto> _all = new();
+    private IReadOnlyDictionary<string, int> _unread =
+        new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Border> _rows = new(StringComparer.Ordinal);
     private SpaceDto? _selected;
     private string _filter = "all";
 
     public DesktopSpacesPage()
     {
         InitializeComponent();
-        _ = LoadAsync();
+    }
+
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        await LoadAsync();
     }
 
     private async Task LoadAsync()
     {
         try
         {
-            _all = await _spaces.ListAsync();
+            var listTask = _spaces.ListAsync();
+            var unreadTask = _localStore.GetSpaceUnreadCountsAsync(
+                AppServices.Get<AppSession>().User?.Id ?? string.Empty);
+            await Task.WhenAll(listTask, unreadTask);
+            _all = await listTask;
+            _unread = await unreadTask;
             ApplyFilter();
             await RefreshStoriesAsync();
         }
@@ -29,6 +43,22 @@ public partial class DesktopSpacesPage : ContentPage
             DetailSubtitle.Text = ex.Message;
         }
     }
+
+    private static string TypeLabel(string type) => type switch
+    {
+        SpaceTypes.Channel => Loc.T("space_type_channel", "Канал"),
+        SpaceTypes.Forum => Loc.T("space_type_forum", "Форум"),
+        SpaceTypes.Community => Loc.T("space_type_community", "Сообщество"),
+        _ => Loc.T("space_type_group", "Группа")
+    };
+
+    private static string MembersText(int count) => count switch
+    {
+        <= 0 => Loc.T("space_no_members", "Нет участников"),
+        1 => $"{count} " + Loc.T("space_member_one", "участник"),
+        >= 2 and <= 4 => $"{count} " + Loc.T("space_member_few", "участника"),
+        _ => $"{count} " + Loc.T("space_member_many", "участников")
+    };
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
@@ -45,6 +75,7 @@ public partial class DesktopSpacesPage : ContentPage
     private void ApplyFilter()
     {
         SpaceGroups.Clear();
+        _rows.Clear();
         var query = SearchEntry.Text?.Trim();
         var filtered = _all.Where(s =>
             (_filter == "all" || s.Type == _filter) &&
@@ -55,28 +86,68 @@ public partial class DesktopSpacesPage : ContentPage
         var mine = filtered.Where(s => !string.IsNullOrEmpty(s.MyRole)).ToList();
         if (mine.Count > 0)
         {
-            SpaceGroups.Children.Add(new Label
-            {
-                Text = $"Мои пространства ({mine.Count})",
-                FontSize = 13, FontAttributes = FontAttributes.Bold,
-                TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White,
-                Margin = new Thickness(6, 8, 6, 4)
-            });
+            SpaceGroups.Children.Add(SectionLabel(
+                string.Format(Loc.T("space_section_mine", "Мои пространства ({0})"), mine.Count)));
             AddCards(mine);
         }
         var others = filtered.Where(s => string.IsNullOrEmpty(s.MyRole)).ToList();
         if (others.Count > 0)
         {
-            SpaceGroups.Children.Add(new Label
-            {
-                Text = $"Доступные ({others.Count})",
-                FontSize = 13, FontAttributes = FontAttributes.Bold,
-                TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White,
-                Margin = new Thickness(6, 8, 6, 4)
-            });
+            SpaceGroups.Children.Add(SectionLabel(
+                string.Format(Loc.T("space_section_available", "Доступные ({0})"), others.Count)));
             AddCards(others);
         }
+
+        if (filtered.Count == 0)
+        {
+            SpaceGroups.Children.Add(new VerticalStackLayout
+            {
+                Spacing = 6,
+                Margin = new Thickness(12, 24),
+                Children =
+                {
+                    new Label
+                    {
+                        Text = Loc.T("space_nothing_found", "Ничего не найдено"),
+                        FontSize = 15,
+                        FontAttributes = FontAttributes.Bold,
+                        HorizontalTextAlignment = TextAlignment.Center,
+                        TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White
+                    },
+                    new Label
+                    {
+                        Text = Loc.T("space_try_other_filter", "Измените запрос или фильтр типа."),
+                        FontSize = 12,
+                        HorizontalTextAlignment = TextAlignment.Center,
+                        TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray
+                    }
+                }
+            });
+        }
+
+        var next = filtered.FirstOrDefault(item => item.Id == _selected?.Id)
+                   ?? filtered.FirstOrDefault();
+        if (next is not null)
+        {
+            SelectSpace(next);
+        }
+        else
+        {
+            _selected = null;
+            DetailBody.IsVisible = false;
+            DetailTitle.Text = Loc.T("space_title", "Пространства");
+            DetailSubtitle.Text = Loc.T("space_pick_hint", "Выберите пространство слева");
+        }
     }
+
+    private static Label SectionLabel(string text) => new()
+    {
+        Text = text,
+        FontSize = 13,
+        FontAttributes = FontAttributes.Bold,
+        TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White,
+        Margin = new Thickness(6, 8, 6, 4)
+    };
 
     private void AddCards(List<SpaceDto> items)
     {
@@ -84,13 +155,13 @@ public partial class DesktopSpacesPage : ContentPage
         {
             var avatar = new Border
             {
-                WidthRequest = 38, HeightRequest = 38,
+                WidthRequest = 42, HeightRequest = 42,
                 BackgroundColor = SecureChat.App.Views.SpaceAvatar.ColorFor(string.IsNullOrEmpty(space.Id) ? space.Name : space.Id),
-                StrokeShape = new Microsoft.Maui.Controls.Shapes.Ellipse(),
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
                 Content = new Label
                 {
                     Text = SecureChat.App.Views.SpaceAvatar.GlyphFor(space.Type),
-                    FontSize = 14, FontAttributes = FontAttributes.Bold,
+                    FontSize = 17, FontAttributes = FontAttributes.Bold,
                     TextColor = Colors.White,
                     HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center
                 }
@@ -103,32 +174,80 @@ public partial class DesktopSpacesPage : ContentPage
                 TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White,
                 LineBreakMode = LineBreakMode.TailTruncation
             });
+            var preview = string.IsNullOrWhiteSpace(space.LastMessageText)
+                ? space.Description
+                : SecureChat.App.Services.MessagePreview.Build(space.LastMessageText, 70);
+            if (!string.IsNullOrWhiteSpace(preview))
+            {
+                info.Children.Add(new Label
+                {
+                    Text = preview,
+                    FontSize = 11,
+                    TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaxLines = 1
+                });
+            }
             info.Children.Add(new Label
             {
-                Text = $"{space.Type} • {space.MemberCount} участников",
-                FontSize = 11,
-                TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
-                LineBreakMode = LineBreakMode.TailTruncation
-            });
-            var meta = new Label
-            {
-                Text = space.LastMessageAtUnixMs > 0
-                    ? DateTimeOffset.FromUnixTimeMilliseconds(space.LastMessageAtUnixMs).ToLocalTime().ToString("dd.MM")
-                    : string.Empty,
+                Text = $"{TypeLabel(space.Type)} · {MembersText(space.MemberCount)}",
                 FontSize = 10,
                 TextColor = (Color?)Application.Current?.Resources["TextDisabled"] ?? Colors.DimGray,
+                LineBreakMode = LineBreakMode.TailTruncation
+            });
+
+            var time = new Label
+            {
+                Text = space.LastMessageAtUnixMs > 0
+                    ? SecureChat.App.Views.ConversationVm.FormatTime(space.LastMessageAtUnixMs)
+                    : string.Empty,
+                FontSize = 10,
+                TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
+                HorizontalOptions = LayoutOptions.End,
                 VerticalOptions = LayoutOptions.Center
             };
-            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(6, 4), MinimumHeightRequest = 52 };
-            row.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(38)));
-            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
-            row.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
-            Grid.SetRow(avatar, 0); Grid.SetColumn(avatar, 0); row.Children.Add(avatar);
-            Grid.SetRow(info, 0); Grid.SetColumn(info, 1); row.Children.Add(info);
-            Grid.SetRow(meta, 0); Grid.SetColumn(meta, 2); row.Children.Add(meta);
+            var unread = _unread.TryGetValue(space.Id, out var count) ? count : 0;
+            var badge = new Border
+            {
+                IsVisible = unread > 0,
+                BackgroundColor = (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue,
+                StrokeThickness = 0,
+                Padding = new Thickness(6, 1),
+                HorizontalOptions = LayoutOptions.End,
+                Content = new Label
+                {
+                    Text = unread > 99 ? "99+" : unread.ToString(),
+                    FontSize = 9,
+                    FontAttributes = FontAttributes.Bold,
+                    TextColor = (Color?)Application.Current?.Resources["AccentText"] ?? Colors.White
+                }
+            };
+            badge.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 9 };
+
+            var meta = new VerticalStackLayout { Spacing = 4, VerticalOptions = LayoutOptions.Center };
+            meta.Children.Add(time);
+            meta.Children.Add(badge);
+
+            var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(6, 4), MinimumHeightRequest = 56 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(42)));
+            grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+            grid.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+            Grid.SetColumn(avatar, 0); grid.Children.Add(avatar);
+            Grid.SetColumn(info, 1); grid.Children.Add(info);
+            Grid.SetColumn(meta, 2); grid.Children.Add(meta);
+
+            var row = new Border
+            {
+                StrokeThickness = 0,
+                Padding = 2,
+                BackgroundColor = Colors.Transparent,
+                Content = grid
+            };
+            row.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 };
             var tap = new TapGestureRecognizer();
             tap.Tapped += (_, _) => SelectSpace(space);
             row.GestureRecognizers.Add(tap);
+            _rows[space.Id] = row;
             SpaceGroups.Children.Add(row);
         }
     }
@@ -136,12 +255,22 @@ public partial class DesktopSpacesPage : ContentPage
     private void SelectSpace(SpaceDto space)
     {
         _selected = space;
-        DetailSubtitle.Text = string.Empty;
+        var selectedColor = (Color?)Application.Current?.Resources["AccentSoft"] ?? Colors.Transparent;
+        foreach (var pair in _rows)
+        {
+            pair.Value.BackgroundColor = string.Equals(pair.Key, space.Id, StringComparison.OrdinalIgnoreCase)
+                ? selectedColor
+                : Colors.Transparent;
+        }
+
+        DetailTitle.Text = space.Name;
+        DetailSubtitle.Text = $"{TypeLabel(space.Type)} · {MembersText(space.MemberCount)}";
         DetailBody.IsVisible = true;
         DetailName.Text = space.Name;
         DetailType.TextColor = SecureChat.App.Views.SpaceAvatar.ColorFor(string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);
-        DetailType.Text = space.Type;
-        DetailMembers.Text = $"{space.MemberCount} участников" + (space.TopicCount > 0 ? $", {space.TopicCount} тем" : string.Empty);
+        DetailType.Text = TypeLabel(space.Type);
+        DetailMembers.Text = MembersText(space.MemberCount) +
+            (space.TopicCount > 0 ? " · " + string.Format(Loc.T("space_topics_count", "{0} тем"), space.TopicCount) : string.Empty);
         DetailDescription.Text = space.Description;
     }
 
@@ -224,6 +353,6 @@ public partial class DesktopSpacesPage : ContentPage
 
     private async void OnCreateSpaceClicked(object sender, EventArgs e)
     {
-        await Navigation.PushAsync(new SpacesPage());
+        await Navigation.PushAsync(new SpaceCreatePage());
     }
 }

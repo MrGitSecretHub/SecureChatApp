@@ -1,7 +1,6 @@
 using SecureChat.App.Services;
 using System.Collections.Concurrent;
 using System.ComponentModel;
-using System.Globalization;
 
 namespace SecureChat.App.Views;
 
@@ -188,8 +187,8 @@ public sealed class ConversationVm : INotifyPropertyChanged
         if (day == today.AddDays(-1)) return Loc.T("time_yesterday", "вчера");
         if ((today - day).TotalDays < 7)
         {
-            return day.ToString("ddd", CultureInfo.CurrentCulture);
+            return day.ToString("ddd", Loc.Culture);
         }
-        return day.ToString("d.MM.yy", CultureInfo.CurrentCulture);
+        return day.ToString("d.MM.yy", Loc.Culture);
     }
 }

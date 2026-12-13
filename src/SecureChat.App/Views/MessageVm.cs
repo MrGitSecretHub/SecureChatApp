@@ -1071,7 +1071,8 @@ public sealed class MessageVm : INotifyPropertyChanged
     }
 
     /// <summary>Аватар и имя отправителя внутри пузыря (входящие сообщения).</summary>
-    public bool ShowSenderInfo => !IsMine;
+    /// <summary>В личном чате имя отправителя над каждым пузырём — лишний шум.</summary>
+    public bool ShowSenderInfo => false;
 
     /// <summary>Радиус аватара из настроек оформления.</summary>
     public float AvatarCornerRadius
@@ -1108,18 +1109,25 @@ public sealed class MessageVm : INotifyPropertyChanged
     public ObservableCollection<ReactionChipVm> ReactionChips { get; } = new();
     public bool HasReactions => ReactionChips.Count > 0;
 
-    public Color MetaColor => Res("TextMuted");
+    public Color MetaColor => IsMine
+        ? Color.FromArgb("#CCFFFFFF")
+        : Res("TextMuted");
 
     public Color DeliveryColor => DeliveryStatus switch
     {
-        "Доставлено" => Res("Success"),
-        "Прочитано" => Res("Accent"),
-        "Отправлено" => Res("TextMuted"),
-        "Отправка" => Res("TextMuted"),
+        "Доставлено" => IsMine ? Color.FromArgb("#D9FFFFFF") : Res("Success"),
+        "Прочитано" => IsMine ? Colors.White : Res("Accent"),
+        "Отправлено" => IsMine ? Color.FromArgb("#B3FFFFFF") : Res("TextMuted"),
+        "Отправка" => IsMine ? Color.FromArgb("#B3FFFFFF") : Res("TextMuted"),
         "В очереди" => Res("Warning"),
         "Ошибка" or "Не отправлено" => Res("Danger"),
-        _ => Res("TextDisabled")
+        _ => IsMine ? Color.FromArgb("#99FFFFFF") : Res("TextDisabled")
     };
+
+    /// <summary>Фон вложенных карточек внутри пузыря: на своём — полупрозрачный белый.</summary>
+    public Color InnerSurfaceColor => IsMine
+        ? Color.FromArgb("#26FFFFFF")
+        : Res("SurfaceAlt");
 
     public Style TextStyle => StyleRes(IsMine ? "MessageTextMe" : "MessageTextThem");
     public Style BubbleStyle => StyleRes(IsMine ? "MessageBubbleMe" : "MessageBubbleThem");

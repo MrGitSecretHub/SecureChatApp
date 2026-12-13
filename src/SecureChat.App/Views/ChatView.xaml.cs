@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -34,8 +33,6 @@ public partial class ChatView : ContentView
     private const string PinnedTab = "pinned";
 
     private static readonly string[] ReactionEmojis = { "👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏" };
-
-    private static readonly CultureInfo RuCulture = new("ru-RU");
 
     // Кэш аватаров: base64 → ImageSource, чтобы не переконвертировать
     // одинаковый аватар для каждого сообщения при прокрутке.
@@ -3078,6 +3075,22 @@ public partial class ChatView : ContentView
 
     private void OnCloseClicked(object sender, EventArgs e) => CloseRequested?.Invoke();
 
+    protected override void OnSizeAllocated(double width, double height)
+    {
+        base.OnSizeAllocated(width, height);
+        if (width <= 0)
+        {
+            return;
+        }
+
+        // На широком окне держим читаемую колонку, а не растягиваем
+        // короткие сообщения на весь экран.
+        var inset = Math.Max(0, (width - 960) / 2);
+        MessagesView.Margin = new Thickness(inset, 0);
+        Composer.Margin = new Thickness(inset, 0);
+        HeaderGrid.Padding = new Thickness(14 + inset, 10, 14 + inset, 10);
+    }
+
     private void OnMessagesScrolled(object? sender, ItemsViewScrolledEventArgs e)
     {
         _lastVisibleIndex = e.LastVisibleItemIndex;
@@ -3089,7 +3102,9 @@ public partial class ChatView : ContentView
         }
         var remaining = lastIndex - e.LastVisibleItemIndex;
         ScrollToBottomButton.IsVisible = remaining > 0;
-        ScrollToBottomButton.Text = remaining > 0 ? $"↓ {remaining}" : "↓";
+        ScrollToBottomButton.Text = remaining > 99
+            ? "↓ 99+"
+            : remaining > 0 ? $"↓ {remaining}" : "↓";
 
         // Догружаем предыдущую страницу сообщений у верхней границы.
         // Откладываем на короткий интервал, чтобы не менять коллекцию
@@ -3123,7 +3138,9 @@ public partial class ChatView : ContentView
     {
         var remaining = _messages.Count - 1 - Math.Max(0, _lastVisibleIndex);
         ScrollToBottomButton.IsVisible = remaining > 0;
-        ScrollToBottomButton.Text = remaining > 0 ? $"↓ {remaining}" : "↓";
+        ScrollToBottomButton.Text = remaining > 99
+            ? "↓ 99+"
+            : remaining > 0 ? $"↓ {remaining}" : "↓";
     }
 
     private void OnMessageRowLoaded(object? sender, EventArgs e)
@@ -4620,7 +4637,9 @@ public partial class ChatView : ContentView
             return Loc.T("rs_027", "Вчера");
         }
 
-        return date.ToString("d MMMM yyyy", RuCulture);
+        return date.Year == today.Year
+            ? date.ToString("d MMMM", Loc.Culture)
+            : date.ToString("d MMMM yyyy", Loc.Culture);
     }
 
     private static string Shorten(string text, int maxLength) =>

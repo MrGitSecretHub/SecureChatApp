@@ -345,18 +345,33 @@ public partial class App : Application
             _ => ("16,16,0,16", "16,16,16,0")
         };
 
+        var padding = res.TryGetValue("BubblePadding", out var value) && value is Thickness thickness
+            ? thickness
+            : new Thickness(12, 9);
+        // На широком окне пузырь должен быть читаемой колонкой, а не полоской 320 px.
+        var maxWidth = DeviceInfo.Platform == DevicePlatform.WinUI ? 560d : 320d;
+
         res["MessageBubbleMe"] = BuildBubbleStyle(
             (Color)res["MessageMe"],
             me,
-            LayoutOptions.End);
+            LayoutOptions.End,
+            padding,
+            maxWidth);
 
         res["MessageBubbleThem"] = BuildBubbleStyle(
             (Color)res["MessageThem"],
             them,
-            LayoutOptions.Start);
+            LayoutOptions.Start,
+            padding,
+            maxWidth);
     }
 
-    private static Style BuildBubbleStyle(Color background, string radius, LayoutOptions alignment)
+    private static Style BuildBubbleStyle(
+        Color background,
+        string radius,
+        LayoutOptions alignment,
+        Thickness padding,
+        double maxWidth)
     {
         var corners = radius
             .Split(',')
@@ -381,8 +396,13 @@ public partial class App : Application
             Property = Border.StrokeShapeProperty,
             Value = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = round }
         });
-        style.Setters.Add(new Setter { Property = Border.PaddingProperty, Value = new Thickness(12, 9) });
-        style.Setters.Add(new Setter { Property = Border.MaximumWidthRequestProperty, Value = 320d });
+        style.Setters.Add(new Setter { Property = Border.PaddingProperty, Value = padding });
+        style.Setters.Add(new Setter { Property = Border.MaximumWidthRequestProperty, Value = maxWidth });
+        style.Setters.Add(new Setter
+        {
+            Property = Border.MarginProperty,
+            Value = new Thickness(0, 2, 0, 3)
+        });
         style.Setters.Add(new Setter { Property = Layout.HorizontalOptionsProperty, Value = alignment });
 
         return style;

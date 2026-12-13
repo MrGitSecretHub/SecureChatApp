@@ -2,32 +2,57 @@ using SecureChat.App.Services;
 
 namespace SecureChat.App.Pages;
 
-/// <summary>Встроенный браузер на WebView: открытие ссылок из чатов и сообществ.
-/// На ПК — единая верхняя панель, на Android — адресная строка сверху
-/// и плавающая панель навигации снизу.</summary>
+/// <summary>Встроенный браузер на WebView: стартовый экран, явные состояния
+/// загрузки/ошибки, нормализация URL и история навигации.</summary>
 public partial class BrowserPage : ContentPage
 {
-    private const string HomeUrl = "https://example.com";
+    private const string SearchPrefix = "https://duckduckgo.com/?q=";
     private string? _currentUrl;
-    private readonly List<string> _tabs = new() { HomeUrl };
+    private string? _lastAttemptUrl;
+    private readonly List<string> _tabs = new() { string.Empty };
     private int _activeTab;
-    private readonly ActivityIndicator _loading = new()
-    {
-        IsRunning = false,
-        IsVisible = false,
-        WidthRequest = 20,
-        HeightRequest = 20
-    };
+    private bool _opened;
+    private IDispatcherTimer? _watchdog;
 
     public BrowserPage()
     {
         InitializeComponent();
+        SetStateTexts();
         RebuildTabs();
+        UpdateNavigationButtons();
+        AddressEntry.Text = string.Empty;
+        ShowStartState();
     }
 
     public BrowserPage(string url) : this()
     {
         AddressEntry.Text = url;
+        _lastAttemptUrl = url;
+    }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        if (_opened)
+        {
+            return;
+        }
+
+        _opened = true;
+        if (!string.IsNullOrWhiteSpace(AddressEntry.Text))
+        {
+            _ = NavigateFromAddressAsync();
+        }
+    }
+
+    private void SetStateTexts()
+    {
+        StartTitle.Text = Loc.T("browser_start_title", "Встроенный браузер");
+        StartCaption.Text = Loc.T("browser_start_caption",
+            "Введите адрес или поисковый запрос. Ссылки из чатов открываются здесь.");
+        ErrorTitle.Text = Loc.T("browser_error_title", "Не удалось открыть страницу");
+        ErrorCaption.Text = Loc.T("browser_error_caption",
+            "Проверьте подключение и адрес, затем повторите.");
     }
 
     private void RebuildTabs()
@@ -37,15 +62,13 @@ public partial class BrowserPage : ContentPage
         for (var i = 0; i < _tabs.Count; i++)
         {
             var index = i;
-            var title = ShortTabTitle(_tabs[i]);
             var label = new Label
             {
-                Text = title,
+                Text = ShortTabTitle(_tabs[i]),
                 FontSize = 12,
                 LineBreakMode = LineBreakMode.TailTruncation,
                 VerticalOptions = LayoutOptions.Center,
-                TextColor = (Color)Application.Current!.Resources[
-                    i == _activeTab ? "AccentText" : "TextPrimary"]
+                TextColor = Res(i == _activeTab ? "AccentText" : "TextPrimary")
             };
             var select = new TapGestureRecognizer();
             select.Tapped += (_, _) => SelectTab(index);
@@ -54,21 +77,23 @@ public partial class BrowserPage : ContentPage
             var close = new Button
             {
                 Text = "✕",
-                FontSize = 11,
-                WidthRequest = 22,
+                FontSize = 10,
+                WidthRequest = 24,
+                HeightRequest = 24,
+                MinimumWidthRequest = 24,
+                MinimumHeightRequest = 24,
                 Padding = 0,
                 BackgroundColor = Colors.Transparent,
-                TextColor = (Color)Application.Current!.Resources["TextMuted"]
+                TextColor = Res("TextMuted")
             };
             close.Clicked += (_, _) => CloseTab(index);
 
             var tab = new Border
             {
-                StrokeThickness = 0,
-                Padding = new Thickness(8, 3),
-                BackgroundColor = i == _activeTab
-                    ? (Color)Application.Current!.Resources["Accent"]
-                    : (Color)Application.Current!.Resources["Surface"],
+                StrokeThickness = i == _activeTab ? 1 : 0,
+                Stroke = i == _activeTab ? Res("Accent") : Colors.Transparent,
+                Padding = new Thickness(8, 2),
+                BackgroundColor = Res(i == _activeTab ? "AccentSoft" : "Surface"),
                 Content = new HorizontalStackLayout
                 {
                     Spacing = 4,
@@ -83,17 +108,22 @@ public partial class BrowserPage : ContentPage
             Text = "＋",
             FontSize = 16,
             WidthRequest = 32,
+            HeightRequest = 32,
             Padding = 0,
             BackgroundColor = Colors.Transparent,
-            TextColor = (Color)Application.Current!.Resources["Accent"]
+            TextColor = Res("Accent")
         };
         add.Clicked += (_, _) => NewTab();
         TabsStrip.Children.Add(add);
-        TabsStrip.Children.Add(_loading);
     }
 
     private static string ShortTabTitle(string url)
     {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return Loc.T("browser_new_tab", "Новая вкладка");
+        }
+
         var raw = Uri.TryCreate(url, UriKind.Absolute, out var uri)
             ? uri.Host + uri.PathAndQuery
             : url;
@@ -102,87 +132,155 @@ public partial class BrowserPage : ContentPage
 
     private void SelectTab(int index)
     {
-        if (index < 0 || index >= _tabs.Count) return;
+        if (index < 0 || index >= _tabs.Count)
+        {
+            return;
+        }
+
         _activeTab = index;
-        AddressEntry.Text = _tabs[index];
-        Navigate(_tabs[index]);
         RebuildTabs();
+        var url = _tabs[index];
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            ShowStartState();
+            return;
+        }
+
+        AddressEntry.Text = url;
+        _ = NavigateAsync(url);
     }
 
     private void NewTab()
     {
-        _tabs.Add(HomeUrl);
+        _tabs.Add(string.Empty);
         _activeTab = _tabs.Count - 1;
-        AddressEntry.Text = HomeUrl;
-        Navigate(HomeUrl);
+        AddressEntry.Text = string.Empty;
+        ShowStartState();
         RebuildTabs();
     }
 
     private void CloseTab(int index)
     {
-        if (_tabs.Count <= 1) return;
+        if (index < 0 || index >= _tabs.Count)
+        {
+            return;
+        }
+
         _tabs.RemoveAt(index);
-        if (_activeTab >= _tabs.Count) _activeTab = _tabs.Count - 1;
-        AddressEntry.Text = _tabs[_activeTab];
-        Navigate(_tabs[_activeTab]);
+        if (_tabs.Count == 0)
+        {
+            _tabs.Add(string.Empty);
+            _activeTab = 0;
+            ShowStartState();
+        }
+        else
+        {
+            _activeTab = Math.Min(_activeTab, _tabs.Count - 1);
+            SelectTab(_activeTab);
+        }
+
         RebuildTabs();
     }
 
-    protected override void OnAppearing()
-    {
-        base.OnAppearing();
-        if (string.IsNullOrWhiteSpace(AddressEntry.Text))
-        {
-            AddressEntry.Text = HomeUrl;
-        }
+    private async void OnNavigate(object? sender, EventArgs e) =>
+        await NavigateFromAddressAsync();
 
-        Navigate(AddressEntry.Text);
-    }
-
-    private async void OnNavigate(object? sender, EventArgs e)
+    private async Task NavigateFromAddressAsync()
     {
-        var text = AddressEntry.Text?.Trim();
+        var text = AddressEntry.Text?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
-        if (!text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-            !text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        var normalized = NormalizeInput(text);
+        if (normalized is null)
         {
-            if (text.Contains('.', StringComparison.Ordinal) && !text.Contains(' ', StringComparison.Ordinal))
-            {
-                text = "https://" + text;
-            }
-            else
-            {
-                text = "https://www.google.com/search?q=" + Uri.EscapeDataString(text);
-            }
-
-            AddressEntry.Text = text;
+            await ShowErrorAsync(Loc.T("browser_invalid_url", "Некорректный адрес."));
+            return;
         }
 
-        _tabs[_activeTab] = text;
+        AddressEntry.Text = normalized;
+        _tabs[_activeTab] = normalized;
+        _lastAttemptUrl = normalized;
         RebuildTabs();
-        _loading.IsVisible = true;
-        _loading.IsRunning = true;
+        await NavigateAsync(normalized);
+    }
+
+    private static string? NormalizeInput(string text)
+    {
+        if (Uri.TryCreate(text, UriKind.Absolute, out var absolute) &&
+            (absolute.Scheme == Uri.UriSchemeHttp || absolute.Scheme == Uri.UriSchemeHttps))
+        {
+            return absolute.ToString();
+        }
+
+        if (text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return Uri.TryCreate(text, UriKind.Absolute, out var uri) ? uri.ToString() : null;
+        }
+
+        if (!text.Contains(' ', StringComparison.Ordinal) &&
+            text.Contains('.', StringComparison.Ordinal))
+        {
+            return Uri.TryCreate("https://" + text, UriKind.Absolute, out var uri)
+                ? uri.ToString()
+                : null;
+        }
+
+        return SearchPrefix + Uri.EscapeDataString(text);
+    }
+
+    private async Task NavigateAsync(string url)
+    {
+        if (Connectivity.Current.NetworkAccess != NetworkAccess.Internet)
+        {
+            ShowErrorState(
+                Loc.T("browser_offline_title", "Нет подключения к интернету"),
+                Loc.T("browser_offline_caption", "Проверьте сеть и повторите."));
+            return;
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            await ShowErrorAsync(Loc.T("browser_invalid_url", "Некорректный адрес."));
+            return;
+        }
+
+        _lastAttemptUrl = uri.ToString();
+        SetLoading(true);
+        ErrorState.IsVisible = false;
+        StartState.IsVisible = false;
 
         try
         {
-            Navigate(text);
+            BrowserWebView.Source = new UrlWebViewSource { Url = uri.ToString() };
+            StartWatchdog();
         }
         catch (Exception ex)
         {
-            await this.ShowErrorAsync(ex);
+            await ShowErrorAsync(ex.Message);
         }
     }
 
-    private void Navigate(string url)
+    private void StartWatchdog()
     {
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        _watchdog?.Stop();
+        _watchdog = Dispatcher.CreateTimer();
+        _watchdog.Interval = TimeSpan.FromSeconds(20);
+        _watchdog.Tick += (_, _) =>
         {
-            BrowserWebView.Source = new UrlWebViewSource { Url = uri.ToString() };
-        }
+            _watchdog?.Stop();
+            if (AddressSpinner.IsRunning)
+            {
+                SetLoading(false);
+                ShowErrorState(
+                    Loc.T("browser_timeout_title", "Страница не загрузилась"),
+                    Loc.T("browser_timeout_caption", "Сервер не ответил. Попробуйте снова."));
+            }
+        };
+        _watchdog.Start();
     }
 
     private void OnBackClicked(object sender, EventArgs e)
@@ -203,13 +301,37 @@ public partial class BrowserPage : ContentPage
 
     private void OnReloadClicked(object sender, EventArgs e)
     {
-        BrowserWebView.Reload();
+        var target = _lastAttemptUrl ?? _currentUrl;
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return;
+        }
+
+        SetLoading(true);
+        ErrorState.IsVisible = false;
+        BrowserWebView.Source = new UrlWebViewSource { Url = target };
+        StartWatchdog();
     }
 
     private void OnHomeClicked(object sender, EventArgs e)
     {
-        AddressEntry.Text = HomeUrl;
-        Navigate(HomeUrl);
+        _tabs[_activeTab] = string.Empty;
+        AddressEntry.Text = string.Empty;
+        _currentUrl = null;
+        ShowStartState();
+        RebuildTabs();
+    }
+
+    private async void OnRetryClicked(object sender, EventArgs e)
+    {
+        var target = _lastAttemptUrl ?? _currentUrl;
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            await NavigateAsync(target);
+            return;
+        }
+
+        ShowStartState();
     }
 
     private async void OnOpenExternalClicked(object sender, EventArgs e)
@@ -217,7 +339,14 @@ public partial class BrowserPage : ContentPage
         var url = _currentUrl ?? AddressEntry.Text;
         if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
-            await Launcher.Default.OpenAsync(uri);
+            try
+            {
+                await Launcher.Default.OpenAsync(uri);
+            }
+            catch (Exception ex)
+            {
+                await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+            }
         }
     }
 
@@ -247,6 +376,10 @@ public partial class BrowserPage : ContentPage
             if (!string.IsNullOrWhiteSpace(url))
             {
                 await Clipboard.Default.SetTextAsync(url);
+                await DisplayAlert(
+                    Loc.T("browser_menu", "Действия"),
+                    Loc.T("browser_copied", "Ссылка скопирована"),
+                    "OK");
             }
         }
         else if (string.Equals(action, Loc.T("browser_home", "Домашняя страница"), StringComparison.Ordinal))
@@ -266,41 +399,118 @@ public partial class BrowserPage : ContentPage
             return;
         }
 
-        // Внешние ссылки (например, Telegram) открываем системным браузером,
-        // а встроенный WebView оставляем только для обычных страниц.
-        if (!e.Url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
-            !e.Url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        var url = e.Url ?? string.Empty;
+        if (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            url.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
+            url.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+            url.StartsWith("blob:", StringComparison.OrdinalIgnoreCase))
         {
-            e.Cancel = true;
-            if (Uri.TryCreate(e.Url, UriKind.Absolute, out var uri))
+            return;
+        }
+
+        // mailto:, tel:, intent: и прочие схемы — во внешнее приложение.
+        e.Cancel = true;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            try
             {
                 await Launcher.Default.OpenAsync(uri);
+            }
+            catch
+            {
+                // Нет приложения для этой схемы — просто игнорируем.
             }
         }
     }
 
-    private void OnNavigated(object sender, WebNavigationEventArgs e)
+    private void OnNavigated(object sender, WebNavigatedEventArgs e)
     {
+        _watchdog?.Stop();
+        SetLoading(false);
+
+        if (e.Result is WebNavigationResult.Failure or WebNavigationResult.Timeout)
+        {
+            ShowErrorState(
+                Loc.T("browser_error_title", "Не удалось открыть страницу"),
+                e.Result == WebNavigationResult.Timeout
+                    ? Loc.T("browser_timeout_caption", "Сервер не ответил. Попробуйте снова.")
+                    : Loc.T("browser_error_caption", "Проверьте подключение и адрес, затем повторите."));
+            return;
+        }
+
+        if (e.Result == WebNavigationResult.Cancel)
+        {
+            if (string.IsNullOrWhiteSpace(_currentUrl))
+            {
+                ShowStartState();
+            }
+            return;
+        }
+
+        ShowContentState();
         _currentUrl = e.Url;
-        if (e.Url is not null)
+        if (!string.IsNullOrWhiteSpace(e.Url))
         {
             _tabs[_activeTab] = e.Url;
-            if (AddressEntry.Text != e.Url)
+            _lastAttemptUrl = e.Url;
+            if (AddressEntry.Text != e.Url && !AddressEntry.IsFocused)
             {
                 AddressEntry.Text = e.Url;
             }
             RebuildTabs();
         }
 
-        _loading.IsRunning = false;
-        _loading.IsVisible = false;
-
-        // Индикатор безопасности: замок для HTTPS, глобус для HTTP.
         SecurityIcon.Text = e.Url?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true
             ? "🔒"
-            : "🌐";
+            : "🔓";
+        SecurityIcon.TextColor = Res(e.Url?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true
+            ? "Success"
+            : "Warning");
+        UpdateNavigationButtons();
+    }
 
-        // Доступность кнопок на обеих панелях.
+    private void ShowStartState()
+    {
+        _watchdog?.Stop();
+        SetLoading(false);
+        StartState.IsVisible = true;
+        ErrorState.IsVisible = false;
+        SecurityIcon.Text = "🌐";
+        SecurityIcon.TextColor = Res("TextMuted");
+        UpdateNavigationButtons();
+    }
+
+    private void ShowContentState()
+    {
+        StartState.IsVisible = false;
+        ErrorState.IsVisible = false;
+    }
+
+    private void ShowErrorState(string title, string caption)
+    {
+        _watchdog?.Stop();
+        SetLoading(false);
+        ErrorTitle.Text = title;
+        ErrorCaption.Text = caption;
+        StartState.IsVisible = false;
+        ErrorState.IsVisible = true;
+    }
+
+    private async Task ShowErrorAsync(string message)
+    {
+        ShowErrorState(Loc.T("browser_error_title", "Не удалось открыть страницу"), message);
+        await Task.CompletedTask;
+    }
+
+    private void SetLoading(bool loading)
+    {
+        AddressSpinner.IsVisible = loading;
+        AddressSpinner.IsRunning = loading;
+    }
+
+    private void UpdateNavigationButtons()
+    {
         foreach (var button in new[] { TopBackButton, BottomBackButton })
         {
             button.IsEnabled = BrowserWebView.CanGoBack;
@@ -310,4 +520,18 @@ public partial class BrowserPage : ContentPage
             button.IsEnabled = BrowserWebView.CanGoForward;
         }
     }
+
+    protected override bool OnBackButtonPressed()
+    {
+        if (BrowserWebView.CanGoBack)
+        {
+            BrowserWebView.GoBack();
+            return true;
+        }
+
+        return base.OnBackButtonPressed();
+    }
+
+    private static Color Res(string key) =>
+        (Color)Application.Current!.Resources[key];
 }

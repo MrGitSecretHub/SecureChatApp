@@ -84,7 +84,8 @@
                      InputTransparent="True" />
 
             <!-- Шапка: собеседник и действия -->
-            <Grid Grid.Row="0"
+            <Grid x:Name="HeaderGrid"
+                  Grid.Row="0"
                   ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto"
                   ColumnSpacing="6"
                   Padding="14,10"
@@ -387,7 +388,7 @@
 
                                         <!-- Цитата ответа -->
                                         <Border IsVisible="{Binding HasReplyQuote}"
-                                                BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                BackgroundColor="{Binding InnerSurfaceColor}"
                                                 StrokeThickness="0"
                                                 Padding="8"
                                                 Margin="0,0,0,2">
@@ -505,7 +506,7 @@
                                                              Margin="0,6,0,0"
                                                              HorizontalOptions="Start">
                                             <Border IsVisible="{Binding ShowPreview0}"
-                                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                    BackgroundColor="{Binding InnerSurfaceColor}"
                                                     StrokeThickness="0"
                                                     Padding="8"
                                                     MaximumWidthRequest="260"
@@ -541,7 +542,7 @@
                                                 </VerticalStackLayout>
                                             </Border>
                                             <Border IsVisible="{Binding ShowPreview1}"
-                                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                    BackgroundColor="{Binding InnerSurfaceColor}"
                                                     StrokeThickness="0"
                                                     Padding="8"
                                                     MaximumWidthRequest="260"
@@ -577,7 +578,7 @@
                                                 </VerticalStackLayout>
                                             </Border>
                                             <Border IsVisible="{Binding ShowPreview2}"
-                                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                    BackgroundColor="{Binding InnerSurfaceColor}"
                                                     StrokeThickness="0"
                                                     Padding="8"
                                                     MaximumWidthRequest="260"
@@ -630,8 +631,8 @@
                                                 </Border.StrokeShape>
                                                 <Image Source="{Binding AlbumImage0}"
                                                        Aspect="AspectFill"
-                                                       WidthRequest="150"
-                                                       HeightRequest="150" />
+                                                       WidthRequest="140"
+                                                       HeightRequest="140" />
                                             </Border>
                                             <Border Grid.Row="0"
                                                     Grid.Column="1"
@@ -642,8 +643,8 @@
                                                 </Border.StrokeShape>
                                                 <Image Source="{Binding AlbumImage1}"
                                                        Aspect="AspectFill"
-                                                       WidthRequest="150"
-                                                       HeightRequest="150" />
+                                                       WidthRequest="140"
+                                                       HeightRequest="140" />
                                             </Border>
                                             <Border Grid.Row="1"
                                                     Grid.Column="0"
@@ -654,8 +655,8 @@
                                                 </Border.StrokeShape>
                                                 <Image Source="{Binding AlbumImage2}"
                                                        Aspect="AspectFill"
-                                                       WidthRequest="150"
-                                                       HeightRequest="150" />
+                                                       WidthRequest="140"
+                                                       HeightRequest="140" />
                                             </Border>
                                             <Border Grid.Row="1"
                                                     Grid.Column="1"
@@ -666,8 +667,8 @@
                                                 </Border.StrokeShape>
                                                 <Image Source="{Binding AlbumImage3}"
                                                        Aspect="AspectFill"
-                                                       WidthRequest="150"
-                                                       HeightRequest="150" />
+                                                       WidthRequest="140"
+                                                       HeightRequest="140" />
                                             </Border>
                                             <Label Grid.Row="2"
                                                    Grid.ColumnSpan="2"
@@ -725,7 +726,7 @@
                                                 <Image Source="{Binding DisplayImageSource}"
                                                        IsVisible="{Binding IsStaticImage}"
                                                        Aspect="AspectFit"
-                                                       MaximumWidthRequest="340"
+                                                       MaximumWidthRequest="{OnPlatform WinUI=420, Android=300}"
                                                        MaximumHeightRequest="240"
                                                        HorizontalOptions="Start" />
                                             </Grid>
@@ -787,7 +788,7 @@
 
                                         <!-- Файл -->
                                         <Border IsVisible="{Binding IsFile}"
-                                                BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                BackgroundColor="{Binding InnerSurfaceColor}"
                                                 StrokeThickness="0"
                                                 Padding="10">
                                             <Border.StrokeShape>
@@ -848,7 +849,7 @@
 
                                         <!-- Голосовое сообщение (инлайн-плеер) -->
                                         <Border IsVisible="{Binding IsVoice}"
-                                                BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                BackgroundColor="{Binding InnerSurfaceColor}"
                                                 StrokeThickness="0"
                                                 Padding="10,8">
                                             <Border.StrokeShape>
@@ -929,7 +930,7 @@
                                                    Margin="6,6,0,0" />
                                             <!-- Пока видео грузится — карточка ожидания -->
                                             <Border IsVisible="{Binding IsVideoPending}"
-                                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                    BackgroundColor="{Binding InnerSurfaceColor}"
                                                     StrokeThickness="0"
                                                     Padding="10,8">
                                                 <Border.StrokeShape>
@@ -945,7 +946,7 @@
                                             </Border>
                                             <!-- Большое видео: инлайн-плеер небезопасен по памяти — карточка с ▶ -->
                                             <Border IsVisible="{Binding ShowVideoFallback}"
-                                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                    BackgroundColor="{Binding InnerSurfaceColor}"
                                                     StrokeThickness="0"
                                                     Padding="10,8">
                                                 <Border.StrokeShape>
@@ -1284,7 +1285,8 @@
             </Border>
 
             <!-- Поле ввода -->
-            <Border Grid.Row="7"
+            <Border x:Name="Composer"
+                    Grid.Row="7"
                     BackgroundColor="{DynamicResource SurfaceAlt}"
                     StrokeThickness="0"
                     Padding="8,10">

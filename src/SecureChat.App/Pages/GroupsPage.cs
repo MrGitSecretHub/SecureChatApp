@@ -172,7 +172,7 @@ public sealed class GroupsPage : ContentPage
             WidthRequest = 42,
             HeightRequest = 42,
             StrokeThickness = 0,
-            BackgroundColor = SecureChat.App.Views.ContactAvatar.ColorFor(space.OwnerUsername),
+            BackgroundColor = SecureChat.App.Views.SpaceAvatar.ColorFor(space.Id),
             VerticalOptions = LayoutOptions.Center
         };
         avatar.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 21 };
@@ -201,7 +201,7 @@ public sealed class GroupsPage : ContentPage
         });
         if (unread > 0)
         {
-            titleRow.Children.Add(new Border
+            var badge = new Border
             {
                 BackgroundColor = (Color)Application.Current!.Resources["Accent"],
                 StrokeThickness = 0,
@@ -213,7 +213,9 @@ public sealed class GroupsPage : ContentPage
                     FontSize = 10,
                     TextColor = (Color)Application.Current!.Resources["AccentText"]
                 }
-            });
+            };
+            badge.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 9 };
+            titleRow.Children.Add(badge);
         }
 
         var text = new VerticalStackLayout
@@ -232,9 +234,12 @@ public sealed class GroupsPage : ContentPage
                 },
                 new Label
                 {
-                    Text = $"{space.MemberCount} · {space.TopicCount}",
+                    Text = SpaceMembersText(space.MemberCount) +
+                           (space.TopicCount > 0
+                               ? " · " + string.Format(Loc.T("space_topics_count", "{0} тем"), space.TopicCount)
+                               : string.Empty),
                     FontSize = 10,
-                    TextColor = (Color)Application.Current!.Resources["TextPrimary"]
+                    TextColor = (Color)Application.Current!.Resources["TextMuted"]
                 }
             }
         };
@@ -289,10 +294,21 @@ public sealed class GroupsPage : ContentPage
 
     private static string TypeLabel(string type) => type switch
     {
-        var value when string.Equals(value, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase) => "Группа",
-        var value when string.Equals(value, SpaceTypes.Channel, StringComparison.OrdinalIgnoreCase) => "Канал",
-        var value when string.Equals(value, SpaceTypes.Forum, StringComparison.OrdinalIgnoreCase) => "Форум",
-        _ => "Сообщество"
+        var value when string.Equals(value, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase) =>
+            Loc.T("space_type_group", "Группа"),
+        var value when string.Equals(value, SpaceTypes.Channel, StringComparison.OrdinalIgnoreCase) =>
+            Loc.T("space_type_channel", "Канал"),
+        var value when string.Equals(value, SpaceTypes.Forum, StringComparison.OrdinalIgnoreCase) =>
+            Loc.T("space_type_forum", "Форум"),
+        _ => Loc.T("space_type_community", "Сообщество")
+    };
+
+    private static string SpaceMembersText(int count) => count switch
+    {
+        <= 0 => Loc.T("space_no_members", "Нет участников"),
+        1 => $"{count} " + Loc.T("space_member_one", "участник"),
+        >= 2 and <= 4 => $"{count} " + Loc.T("space_member_few", "участника"),
+        _ => $"{count} " + Loc.T("space_member_many", "участников")
     };
 
     private async void OnCreateClicked(object? sender, EventArgs e)

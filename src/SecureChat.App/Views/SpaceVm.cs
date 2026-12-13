@@ -41,10 +41,10 @@ public sealed class SpaceVm
     {
         var typeBadge = source.Type switch
         {
-            SpaceTypes.Channel => "Канал",
-            SpaceTypes.Community => "Сообщество",
-            SpaceTypes.Forum => "Форум",
-            _ => "Группа"
+            SpaceTypes.Channel => Loc.T("space_type_channel", "Канал"),
+            SpaceTypes.Community => Loc.T("space_type_community", "Сообщество"),
+            SpaceTypes.Forum => Loc.T("space_type_forum", "Форум"),
+            _ => Loc.T("space_type_group", "Группа")
         };
 
         var icon = source.Type switch
@@ -55,18 +55,22 @@ public sealed class SpaceVm
             _ => "👥"
         };
 
-        var members = source.MemberCount > 0
-            ? $"{source.MemberCount} участников"
-            : "Нет участников";
+        var members = source.MemberCount switch
+        {
+            <= 0 => Loc.T("space_no_members", "Нет участников"),
+            1 => $"{source.MemberCount} " + Loc.T("space_member_one", "участник"),
+            >= 2 and <= 4 => $"{source.MemberCount} " + Loc.T("space_member_few", "участника"),
+            _ => $"{source.MemberCount} " + Loc.T("space_member_many", "участников")
+        };
 
         if (source.TopicCount > 0)
         {
-            members += $", {source.TopicCount} тем";
+            members += " · " + string.Format(
+                Loc.T("space_topics_count", "{0} тем"), source.TopicCount);
         }
 
         var time = source.LastMessageAtUnixMs > 0
-            ? DateTimeOffset.FromUnixTimeMilliseconds(source.LastMessageAtUnixMs)
-                .ToLocalTime().ToString("dd.MM HH:mm")
+            ? ConversationVm.FormatTime(source.LastMessageAtUnixMs)
             : string.Empty;
 
         return new SpaceVm

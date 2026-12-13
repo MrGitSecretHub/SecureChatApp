@@ -7,11 +7,9 @@
 
     <Grid RowDefinitions="Auto,Auto,*,Auto">
 
-        <!-- ==== ВЕРХНЯЯ ПАНЕЛЬ ====
-             Windows: ← → ⟳ | адрес | 🔒 | ⧉ | ⋮
-             Android:  адрес | ⧉ | ⋮   (навигация в плавающей панели снизу) -->
+        <!-- ==== ВЕРХНЯЯ ПАНЕЛЬ ==== -->
         <Grid Grid.Row="0"
-              ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto,Auto"
+              ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto"
               ColumnSpacing="4"
               Padding="10,8"
               BackgroundColor="{DynamicResource Surface}">
@@ -22,6 +20,7 @@
                     FontSize="18"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnBackClicked"
+                    SemanticProperties.Description="Назад"
                     IsVisible="{OnPlatform WinUI=True, Android=False}" />
 
             <Button x:Name="TopForwardButton"
@@ -30,6 +29,7 @@
                     FontSize="18"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnForwardClicked"
+                    SemanticProperties.Description="Вперёд"
                     IsVisible="{OnPlatform WinUI=True, Android=False}" />
 
             <Button x:Name="TopReloadButton"
@@ -38,43 +38,71 @@
                     FontSize="18"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnReloadClicked"
+                    SemanticProperties.Description="Обновить"
                     IsVisible="{OnPlatform WinUI=True, Android=False}" />
 
             <Button Grid.Column="3"
-                    Text="🏠"
-                    FontSize="17"
+                    Text="⌂"
+                    FontSize="18"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnHomeClicked"
+                    SemanticProperties.Description="Домой"
                     IsVisible="{OnPlatform WinUI=True, Android=False}" />
 
-            <Entry x:Name="AddressEntry"
-                   Grid.Column="4"
-                   Placeholder="https://example.com"
-                   Keyboard="Url"
-                   ReturnType="Go"
-                   Completed="OnNavigate" />
-
-            <Label x:Name="SecurityIcon"
-                   Grid.Column="5"
-                   Text="🔒"
-                   FontSize="14"
-                   VerticalOptions="Center"
-                   IsVisible="{OnPlatform WinUI=True, Android=False}" />
+            <Border Grid.Column="4"
+                    HeightRequest="40"
+                    Padding="10,0"
+                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                    Stroke="{DynamicResource BorderColor}"
+                    StrokeThickness="1"
+                    VerticalOptions="Center">
+                <Border.StrokeShape>
+                    <RoundRectangle CornerRadius="20" />
+                </Border.StrokeShape>
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                    <Label x:Name="SecurityIcon"
+                           Grid.Column="0"
+                           Text="🌐"
+                           FontSize="13"
+                           VerticalOptions="Center" />
+                    <Entry x:Name="AddressEntry"
+                           Grid.Column="1"
+                           Placeholder="Введите адрес или поиск"
+                           Keyboard="Url"
+                           ReturnType="Go"
+                           BackgroundColor="Transparent"
+                           ClearButtonVisibility="WhileEditing"
+                           IsSpellCheckEnabled="False"
+                           IsTextPredictionEnabled="False"
+                           FontSize="13"
+                           VerticalOptions="Center"
+                           Completed="OnNavigate" />
+                    <ActivityIndicator x:Name="AddressSpinner"
+                                       Grid.Column="2"
+                                       IsRunning="False"
+                                       IsVisible="False"
+                                       WidthRequest="16"
+                                       HeightRequest="16"
+                                       Color="{DynamicResource Accent}" />
+                </Grid>
+            </Border>
 
             <Button x:Name="OpenExternalButton"
-                    Grid.Column="7"
+                    Grid.Column="5"
                     Text="⧉"
                     FontSize="18"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnOpenExternalClicked"
+                    SemanticProperties.Description="{DynamicResource s_browser_external}"
                     ToolTipProperties.Text="{DynamicResource s_browser_external}" />
 
             <Button x:Name="MenuButton"
-                    Grid.Column="8"
+                    Grid.Column="6"
                     Text="⋯"
                     FontSize="20"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnMenuClicked"
+                    SemanticProperties.Description="{DynamicResource s_browser_menu}"
                     ToolTipProperties.Text="{DynamicResource s_browser_menu}" />
         </Grid>
 
@@ -84,14 +112,55 @@
                 BackgroundColor="{DynamicResource SurfaceAlt}"
                 StrokeThickness="0"
                 Padding="6,4">
-            <HorizontalStackLayout x:Name="TabsStrip" Spacing="4" />
+            <ScrollView Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
+                <HorizontalStackLayout x:Name="TabsStrip" Spacing="4" />
+            </ScrollView>
         </Border>
 
-        <!-- ==== СТРАНИЦА ==== -->
-        <WebView Grid.Row="2"
-                 x:Name="BrowserWebView"
-                 Navigating="OnNavigating"
-                 Navigated="OnNavigated" />
+        <!-- ==== СТРАНИЦА + СОСТОЯНИЯ ==== -->
+        <Grid Grid.Row="2">
+            <WebView x:Name="BrowserWebView"
+                     BackgroundColor="{DynamicResource PageBackground}"
+                     Navigating="OnNavigating"
+                     Navigated="OnNavigated" />
+
+            <!-- Стартовый экран: не оставляем пустой чёрный WebView -->
+            <Grid x:Name="StartState"
+                  BackgroundColor="{DynamicResource PageBackground}">
+                <VerticalStackLayout Style="{DynamicResource EmptyStateCard}"
+                                     VerticalOptions="Center"
+                                     HorizontalOptions="Center"
+                                     MaximumWidthRequest="420">
+                    <Label Text="🌐" Style="{DynamicResource EmptyStateIcon}" />
+                    <Label x:Name="StartTitle" Style="{DynamicResource EmptyStateTitle}" />
+                    <Label x:Name="StartCaption"
+                           Style="{DynamicResource EmptyStateCaption}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
+            </Grid>
+
+            <!-- Ошибка загрузки -->
+            <Grid x:Name="ErrorState"
+                  IsVisible="False"
+                  BackgroundColor="{DynamicResource PageBackground}">
+                <VerticalStackLayout Style="{DynamicResource EmptyStateCard}"
+                                     VerticalOptions="Center"
+                                     HorizontalOptions="Center"
+                                     MaximumWidthRequest="420">
+                    <Label Text="⚠️" Style="{DynamicResource EmptyStateIcon}" />
+                    <Label x:Name="ErrorTitle" Style="{DynamicResource EmptyStateTitle}" />
+                    <Label x:Name="ErrorCaption"
+                           Style="{DynamicResource EmptyStateCaption}"
+                           HorizontalTextAlignment="Center" />
+                    <Button Text="Повторить"
+                            Style="{DynamicResource PrimaryButton}"
+                            Clicked="OnRetryClicked" />
+                    <Button Text="{DynamicResource s_browser_external}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnOpenExternalClicked" />
+                </VerticalStackLayout>
+            </Grid>
+        </Grid>
 
         <!-- ==== НИЖНЯЯ ПЛАВАЮЩАЯ ПАНЕЛЬ (только Android) ==== -->
         <Border Grid.Row="3"
@@ -116,7 +185,7 @@
                         FontSize="20"
                         Style="{DynamicResource GhostButton}"
                         Clicked="OnReloadClicked" />
-                <Button Text="🏠"
+                <Button Text="⌂"
                         FontSize="20"
                         Style="{DynamicResource GhostButton}"
                         Clicked="OnHomeClicked" />
