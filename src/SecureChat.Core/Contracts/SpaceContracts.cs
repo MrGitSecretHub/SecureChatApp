@@ -26,6 +26,23 @@ public sealed class CreateSpaceRequest
     public bool IsPublic { get; set; }
     public bool IsHidden { get; set; }
     public List<string> Members { get; set; } = new();
+
+    /// <summary>ID, сгенерированный клиентом: конверты ключа привязаны к нему.</summary>
+    public string? SpaceId { get; set; }
+
+    /// <summary>
+    /// Конверты общего ключа для создателя и приглашённых, уже зашифрованные
+    /// на клиенте. Сервер только хранит их и не знает сам ключ.
+    /// Ключ — UserId, значение — JSON SpaceKeyEnvelope.
+    /// </summary>
+    public Dictionary<string, string> KeyEnvelopes { get; set; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>Клиентская ротация ключа пространства.</summary>
+public sealed class RotateSpaceKeyRequest
+{
+    public required string SpaceId { get; set; }
+    public Dictionary<string, string> Envelopes { get; set; } = new(StringComparer.Ordinal);
 }
 
 public sealed class UpdateSpaceRequest

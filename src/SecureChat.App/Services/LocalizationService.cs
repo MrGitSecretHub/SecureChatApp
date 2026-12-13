@@ -45,6 +45,12 @@ public sealed class LocalizationService
 
     public string Language { get; private set; } = "en";
 
+    /// <summary>Направление интерфейса для текущего языка.</summary>
+    public static FlowDirection CurrentFlow =>
+        string.Equals(AppServices.Get<LocalizationService>().Language, "ar", StringComparison.Ordinal)
+            ? FlowDirection.RightToLeft
+            : FlowDirection.LeftToRight;
+
     public LocalizationService(SecretStore secrets)
     {
         _secrets = secrets;
@@ -144,6 +150,15 @@ public sealed class LocalizationService
         }
 
         app.Resources.MergedDictionaries.Add(_dictionary);
+
+        // Арабский — RTL. FlowDirection наследуют страницы и новые окна;
+        // уже открытые окна обновляем отдельно.
+        var flow = CurrentFlow;
+        foreach (var window in app.Windows)
+        {
+            window.FlowDirection = flow;
+        }
+
         LanguageChanged?.Invoke();
     }
 

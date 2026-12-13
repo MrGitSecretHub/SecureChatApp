@@ -240,6 +240,8 @@ public sealed class AppSession
         Identity = identity;
         Token = auth.Token;
         ServerUrl = NormalizeServerUrl(serverUrl);
+        // Профиль с сервера — источник аватара для всех экранов и синхронизации.
+        AvatarBase64 = auth.User?.AvatarBase64 ?? string.Empty;
         RestoredOffline = false;
     }
 

@@ -68,8 +68,14 @@ public sealed class GroupsPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        _ = LoadAsync();
+        if (DateTime.UtcNow - _lastLoadUtc > TimeSpan.FromSeconds(45))
+        {
+            _ = LoadAsync();
+        }
     }
+
+    private DateTime _lastLoadUtc;
+    private string _lastSignature = string.Empty;
 
     private static string IconFor(string type) => type switch
     {
@@ -83,7 +89,6 @@ public sealed class GroupsPage : ContentPage
     {
         if (_loading) return;
         _loading = true;
-        _list.Children.Clear();
         try
         {
             var typeFilter = _filter.SelectedIndex switch
@@ -110,6 +115,20 @@ public sealed class GroupsPage : ContentPage
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ToList();
 
+            var signature = string.Join("|", groups.Select(group =>
+            {
+                unreadBySpace.TryGetValue(group.Id, out var unread);
+                return $"{group.Id}:{group.Name}:{group.MemberCount}:{group.LastMessageAtUnixMs}:{unread}";
+            }));
+            if (signature == _lastSignature)
+            {
+                _lastLoadUtc = DateTime.UtcNow;
+                return;
+            }
+
+            _lastSignature = signature;
+            _lastLoadUtc = DateTime.UtcNow;
+            _list.Children.Clear();
             if (groups.Count == 0)
             {
                 _list.Children.Add(new Label
@@ -130,7 +149,10 @@ public sealed class GroupsPage : ContentPage
         }
         catch (Exception ex)
         {
-            _list.Children.Add(new Label { Text = ex.Message, FontSize = 12 });
+            if (_list.Children.Count == 0)
+            {
+                _list.Children.Add(new Label { Text = ex.Message, FontSize = 12 });
+            }
         }
         finally
         {
@@ -250,15 +272,10 @@ public sealed class GroupsPage : ContentPage
         {
             try
             {
-                if (string.Equals(space.Type, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase))
-                {
-                    await Navigation.PushAsync(new GroupChatPage(space));
-                }
-                else
-                {
-                    await Navigation.PushAsync(new SpaceChatPage(
-                        space.Id, space.Name, space.Type, space.CanPost));
-                }
+                // Все типы пространств открываем одним экраном: он умеет
+                // вложения, реакции, форум и живое обновление без polling.
+                await Navigation.PushAsync(new SpaceChatPage(
+                    space.Id, space.Name, space.Type, space.CanPost));
             }
             catch (Exception ex)
             {
@@ -304,7 +321,8 @@ public sealed class GroupsPage : ContentPage
                 name.Trim(), SpaceTypes.Group, string.Empty, isPublic: false, members);
             if (space is not null)
             {
-                await Navigation.PushAsync(new GroupChatPage(space));
+                await Navigation.PushAsync(new SpaceChatPage(
+                    space.Id, space.Name, space.Type, space.CanPost));
             }
         }
         catch (Exception ex)

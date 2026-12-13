@@ -154,6 +154,13 @@ public sealed class TcpTopicDeleteRequest
     public required string TopicId { get; set; }
 }
 
+/// <summary>Ротация ключа пространства на клиенте.</summary>
+public sealed class TcpSpaceKeyRotateRequest
+{
+    public required string SpaceId { get; set; }
+    public Dictionary<string, string> Envelopes { get; set; } = new(StringComparer.Ordinal);
+}
+
 /// <summary>Изменение названия и описания пространства.</summary>
 public sealed class TcpSpaceUpdateRequest
 {

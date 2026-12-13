@@ -99,16 +99,25 @@
                         Clicked="OnImportKeysClicked" />
             </VerticalStackLayout>
 
-                <ActivityIndicator x:Name="BusyIndicator"
-                                   IsRunning="False"
-                                           IsVisible="False"
-                                           Color="{DynamicResource Accent}" />
-
-                        <Label x:Name="StatusLabel"
-                               FontSize="13"
-                               TextColor="{DynamicResource Danger}"
-                               IsVisible="False"
-                               LineBreakMode="WordWrap" />
+                <!-- Фиксированная высота: появление спиннера/ошибки
+                     не сдвигает форму входа. -->
+                <Grid MinimumHeightRequest="24"
+                      ColumnDefinitions="Auto,*"
+                      ColumnSpacing="6">
+                    <ActivityIndicator x:Name="BusyIndicator"
+                                       Grid.Column="0"
+                                       IsRunning="False"
+                                       IsVisible="False"
+                                       VerticalOptions="Center"
+                                       Color="{DynamicResource Accent}" />
+                    <Label x:Name="StatusLabel"
+                           Grid.Column="1"
+                           FontSize="13"
+                           TextColor="{DynamicResource Danger}"
+                           IsVisible="False"
+                           VerticalOptions="Center"
+                           LineBreakMode="WordWrap" />
+                </Grid>
                     </VerticalStackLayout>
                 </Border>
 

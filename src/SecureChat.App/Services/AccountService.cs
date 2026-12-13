@@ -222,6 +222,13 @@ public sealed class AccountService
             return false;
         }
 
+        // HTTP-сессию не восстанавливаем автоматически: пользователь должен
+        // каждый раз явно подтвердить небезопасный режим.
+        if (saved.ServerUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         var identity = await _sessionStore.LoadIdentityAsync(saved.Username);
         if (identity is null)
         {
@@ -458,21 +465,4 @@ public sealed class AccountService
         }
     }
 
-    private static bool IsValidEmail(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        try
-        {
-            var addr = new System.Net.Mail.MailAddress(value);
-            return addr.Address == value;
-        }
-        catch
-        {
-            return false;
-        }
-    }
 }

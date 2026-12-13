@@ -22,6 +22,7 @@ public sealed class DiscoverPage : ContentPage
     private List<UserProfileDto>? _cachedUsers;
     private List<SpaceDto>? _cachedSpaces;
     private int _loadVersion;
+    private DateTime _lastLoadUtc;
 
     public DiscoverPage()
     {
@@ -66,6 +67,15 @@ public sealed class DiscoverPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+
+        // Возврат с профиля не должен заново качать каталог.
+        if (_cachedUsers is not null &&
+            _cachedSpaces is not null &&
+            DateTime.UtcNow - _lastLoadUtc < TimeSpan.FromMinutes(2))
+        {
+            return;
+        }
+
         _cachedUsers = null;
         _cachedSpaces = null;
         _ = LoadAllAsync();
@@ -81,6 +91,7 @@ public sealed class DiscoverPage : ContentPage
 
         BuildPeopleRows(await usersTask);
         BuildSpacesRows(await spacesTask);
+        _lastLoadUtc = DateTime.UtcNow;
         SwitchScope();
         FilterRows();
     }

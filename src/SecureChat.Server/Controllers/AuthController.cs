@@ -66,9 +66,6 @@ public sealed class AuthController : ControllerBase
             });
         }
 
-        // E-mail больше не используется: восстановление только по сид-коду.
-        string? email = null;
-
         if (!IsValidAuthSecret(request.AuthSecret))
         {
             return BadRequest(new ApiError { Error = "Некорректный auth-secret." });
@@ -99,7 +96,6 @@ public sealed class AuthController : ControllerBase
         {
             Id = Guid.NewGuid().ToString("N"),
             Username = username,
-            Email = email,
             AuthHash = hash,
             AuthSalt = salt,
             EncryptionPublicKey = request.EncryptionPublicKey,
@@ -136,27 +132,19 @@ public sealed class AuthController : ControllerBase
         var locked = CheckLocked(guardKey);
         if (locked is not null) return locked;
 
-        UserRecord? user;
-        if (login.Contains('@') && IsValidEmail(login))
-        {
-            user = await _repository.GetUserByEmailAsync(login, cancellationToken);
-        }
-        else
-        {
-            user = await _repository.GetUserByUsernameAsync(login, cancellationToken);
-        }
+        var user = await _repository.GetUserByUsernameAsync(login, cancellationToken);
 
         if (user is null || !IsValidAuthSecret(request.AuthSecret))
         {
             _hasher.VerifyDummy(request.AuthSecret ?? string.Empty);
             _guard.RecordFailure(guardKey);
-            return Unauthorized(new ApiError { Error = "Неверное имя пользователя/почта или пароль." });
+            return Unauthorized(new ApiError { Error = "Неверное имя пользователя или пароль." });
         }
 
         if (!_hasher.Verify(request.AuthSecret, user.AuthHash, user.AuthSalt))
         {
             _guard.RecordFailure(guardKey);
-            return Unauthorized(new ApiError { Error = "Неверное имя пользователя/почта или пароль." });
+            return Unauthorized(new ApiError { Error = "Неверное имя пользователя или пароль." });
         }
 
         _guard.Reset(guardKey);
@@ -170,8 +158,7 @@ public sealed class AuthController : ControllerBase
             await _repository.SetPushTopicAsync(user.Id, user.PushTopic, cancellationToken);
         }
 
-        // Старые аккаунты могли не иметь резервного кода: выдаём при первом входе,
-        // чтобы пользователь сохранил его и мог восстановить доступ без почты.
+        // Старые аккаунты могли не иметь сид-кода: выдаём при первом входе.
         var recoveryCode = await EnsureRecoveryCodeAsync(user, cancellationToken);
 
         return Ok(new AuthResponse
@@ -182,7 +169,7 @@ public sealed class AuthController : ControllerBase
         });
     }
 
-    /// <summary>Сброс пароля по резервному коду — без e-mail и SMTP.</summary>
+    /// <summary>Сброс пароля по сид-коду.</summary>
     [HttpPost("recover")]
     [AllowAnonymous]
     public async Task<IActionResult> Recover(
@@ -200,9 +187,7 @@ public sealed class AuthController : ControllerBase
             return BadRequest(new ApiError { Error = "Некорректные данные восстановления." });
         }
 
-        var user = username.Contains('@') && IsValidEmail(username)
-            ? await _repository.GetUserByEmailAsync(username, cancellationToken)
-            : await _repository.GetUserByUsernameAsync(username, cancellationToken);
+        var user = await _repository.GetUserByUsernameAsync(username, cancellationToken);
 
         var normalized = RecoveryCode.Normalize(request.RecoveryCode);
         if (user?.RecoveryHash is null || user.RecoverySalt is null ||
@@ -378,24 +363,6 @@ public sealed class AuthController : ControllerBase
 
         _logger.LogInformation("Аккаунт {Username} удалён", user.Username);
         return NoContent();
-    }
-
-    private static bool IsValidEmail(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        try
-        {
-            var addr = new System.Net.Mail.MailAddress(value);
-            return addr.Address == value;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     [HttpGet("me")]

@@ -239,8 +239,8 @@ public partial class App : Application
         var isAndroid = DeviceInfo.Platform == DevicePlatform.Android;
         res["FontFamilyMessage"] = session.MessageFont switch
         {
-            "С засечками" => isWindows ? "Georgia" : isAndroid ? "serif" : "Georgia",
-            "Моноширинный" => isWindows ? "Consolas" : isAndroid ? "monospace" : "Menlo",
+            "serif" or "С засечками" => isWindows ? "Georgia" : isAndroid ? "serif" : "Georgia",
+            "mono" or "Моноширинный" => isWindows ? "Consolas" : isAndroid ? "monospace" : "Menlo",
             _ => isWindows ? "Segoe UI Variable" : isAndroid ? "sans-serif" : "SF Pro Text"
         };
 
@@ -340,8 +340,8 @@ public partial class App : Application
     {
         var (me, them) = shape switch
         {
-            "Прямая" => ("0,0,0,0", "0,0,0,0"),
-            "Мягкая" => ("8,8,0,8", "8,8,8,0"),
+            "straight" or "Прямая" => ("0,0,0,0", "0,0,0,0"),
+            "soft" or "Мягкая" => ("8,8,0,8", "8,8,8,0"),
             _ => ("16,16,0,16", "16,16,16,0")
         };
 
@@ -392,8 +392,8 @@ public partial class App : Application
     {
         (Thickness bubble, Thickness row) = density switch
         {
-            "Компактная" => (new Thickness(10, 6), new Thickness(12, 2)),
-            "Просторная" => (new Thickness(16, 12), new Thickness(16, 5)),
+            "compact" or "Компактная" => (new Thickness(10, 6), new Thickness(12, 2)),
+            "spacious" or "Просторная" => (new Thickness(16, 12), new Thickness(16, 5)),
             _ => (new Thickness(12, 9), new Thickness(14, 3))
         };
 
@@ -559,8 +559,8 @@ public partial class App : Application
     {
         (double body, double caption, double message, double title, double heading) = scale switch
         {
-            "Маленький" => (13, 11, 14, 15, 18),
-            "Крупный" => (16, 13, 17, 18, 22),
+            "small" or "Маленький" => (13, 11, 14, 15, 18),
+            "large" or "Крупный" => (16, 13, 17, 18, 22),
             _ => (14, 12, 15, 16, 20)
         };
 
@@ -755,7 +755,8 @@ public partial class App : Application
 
         var window = new Window(new NavigationPage(AppServices.Get<LoginPage>()))
         {
-            Title = "SecureChat"
+            Title = "SecureChat",
+            FlowDirection = LocalizationService.CurrentFlow
         };
         _trayWindow = window;
 

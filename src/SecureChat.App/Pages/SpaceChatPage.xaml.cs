@@ -68,6 +68,11 @@ public partial class SpaceChatPage : ContentPage
     // Переход к упоминаниям и ответам: список целевых сообщений лент + курсор.
     private readonly List<SpaceMessageVm> _mentionTargets = new();
     private int _mentionCursor = -1;
+    private int _lastVisibleIndex = -1;
+    private string? _editingMessageId;
+    private int _loadGeneration;
+    private static readonly SemaphoreSlim MediaDownloadLimiter = new(3);
+    private readonly HashSet<string> _downloadingMedia = new(StringComparer.Ordinal);
 
     /// <summary>Очередь отправки медиа в пространстве.</summary>
     private readonly ObservableCollection<PendingMediaItem> _pendingMedia = new();
@@ -81,6 +86,8 @@ public partial class SpaceChatPage : ContentPage
     public sealed class PendingMediaItem : INotifyPropertyChanged
     {
         public string Id { get; } = Guid.NewGuid().ToString("N");
+        public string SpaceId { get; set; } = string.Empty;
+        public string? TopicId { get; set; }
         public string FileName { get; set; } = string.Empty;
         public string ContentType { get; set; } = string.Empty;
         public byte[] Data { get; set; } = Array.Empty<byte>();
@@ -242,6 +249,8 @@ public partial class SpaceChatPage : ContentPage
         base.OnDisappearing();
         CancelSendLongPress();
         StopVoicePlayback();
+        StopKeyRetryTimer();
+        StopSpaceRefreshTimer();
         _spaces.SpaceMessageReceived -= OnSpaceMessageReceived;
         _spaces.SpaceMessageUpdated -= OnSpaceMessageUpdated;
         _spaces.SpaceMessageDeleted -= OnSpaceMessageDeleted;
@@ -260,6 +269,13 @@ public partial class SpaceChatPage : ContentPage
         if (connected)
         {
             MainThread.BeginInvokeOnMainThread(() => OfflineBanner.IsVisible = false);
+            // После обрыва догоняем пропущенные сообщения без ожидания
+            // перезахода в пространство.
+            _ = MergeNewMessagesAsync();
+            if (KeyWaitBanner.IsVisible)
+            {
+                _ = RequestKeyAsync();
+            }
         }
     }
 
@@ -370,15 +386,38 @@ public partial class SpaceChatPage : ContentPage
         });
     }
 
-    private async Task ShowHintAsync(string text, bool isError)
+    private int _activityVersion;
+
+    private Task ShowHintAsync(string text, bool isError) =>
+        ShowActivityAsync(
+            text,
+            isError
+                ? (Color?)Application.Current?.Resources["Danger"] ?? Colors.Red
+                : (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue,
+            2600);
+
+    private async Task ShowActivityAsync(string text, Color color, uint duration)
     {
+        var version = ++_activityVersion;
+        ActivityLabel.CancelAnimations();
         ActivityLabel.Text = text;
-        ActivityLabel.TextColor = isError
-            ? (Color?)Application.Current?.Resources["Danger"] ?? Colors.Red
-            : (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue;
+        ActivityLabel.TextColor = color;
         ActivityLabel.IsVisible = true;
         ActivityLabel.Opacity = 1;
-        try { await ActivityLabel.FadeTo(0, 2600); } catch { }
+        try
+        {
+            await ActivityLabel.FadeTo(0, duration);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (version != _activityVersion)
+        {
+            return;
+        }
+
         ActivityLabel.IsVisible = false;
         ActivityLabel.Opacity = 1;
     }
@@ -395,18 +434,12 @@ public partial class SpaceChatPage : ContentPage
             "seen" => "act_seen",
             _ => "rs_006"
         };
-        MainThread.BeginInvokeOnMainThread(async () =>
+        MainThread.BeginInvokeOnMainThread(() =>
         {
-            ActivityLabel.Text = string.Format(Loc.T(key), username);
-            ActivityLabel.IsVisible = true;
-            ActivityLabel.Opacity = 1;
-            try
-            {
-                await ActivityLabel.FadeTo(0, 400);
-            }
-            catch { }
-            ActivityLabel.IsVisible = false;
-            ActivityLabel.Opacity = 1;
+            _ = ShowActivityAsync(
+                string.Format(Loc.T(key), username),
+                (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
+                900);
         });
     }
 
@@ -415,6 +448,7 @@ public partial class SpaceChatPage : ContentPage
 
     private async Task LoadAsync()
     {
+        var generation = ++_loadGeneration;
         try
         {
             // Все независимые запросы (участники, mute, описание, темы, ключ,
@@ -431,6 +465,11 @@ public partial class SpaceChatPage : ContentPage
             // Кэш показываем сразу, но только если сеть ещё не ответила —
             // иначе получаем двойную сборку ленты и лишнюю нагрузку на UI.
             var cachedPrecheck = await cachedTask;
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
             if (cachedPrecheck.Count > 0 && !remoteTask.IsCompletedSuccessfully)
             {
                 var cachedFeed = new List<SpaceMessageVm>();
@@ -449,9 +488,11 @@ public partial class SpaceChatPage : ContentPage
                 if (cachedFeed.Count > 0)
                 {
                     _messages.Clear();
+                    _lastVisibleIndex = -1;
                     foreach (var item in cachedFeed) _messages.Add(item);
                     _loadedTopicId = _topicId;
                     RefreshDateLabels();
+                    ScrollSpaceToBottomDeferred();
                     LoadingPlaceholder.IsVisible = false;
                     ((ActivityIndicator)LoadingPlaceholder.Content).IsRunning = false;
                 }
@@ -460,6 +501,10 @@ public partial class SpaceChatPage : ContentPage
             var pending = new List<Task> { membersTask, mutedTask, spacesTask, keyTask };
             if (topicsTask is not null) pending.Add(topicsTask);
             await Task.WhenAll(pending);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
 
             // Ошибка сети при получении сообщений не должна ломать открытие —
             // в этом случае ниже берём расшифрованный локальный кэш.
@@ -506,6 +551,7 @@ public partial class SpaceChatPage : ContentPage
                 ReadOnlyBanner.IsVisible = false;
                 KeyWaitBanner.IsVisible = true;
                 SpaceInfoLabel.Text = string.Format(Loc.T("uc_000"), members.Count);
+                StartKeyRetryTimer();
                 return;
             }
 
@@ -522,10 +568,27 @@ KeyWaitBanner.IsVisible = false;
             var fromCache = remote.Count == 0;
             if (!fromCache)
             {
-                // Расшифровываем сообщения параллельно — при сотнях сообщений
-                // последовательный вызов крипто заметно тормозил открытие.
+                var cachedById = new Dictionary<string, (SpaceMessageDto Message, string PayloadJson)>(
+                    cachedPrecheck.Count, StringComparer.Ordinal);
+                foreach (var cached in cachedPrecheck)
+                {
+                    cachedById[cached.Message.Id] = cached;
+                }
+                var cacheComplete = remote.All(message =>
+                    cachedById.TryGetValue(message.Id, out var cached) &&
+                    cached.Message.EditedAtUnixMs == message.EditedAtUnixMs);
+
+                // Расшифровываем только новые/изменённые сообщения: для
+                // остальных берём уже расшифрованный payload из кэша.
                 var decrypted = await Task.WhenAll(remote.Select(async message =>
                 {
+                    if (cachedById.TryGetValue(message.Id, out var cached) &&
+                        cached.Message.EditedAtUnixMs == message.EditedAtUnixMs)
+                    {
+                        try { return SpacePayloadCodec.Decode(cached.PayloadJson); }
+                        catch { /* повреждённый кэш — расшифруем заново */ }
+                    }
+
                     try { return await _spaces.DecryptPayloadAsync(_spaceId, message); }
                     catch { return (SpaceMessagePayload?)null; }
                 }));
@@ -533,7 +596,7 @@ KeyWaitBanner.IsVisible = false;
                 {
                     var payload = decrypted[i];
                     source.Add((remote[i], payload));
-                    if (payload is not null)
+                    if (!cacheComplete && payload is not null)
                         cacheItems.Add((remote[i], SpacePayloadCodec.Encode(payload)));
                 }
                 if (cacheItems.Count > 0)
@@ -582,15 +645,27 @@ KeyWaitBanner.IsVisible = false;
                 return;
             }
 
+            if (generation != _loadGeneration)
+            {
+                // Пока шла расшифровка, пользователь переключил тему
+                // или начал новую загрузку — не затираем свежую ленту.
+                return;
+            }
+
             _loadedTopicId = _topicId;
             _messages.Clear();
+            _lastVisibleIndex = -1;
             foreach (var item in feed)
             {
                 _messages.Add(item);
             }
+            ScrollSpaceToBottomDeferred();
 
-            foreach (var item in _messages.Where(x =>
-                         x.IsImage && x.Media is not null && !x.MediaDownloaded))
+            // Прогреваем только последние сообщения: остальные подгрузятся
+            // при прокрутке, иначе открытие канала запускало сотни загрузок.
+            foreach (var item in _messages
+                         .Where(x => x.IsImage && x.Media is not null && !x.MediaDownloaded)
+                         .TakeLast(40))
             {
                 _ = AutoDownloadImageAsync(item);
             }
@@ -877,6 +952,8 @@ KeyWaitBanner.IsVisible = false;
                 return;
             }
 
+            var wasAtBottom = _lastVisibleIndex < 0 ||
+                              _lastVisibleIndex >= _messages.Count - 1;
             var vm = CreateVm(
                 message,
                 payload ?? new SpaceMessagePayload
@@ -884,7 +961,16 @@ KeyWaitBanner.IsVisible = false;
                     Kind = "text",
                     Text = Loc.T("rs_216", "🔒 Сообщение не удалось расшифровать")
                 });
+            vm.PlayAppearMotion = wasAtBottom;
             _messages.Add(vm);
+            if (wasAtBottom)
+            {
+                ScrollSpaceToBottomDeferred();
+            }
+            else
+            {
+                ScrollToBottomButton.IsVisible = true;
+            }
             if (_spaceType == SpaceTypes.Forum && _topicId is not null)
                 _ = _localStore.MarkSpaceTopicReadAsync(_spaceId, _topicId, message.SentAtUnixMs);
             RefreshDateLabels();
@@ -916,10 +1002,14 @@ KeyWaitBanner.IsVisible = false;
 
     private async Task AutoDownloadImageAsync(SpaceMessageVm message)
     {
+        if (message.Media is null || message.MediaDownloaded) return;
+        if (!_downloadingMedia.Add(message.Id)) return;
+
+        await MediaDownloadLimiter.WaitAsync();
         try
         {
-            if (message.Media is null || message.MediaDownloaded) return;
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + Path.GetExtension(message.FileName));
+            if (message.MediaDownloaded) return;
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
             byte[] bytes;
             if (File.Exists(path))
             {
@@ -957,6 +1047,11 @@ KeyWaitBanner.IsVisible = false;
                         "OK"));
             }
         }
+        finally
+        {
+            MediaDownloadLimiter.Release();
+            _downloadingMedia.Remove(message.Id);
+        }
     }
 
     private void OnSpaceMessagesViewed(string spaceId, string viewerId, IReadOnlyList<string> ids)
@@ -981,8 +1076,7 @@ KeyWaitBanner.IsVisible = false;
         button.IsEnabled = false;
         try
         {
-            var path = Path.Combine(
-                FileSystem.CacheDirectory, message.Id + Path.GetExtension(message.FileName));
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
             var bytes = await _spaces.DownloadMediaAsync(message.Media);
             await File.WriteAllBytesAsync(path, bytes);
             var thumb = await Task.Run(() => MediaCompression.MakeThumbnail(
@@ -1032,13 +1126,50 @@ KeyWaitBanner.IsVisible = false;
         }
 
         var replyTarget = _replyingTo;
-        _replyingTo = null;
-        ReplyBar.IsVisible = false;
-
-        MessageEntry.Text = string.Empty;
+        var targetSpaceId = _spaceId;
+        var targetTopicId = _topicId;
 
         try
         {
+            if (_editingMessageId is not null)
+            {
+                var editPayload = new SpaceMessagePayload
+                {
+                    Kind = "text",
+                    Text = text,
+                    Mentions = SpaceMentions.ParseForSend(
+                        text,
+                        _members.Select(member => member.Username),
+                        allowAll: _canModerate)
+                };
+                var edited = await _spaces.EditMessageAsync(
+                    targetSpaceId, _editingMessageId, editPayload);
+                if (edited is null)
+                {
+                    await DisplayAlert(
+                        Loc.T("common_error", "Ошибка"),
+                        Loc.T("space_edit_failed", "Не удалось изменить сообщение."),
+                        "OK");
+                    return;
+                }
+
+                if (!string.Equals(_topicId, targetTopicId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                var existing = _messages.FirstOrDefault(item => item.Id == edited.Id);
+                if (existing is not null)
+                {
+                    existing.Text = text;
+                    existing.IsEdited = true;
+                }
+                _editingMessageId = null;
+                ActionBar.IsVisible = false;
+                MessageEntry.Text = string.Empty;
+                return;
+            }
+
             var payload = new SpaceMessagePayload
             {
                 Kind = "text",
@@ -1053,25 +1184,45 @@ KeyWaitBanner.IsVisible = false;
                     allowAll: _canModerate)
             };
 
+            var sent = await _spaces.SendPayloadAsync(targetSpaceId, targetTopicId, payload);
+            if (sent is null)
+            {
+                MessageEntry.Text = text;
+                _replyingTo = replyTarget;
+                ReplyBar.IsVisible = replyTarget is not null;
+                await DisplayAlert(
+                    Loc.T("common_error", "Ошибка"),
+                    Loc.T("space_send_not_confirmed", "Сервер не подтвердил отправку."),
+                    "OK");
+                return;
+            }
+
+            if (!string.Equals(_topicId, targetTopicId, StringComparison.Ordinal))
+            {
+                // Пользователь уже переключил тему: не трогаем новое поле ввода.
+                return;
+            }
+
+            MessageEntry.Text = string.Empty;
+            _replyingTo = null;
+            ReplyBar.IsVisible = false;
             _silentPosting = false;
             ResetSilentButton();
 
-            var sent = await _spaces.SendPayloadAsync(_spaceId, _topicId, payload);
-
-            if (sent is not null)
+            var sentVm = _messages.FirstOrDefault(item => item.Id == sent.Id);
+            if (sentVm is null)
             {
-                var sentVm = _messages.FirstOrDefault(item => item.Id == sent.Id);
-                if (sentVm is null)
-                {
-                    sentVm = CreateVm(sent, payload);
-                    _messages.Add(sentVm);
-                }
-                sentVm.DeliveryStatus = "Доставлено";
+                sentVm = CreateVm(sent, payload);
+                _messages.Add(sentVm);
             }
+            sentVm.DeliveryStatus = "Доставлено";
+            ScrollSpaceToBottomDeferred();
         }
         catch (Exception ex)
         {
             MessageEntry.Text = text;
+            _replyingTo = replyTarget;
+            ReplyBar.IsVisible = replyTarget is not null;
             await this.ShowErrorAsync(ex);
         }
     }
@@ -1599,6 +1750,8 @@ KeyWaitBanner.IsVisible = false;
             if (messages.Count == 0) return;
 
             var added = false;
+            var wasAtBottom = _lastVisibleIndex < 0 ||
+                              _lastVisibleIndex >= _messages.Count - 1;
             var known = new HashSet<string>(_messages.Select(item => item.Id), StringComparer.Ordinal);
             var fresh = messages.Where(message => !known.Contains(message.Id)).ToList();
             if (fresh.Count == 0) return;
@@ -1625,7 +1778,14 @@ KeyWaitBanner.IsVisible = false;
             if (added)
             {
                 RefreshDateLabels();
-                HideScrollToBottom();
+                if (wasAtBottom)
+                {
+                    ScrollSpaceToBottomDeferred();
+                }
+                else
+                {
+                    ScrollToBottomButton.IsVisible = true;
+                }
             }
         }
         catch
@@ -1634,8 +1794,73 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
+    private void OnSpaceMessageRowLoaded(object? sender, EventArgs e)
+    {
+        if (sender is not VisualElement row ||
+            row.BindingContext is not SpaceMessageVm message ||
+            !message.PlayAppearMotion)
+        {
+            return;
+        }
+
+        message.PlayAppearMotion = false;
+        if (!UiMotion.Enabled)
+        {
+            return;
+        }
+
+        _ = UiMotion.BubbleAppearAsync(row);
+    }
+
+    private void OnSpaceMessageRowUnloaded(object? sender, EventArgs e)
+    {
+        if (sender is not VisualElement row)
+        {
+            return;
+        }
+
+        UiMotion.Cancel(row);
+        row.Opacity = 1;
+        row.Scale = 1;
+        row.TranslationY = 0;
+    }
+
+    private void ScrollSpaceToBottom(bool animate = false)
+    {
+        if (_messages.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            MessagesView.ScrollTo(_messages[^1], position: ScrollToPosition.End, animate: animate);
+            _lastVisibleIndex = _messages.Count - 1;
+        }
+        catch
+        {
+            // Коллекция могла ещё не построить layout.
+        }
+    }
+
+    private void ScrollSpaceToBottomDeferred() =>
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(80), () => ScrollSpaceToBottom());
+
     private void OnMessagesScrolled(object? sender, ItemsViewScrolledEventArgs e)
     {
+        _lastVisibleIndex = e.LastVisibleItemIndex;
+        var count = _messages.Count;
+        var first = Math.Max(0, e.FirstVisibleItemIndex - 2);
+        var last = Math.Min(count - 1, e.LastVisibleItemIndex + 2);
+        for (var i = first; i <= last; i++)
+        {
+            var item = _messages[i];
+            if (item.IsImage && item.Media is not null && !item.MediaDownloaded)
+            {
+                _ = AutoDownloadImageAsync(item);
+            }
+        }
+
         var lastIndex = _messages.Count - 1;
         if (lastIndex < 3)
         {
@@ -1650,7 +1875,7 @@ KeyWaitBanner.IsVisible = false;
     private void OnScrollToBottomClicked(object sender, EventArgs e)
     {
         if (_messages.Count == 0) return;
-        MessagesView.ScrollTo(_messages[^1], position: ScrollToPosition.End, animate: true);
+        ScrollSpaceToBottom(animate: true);
         ScrollToBottomButton.IsVisible = false;
     }
 
@@ -1662,6 +1887,7 @@ KeyWaitBanner.IsVisible = false;
     private void OnCancelActionClicked(object sender, EventArgs e)
     {
         ActionBar.IsVisible = false;
+        _editingMessageId = null;
     }
 
     private void OnBubbleTapped(object sender, EventArgs e)
@@ -1841,6 +2067,7 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
+        _editingMessageId = message.Id;
         ActionLabel.Text = string.Format(Loc.T("uc_064"), message.Text);
         ActionBar.IsVisible = true;
         MessageEntry.Text = message.Text;
@@ -1900,7 +2127,7 @@ KeyWaitBanner.IsVisible = false;
 
         try
         {
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + Path.GetExtension(message.FileName));
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
 
             byte[] bytes;
             if (File.Exists(path))
@@ -1983,7 +2210,7 @@ KeyWaitBanner.IsVisible = false;
     {
         StopVoicePlayback();
 
-        var path = Path.Combine(FileSystem.CacheDirectory, message.Id + ".m4a");
+        var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
         await File.WriteAllBytesAsync(path, bytes);
 
 #if ANDROID || WINDOWS
@@ -2135,7 +2362,7 @@ KeyWaitBanner.IsVisible = false;
 
         StopVoicePlayback();
 
-        var path = Path.Combine(FileSystem.CacheDirectory, message.Id + ".m4a");
+        var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
         try
         {
             if (!File.Exists(path))
@@ -2492,6 +2719,8 @@ KeyWaitBanner.IsVisible = false;
 
         _pendingMedia.Add(new PendingMediaItem
         {
+            SpaceId = _spaceId,
+            TopicId = _topicId,
             FileName = fileName,
             Data = prepared.Data,
             ContentType = prepared.ContentType,
@@ -2534,8 +2763,8 @@ KeyWaitBanner.IsVisible = false;
                 try
                 {
                     var sent = await _spaces.SendMediaAsync(
-                        _spaceId,
-                        _topicId,
+                        item.SpaceId,
+                        item.TopicId,
                         item.FileName,
                         item.ContentType,
                         item.Data,
@@ -2543,6 +2772,12 @@ KeyWaitBanner.IsVisible = false;
                         messageKind: item.MessageKind,
                         progress: progress,
                         cancellationToken: item.Cts.Token);
+                    if (sent is null)
+                    {
+                        throw new InvalidOperationException(Loc.T(
+                            "space_send_not_confirmed",
+                            "Сервер не подтвердил отправку вложения."));
+                    }
 
                     item.Progress = 100;
                     item.Status = Loc.T("set_036", "Готово");
@@ -2559,7 +2794,8 @@ KeyWaitBanner.IsVisible = false;
 
                             // Если событие SignalR/TCP не дошло, добавляем отправленное
                             // вложение в текущую ленту сами.
-                            if (string.Equals(sent.TopicId, _topicId, StringComparison.Ordinal))
+                            if (string.Equals(sent.TopicId, item.TopicId, StringComparison.Ordinal) &&
+                                string.Equals(item.TopicId, _topicId, StringComparison.Ordinal))
                             {
                                 var sentPayload = await _spaces.DecryptPayloadAsync(_spaceId, sent);
                                 if (sentPayload is not null)
@@ -2567,6 +2803,7 @@ KeyWaitBanner.IsVisible = false;
                                     _messages.Add(CreateVm(sent, sentPayload));
                                     RefreshDateLabels();
                                     RefreshMentionJump();
+                                    ScrollSpaceToBottomDeferred();
                                 }
                             }
                         });
@@ -3386,6 +3623,7 @@ KeyWaitBanner.IsVisible = false;
             if (sent is not null && !_messages.Any(m => m.Id == sent.Id))
             {
                 _messages.Add(CreateVm(sent, payload));
+                ScrollSpaceToBottomDeferred();
             }
         };
         await Navigation.PushAsync(createPage);

@@ -2,12 +2,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SecureChat.Core\SecureChat.Core.csproj" />
+    <!-- Локальные секреты не должны попадать в publish. -->
+    <Content Update="appsettings.Local.json"
+             CopyToPublishDirectory="Never" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="MailKit" Version="5.0.0" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.8" />
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.8" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="9.0.21" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.21" />
   </ItemGroup>
 
   <PropertyGroup>

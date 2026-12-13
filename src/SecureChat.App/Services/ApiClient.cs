@@ -65,7 +65,6 @@ public sealed class ApiException : Exception
         var request = new RegisterRequest
         {
             Username = username,
-            Email = null,
             AuthSecret = Core.Crypto.AuthSecret.Derive(password, username),
             EncryptionPublicKey = identity.EncryptionPublicKey,
             SigningPublicKey = identity.SigningPublicKey
@@ -99,7 +98,7 @@ public sealed class ApiException : Exception
         return await ReadAsync<AuthResponse>(response, cancellationToken);
     }
 
-    /// <summary>Сброс пароля по резервному коду, без e-mail.</summary>
+    /// <summary>Сброс пароля по сид-коду.</summary>
     public async Task<string> RecoverAsync(
         string serverUrl,
         string username,
@@ -460,6 +459,76 @@ public sealed class ApiException : Exception
         await EnsureSuccessAsync(response, cancellationToken);
     }
 
+    /// <summary>
+    /// Докачиваемая загрузка шифротекста. Возвращает false, если сервер — старый
+    /// и не поддерживает чанки: тогда вызывающий делает обычный POST.
+    /// </summary>
+    public async Task<bool> UploadMediaChunkedAsync(
+        string serverUrl,
+        string token,
+        string mediaId,
+        string recipientId,
+        byte[] ciphertext,
+        string sha256Hex,
+        IProgress<long>? progress,
+        CancellationToken cancellationToken,
+        string? spaceId = null)
+    {
+        const int chunkSize = 1024 * 1024;
+        var totalChunks = (ciphertext.Length + chunkSize - 1) / chunkSize;
+
+        using var initRequest = new HttpRequestMessage(
+            HttpMethod.Post, BuildUri(serverUrl, $"api/media/{mediaId}/upload-init"));
+        Authorize(initRequest, token);
+        initRequest.Content = JsonContent.Create(new
+        {
+            size = ciphertext.Length,
+            totalChunks,
+            hash = sha256Hex,
+            recipientId = spaceId is null ? recipientId : null,
+            spaceId
+        });
+        using var initResponse = await _http.SendAsync(initRequest, cancellationToken);
+        if (initResponse.StatusCode == HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+        await EnsureSuccessAsync(initResponse, cancellationToken);
+
+        using var initJson = JsonDocument.Parse(
+            await initResponse.Content.ReadAsStringAsync(cancellationToken));
+        var confirmed = new HashSet<int>(
+            initJson.RootElement.GetProperty("received").EnumerateArray()
+                .Select(item => item.GetInt32()));
+        progress?.Report(Math.Min(confirmed.Count * chunkSize, ciphertext.Length));
+
+        for (var i = 0; i < totalChunks; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (confirmed.Contains(i)) continue;
+
+            var offset = i * chunkSize;
+            var length = Math.Min(chunkSize, ciphertext.Length - offset);
+            using var chunkRequest = new HttpRequestMessage(
+                HttpMethod.Put, BuildUri(serverUrl, $"api/media/{mediaId}/chunks/{i}"));
+            Authorize(chunkRequest, token);
+            chunkRequest.Content = new ByteArrayContent(ciphertext, offset, length);
+            chunkRequest.Content.Headers.ContentType =
+                new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            using var chunkResponse = await _http.SendAsync(chunkRequest, cancellationToken);
+            await EnsureSuccessAsync(chunkResponse, cancellationToken);
+            progress?.Report(Math.Min(offset + length, ciphertext.Length));
+        }
+
+        using var completeRequest = new HttpRequestMessage(
+            HttpMethod.Post, BuildUri(serverUrl, $"api/media/{mediaId}/upload-complete"));
+        Authorize(completeRequest, token);
+        using var completeResponse = await _http.SendAsync(completeRequest, cancellationToken);
+        await EnsureSuccessAsync(completeResponse, cancellationToken);
+        progress?.Report(ciphertext.Length);
+        return true;
+    }
+
     /// <summary>Поток, сообщающий о количестве переданных байт.</summary>
     private sealed class ProgressStream : Stream
     {
@@ -562,6 +631,23 @@ public sealed class ApiException : Exception
         }
 
         return output.ToArray();
+    }
+
+    /// <summary>Удаляет вложение на сервере (в том числе для view-once).</summary>
+    public async Task DeleteMediaAsync(
+        string serverUrl,
+        string token,
+        string mediaId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, BuildUri(serverUrl, $"api/media/{Uri.EscapeDataString(mediaId)}"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
+        {
+            await EnsureSuccessAsync(response, cancellationToken);
+        }
     }
 
     // ================================================================

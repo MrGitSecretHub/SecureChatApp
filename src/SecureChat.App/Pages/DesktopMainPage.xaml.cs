@@ -33,6 +33,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private CancellationTokenSource? _toastCts;
     private CancellationTokenSource? _statusCts;
     private CancellationTokenSource? _hintCts;
+    private CancellationTokenSource? _filterDebounceCts;
+    private CancellationTokenSource? _refreshDebounceCts;
+    private string _lastFilterSignature = string.Empty;
     private IDisposable? _shortcuts;
     private string? _selectedUsername;
     private string? _toastUsername;
@@ -262,6 +265,10 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         _statusCts?.Dispose();
         _hintCts?.Cancel();
         _hintCts?.Dispose();
+        _filterDebounceCts?.Cancel();
+        _filterDebounceCts?.Dispose();
+        _refreshDebounceCts?.Cancel();
+        _refreshDebounceCts?.Dispose();
 
         ChatHost.Close();
     }
@@ -383,6 +390,11 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
     private void ApplyFilter()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         var query = SearchEntry.Text?.Trim();
         var folder = _session.ChatFolder;
         var custom = ChatFolders.Find(_folders, folder);
@@ -393,10 +405,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         }
 
         var source = folder == ChatFolders.Archive ? _archived : _regular;
-
-        _suppressSelection = true;
-        _conversations.Clear();
-
+        var visible = new List<StoredConversation>(source.Count);
         foreach (var conversation in source)
         {
             if (custom is not null)
@@ -418,11 +427,29 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 continue;
             }
 
-            var vm = ConversationVm.From(conversation);
-            vm.IsSelected = string.Equals(
-                conversation.Username, _selectedUsername, StringComparison.OrdinalIgnoreCase);
-            _conversations.Add(vm);
+            visible.Add(conversation);
         }
+
+        var signature = BuildFilterSignature(visible);
+        if (signature == _lastFilterSignature)
+        {
+            // Список не изменился: не сбрасываем CollectionView,
+            // только переносим подсветку выбранного чата.
+            foreach (var vm in _conversations)
+            {
+                vm.IsSelected = string.Equals(
+                    vm.Username, _selectedUsername, StringComparison.OrdinalIgnoreCase);
+            }
+            ConversationsView.SelectedItem = _selectedUsername is null
+                ? null
+                : _conversations.FirstOrDefault(item =>
+                    string.Equals(item.Username, _selectedUsername, StringComparison.OrdinalIgnoreCase));
+            return;
+        }
+
+        _lastFilterSignature = signature;
+        _suppressSelection = true;
+        ApplyConversations(visible);
 
         ConversationsView.SelectedItem = _selectedUsername is null
             ? null
@@ -431,6 +458,74 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         _suppressSelection = false;
         UpdateFolderTabs();
+    }
+
+    private void ApplyConversations(IReadOnlyList<StoredConversation> visible)
+    {
+        var desired = new HashSet<string>(
+            visible.Select(item => item.Username),
+            StringComparer.OrdinalIgnoreCase);
+
+        for (var i = _conversations.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(_conversations[i].Username))
+            {
+                _conversations.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var source = visible[i];
+            var current = -1;
+            for (var j = i; j < _conversations.Count; j++)
+            {
+                if (string.Equals(
+                        _conversations[j].Username,
+                        source.Username,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    current = j;
+                    break;
+                }
+            }
+
+            if (current < 0)
+            {
+                _conversations.Insert(i, ConversationVm.From(source));
+            }
+            else if (current != i)
+            {
+                _conversations.Move(current, i);
+            }
+
+            _conversations[i].UpdateFrom(source);
+            _conversations[i].IsSelected = string.Equals(
+                source.Username, _selectedUsername, StringComparison.OrdinalIgnoreCase);
+        }
+
+        while (_conversations.Count > visible.Count)
+        {
+            _conversations.RemoveAt(_conversations.Count - 1);
+        }
+    }
+
+    private string BuildFilterSignature(IReadOnlyList<StoredConversation> items)
+    {
+        var sb = new System.Text.StringBuilder(items.Count * 32);
+        sb.Append(_session.ChatFolder).Append('|');
+        foreach (var item in items)
+        {
+            sb.Append(item.Username).Append(':')
+              .Append(item.LastMessageAtUnixMs).Append(':')
+              .Append(item.UnreadCount).Append(':')
+              .Append(item.KeysChanged ? '1' : '0').Append(':')
+              .Append(item.IsMuted ? '1' : '0').Append(':')
+              .Append(item.IsArchived ? '1' : '0').Append(':')
+              .Append(item.LastMessage?.Length ?? 0).Append(':')
+              .Append(item.AvatarBase64?.Length ?? 0).Append('|');
+        }
+        return sb.ToString();
     }
 
     /// <summary>Чипы пользовательских папок после фиксированных вкладок.</summary>
@@ -514,7 +609,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             await ChatHost.OpenAsync(username);
 
             EmptyState.IsVisible = false;
+            ChatHost.Opacity = 0;
             ChatHost.IsVisible = true;
+            _ = UiMotion.ShowAsync(ChatHost, UiMotion.Normal);
             ShowCompactChat();
 
             await RefreshAsync();
@@ -535,14 +632,27 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         HideToast();
         ChatHost.Close();
-        ChatHost.IsVisible = false;
-        EmptyState.IsVisible = true;
+        _ = HideChatHostAsync();
         ShowCompactList();
         _selectedUsername = null;
 
         _suppressSelection = true;
         ConversationsView.SelectedItem = null;
         _suppressSelection = false;
+    }
+
+    private async Task HideChatHostAsync()
+    {
+        await UiMotion.HideAsync(ChatHost, UiMotion.Fast);
+        if (ChatHost.IsVisible)
+        {
+            // Пользователь успел открыть другой чат, пока шла анимация.
+            return;
+        }
+
+        EmptyState.Opacity = 0;
+        EmptyState.IsVisible = true;
+        await UiMotion.ShowAsync(EmptyState, UiMotion.Normal);
     }
 
     /// <summary>Собеседник удалил чат — закрываем открытую переписку.</summary>
@@ -778,7 +888,19 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         SearchEntry.Focus();
     }
 
-    private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        _filterDebounceCts?.Cancel();
+        _filterDebounceCts = new CancellationTokenSource();
+        var token = _filterDebounceCts.Token;
+        _ = Task.Delay(140, token).ContinueWith(task =>
+        {
+            if (!task.IsCanceled)
+            {
+                MainThread.BeginInvokeOnMainThread(ApplyFilter);
+            }
+        }, TaskScheduler.Default);
+    }
 
     private async void OnGlobalSearchPressed(object sender, EventArgs e)
     {
@@ -867,8 +989,8 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     {
         var status = StatusPicker.SelectedIndex switch
         {
-            1 => Loc.T("vs_away", "Неактивен"),
-            2 => Loc.T("vs_busy", "Занят"),
+            1 => "Неактивен",
+            2 => "Занят",
             _ => "Онлайн"
         };
 
@@ -887,8 +1009,19 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     // СОБЫТИЯ
     // ================================================================
 
-    private void OnConversationsChanged() =>
-        MainThread.BeginInvokeOnMainThread(async () => await RefreshAsync());
+    private void OnConversationsChanged()
+    {
+        _refreshDebounceCts?.Cancel();
+        _refreshDebounceCts = new CancellationTokenSource();
+        var token = _refreshDebounceCts.Token;
+        _ = Task.Delay(120, token).ContinueWith(task =>
+        {
+            if (!task.IsCanceled)
+            {
+                MainThread.BeginInvokeOnMainThread(async () => await RefreshAsync());
+            }
+        }, TaskScheduler.Default);
+    }
 
     private void OnMessageAdded(StoredMessage message, string username)
     {
@@ -1039,7 +1172,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         ToastInitial.Text = username.Length == 0 ? "?" : username[..1].ToUpperInvariant();
         ToastAvatar.Source = null;
         InAppToast.IsVisible = true;
-        _ = UiMotion.FadeInAsync(InAppToast);
+        _ = UiMotion.ShowAsync(InAppToast, UiMotion.Normal);
         _ = LoadToastAvatarAsync(username);
 
         _toastCts?.Cancel();
@@ -1085,9 +1218,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private void HideToast()
     {
         _toastCts?.Cancel();
-        if (!_disposed)
+        if (!_disposed && InAppToast.IsVisible)
         {
-            InAppToast.IsVisible = false;
+            _ = UiMotion.HideAsync(InAppToast, UiMotion.Fast);
         }
 
         _toastUsername = null;

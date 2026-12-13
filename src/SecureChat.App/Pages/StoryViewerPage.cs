@@ -84,9 +84,12 @@ public sealed class StoryViewerPage : ContentPage
         StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
         IsVisible = false
     };
+    private const int StoryDurationMs = 5000;
+
     private CancellationTokenSource? _cts;
     private bool _paused;
     private int _index;
+    private int _storyVersion;
 
     private static FormattedString BuildCaption(string text, double fontSize, Color color)
     {
@@ -327,8 +330,8 @@ public sealed class StoryViewerPage : ContentPage
         }
     }
 
-    /// <summary>Плавно заполняет текущий сегмент за 5 секунд.</summary>
-    private void AnimateCurrentSegment(CancellationToken token)
+    /// <summary>Плавно заполняет текущий сегмент за оставшееся время.</summary>
+    private void AnimateCurrentSegment(CancellationToken token, double from = 0, int remainingMs = StoryDurationMs)
     {
         if (_index < 0 || _index >= _segments.Children.Count ||
             _segments.Children[_index] is not Grid track ||
@@ -337,18 +340,26 @@ public sealed class StoryViewerPage : ContentPage
             return;
         }
 
-        fill.ScaleX = 0;
-        var animation = new Animation(v => fill.ScaleX = v, 0, 1, Easing.Linear);
-        animation.Commit(this, "story_progress", 16, 5000, Easing.Linear);
-        _ = CompleteAfterAsync(token);
+        from = Math.Clamp(from, 0, 1);
+        remainingMs = Math.Max(1, remainingMs);
+        fill.ScaleX = from;
+        var animation = new Animation(v => fill.ScaleX = v, from, 1, Easing.Linear);
+        animation.Commit(this, "story_progress", 16, (uint)remainingMs, Easing.Linear);
+        _ = CompleteAfterAsync(token, remainingMs);
     }
 
-    private async Task CompleteAfterAsync(CancellationToken token)
+    private async Task CompleteAfterAsync(CancellationToken token, int delayMs)
     {
         try
         {
-            await Task.Delay(5000, token);
-            MainThread.BeginInvokeOnMainThread(Next);
+            await Task.Delay(delayMs, token);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (!token.IsCancellationRequested)
+                {
+                    Next();
+                }
+            });
         }
         catch (TaskCanceledException) { }
     }
@@ -391,18 +402,30 @@ public sealed class StoryViewerPage : ContentPage
         _video.MediaContentType = string.IsNullOrWhiteSpace(story.VideoContentType)
             ? "video/mp4"
             : story.VideoContentType;
+        if (hasVideo)
+        {
+            _video.Opacity = 0;
+            _ = UiMotion.ShowAsync(_video, UiMotion.Fast);
+        }
         _save.IsVisible = hasImage || hasVideo;
         _highlight.IsVisible = story.IsMine;
         _openLink.IsVisible = !string.IsNullOrWhiteSpace(story.LinkUrl);
         _paused = false;
         _pause.Text = "⏸";
-        _image.Source = null;
         var bg = Color.FromArgb(string.IsNullOrEmpty(story.BackgroundHex) ? "#3B6FE8" : story.BackgroundHex);
         _backdropTop.Color = bg;
         _backdropBottom.Color = Color.FromArgb("#0B1220");
         if (hasImage)
         {
-            try { _image.Source = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(story.ImageBase64))); }
+            try
+            {
+                // Не обнуляем Source заранее: иначе между историями
+                // появляется пустой кадр.
+                _image.Source = ImageSource.FromStream(
+                    () => new MemoryStream(Convert.FromBase64String(story.ImageBase64)));
+                _image.Opacity = 0;
+                _ = UiMotion.ShowAsync(_image, UiMotion.Fast);
+            }
             catch (FormatException) { _image.IsVisible = false; }
         }
 
@@ -414,8 +437,9 @@ public sealed class StoryViewerPage : ContentPage
         _replyEntry.IsVisible = false;
         _replyEntry.Text = string.Empty;
         UpdateSegmentColors();
-        _ = LoadInteractionsAsync(story);
-        _ = RenderStickerAsync(story);
+        var version = ++_storyVersion;
+        _ = LoadInteractionsAsync(story, version);
+        _ = RenderStickerAsync(story, version);
 
         if (!story.ViewedByMe)
         {
@@ -470,7 +494,7 @@ public sealed class StoryViewerPage : ContentPage
         }
         else
         {
-            RestartTimer();
+            ResumeTimer();
         }
     }
 
@@ -549,7 +573,7 @@ public sealed class StoryViewerPage : ContentPage
         RestartTimer();
     }
 
-    private async Task RenderStickerAsync(StoryItem story)
+    private async Task RenderStickerAsync(StoryItem story, int version)
     {
         _stickerPanel.Children.Clear();
         var sticker = story.Sticker;
@@ -572,6 +596,11 @@ public sealed class StoryViewerPage : ContentPage
         if (story.IsMine)
         {
             var stats = await _stories.GetStickerResponsesAsync(story.Id);
+            if (version != _storyVersion)
+            {
+                return;
+            }
+
             var summary = sticker.Type switch
             {
                 "poll" => string.Join("  ", stats.PollVotes
@@ -651,7 +680,7 @@ public sealed class StoryViewerPage : ContentPage
         }
     }
 
-    private async Task LoadInteractionsAsync(StoryItem story)
+    private async Task LoadInteractionsAsync(StoryItem story, int version)
     {
         if (!story.IsMine)
         {
@@ -661,6 +690,11 @@ public sealed class StoryViewerPage : ContentPage
         try
         {
             var (reactions, replies) = await _stories.GetInteractionsAsync(story.Id);
+            if (version != _storyVersion)
+            {
+                return;
+            }
+
             var lines = new List<string>();
             if (reactions.Count > 0)
             {
@@ -720,29 +754,56 @@ public sealed class StoryViewerPage : ContentPage
         {
             await DisplayAlert(Loc.T("stories_error", "Ошибка"), ex.Message, "OK");
         }
-        RestartTimer();
+        ResumeTimer();
     }
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        RestartTimer();
+        ResumeTimer();
     }
 
     private void RestartTimer()
     {
-        _cts?.Cancel();
-        this.AbortAnimation("story_progress");
+        StopProgress();
         _cts = new CancellationTokenSource();
         AnimateCurrentSegment(_cts.Token);
+    }
+
+    /// <summary>Продолжает прогресс с текущей позиции, не начиная историю заново.</summary>
+    private void ResumeTimer()
+    {
+        var from = 0d;
+        if (_index >= 0 && _index < _segments.Children.Count &&
+            _segments.Children[_index] is Grid track &&
+            track.Children.LastOrDefault() is BoxView fill)
+        {
+            from = Math.Clamp(fill.ScaleX, 0, 1);
+        }
+
+        if (from >= 0.999)
+        {
+            Next();
+            return;
+        }
+
+        StopProgress();
+        _cts = new CancellationTokenSource();
+        var remaining = (int)(StoryDurationMs * (1 - from));
+        AnimateCurrentSegment(_cts.Token, from, remaining);
+    }
+
+    private void StopProgress()
+    {
+        _cts?.Cancel();
+        this.AbortAnimation("story_progress");
     }
 
 
 
     protected override void OnDisappearing()
     {
-        _cts?.Cancel();
-        this.AbortAnimation("story_progress");
+        StopProgress();
         base.OnDisappearing();
     }
 }

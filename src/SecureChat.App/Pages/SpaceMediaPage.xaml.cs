@@ -110,8 +110,7 @@ public partial class SpaceMediaPage : ContentPage
 
         try
         {
-            var path = Path.Combine(FileSystem.CacheDirectory,
-                message.Id + Path.GetExtension(message.FileName));
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
 
             byte[] bytes;
             if (File.Exists(path))

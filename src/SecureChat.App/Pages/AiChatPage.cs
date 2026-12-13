@@ -40,14 +40,6 @@ public sealed class AiChatPage : ContentPage
         HorizontalOptions = LayoutOptions.End,
         VerticalOptions = LayoutOptions.Center
     };
-    private readonly Label _typing = new()
-    {
-        Text = Loc.T("ai_typing", "Ассистент печатает…"),
-        IsVisible = false,
-        FontSize = 12,
-        TextColor = (Color)Application.Current!.Resources["TextMuted"],
-        Margin = new Thickness(14, 2, 0, 0)
-    };
     private readonly Label _chatTitle = new()
     {
         FontSize = 15,
@@ -84,7 +76,15 @@ public sealed class AiChatPage : ContentPage
     {
         FontSize = 11,
         TextColor = (Color)Application.Current!.Resources["TextMuted"],
+        VerticalOptions = LayoutOptions.Center,
         IsVisible = false
+    };
+    // Статус ИИ всегда занимает одну строку: поле ввода не прыгает,
+    // когда ассистент начинает или заканчивает отвечать.
+    private readonly Grid _statusStrip = new()
+    {
+        HeightRequest = 20,
+        Margin = new Thickness(14, 0, 0, 0)
     };
     private readonly VerticalStackLayout _emptyHero = new()
     {
@@ -104,6 +104,7 @@ public sealed class AiChatPage : ContentPage
     private CancellationTokenSource? _thinkingCts;
     private Button? _webButton;
     private bool _webSearchEnabled;
+    private CancellationTokenSource? _sendCts;
     private readonly WebSearchService _webSearch = new();
 
     public AiChatPage()
@@ -188,6 +189,9 @@ public sealed class AiChatPage : ContentPage
             VerticalOptions = LayoutOptions.Center,
             Children = { _thinkingSpinner, _thinkingLabel }
         };
+        _thinkingBorder.VerticalOptions = LayoutOptions.Center;
+        _statusStrip.Children.Add(_thinkingBorder);
+        _statusStrip.Children.Add(_thoughtTime);
 
         var heroTitle = new Label
         {
@@ -253,7 +257,7 @@ public sealed class AiChatPage : ContentPage
             HorizontalTextAlignment = TextAlignment.Center
         };
         var modelTap = new TapGestureRecognizer();
-        modelTap.Tapped += (_, _) => _ = Navigation.PushAsync(new AiSettingsPage());
+        modelTap.Tapped += async (_, _) => await SelectModelAsync();
         modelChip.GestureRecognizers.Add(modelTap);
         header.Children.Add(modelChip);
         Grid.SetColumn(modelChip, 2);
@@ -283,9 +287,7 @@ public sealed class AiChatPage : ContentPage
             Children =
             {
                 _suggestions,
-                _thinkingBorder,
-                _typing,
-                _thoughtTime,
+                _statusStrip,
                 new Border
                 {
                     BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
@@ -355,10 +357,64 @@ public sealed class AiChatPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        UpdateModelInfo();
+    }
+
+    private void UpdateModelInfo() =>
         _modelInfo.Text = string.Format(
             Loc.T("ai_model_info_fmt", "{0} · {1}"),
             _aiSettings.Provider.Display,
             string.IsNullOrWhiteSpace(_aiSettings.Model) ? "—" : _aiSettings.Model);
+
+    /// <summary>Быстрый выбор модели из шапки без ухода в настройки.</summary>
+    private async Task SelectModelAsync()
+    {
+        IReadOnlyList<string> models;
+        try
+        {
+            models = await _ai.GetModelsAsync();
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(
+                Loc.T("ai_model_error_title", "Модели"),
+                ex.Message,
+                Loc.T("common_ok", "OK"));
+            return;
+        }
+
+        var actions = models
+            .Where(model => !string.IsNullOrWhiteSpace(model))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        var current = _aiSettings.Model;
+        if (!string.IsNullOrWhiteSpace(current) && !actions.Contains(current))
+        {
+            actions.Insert(0, current);
+        }
+
+        var settingsAction = Loc.T("ai_model_settings", "Настройки ИИ…");
+        actions.Add(settingsAction);
+
+        var choice = await DisplayActionSheet(
+            Loc.T("ai_choose_model", "Модель"),
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            actions.ToArray());
+        if (string.IsNullOrWhiteSpace(choice) ||
+            choice == Loc.T("common_cancel", "Отмена"))
+        {
+            return;
+        }
+
+        if (choice == settingsAction)
+        {
+            await Navigation.PushAsync(new AiSettingsPage());
+            return;
+        }
+
+        _aiSettings.Model = choice;
+        UpdateModelInfo();
     }
 
     private async Task InitializeAsync()
@@ -554,12 +610,17 @@ public sealed class AiChatPage : ContentPage
     private void ToggleSessions(bool show)
     {
         if (!_isMobile) return;
-        _leftPanel.IsVisible = show;
-        _backdrop.IsVisible = show;
+        var distance = _leftPanel.WidthRequest > 0 ? _leftPanel.WidthRequest : 320;
+        _ = UiMotion.DrawerToggleAsync(_leftPanel, _backdrop, show, distance);
     }
 
     private void SelectChat(AiChatSession chat)
     {
+        if (!ReferenceEquals(_current, chat))
+        {
+            _sendCts?.Cancel();
+        }
+
         _current = chat;
         ToggleSessions(false);
         RefreshChatList();
@@ -568,6 +629,7 @@ public sealed class AiChatPage : ContentPage
 
     private async void OnNewChatClicked(object? sender, EventArgs e)
     {
+        _sendCts?.Cancel();
         _current = await _store.CreateAsync();
         _sessions = await _store.LoadAsync();
         ToggleSessions(false);
@@ -594,10 +656,12 @@ public sealed class AiChatPage : ContentPage
         {
             AddBubble(message.Content, mine: message.Role == "user");
         }
+        // Один скролл на всю отрисованную историю, а не на каждый пузырь.
         _ = ScrollToEndAsync();
     }
 
-    private void AddBubble(string text, bool mine, bool error = false)
+    private void AddBubble(string text, bool mine, bool error = false,
+        bool animate = false, bool scroll = false)
     {
         var normalColor = error
             ? Color.FromArgb("#FF8A80")
@@ -634,6 +698,72 @@ public sealed class AiChatPage : ContentPage
         }
 
         _bubbles.Children.Add(border);
+        if (animate && UiMotion.Enabled)
+        {
+            border.Opacity = 0;
+            void OnLoaded(object? _, EventArgs __)
+            {
+                border.Loaded -= OnLoaded;
+                _ = UiMotion.BubbleAppearAsync(border);
+            }
+            border.Loaded += OnLoaded;
+        }
+
+        if (scroll)
+        {
+            _ = ScrollToEndAsync();
+        }
+    }
+
+    /// <summary>Ссылки на источники веб-поиска под ответом ассистента.</summary>
+    private void AddSources(IReadOnlyList<WebSearchResult> results)
+    {
+        if (results.Count == 0)
+        {
+            return;
+        }
+
+        var panel = new VerticalStackLayout
+        {
+            Spacing = 2,
+            MaximumWidthRequest = Math.Min(720, _chatWidth - 40),
+            HorizontalOptions = LayoutOptions.Start,
+            Margin = new Thickness(10, 0, 80, 8)
+        };
+        panel.Children.Add(new Label
+        {
+            Text = Loc.T("ai_sources", "Источники"),
+            FontSize = 11,
+            FontAttributes = FontAttributes.Bold,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"]
+        });
+
+        foreach (var result in results.Take(5))
+        {
+            if (string.IsNullOrWhiteSpace(result.Url))
+            {
+                continue;
+            }
+
+            var link = new Label
+            {
+                Text = "• " + (string.IsNullOrWhiteSpace(result.Title) ? result.Url : result.Title),
+                FontSize = 11,
+                TextColor = (Color)Application.Current!.Resources["Accent"],
+                LineBreakMode = LineBreakMode.TailTruncation
+            };
+            var url = result.Url;
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += async (_, _) =>
+            {
+                try { await Launcher.Default.OpenAsync(new Uri(url)); }
+                catch { }
+            };
+            link.GestureRecognizers.Add(tap);
+            panel.Children.Add(link);
+        }
+
+        _bubbles.Children.Add(panel);
         _ = ScrollToEndAsync();
     }
 
@@ -643,12 +773,25 @@ public sealed class AiChatPage : ContentPage
         catch { }
     }
 
-    private async void OnSendClicked(object? sender, EventArgs e) =>
+    private async void OnSendClicked(object? sender, EventArgs e)
+    {
+        if (_busy)
+        {
+            // Кнопка во время ответа работает как «Стоп».
+            _sendCts?.Cancel();
+            return;
+        }
+
         await SendTextAsync(_entry.Text?.Trim() ?? string.Empty);
+    }
 
     private async Task SendTextAsync(string text)
     {
         if (string.IsNullOrWhiteSpace(text) || _busy || _current is null) return;
+
+        // Фиксируем сессию: пользователь может переключить диалог,
+        // пока стримится ответ, и он не должен попасть в чужую историю.
+        var session = _current;
 
         _emptyHero.IsVisible = false;
         _suggestions.IsVisible = true;
@@ -659,21 +802,25 @@ public sealed class AiChatPage : ContentPage
         _thinkingCts?.Cancel();
         _thinkingCts = new CancellationTokenSource();
         _ = CycleThinkingTextAsync(_thinkingCts.Token);
+        _sendCts?.Cancel();
+        _sendCts = new CancellationTokenSource();
+        var token = _sendCts.Token;
         _busy = true;
-        _current.Messages.Add(new AiChatMessage("user", text));
-        if (_current.Messages.Count(item => item.Role == "user") == 1)
+        session.Messages.Add(new AiChatMessage("user", text));
+        if (session.Messages.Count(item => item.Role == "user") == 1)
         {
-            _current.Title = text.Length > 28 ? text[..28] + "…" : text;
+            session.Title = text.Length > 28 ? text[..28] + "…" : text;
         }
-        await _store.TouchAsync(_current);
+        await _store.TouchAsync(session);
         _entry.Text = string.Empty;
-        _send.IsEnabled = false;
-        _typing.IsVisible = true;
-        AddBubble(text, mine: true);
+        _send.Text = "■";
+        _send.IsEnabled = true;
+        AddBubble(text, mine: true, animate: true, scroll: true);
         RefreshChatList();
 
         var placeholder = AddStreamingPlaceholder();
         var streamed = string.Empty;
+        IReadOnlyList<WebSearchResult> webResults = Array.Empty<WebSearchResult>();
 
         try
         {
@@ -683,7 +830,8 @@ public sealed class AiChatPage : ContentPage
                 MainThread.BeginInvokeOnMainThread(() => _thinkingLabel.Text =
                     Loc.T("ai_think_web", "🌐 Ищу в интернете…"));
 
-                var web = await _webSearch.SearchAsync(text);
+                var web = await _webSearch.SearchAsync(text, token);
+                webResults = web;
                 if (web.Count > 0)
                 {
                     var lines = web.Select(item =>
@@ -694,8 +842,8 @@ public sealed class AiChatPage : ContentPage
                 }
             }
 
-            var history = _current.Messages
-                .Take(_current.Messages.Count - 1)
+            var history = session.Messages
+                .Take(session.Messages.Count - 1)
                 .ToList();
 
             try
@@ -708,12 +856,16 @@ public sealed class AiChatPage : ContentPage
                         placeholder.FormattedText = AiMarkdown.ToFormatted(
                             streamed, normal,
                             (Color)Application.Current!.Resources["Accent"]));
-                });
+                }, token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch
             {
                 // Некоторые провайдеры не поддерживают stream — обычный запрос.
-                streamed = await _ai.SendAsync(prompt, history);
+                streamed = await _ai.SendAsync(prompt, history, token);
             }
 
             if (string.IsNullOrWhiteSpace(streamed))
@@ -728,18 +880,38 @@ public sealed class AiChatPage : ContentPage
                     streamed, normalColor,
                     (Color)Application.Current!.Resources["Accent"]));
 
-            _current.Messages.Add(new AiChatMessage("assistant", streamed));
-            await _store.TouchAsync(_current);
+            session.Messages.Add(new AiChatMessage("assistant", streamed));
+            await _store.TouchAsync(session);
             RefreshChatList();
+            if (ReferenceEquals(_current, session))
+            {
+                AddSources(webResults);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (string.IsNullOrWhiteSpace(streamed))
+            {
+                _bubbles.Children.Remove(placeholder);
+            }
+            else
+            {
+                // Оставляем уже полученный текст: пользователь сам остановил ответ.
+                session.Messages.Add(new AiChatMessage("assistant", streamed));
+                await _store.TouchAsync(session);
+                RefreshChatList();
+            }
         }
         catch (Exception ex)
         {
             _bubbles.Children.Remove(placeholder);
-            AddBubble(ex.Message, mine: false, error: true);
+            if (ReferenceEquals(_current, session))
+            {
+                AddBubble(ex.Message, mine: false, error: true, animate: true, scroll: true);
+            }
         }
         finally
         {
-            _thinkTimer?.Stop();
             _thinkingCts?.Cancel();
             var seconds = _thinkTimer?.Elapsed.TotalSeconds ?? 0;
             _thinkingBorder.IsVisible = false;
@@ -747,9 +919,16 @@ public sealed class AiChatPage : ContentPage
             _thoughtTime.Text = string.Format(
                 Loc.T("ai_thought_time", "Ассистент подумал {0:0.0} с"), seconds);
             _thoughtTime.IsVisible = seconds > 0.3;
-            _typing.IsVisible = false;
+            _send.Text = "➤";
             _send.IsEnabled = true;
             _busy = false;
         }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _sendCts?.Cancel();
+        _thinkingCts?.Cancel();
+        base.OnDisappearing();
     }
 }

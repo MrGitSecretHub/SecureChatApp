@@ -32,7 +32,18 @@ public sealed class PushForegroundService : Service
         // нестабильным, но приложение не падает).
         try
         {
-            StartForeground(NotificationId, BuildOngoing());
+            if ((int)Build.VERSION.SdkInt >= 29)
+            {
+                ServiceCompat.StartForeground(
+                    this,
+                    NotificationId,
+                    BuildOngoing(),
+                    (int)Android.Content.PM.ForegroundService.TypeDataSync);
+            }
+            else
+            {
+                StartForeground(NotificationId, BuildOngoing());
+            }
         }
         catch (Exception ex)
         {
@@ -177,6 +188,14 @@ public sealed class PushBootReceiver : BroadcastReceiver
     public override void OnReceive(Context? context, Intent? intent)
     {
         if (!string.Equals(intent?.Action, Intent.ActionBootCompleted, StringComparison.Ordinal)) return;
+
+        // Android 15 запрещает запускать dataSync FGS из BOOT_COMPLETED.
+        // Служба поднимется при следующем открытии приложения.
+        if ((int)Build.VERSION.SdkInt >= 35)
+        {
+            return;
+        }
+
         try
         {
             var path = System.IO.Path.Combine(context!.FilesDir!.AbsolutePath, "securechat.push.topic");

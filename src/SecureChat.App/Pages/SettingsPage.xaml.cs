@@ -17,8 +17,10 @@ public partial class SettingsPage : ContentPage
     private readonly WallpaperService _wallpapers = AppServices.Get<WallpaperService>();
     private readonly LocalizationService _localization = AppServices.Get<LocalizationService>();
     private readonly TranslationSettingsService _translate = AppServices.Get<TranslationSettingsService>();
+    private readonly SessionStore _sessionStore = AppServices.Get<SessionStore>();
 
     private CancellationTokenSource? _profileSyncCts;
+    private readonly SemaphoreSlim _profileSyncLock = new(1, 1);
     private string _coverBase64 = string.Empty;
     private static readonly (string Key, string Fallback, long Ms)[] StatusDurations =
     {
@@ -76,11 +78,18 @@ public partial class SettingsPage : ContentPage
         NicknameEntry.Text = _session.Nickname;
         BioEditor.Text = _session.Bio;
 
-        if (!string.IsNullOrEmpty(_session.AvatarBase64))
+        var avatar = _session.AvatarBase64 ?? _session.User?.AvatarBase64;
+        if (!string.IsNullOrEmpty(avatar))
         {
-            var base64 = _session.AvatarBase64;
+            var base64 = avatar;
             AvatarImage.Source = AvatarImageCache.GetOrAdd(base64, static b =>
                 ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
+        }
+        else
+        {
+            // Не показываем аватар предыдущего аккаунта.
+            AvatarImage.Source = null;
+            AvatarImageCache.Clear();
         }
 
         HideOnlineSwitch.IsToggled = _session.HideOnlineStatus;
@@ -115,7 +124,7 @@ public partial class SettingsPage : ContentPage
         ThemePicker.Items.Clear();
         foreach (var name in ThemeCatalog.Names)
         {
-            ThemePicker.Items.Add(name);
+            ThemePicker.Items.Add(ThemeLabel(name));
         }
 
         ThemePicker.SelectedIndex = Array.IndexOf(ThemeCatalog.Names, _session.Theme);
@@ -153,8 +162,8 @@ public partial class SettingsPage : ContentPage
         FontScalePicker.Items.Add(Loc.T("set_070", "Крупный"));
         FontScalePicker.SelectedIndex = _session.FontScale switch
         {
-            "Маленький" => 0,
-            "Крупный" => 2,
+            "small" or "Маленький" => 0,
+            "large" or "Крупный" => 2,
             _ => 1
         };
 
@@ -164,8 +173,8 @@ public partial class SettingsPage : ContentPage
         BubbleShapePicker.Items.Add(Loc.T("set_129", "Прямая"));
         BubbleShapePicker.SelectedIndex = _session.BubbleShape switch
         {
-            "Мягкая" => 1,
-            "Прямая" => 2,
+            "soft" or "Мягкая" => 1,
+            "straight" or "Прямая" => 2,
             _ => 0
         };
 
@@ -198,8 +207,8 @@ public partial class SettingsPage : ContentPage
         DensityPicker.Items.Add(Loc.T("set_127", "Просторная"));
         DensityPicker.SelectedIndex = _session.Density switch
         {
-            "Компактная" => 0,
-            "Просторная" => 2,
+            "compact" or "Компактная" => 0,
+            "spacious" or "Просторная" => 2,
             _ => 1
         };
 
@@ -222,8 +231,8 @@ public partial class SettingsPage : ContentPage
         MessageFontPicker.Items.Add(Loc.T("set_077", "Моноширинный"));
         MessageFontPicker.SelectedIndex = _session.MessageFont switch
         {
-            "С засечками" => 1,
-            "Моноширинный" => 2,
+            "serif" or "С засечками" => 1,
+            "mono" or "Моноширинный" => 2,
             _ => 0
         };
 
@@ -395,15 +404,18 @@ public partial class SettingsPage : ContentPage
 
         var code = LocalizationService.Languages[LanguagePicker.SelectedIndex].Code;
         await _localization.SetLanguageAsync(code);
+
+        // Picker и подписи, созданные в коде, не обновляются DynamicResource.
+        OnAppearing();
     }
 
     private async void OnFontScaleChanged(object sender, EventArgs e)
     {
         _session.FontScale = FontScalePicker.SelectedIndex switch
         {
-            0 => Loc.T("set_074", "Маленький"),
-            2 => Loc.T("set_070", "Крупный"),
-            _ => Loc.T("set_097", "Обычный")
+            0 => "small",
+            2 => "large",
+            _ => "normal"
         };
 
         App.ApplyAppearance();
@@ -414,9 +426,9 @@ public partial class SettingsPage : ContentPage
     {
         _session.BubbleShape = BubbleShapePicker.SelectedIndex switch
         {
-            1 => Loc.T("set_078", "Мягкая"),
-            2 => Loc.T("set_129", "Прямая"),
-            _ => Loc.T("set_148", "Скруглённая")
+            1 => "soft",
+            2 => "straight",
+            _ => "rounded"
         };
 
         App.ApplyAppearance();
@@ -452,9 +464,9 @@ public partial class SettingsPage : ContentPage
     {
         _session.Density = DensityPicker.SelectedIndex switch
         {
-            0 => Loc.T("set_065", "Компактная"),
-            2 => Loc.T("set_127", "Просторная"),
-            _ => Loc.T("set_096", "Обычная")
+            0 => "compact",
+            2 => "spacious",
+            _ => "normal"
         };
 
         App.ApplyAppearance();
@@ -506,10 +518,19 @@ public partial class SettingsPage : ContentPage
     /// <summary>Базовые темы первого ряда, как в Telegram: Classic / Day / Tinted / Night.</summary>
     private static readonly string[] CoreThemes =
     {
-        ThemeCatalog.DefaultTheme, // Классическая
-        Loc.T("set_144", "Синяя"),                   // День
-        Loc.T("set_107", "Оттенок"),                 // Tinted
-        Loc.T("set_092", "Ночная синяя")             // Ночь
+        ThemeCatalog.DefaultTheme,
+        "Синяя",
+        "Оттенок",
+        "Ночная синяя"
+    };
+
+    /// <summary>Подпись темы для текущего языка; ID остаётся каноническим.</summary>
+    private static string ThemeLabel(string id) => id switch
+    {
+        "Синяя" => Loc.T("set_144", "Синяя"),
+        "Оттенок" => Loc.T("set_107", "Оттенок"),
+        "Ночная синяя" => Loc.T("set_092", "Ночная синяя"),
+        _ => id
     };
 
     private void OnShowAllThemesClicked(object? sender, EventArgs e)
@@ -527,12 +548,12 @@ public partial class SettingsPage : ContentPage
             return;
         }
 
-        if (string.Equals(_session.Theme, tile.Name, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(_session.Theme, tile.Id, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        _session.Theme = tile.Name;
+        _session.Theme = tile.Id;
 
         // Встроенная тема снимает свою тему — иначе переключение не было бы видно.
         if (_session.ActiveCustomThemeId.Length > 0)
@@ -556,9 +577,9 @@ public partial class SettingsPage : ContentPage
             ? ThemeCatalog.Themes.Select(item => item.Name).ToList()
             : CoreThemes.ToList();
 
-        foreach (var name in names)
+        foreach (var id in names)
         {
-            _themeItems.Add(new ThemeTileVm(name));
+            _themeItems.Add(new ThemeTileVm(id, ThemeLabel(id)));
         }
 
         ThemeCollectionView.ItemsSource = null;
@@ -571,7 +592,7 @@ public partial class SettingsPage : ContentPage
     {
         foreach (var tile in _themeItems)
         {
-            tile.IsSelected = string.Equals(tile.Name, _session.Theme, StringComparison.OrdinalIgnoreCase);
+            tile.IsSelected = string.Equals(tile.Id, _session.Theme, StringComparison.OrdinalIgnoreCase);
         }
 
         var selected = _themeItems.FirstOrDefault(tile => tile.IsSelected);
@@ -749,9 +770,9 @@ public partial class SettingsPage : ContentPage
     {
         _session.MessageFont = MessageFontPicker.SelectedIndex switch
         {
-            1 => Loc.T("set_134", "С засечками"),
-            2 => Loc.T("set_077", "Моноширинный"),
-            _ => Loc.T("set_097", "Обычный")
+            1 => "serif",
+            2 => "mono",
+            _ => "normal"
         };
 
         App.ApplyAppearance();
@@ -991,13 +1012,14 @@ public partial class SettingsPage : ContentPage
         }
     }
 
-    private async Task SyncProfileAsync()
+    private async Task SyncProfileAsync(bool throwOnError = false)
     {
         if (!_session.IsAuthenticated || string.IsNullOrEmpty(_session.Token))
         {
             return;
         }
 
+        await _profileSyncLock.WaitAsync();
         try
         {
             var durationIndex = StatusDurationPicker.SelectedIndex;
@@ -1012,7 +1034,7 @@ public partial class SettingsPage : ContentPage
                 _session.Token!,
                 _session.Nickname,
                 _session.Bio,
-                _session.AvatarBase64 ?? string.Empty,
+                _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty,
                 _session.StatusMessage,
                 _coverBase64,
                 StatusTextEntry.Text ?? string.Empty,
@@ -1023,18 +1045,34 @@ public partial class SettingsPage : ContentPage
                 _session.User.CoverBase64 = updated.CoverBase64;
                 _session.User.StatusText = updated.StatusText;
                 _session.User.StatusExpiresAtUnixMs = updated.StatusExpiresAtUnixMs;
+                _session.User.AvatarBase64 = updated.AvatarBase64;
+                _session.AvatarBase64 = updated.AvatarBase64;
             }
+
+            // Сохраняем обновлённый профиль для офлайн-восстановления.
+            await _sessionStore.SaveProfileAsync(updated);
         }
         catch (Exception ex)
         {
+            if (throwOnError)
+            {
+                throw;
+            }
+
             await DisplayAlert(Loc.T("set_016", "Ошибка"),
                 string.Format(Loc.T("set_fmt_009", "Не удалось сохранить: {0}"), ex.Message), "OK");
+        }
+        finally
+        {
+            _profileSyncLock.Release();
         }
     }
     private async void OnAvatarClicked(object sender, EventArgs e)
     {
         try
         {
+            _profileSyncCts?.Cancel();
+
             var file = await FilePicker.Default.PickAsync(new PickOptions
             {
                 PickerTitle = Loc.T("set_029", "Выберите аватар"),
@@ -1046,11 +1084,20 @@ public partial class SettingsPage : ContentPage
             using var stream = await file.OpenReadAsync();
             using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
-            var bytes = ms.ToArray();
+            var (data, _) = MediaCompression.CompressImage(
+                ms.ToArray(), file.ContentType ?? "image/jpeg");
+            var base64 = Convert.ToBase64String(data);
+            if (base64.Length > 512 * 1024)
+            {
+                throw new InvalidOperationException(
+                    Loc.T("set_109", "Не удалось сохранить аватар: файл слишком большой."));
+            }
 
-            _session.AvatarBase64 = Convert.ToBase64String(bytes);
-            AvatarImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
-            await SyncProfileAsync();
+            _session.AvatarBase64 = base64;
+            await SyncProfileAsync(throwOnError: true);
+
+            // Показываем новый аватар только после успешного сохранения.
+            AvatarImage.Source = ImageSource.FromStream(() => new MemoryStream(data));
         }
         catch (Exception ex)
         {

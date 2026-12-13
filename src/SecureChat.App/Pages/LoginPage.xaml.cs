@@ -187,7 +187,7 @@ public partial class LoginPage : ContentPage
     private Task PresentRecoveryCodeAsync(string username, string code) =>
         RecoveryCodeFile.PresentAsync(this, username, code);
 
-    /// <summary>Сброс пароля по резервному коду (без SMTP).</summary>
+    /// <summary>Сброс пароля по сид-коду.</summary>
     private async void OnRecoverByCodeClicked(object sender, EventArgs e)
     {
         var server = ServerEntry.Text?.Trim() ?? string.Empty;
@@ -227,6 +227,15 @@ public partial class LoginPage : ContentPage
 
         try
         {
+            var normalizedServer = AppSession.NormalizeServerUrl(server);
+            if (!InsecureHttpCheck.IsChecked &&
+                normalizedServer.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowStatus(Loc.T("login_insecure_warn",
+                    "HTTP передаёт пароль и токен открытым текстом. Используйте HTTPS или поставьте галочку «Разрешить HTTP»."));
+                return;
+            }
+
             SetBusy(true, Loc.T("recovery_busy", "Сброс пароля…"));
             var newCode = await _account.RecoverAsync(server, username, code, password);
             SetBusy(false);
@@ -327,6 +336,7 @@ public partial class LoginPage : ContentPage
             ? (Color)Application.Current!.Resources["Danger"]
             : (Color)Application.Current!.Resources["Muted"];
         StatusLabel.IsVisible = true;
+        _ = UiMotion.ShowAsync(StatusLabel, UiMotion.Fast);
     }
 
     /// <summary>Подсказывает адреса сервера, доступные с телефона или эмулятора.</summary>

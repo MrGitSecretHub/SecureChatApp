@@ -2,7 +2,6 @@
 <ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="SecureChat.App.Views.GifWebView">
-    <!-- GIF-анимация: системный WebView проигрывает кадры, Image в MAUI умеет только первый -->
-    <WebView x:Name="GifView"
-             BackgroundColor="Transparent" />
+    <!-- WebView создаётся лениво в коде: лента из текстовых сообщений
+         не должна держать по три WebView на каждый пузырь. -->
 </ContentView>

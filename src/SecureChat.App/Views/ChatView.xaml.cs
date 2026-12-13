@@ -83,7 +83,6 @@ public partial class ChatView : ContentView
     private string? _editingMessageId;
     private Point _menuPosition;
     private CancellationTokenSource? _longPressCts;
-    private System.Threading.Timer? _attachHideTimer;
 
     /// <summary>Очередь отправки медиа (фото, видео, голосовые, кружки, файлы).</summary>
     private readonly ObservableCollection<PendingMediaItem> _pendingMedia = new();
@@ -94,6 +93,9 @@ public partial class ChatView : ContentView
     public sealed class PendingMediaItem : INotifyPropertyChanged
     {
         public string Id { get; } = Guid.NewGuid().ToString("N");
+
+        /// <summary>Получатель, выбранный при постановке файла в очередь.</summary>
+        public string Username { get; set; } = string.Empty;
         public string FileName { get; set; } = string.Empty;
         public string ContentType { get; set; } = string.Empty;
         public byte[] Data { get; set; } = Array.Empty<byte>();
@@ -153,15 +155,33 @@ public partial class ChatView : ContentView
     private bool _loadingOlder;
     private bool _olderLoadScheduled;
     private bool _isOpening;
+    // Последний видимый индекс ленты: нужен, чтобы не дёргать скролл,
+    // когда пользователь читает историю выше.
+    private int _lastVisibleIndex = -1;
+    private int _mediaKeepFrom = -1;
+    private int _mediaKeepTo = -1;
+    private CancellationTokenSource? _loadingShowCts;
 
     private void ShowChatLoading()
     {
         CrashLog.Step("ShowChatLoading begin");
-        ChatLoadingOverlay.IsVisible = true;
-        CrashLog.Step("ShowChatLoading overlay visible");
-        ChatLoadingSpinner.IsRunning = true;
-        CrashLog.Step("ShowChatLoading spinner running");
-        _ = UiMotion.FadeInAsync(ChatLoadingOverlay);
+        // Не мигаем оверлеем, если чат открылся из локального кэша
+        // быстрее, чем за 140 мс.
+        _loadingShowCts?.Cancel();
+        _loadingShowCts = new CancellationTokenSource();
+        var token = _loadingShowCts.Token;
+        _ = Task.Delay(140, token).ContinueWith(task =>
+        {
+            if (task.IsCanceled) return;
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                ChatLoadingOverlay.Opacity = 0;
+                ChatLoadingOverlay.IsVisible = true;
+                ChatLoadingSpinner.IsRunning = true;
+                _ = UiMotion.FadeInAsync(ChatLoadingOverlay);
+            });
+        }, TaskScheduler.Default);
         SetConnectionStatus(
             _chatManager.IsOnline
                 ? Loc.T("chat_status_updating", "Обновление…")
@@ -172,10 +192,24 @@ public partial class ChatView : ContentView
 
     private void HideChatLoading()
     {
-        ChatLoadingOverlay.IsVisible = false;
-        ChatLoadingSpinner.IsRunning = false;
+        _loadingShowCts?.Cancel();
+        if (ChatLoadingOverlay.IsVisible)
+        {
+            _ = HideChatLoadingAsync();
+        }
+        else
+        {
+            ChatLoadingSpinner.IsRunning = false;
+        }
+
         CrashLog.Step("HideChatLoading done");
         ApplyConnectionState(_chatManager.IsOnline, offline: _chatManager.IsOffline);
+    }
+
+    private async Task HideChatLoadingAsync()
+    {
+        await UiMotion.HideAsync(ChatLoadingOverlay, UiMotion.Fast);
+        ChatLoadingSpinner.IsRunning = false;
     }
 
 #if ANDROID || WINDOWS
@@ -610,10 +644,10 @@ public partial class ChatView : ContentView
             CrashLog.Step("OpenAsync conversation loaded");
             _username = stored.Username;
             Subscribe();
-            await _chatManager.OpenChatAsync(_username);
-            await _chatManager.RefreshContactProfileAsync(_username);
-            _conversation = await _chatManager.GetConversationAsync(_username) ?? stored;
 
+            // Историю показываем сразу из локального состояния, профиль
+            // обновляем в фоне: открытие чата не должно ждать сеть.
+            _conversation = stored;
             ContactLabel.Text = _conversation.Username;
             ContactAvatar.Source = AvatarSource(_conversation.AvatarBase64);
             RefreshMessageAvatars();
@@ -623,6 +657,9 @@ public partial class ChatView : ContentView
             FillProfile();
             LoadMessages();
             CrashLog.Step("OpenAsync LoadMessages queued");
+
+            _ = _chatManager.OpenChatAsync(_username);
+            _ = RefreshProfileAsync(_username);
 
             _scrollToMessageId = scrollToMessageId;
             if (_scrollToMessageId is not null)
@@ -653,6 +690,39 @@ public partial class ChatView : ContentView
     }
 
     public void Close() => ResetChat();
+
+    private async Task RefreshProfileAsync(string username)
+    {
+        try
+        {
+            await _chatManager.RefreshContactProfileAsync(username);
+            var updated = await _chatManager.GetConversationAsync(username);
+            if (updated is null)
+            {
+                return;
+            }
+
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (!string.Equals(_username, username, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _conversation = updated;
+                ContactLabel.Text = updated.Username;
+                ContactAvatar.Source = AvatarSource(updated.AvatarBase64);
+                RefreshMessageAvatars();
+                KeyWarningLabel.IsVisible = updated.KeysChanged;
+                _ = RefreshVerifyBadgeAsync();
+                FillProfile();
+            });
+        }
+        catch
+        {
+            // Профиль не критичен для чтения истории.
+        }
+    }
 
     private void ResetChat()
     {
@@ -690,7 +760,11 @@ public partial class ChatView : ContentView
 
         MessageSearchBar.Text = string.Empty;
         MessageSearchBar.IsVisible = false;
+        UiMotion.Cancel(InfoPanel);
         InfoPanel.IsVisible = false;
+        InfoPanel.TranslationX = 0;
+        InfoPanelScrim.IsVisible = false;
+        InfoPanelScrim.Opacity = 0;
         ContextMenuOverlay.IsVisible = false;
         OfflineBanner.IsVisible = false;
         DraftLabel.IsVisible = false;
@@ -745,6 +819,9 @@ public partial class ChatView : ContentView
     private void LoadMessages()
     {
         _messages.Clear();
+        _lastVisibleIndex = -1;
+        _mediaKeepFrom = -1;
+        _mediaKeepTo = -1;
         HideScrollToBottom();
         if (_username is null || _conversation is null)
         {
@@ -973,6 +1050,16 @@ public partial class ChatView : ContentView
         PinnedCountLabel.Text = counter;
         PinnedEmptyLabel.IsVisible = !hasPinned;
 
+        // Медиа-коллекция нужна только при открытой боковой панели:
+        // не пересобираем её на каждое сообщение в скрытом состоянии.
+        if (InfoPanel.IsVisible)
+        {
+            RefreshMediaPanel();
+        }
+    }
+
+    private void RefreshMediaPanel()
+    {
         // Медиа и файлы: сгруппированы по датам, как в Telegram.
         _mediaItems.Clear();
         var mediaCount = 0;
@@ -1056,11 +1143,17 @@ public partial class ChatView : ContentView
         // иначе копит в памяти десятки мегабайт.
         var keepFrom = Math.Max(0, e.FirstVisibleItemIndex - 30);
         var keepTo = Math.Min(count - 1, e.LastVisibleItemIndex + 30);
-        for (var i = 0; i < count; i++)
+        // Освобождаем только элементы, которые вышли из прошлого окна:
+        // полный проход по всей ленте на каждый Scrolled был O(N).
+        var releaseFrom = _mediaKeepFrom < 0 ? 0 : _mediaKeepFrom;
+        var releaseTo = _mediaKeepFrom < 0 ? count - 1 : Math.Min(_mediaKeepTo, count - 1);
+        for (var i = releaseFrom; i <= releaseTo; i++)
         {
             if (i >= keepFrom && i <= keepTo) continue;
             _messages[i].ReleaseImage();
         }
+        _mediaKeepFrom = keepFrom;
+        _mediaKeepTo = keepTo;
 
         if (targets.Count > 0)
             _ = LoadMediaItemsAsync(targets, _username ?? string.Empty);
@@ -1215,14 +1308,30 @@ public partial class ChatView : ContentView
                 ApplyPollVotes();
                 return;
             }
+
+            // Если пользователь читает старую переписку, новое сообщение
+            // не должно выдёргивать ленту вниз.
+            var wasAtBottom = _lastVisibleIndex < 0 ||
+                              _lastVisibleIndex >= _messages.Count - 2 ||
+                              !ScrollToBottomButton.IsVisible;
+            var animateAppear = !_isOpening && (wasAtBottom || created.IsMine);
+            created.PlayAppearMotion = animateAppear;
+
             InsertSorted(created);
             if (!created.IsMine && created.Kind == MessageKinds.Text)
             {
                 _ = AutoTranslateAsync(created);
             }
             RefreshDerived();
-            ScrollToBottom();
-            HideScrollToBottom();
+            if (wasAtBottom || created.IsMine)
+            {
+                ScrollToBottom();
+                HideScrollToBottom();
+            }
+            else
+            {
+                UpdateScrollToBottomButton();
+            }
             _ = LoadImagesAsync(new[] { created }, peer);
             if (_session.LinkPreviewEnabled && created.HasUrls)
             {
@@ -1870,12 +1979,9 @@ public partial class ChatView : ContentView
             return;
         }
 
-        CancelHideAttachMenu();
         if (AttachMenuPanel.IsVisible)
         {
-            _ = UiMotion.FadeOutAsync(AttachMenuPanel);
-            AttachMenuPanel.IsVisible = false;
-            AttachMenuPanel.Opacity = 1;
+            _ = UiMotion.HideAsync(AttachMenuPanel);
             return;
         }
 
@@ -1883,39 +1989,9 @@ public partial class ChatView : ContentView
         _ = UiMotion.PopInAsync(AttachMenuPanel);
     }
 
-    private void ShowAttachMenu()
-    {
-        CancelHideAttachMenu();
-        AttachMenuPanel.IsVisible = true;
-        _ = UiMotion.PopInAsync(AttachMenuPanel);
-    }
-
-    private void HideAttachMenuDelayed()
-    {
-        _attachHideTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-        _attachHideTimer = null;
-
-        // Небольшая задержка, чтобы меню не скрылось при переводе мыши с кнопки на пункт меню.
-        _attachHideTimer = new System.Threading.Timer(_ =>
-        {
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                AttachMenuPanel.IsVisible = false;
-                _attachHideTimer = null;
-            });
-        }, null, 300, Timeout.Infinite);
-    }
-
-    private void CancelHideAttachMenu()
-    {
-        _attachHideTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-        _attachHideTimer = null;
-    }
-
     /// <summary>Выбор пункта меню скрепки: фото/видео, файл, музыка, голосовое, кружок.</summary>
     private async void OnAttachMenuItemTapped(object? sender, EventArgs e)
     {
-        CancelHideAttachMenu();
         AttachMenuPanel.IsVisible = false;
         var user = _username;
         var page = HostPage;
@@ -2050,6 +2126,7 @@ public partial class ChatView : ContentView
 
                 _pendingMedia.Add(new PendingMediaItem
                 {
+                    Username = user,
                     FileName = fileName,
                     Data = prepared.Data,
                     ContentType = prepared.ContentType,
@@ -2107,13 +2184,14 @@ public partial class ChatView : ContentView
 
                 try
                 {
-                    if (_username is null)
+                    if (string.IsNullOrWhiteSpace(item.Username))
                     {
-                        break;
+                        await RemoveQueuedItemAsync(item);
+                        continue;
                     }
 
                     await _chatManager.SendMediaAsync(
-                        _username,
+                        item.Username,
                         item.FileName,
                         item.ContentType,
                         item.Data,
@@ -2173,7 +2251,7 @@ public partial class ChatView : ContentView
 
         try
         {
-            await _chatManager.DeleteMessageAsync(item.Id);
+            await _chatManager.DeleteMessageAsync(item.Id, item.Username);
         }
         catch
         {
@@ -2793,7 +2871,7 @@ public partial class ChatView : ContentView
     {
         if (InfoPanel.IsVisible)
         {
-            InfoPanel.IsVisible = false;
+            CloseInfoPanel();
             return;
         }
 
@@ -2849,6 +2927,8 @@ public partial class ChatView : ContentView
         ContextMenuBorder.WidthRequest = width;
         ContextMenuBorder.Margin = new Thickness(x, 62, 0, 0);
         ContextMenuOverlay.IsVisible = true;
+        ContextMenuScrim.Opacity = 0;
+        _ = UiMotion.FadeInAsync(ContextMenuScrim, UiMotion.Fast);
         _ = UiMotion.PopInAsync(ContextMenuBorder);
     }
 
@@ -2891,7 +2971,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var forEveryone = string.Equals(scope, "Удалить для всех", StringComparison.OrdinalIgnoreCase);
+        var forEveryone = string.Equals(scope, Loc.T("dg_074", "Удалить для всех"), StringComparison.OrdinalIgnoreCase);
 
         var confirmed = await page.DisplayAlert(
             Loc.T("dg_041", "Очистить историю"),
@@ -2931,7 +3011,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var forEveryone = string.Equals(scope, "Удалить для всех", StringComparison.OrdinalIgnoreCase);
+        var forEveryone = string.Equals(scope, Loc.T("dg_074", "Удалить для всех"), StringComparison.OrdinalIgnoreCase);
 
         var confirmed = await page.DisplayAlert(
             Loc.T("dg_080", "Удалить чат"),
@@ -2955,7 +3035,15 @@ public partial class ChatView : ContentView
         }
     }
 
-    private void OnCloseInfoPanelClicked(object sender, EventArgs e) => InfoPanel.IsVisible = false;
+    private void OnCloseInfoPanelClicked(object sender, EventArgs e) => CloseInfoPanel();
+
+    private void OnInfoPanelScrimTapped(object sender, TappedEventArgs e) => CloseInfoPanel();
+
+    private void CloseInfoPanel()
+    {
+        var distance = InfoPanel.WidthRequest > 0 ? InfoPanel.WidthRequest : 320;
+        _ = UiMotion.DrawerToggleAsync(InfoPanel, InfoPanelScrim, false, distance);
+    }
 
     private void OnProfileTabClicked(object sender, EventArgs e) => ShowInfoTab(ProfileTab);
 
@@ -2965,7 +3053,6 @@ public partial class ChatView : ContentView
 
     private void ShowInfoTab(string tab)
     {
-        InfoPanel.IsVisible = true;
         ProfileSection.IsVisible = tab == ProfileTab;
         MediaSection.IsVisible = tab == MediaTab;
         PinnedSection.IsVisible = tab == PinnedTab;
@@ -2975,6 +3062,16 @@ public partial class ChatView : ContentView
             MediaTab => "Медиа и файлы",
             _ => "Закреплённые"
         };
+
+        // Панель могла быть закрыта, пока приходили сообщения.
+        if (!InfoPanel.IsVisible)
+        {
+            RefreshMediaPanel();
+        }
+        RefreshSidePanels();
+
+        var distance = InfoPanel.WidthRequest > 0 ? InfoPanel.WidthRequest : 320;
+        _ = UiMotion.DrawerToggleAsync(InfoPanel, InfoPanelScrim, true, distance);
     }
 
     private void OnSettingsClicked(object sender, EventArgs e) => SettingsRequested?.Invoke();
@@ -2983,6 +3080,7 @@ public partial class ChatView : ContentView
 
     private void OnMessagesScrolled(object? sender, ItemsViewScrolledEventArgs e)
     {
+        _lastVisibleIndex = e.LastVisibleItemIndex;
         var lastIndex = _messages.Count - 1;
         if (lastIndex < 3)
         {
@@ -3020,6 +3118,44 @@ public partial class ChatView : ContentView
     }
 
     private void HideScrollToBottom() => ScrollToBottomButton.IsVisible = false;
+
+    private void UpdateScrollToBottomButton()
+    {
+        var remaining = _messages.Count - 1 - Math.Max(0, _lastVisibleIndex);
+        ScrollToBottomButton.IsVisible = remaining > 0;
+        ScrollToBottomButton.Text = remaining > 0 ? $"↓ {remaining}" : "↓";
+    }
+
+    private void OnMessageRowLoaded(object? sender, EventArgs e)
+    {
+        if (sender is not VisualElement row ||
+            row.BindingContext is not MessageVm message ||
+            !message.PlayAppearMotion)
+        {
+            return;
+        }
+
+        message.PlayAppearMotion = false;
+        if (_isOpening || !UiMotion.Enabled)
+        {
+            return;
+        }
+
+        _ = UiMotion.BubbleAppearAsync(row);
+    }
+
+    private void OnMessageRowUnloaded(object? sender, EventArgs e)
+    {
+        if (sender is not VisualElement row)
+        {
+            return;
+        }
+
+        UiMotion.Cancel(row);
+        row.Opacity = 1;
+        row.Scale = 1;
+        row.TranslationY = 0;
+    }
 
     private void OnBubbleTapped(object? sender, TappedEventArgs e)
     {
@@ -3593,7 +3729,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var deleteForEveryone = string.Equals(choice, "Удалить для всех", StringComparison.OrdinalIgnoreCase);
+        var deleteForEveryone = string.Equals(choice, Loc.T("dg_074", "Удалить для всех"), StringComparison.OrdinalIgnoreCase);
 
         try
         {
@@ -3730,7 +3866,7 @@ public partial class ChatView : ContentView
                 return;
             }
 
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + Path.GetExtension(message.FileName));
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
             await File.WriteAllBytesAsync(path, bytes);
 
             // Видео и аудио открываем во встроенном плеере, остальное — системным приложением.
@@ -3807,7 +3943,7 @@ public partial class ChatView : ContentView
                 return;
             }
 
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + ".m4a");
+            var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
             await File.WriteAllBytesAsync(path, bytes);
 
             var player = CreateVoicePlayer()
@@ -3939,7 +4075,7 @@ public partial class ChatView : ContentView
                 return;
             }
 
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + ".mp4");
+            var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".mp4");
             await File.WriteAllBytesAsync(path, bytes);
 
             await page.Navigation.PushModalAsync(
@@ -4105,6 +4241,8 @@ public partial class ChatView : ContentView
 
         ClampContextMenuPosition();
         ContextMenuOverlay.IsVisible = true;
+        ContextMenuScrim.Opacity = 0;
+        _ = UiMotion.FadeInAsync(ContextMenuScrim, UiMotion.Fast);
         _ = UiMotion.PopInAsync(ContextMenuBorder);
     }
 
@@ -4341,10 +4479,34 @@ public partial class ChatView : ContentView
         ContextMenuItems.Children.Add(button);
     }
 
+    private bool _contextMenuClosing;
+
     private void HideContextMenu()
     {
-        ContextMenuOverlay.IsVisible = false;
-        ContextMenuItems.Children.Clear();
+        if (!ContextMenuOverlay.IsVisible || _contextMenuClosing)
+        {
+            return;
+        }
+
+        // Сначала анимация, потом скрытие: иначе меню исчезает рывком.
+        _ = HideContextMenuAsync();
+    }
+
+    private async Task HideContextMenuAsync()
+    {
+        _contextMenuClosing = true;
+        try
+        {
+            await Task.WhenAll(
+                UiMotion.HideAsync(ContextMenuBorder, UiMotion.Fast),
+                UiMotion.HideAsync(ContextMenuScrim, UiMotion.Fast));
+            ContextMenuOverlay.IsVisible = false;
+            ContextMenuItems.Children.Clear();
+        }
+        finally
+        {
+            _contextMenuClosing = false;
+        }
     }
 
     private static MessageVm? GetMessage(object? sender) => sender switch
@@ -4391,6 +4553,7 @@ public partial class ChatView : ContentView
         if (_messages.Count > 0)
         {
             MessagesView.ScrollTo(_messages[^1], position: ScrollToPosition.End, animate: false);
+            _lastVisibleIndex = _messages.Count - 1;
         }
     }
 
@@ -4399,7 +4562,7 @@ public partial class ChatView : ContentView
         HintLabel.Text = text;
         HintLabel.TextColor = Res(isError ? "Danger" : "TextMuted");
         HintLabel.IsVisible = true;
-        _ = UiMotion.FadeInAsync(HintLabel);
+        _ = UiMotion.ShowAsync(HintLabel, UiMotion.Fast);
 
         _hintCts?.Cancel();
         _hintCts = new CancellationTokenSource();
@@ -4409,7 +4572,7 @@ public partial class ChatView : ContentView
     private void HideHint()
     {
         _hintCts?.Cancel();
-        HintLabel.IsVisible = false;
+        _ = UiMotion.HideAsync(HintLabel, UiMotion.Fast);
     }
 
     private async Task HideHintLaterAsync(int delayMs, CancellationToken token)
@@ -4417,7 +4580,7 @@ public partial class ChatView : ContentView
         try
         {
             await Task.Delay(delayMs, token);
-            MainThread.BeginInvokeOnMainThread(() => HintLabel.IsVisible = false);
+            MainThread.BeginInvokeOnMainThread(() => _ = UiMotion.HideAsync(HintLabel, UiMotion.Fast));
         }
         catch (OperationCanceledException)
         {

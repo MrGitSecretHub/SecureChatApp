@@ -24,6 +24,8 @@ public partial class ChatsPage : ContentPage
     private string _lastConversationsSignature = string.Empty;
     private string _lastFoldersSignature = string.Empty;
     private CancellationTokenSource? _hintCts;
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private CancellationTokenSource? _refreshDebounceCts;
 
     public ChatsPage()
     {
@@ -67,6 +69,7 @@ public partial class ChatsPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        _refreshDebounceCts?.Cancel();
 
         if (_subscribed)
         {
@@ -78,8 +81,7 @@ public partial class ChatsPage : ContentPage
         }
     }
 
-    private void OnConversationsChanged() =>
-        MainThread.BeginInvokeOnMainThread(async () => await RefreshAsync());
+    private void OnConversationsChanged() => ScheduleRefresh();
 
     private void OnError(string message) =>
         MainThread.BeginInvokeOnMainThread(() => ShowStatus(message));
@@ -87,8 +89,37 @@ public partial class ChatsPage : ContentPage
     private void OnConnectionStateChanged(bool connected) =>
         MainThread.BeginInvokeOnMainThread(() => UpdateConnectionStatus(connected));
 
-    private void OnConversationDeleted(string username) =>
-        MainThread.BeginInvokeOnMainThread(async () => await RefreshAsync());
+    private void OnConversationDeleted(string username) => ScheduleRefresh();
+
+    /// <summary>
+    /// Пачка событий (например, синхронизация после офлайна) не должна
+    /// перестраивать список на каждое сообщение.
+    /// </summary>
+    private void ScheduleRefresh()
+    {
+        _refreshDebounceCts?.Cancel();
+        _refreshDebounceCts = new CancellationTokenSource();
+        _ = DebounceRefreshAsync(_refreshDebounceCts.Token);
+    }
+
+    private async Task DebounceRefreshAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(120, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await MainThread.InvokeOnMainThreadAsync(RefreshAsync);
+    }
 
     /// <summary>Переключение вкладки списка чатов («Все», «Непрочитанные», …).</summary>
     private void OnFolderClicked(object sender, EventArgs e)
@@ -268,6 +299,7 @@ public partial class ChatsPage : ContentPage
 
     private async Task RefreshAsync()
     {
+        await _refreshLock.WaitAsync();
         var showLoading = _firstLoad && _session.IsAuthenticated;
         if (showLoading)
         {
@@ -327,11 +359,7 @@ public partial class ChatsPage : ContentPage
                 if (signature != _lastConversationsSignature)
                 {
                     _lastConversationsSignature = signature;
-                    _conversations.Clear();
-                    foreach (var conversation in visible)
-                    {
-                        _conversations.Add(ConversationVm.From(conversation));
-                    }
+                    ApplyConversations(visible);
                 }
 
                 UpdateFolderTabs();
@@ -345,6 +373,62 @@ public partial class ChatsPage : ContentPage
                 ChatsLoadingOverlay.IsVisible = false;
                 ChatsLoadingSpinner.IsRunning = false;
             }
+
+            _refreshLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Обновляет строки списка на месте: существующие VM получают новые
+    /// данные, добавляются/удаляются только изменившиеся строки.
+    /// </summary>
+    private void ApplyConversations(IReadOnlyList<StoredConversation> visible)
+    {
+        var desired = new HashSet<string>(
+            visible.Select(item => item.Username),
+            StringComparer.OrdinalIgnoreCase);
+
+        for (var i = _conversations.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(_conversations[i].Username))
+            {
+                _conversations.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var source = visible[i];
+            var current = -1;
+            for (var j = i; j < _conversations.Count; j++)
+            {
+                if (string.Equals(
+                        _conversations[j].Username,
+                        source.Username,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    current = j;
+                    break;
+                }
+            }
+
+            if (current < 0)
+            {
+                _conversations.Insert(i, ConversationVm.From(source));
+                continue;
+            }
+
+            if (current != i)
+            {
+                _conversations.Move(current, i);
+            }
+
+            _conversations[i].UpdateFrom(source);
+        }
+
+        while (_conversations.Count > visible.Count)
+        {
+            _conversations.RemoveAt(_conversations.Count - 1);
         }
     }
 
@@ -426,6 +510,31 @@ public partial class ChatsPage : ContentPage
 
         ConversationsView.SelectedItem = null;
         await Navigation.PushAsync(new ChatPage(conversation.Username));
+    }
+
+    private void OnNavPressed(object? sender, EventArgs e)
+    {
+        if (sender is VisualElement element)
+        {
+            _ = UiMotion.PressAsync(element, 0.92);
+        }
+    }
+
+    private void OnNavReleased(object? sender, EventArgs e)
+    {
+        if (sender is VisualElement element)
+        {
+            _ = UiMotion.ReleaseAsync(element);
+        }
+    }
+
+    /// <summary>Активная вкладка «Чаты»: возвращает список к началу.</summary>
+    private void OnChatsTabClicked(object sender, EventArgs e)
+    {
+        if (_conversations.Count > 0)
+        {
+            ConversationsView.ScrollTo(0, position: ScrollToPosition.Start, animate: true);
+        }
     }
 
     private async void OnAddContactClicked(object sender, EventArgs e)

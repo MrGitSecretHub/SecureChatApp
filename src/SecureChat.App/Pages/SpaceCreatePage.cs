@@ -137,15 +137,8 @@ public sealed class SpaceCreatePage : ContentPage
                 return;
             }
 
-            if (string.Equals(type, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase))
-            {
-                await Navigation.PushAsync(new GroupChatPage(created));
-            }
-            else
-            {
-                await Navigation.PushAsync(new SpaceChatPage(
-                    created.Id, created.Name, created.Type, created.CanPost));
-            }
+            await Navigation.PushAsync(new SpaceChatPage(
+                created.Id, created.Name, created.Type, created.CanPost));
         }
         catch (Exception ex)
         {

@@ -52,8 +52,21 @@ public sealed class AdminDbController : ControllerBase
         return CryptographicOperations.FixedTimeEquals(expectedBytes, providedBytes);
     }
 
-    private string DatabasePath =>
-        ServerDataPaths.ResolveDatabasePath("App_Data/securechat.db", _environment);
+    private string DatabasePath
+    {
+        get
+        {
+            var raw = _configuration.GetConnectionString("Chat")
+                ?? "Data Source=App_Data/securechat.db";
+            var builder = new SqliteConnectionStringBuilder(raw);
+            if (!Path.IsPathRooted(builder.DataSource))
+            {
+                builder.DataSource = ServerDataPaths.ResolveDatabasePath(
+                    builder.DataSource, _environment);
+            }
+            return builder.DataSource;
+        }
+    }
 
     [HttpGet("tables")]
     public async Task<IActionResult> Tables(CancellationToken cancellationToken)
@@ -146,16 +159,35 @@ public sealed class AdminDbController : ControllerBase
         }
 
         var firstWord = sql.Split(' ', 2)[0].ToUpperInvariant();
-        // WITH в SQLite может начинать INSERT/UPDATE/DELETE — разрешаем только SELECT и PRAGMA.
+        // Microsoft.Data.Sqlite выполняет несколько statement'ов в одном
+        // Command: "SELECT 1; DROP TABLE ..." прошёл бы проверку первого слова.
         if (firstWord != "SELECT" && firstWord != "PRAGMA")
         {
             return BadRequest("Разрешены только запросы на чтение (SELECT, PRAGMA).");
         }
 
+        if (sql.Contains(";", StringComparison.Ordinal) ||
+            sql.Contains("--", StringComparison.Ordinal) ||
+            sql.Contains("/*", StringComparison.Ordinal))
+        {
+            return BadRequest("Множественные запросы и комментарии запрещены.");
+        }
+
         try
         {
-            await using var connection = new SqliteConnection($"Data Source={DatabasePath}");
+            var connectionString = new SqliteConnectionStringBuilder
+            {
+                DataSource = DatabasePath,
+                Mode = SqliteOpenMode.ReadOnly
+            }.ToString();
+            await using var connection = new SqliteConnection(connectionString);
             await connection.OpenAsync(cancellationToken);
+
+            await using (var readOnly = connection.CreateCommand())
+            {
+                readOnly.CommandText = "PRAGMA query_only = ON;";
+                await readOnly.ExecuteNonQueryAsync(cancellationToken);
+            }
 
             await using var command = connection.CreateCommand();
             command.CommandText = sql;

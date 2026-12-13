@@ -29,7 +29,7 @@
             </Border.StrokeShape>
             <Entry x:Name="InnerEntry"
                    BackgroundColor="Transparent"
-                   HeightRequest="42"
+                   MinimumHeightRequest="42"
                    VerticalOptions="Center"
                    ReturnType="Send"
                    TextChanged="OnInnerTextChanged"

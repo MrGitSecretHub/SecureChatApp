@@ -1,5 +1,6 @@
 using SecureChat.App.Services;
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Globalization;
 
 namespace SecureChat.App.Views;
@@ -7,8 +8,23 @@ namespace SecureChat.App.Views;
 /// <summary>
 /// Модель чата для боковой панели (список переписок).
 /// </summary>
-public sealed class ConversationVm
+public sealed class ConversationVm : INotifyPropertyChanged
 {
+    private bool _isSelected;
+    private string _lastMessage = string.Empty;
+    private string _timeText = string.Empty;
+    private string _unreadText = string.Empty;
+    private bool _hasUnread;
+    private bool _keysChanged;
+    private ImageSource? _avatarSource;
+    private string? _avatarBase64;
+    private string _onlineStatus = "Онлайн";
+    private string _onlineStatusColor = "#3BA55D";
+    private bool _isArchived;
+    private bool _isMuted;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
     // Один и тот же аватар не декодируем заново при каждом обновлении списка.
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarCache = new(StringComparer.Ordinal);
 
@@ -22,15 +38,43 @@ public sealed class ConversationVm
         catch { return null; }
     }
     public required string Username { get; init; }
-    public required string LastMessage { get; init; }
-    public required string TimeText { get; init; }
-    public required string UnreadText { get; init; }
-    public bool HasUnread { get; init; }
-    public bool KeysChanged { get; init; }
+    public string LastMessage
+    {
+        get => _lastMessage;
+        set => Set(ref _lastMessage, value, nameof(LastMessage));
+    }
+    public string TimeText
+    {
+        get => _timeText;
+        set => Set(ref _timeText, value, nameof(TimeText));
+    }
+    public string UnreadText
+    {
+        get => _unreadText;
+        set => Set(ref _unreadText, value, nameof(UnreadText));
+    }
+    public bool HasUnread
+    {
+        get => _hasUnread;
+        set => Set(ref _hasUnread, value, nameof(HasUnread));
+    }
+    public bool KeysChanged
+    {
+        get => _keysChanged;
+        set => Set(ref _keysChanged, value, nameof(KeysChanged));
+    }
     public string Initial { get; init; } = "?";
     public Color AvatarColor { get; init; } = Colors.CornflowerBlue;
-    public ImageSource? AvatarSource { get; init; }
-    public string? AvatarBase64 { get; init; }
+    public ImageSource? AvatarSource
+    {
+        get => _avatarSource;
+        set => Set(ref _avatarSource, value, nameof(AvatarSource));
+    }
+    public string? AvatarBase64
+    {
+        get => _avatarBase64;
+        set => Set(ref _avatarBase64, value, nameof(AvatarBase64));
+    }
 
     public float AvatarCornerRadius
     {
@@ -40,11 +84,31 @@ public sealed class ConversationVm
             return shape switch { "Rounded" => 10f, "Square" => 0f, _ => 25f };
         }
     }
-    public string OnlineStatus { get; init; } = "Онлайн";
-    public string OnlineStatusColor { get; init; } = "#3BA55D";
-    public bool IsSelected { get; set; }
-    public bool IsArchived { get; init; }
-    public bool IsMuted { get; init; }
+    public string OnlineStatus
+    {
+        get => _onlineStatus;
+        set => Set(ref _onlineStatus, value, nameof(OnlineStatus));
+    }
+    public string OnlineStatusColor
+    {
+        get => _onlineStatusColor;
+        set => Set(ref _onlineStatusColor, value, nameof(OnlineStatusColor));
+    }
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => Set(ref _isSelected, value, nameof(IsSelected));
+    }
+    public bool IsArchived
+    {
+        get => _isArchived;
+        set => Set(ref _isArchived, value, nameof(IsArchived));
+    }
+    public bool IsMuted
+    {
+        get => _isMuted;
+        set => Set(ref _isMuted, value, nameof(IsMuted));
+    }
 
     public static ConversationVm From(StoredConversation source) => new()
     {
@@ -69,6 +133,47 @@ public sealed class ConversationVm
         OnlineStatus = SecureChat.App.Services.PresenceText.Format(source.LastSeenUnixMs),
         OnlineStatusColor = source.OnlineStatusColor ?? "#3BA55D"
     };
+
+    /// <summary>
+    /// Обновляет строку списка на месте, не пересоздавая CollectionView.
+    /// Так входящее сообщение не сбрасывает позицию и выделение.
+    /// </summary>
+    public void UpdateFrom(StoredConversation source)
+    {
+        var lastMessage = string.IsNullOrWhiteSpace(source.LastMessage)
+            ? Loc.T("vs_nomessages", "Нет сообщений")
+            : MessagePreview.Build(source.LastMessage, 80);
+        var time = FormatTime(source.LastMessageAtUnixMs);
+        var unread = source.UnreadCount > 99 ? "99+" : source.UnreadCount.ToString();
+        var online = SecureChat.App.Services.PresenceText.Format(source.LastSeenUnixMs);
+        var onlineColor = source.OnlineStatusColor ?? "#3BA55D";
+        var avatarSource = !string.IsNullOrEmpty(source.AvatarBase64)
+            ? GetAvatar(source.AvatarBase64)
+            : null;
+
+        Set(ref _lastMessage, lastMessage, nameof(LastMessage));
+        Set(ref _timeText, time, nameof(TimeText));
+        Set(ref _unreadText, unread, nameof(UnreadText));
+        Set(ref _hasUnread, source.UnreadCount > 0, nameof(HasUnread));
+        Set(ref _keysChanged, source.KeysChanged, nameof(KeysChanged));
+        Set(ref _avatarSource, avatarSource, nameof(AvatarSource));
+        Set(ref _avatarBase64, source.AvatarBase64, nameof(AvatarBase64));
+        Set(ref _onlineStatus, online, nameof(OnlineStatus));
+        Set(ref _onlineStatusColor, onlineColor, nameof(OnlineStatusColor));
+        Set(ref _isArchived, source.IsArchived, nameof(IsArchived));
+        Set(ref _isMuted, source.IsMuted, nameof(IsMuted));
+    }
+
+    private void Set<T>(ref T field, T value, string property)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return;
+        }
+
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
+    }
 
     /// <summary>Компактное время списка: сегодня — ЧЧ:мм, вчера, дни недели, дата.</summary>
     public static string FormatTime(long unixMs)

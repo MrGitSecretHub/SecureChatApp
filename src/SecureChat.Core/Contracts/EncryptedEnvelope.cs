@@ -105,6 +105,18 @@ public sealed class MediaAttachment
     public required string Key { get; set; }
     public required string Nonce { get; set; }
     public required string Tag { get; set; }
+
+    /// <summary>Размеры и длительность внутри E2E — сервер их не видит.</summary>
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public long DurationMs { get; set; }
+
+    /// <summary>
+    /// Небольшая миниатюра внутри того же E2E-конверта. Позволяет показать
+    /// превью, не скачивая полный файл. Старые сообщения оставляют null.
+    /// </summary>
+    public string? ThumbnailBase64 { get; set; }
+    public string? ThumbnailContentType { get; set; }
 }
 
 public static class MediaLimits

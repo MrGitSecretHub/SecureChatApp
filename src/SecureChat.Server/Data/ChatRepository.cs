@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -40,6 +41,8 @@ public sealed class ChatRepository
             "media");
     }
 
+    public string MediaRoot => _mediaDirectory;
+
     public string GetMediaPath(string mediaId) =>
         Path.Combine(_mediaDirectory, mediaId + ".bin");
 
@@ -60,7 +63,6 @@ public sealed class ChatRepository
             CREATE TABLE IF NOT EXISTS Users (
                 Id                 TEXT PRIMARY KEY,
                 Username           TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                Email              TEXT,
                 AuthHash           BLOB NOT NULL,
                 AuthSalt           BLOB NOT NULL,
                 EncryptionPublicKey TEXT NOT NULL,
@@ -108,18 +110,6 @@ public sealed class ChatRepository
             CREATE INDEX IF NOT EXISTS IX_AvatarHistory_User
                 ON AvatarHistory (UserId, CreatedAt);
 
-            CREATE TABLE IF NOT EXISTS AuthCodes (
-                Id         TEXT PRIMARY KEY,
-                Email      TEXT NOT NULL COLLATE NOCASE,
-                Purpose    TEXT NOT NULL,
-                CodeHash   BLOB NOT NULL,
-                ExpiresAt  INTEGER NOT NULL,
-                Attempts   INTEGER NOT NULL DEFAULT 0
-            );
-
-            CREATE INDEX IF NOT EXISTS IX_AuthCodes_Email
-                ON AuthCodes (Email, Purpose);
-
             CREATE TABLE IF NOT EXISTS BannedUsers (
                 UserId      TEXT PRIMARY KEY,
                 BannedAt    TEXT NOT NULL,
@@ -128,18 +118,9 @@ public sealed class ChatRepository
                 FOREIGN KEY (UserId) REFERENCES Users(Id) ON DELETE CASCADE
             );
 
-            -- Миграция: добавить колонку Email в существующие базы
-            ALTER TABLE Users ADD COLUMN Email TEXT;
             """;
 
-        try
-        {
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-        catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
-        {
-            // Колонка Email уже существует — игнорируем.
-        }
+        await command.ExecuteNonQueryAsync(cancellationToken);
 
         await EnsureProfileColumnsAsync(connection, cancellationToken);
         await EnsureMessageExpiryColumnsAsync(connection, cancellationToken);
@@ -311,7 +292,7 @@ public sealed class ChatRepository
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT DISTINCT u.Id, u.Username, u.Email, u.AuthHash, u.AuthSalt,
+            SELECT DISTINCT u.Id, u.Username, u.AuthHash, u.AuthSalt,
                    u.EncryptionPublicKey, u.SigningPublicKey, u.CreatedAt,
                    u.Nickname, u.Bio, u.AvatarBase64, u.StatusMessage, u.LastSeenUnixMs,
                    u.IsAdmin, u.PushTopic, u.TokenVersion, u.CoverBase64, u.StatusText, u.StatusExpiresAtUnixMs
@@ -336,7 +317,7 @@ public sealed class ChatRepository
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Username, Email, AuthHash, AuthSalt,
+            SELECT Id, Username, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
                    IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
@@ -359,7 +340,7 @@ public sealed class ChatRepository
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Username, Email, AuthHash, AuthSalt,
+            SELECT Id, Username, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
                    IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
@@ -374,30 +355,6 @@ public sealed class ChatRepository
         return await reader.ReadAsync(cancellationToken) ? MapUser(reader) : null;
     }
 
-    public async Task<UserRecord?> GetUserByEmailAsync(
-        string email,
-        CancellationToken cancellationToken = default)
-    {
-        await using var connection = new SqliteConnection(_connectionString);
-        await connection.OpenAsync(cancellationToken);
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = """
-            SELECT Id, Username, Email, AuthHash, AuthSalt,
-                   EncryptionPublicKey, SigningPublicKey, CreatedAt,
-                   Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
-                   IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
-                   RecoveryHash, RecoverySalt
-            FROM Users
-            WHERE Email = $email COLLATE NOCASE
-            LIMIT 1;
-            """;
-        command.Parameters.AddWithValue("$email", email);
-
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
-        return await reader.ReadAsync(cancellationToken) ? MapUser(reader) : null;
-    }
-
     public async Task<UserRecord?> GetUserByIdAsync(
         string id,
         CancellationToken cancellationToken = default)
@@ -407,7 +364,7 @@ public sealed class ChatRepository
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Username, Email, AuthHash, AuthSalt,
+            SELECT Id, Username, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
                    IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
@@ -422,6 +379,34 @@ public sealed class ChatRepository
         return await reader.ReadAsync(cancellationToken) ? MapUser(reader) : null;
     }
 
+    /// <summary>Push-топики нескольких пользователей одним запросом (без N+1).</summary>
+    public async Task<List<string>> GetPushTopicsAsync(
+        IReadOnlyCollection<string> userIds,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new List<string>();
+        if (userIds.Count == 0)
+        {
+            return result;
+        }
+
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT PushTopic FROM Users
+            WHERE PushTopic <> ''
+              AND Id IN (SELECT value FROM json_each($ids));
+            """;
+        command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(userIds));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(reader.GetString(0));
+        }
+        return result;
+    }
+
     public async Task<int> GetTokenVersionAsync(
         string userId,
         CancellationToken cancellationToken = default)
@@ -432,7 +417,9 @@ public sealed class ChatRepository
         command.CommandText = "SELECT TokenVersion FROM Users WHERE Id = $id LIMIT 1;";
         command.Parameters.AddWithValue("$id", userId);
         var result = await command.ExecuteScalarAsync(cancellationToken);
-        return result is null or DBNull ? 0 : Convert.ToInt32(result);
+        // -1 для удалённого пользователя: его старый JWT не должен
+        // считаться валидным только потому, что version была 0.
+        return result is null or DBNull ? -1 : Convert.ToInt32(result);
     }
 
     /// <summary>Инвалидирует все ранее выданные токены пользователя.</summary>
@@ -683,8 +670,15 @@ public sealed class ChatRepository
                 DELETE FROM SpaceMembers WHERE UserId = $userId;
                 """);
 
-            // Личные чаты, вложения и бан.
+            // Личные чаты, вложения, истории и бан.
             await ExecuteForUserAsync(connection, transaction, userId, cancellationToken, """
+                DELETE FROM StoryViews
+                WHERE ViewerId = $userId
+                   OR StoryId IN (SELECT Id FROM Stories WHERE OwnerId = $userId);
+                DELETE FROM StoryEnvelopes
+                WHERE RecipientId = $userId
+                   OR StoryId IN (SELECT Id FROM Stories WHERE OwnerId = $userId);
+                DELETE FROM Stories WHERE OwnerId = $userId;
                 DELETE FROM Messages WHERE SenderId = $userId OR RecipientId = $userId;
                 DELETE FROM Media WHERE SenderId = $userId OR RecipientId = $userId;
                 DELETE FROM BannedUsers WHERE UserId = $userId;
@@ -710,6 +704,24 @@ public sealed class ChatRepository
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     _logger.LogWarning(ex, "Не удалось удалить вложение {MediaId}", mediaId);
+                }
+            }
+
+            // Зашифрованные бэкапы истории и Identity тоже принадлежат
+            // удалённому аккаунту.
+            var dataDirectory = Path.GetDirectoryName(_mediaDirectory);
+            if (dataDirectory is not null && Guid.TryParse(userId, out _))
+            {
+                foreach (var folder in new[] { "history", "identity" })
+                {
+                    try
+                    {
+                        File.Delete(Path.Combine(dataDirectory, folder, userId + ".bin"));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning(ex, "Не удалось удалить бэкап {Folder}/{UserId}", folder, userId);
+                    }
                 }
             }
 
@@ -758,7 +770,8 @@ public sealed class ChatRepository
                 UPDATE Users
                 SET Nickname = $nickname,
                     Bio = $bio,
-                    AvatarBase64 = $avatar,
+                    -- Пустой аватар из старого клиента не стирает сохранённый.
+                    AvatarBase64 = COALESCE(NULLIF($avatar, ''), AvatarBase64),
                     StatusMessage = $status,
                     CoverBase64 = $cover,
                     StatusText = $statusText,
@@ -870,17 +883,16 @@ public sealed class ChatRepository
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO Users
-                    (Id, Username, Email, AuthHash, AuthSalt,
+                    (Id, Username, AuthHash, AuthSalt,
                      EncryptionPublicKey, SigningPublicKey, CreatedAt, PushTopic,
                      RecoveryHash, RecoverySalt)
                 VALUES
-                    ($id, $username, $email, $hash, $salt,
+                    ($id, $username, $hash, $salt,
                      $encryptionKey, $signingKey, $createdAt, $pushTopic,
                      $recoveryHash, $recoverySalt);
                 """;
             command.Parameters.AddWithValue("$id", user.Id);
             command.Parameters.AddWithValue("$username", user.Username);
-            command.Parameters.AddWithValue("$email", (object?)user.Email ?? DBNull.Value);
             command.Parameters.AddWithValue("$hash", user.AuthHash);
             command.Parameters.AddWithValue("$salt", user.AuthSalt);
             command.Parameters.AddWithValue("$encryptionKey", user.EncryptionPublicKey);
@@ -927,109 +939,6 @@ public sealed class ChatRepository
         }
     }
 
-    /// <summary>Сохраняет хеш одноразового кода (предыдущие того же типа удаляет).</summary>
-    public async Task SaveAuthCodeAsync(
-        string email,
-        string purpose,
-        byte[] codeHash,
-        long expiresAtUnixMs,
-        CancellationToken cancellationToken = default)
-    {
-        await _writeLock.WaitAsync(cancellationToken);
-        try
-        {
-            await using var connection = new SqliteConnection(_connectionString);
-            await connection.OpenAsync(cancellationToken);
-
-            await using var cleanup = connection.CreateCommand();
-            cleanup.CommandText =
-                "DELETE FROM AuthCodes WHERE Email = $email AND Purpose = $purpose;";
-            cleanup.Parameters.AddWithValue("$email", email);
-            cleanup.Parameters.AddWithValue("$purpose", purpose);
-            await cleanup.ExecuteNonQueryAsync(cancellationToken);
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                INSERT INTO AuthCodes (Id, Email, Purpose, CodeHash, ExpiresAt, Attempts)
-                VALUES ($id, $email, $purpose, $hash, $expires, 0);
-                """;
-            command.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
-            command.Parameters.AddWithValue("$email", email);
-            command.Parameters.AddWithValue("$purpose", purpose);
-            command.Parameters.AddWithValue("$hash", codeHash);
-            command.Parameters.AddWithValue("$expires", expiresAtUnixMs);
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
-
-    /// <summary>Проверяет код: true, если подходит и не истёк.</summary>
-    public async Task<bool> VerifyAuthCodeAsync(
-        string email,
-        string purpose,
-        byte[] codeHash,
-        CancellationToken cancellationToken = default)
-    {
-        await _writeLock.WaitAsync(cancellationToken);
-        try
-        {
-            await using var connection = new SqliteConnection(_connectionString);
-            await connection.OpenAsync(cancellationToken);
-            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-            await using var query = connection.CreateCommand();
-            query.CommandText = """
-                SELECT Id, CodeHash, Attempts FROM AuthCodes
-                WHERE Email = $email AND Purpose = $purpose AND ExpiresAt > $now
-                LIMIT 1;
-                """;
-            query.Parameters.AddWithValue("$email", email);
-            query.Parameters.AddWithValue("$purpose", purpose);
-            query.Parameters.AddWithValue("$now", now);
-
-            string? id = null;
-            var valid = false;
-            await using (var reader = await query.ExecuteReaderAsync(cancellationToken))
-            {
-                if (await reader.ReadAsync(cancellationToken))
-                {
-                    var stored = reader.GetFieldValue<byte[]>(1);
-                    var attempts = reader.GetInt32(2);
-                    if (attempts < 5 && CryptographicOperations.FixedTimeEquals(stored, codeHash))
-                    {
-                        id = reader.GetString(0);
-                        valid = true;
-                    }
-                }
-            }
-
-            if (valid && id is not null)
-            {
-                await using var del = connection.CreateCommand();
-                del.CommandText = "DELETE FROM AuthCodes WHERE Id = $id;";
-                del.Parameters.AddWithValue("$id", id);
-                await del.ExecuteNonQueryAsync(cancellationToken);
-            }
-            else
-            {
-                await using var bump = connection.CreateCommand();
-                bump.CommandText =
-                    "UPDATE AuthCodes SET Attempts = Attempts + 1 WHERE Email = $email AND Purpose = $purpose;";
-                bump.Parameters.AddWithValue("$email", email);
-                bump.Parameters.AddWithValue("$purpose", purpose);
-                await bump.ExecuteNonQueryAsync(cancellationToken);
-            }
-            return valid;
-        }
-        finally
-        {
-            _writeLock.Release();
-        }
-    }
-
     public async Task<bool> SaveMessageAsync(
         string id,
         string senderId,
@@ -1051,10 +960,10 @@ public sealed class ChatRepository
                     ($id, $senderId, $recipientId, $envelope, $createdAt, 0)
                 ON CONFLICT(Id) DO UPDATE SET
                     Envelope = excluded.Envelope
-                WHERE (Messages.SenderId = excluded.SenderId
-                       AND Messages.RecipientId = excluded.RecipientId)
-                   OR (Messages.SenderId = excluded.RecipientId
-                       AND Messages.RecipientId = excluded.SenderId);
+                -- Только автор и только в исходном направлении.
+                -- Иначе получатель мог бы перезаписать чужое сообщение.
+                WHERE Messages.SenderId = excluded.SenderId
+                  AND Messages.RecipientId = excluded.RecipientId;
                 """;
             command.Parameters.AddWithValue("$id", id);
             command.Parameters.AddWithValue("$senderId", senderId);
@@ -1095,6 +1004,26 @@ public sealed class ChatRepository
             command.Parameters.AddWithValue("$createdAt", media.CreatedAt.ToString("O"));
 
             return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<bool> DeleteMediaAsync(
+        string mediaId,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = "DELETE FROM Media WHERE Id = $id;";
+            command.Parameters.AddWithValue("$id", mediaId);
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
         }
         finally
         {
@@ -1388,28 +1317,27 @@ public sealed class ChatRepository
     {
         Id = reader.GetString(0),
         Username = reader.GetString(1),
-        Email = reader.IsDBNull(2) ? null : reader.GetString(2),
-        AuthHash = reader.GetFieldValue<byte[]>(3),
-        AuthSalt = reader.GetFieldValue<byte[]>(4),
-        EncryptionPublicKey = reader.GetString(5),
-        SigningPublicKey = reader.GetString(6),
+        AuthHash = reader.GetFieldValue<byte[]>(2),
+        AuthSalt = reader.GetFieldValue<byte[]>(3),
+        EncryptionPublicKey = reader.GetString(4),
+        SigningPublicKey = reader.GetString(5),
         CreatedAt = DateTimeOffset.Parse(
-            reader.GetString(7),
+            reader.GetString(6),
             System.Globalization.CultureInfo.InvariantCulture,
             System.Globalization.DateTimeStyles.RoundtripKind),
-        Nickname = reader.IsDBNull(8) ? string.Empty : reader.GetString(8),
-        Bio = reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
-        AvatarBase64 = reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
-        StatusMessage = reader.IsDBNull(11) ? "Онлайн" : reader.GetString(11),
-        LastSeenUnixMs = reader.IsDBNull(12) ? 0 : reader.GetInt64(12),
-        IsAdmin = reader.IsDBNull(13) ? false : reader.GetInt64(13) == 1,
-        PushTopic = reader.IsDBNull(14) ? string.Empty : reader.GetString(14),
-        TokenVersion = reader.IsDBNull(15) ? 0 : reader.GetInt32(15),
-        CoverBase64 = reader.IsDBNull(16) ? string.Empty : reader.GetString(16),
-        StatusText = reader.IsDBNull(17) ? string.Empty : reader.GetString(17),
-        StatusExpiresAtUnixMs = reader.IsDBNull(18) ? 0 : reader.GetInt64(18),
-        RecoveryHash = reader.IsDBNull(19) ? null : reader.GetFieldValue<byte[]>(19),
-        RecoverySalt = reader.IsDBNull(20) ? null : reader.GetFieldValue<byte[]>(20)
+        Nickname = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+        Bio = reader.IsDBNull(8) ? string.Empty : reader.GetString(8),
+        AvatarBase64 = reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
+        StatusMessage = reader.IsDBNull(10) ? "Онлайн" : reader.GetString(10),
+        LastSeenUnixMs = reader.IsDBNull(11) ? 0 : reader.GetInt64(11),
+        IsAdmin = reader.IsDBNull(12) ? false : reader.GetInt64(12) == 1,
+        PushTopic = reader.IsDBNull(13) ? string.Empty : reader.GetString(13),
+        TokenVersion = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
+        CoverBase64 = reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
+        StatusText = reader.IsDBNull(16) ? string.Empty : reader.GetString(16),
+        StatusExpiresAtUnixMs = reader.IsDBNull(17) ? 0 : reader.GetInt64(17),
+        RecoveryHash = reader.IsDBNull(18) ? null : reader.GetFieldValue<byte[]>(18),
+        RecoverySalt = reader.IsDBNull(19) ? null : reader.GetFieldValue<byte[]>(19)
     };
 
     /// <summary>Создаёт индекс для быстрого удаления всей переписки между двумя пользователями.</summary>

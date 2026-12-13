@@ -2,8 +2,11 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Claims;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
@@ -29,7 +32,7 @@ public sealed class TcpChatServer : BackgroundService
     private const int MaxFrameBytes = 1_000_000;
 
     private readonly TcpListener _listener;
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, TcpSession>> _sessions = new();
+    private readonly TcpSessionRegistry _sessions;
     private readonly EnvelopeRouter _router;
     private readonly ChatRepository _repository;
     private readonly SpaceRepository _spaces;
@@ -37,21 +40,25 @@ public sealed class TcpChatServer : BackgroundService
     private readonly PushNotificationService _push;
     private readonly JwtSettings _jwt;
     private readonly ILogger<TcpChatServer> _logger;
+    private readonly X509Certificate2? _serverCertificate;
 
     public TcpChatServer(
         EnvelopeRouter router,
         ChatRepository repository,
         SpaceRepository spaces,
         IHubContext<ChatHub> hub,
+        TcpSessionRegistry sessions,
         PushNotificationService push,
         IOptions<JwtSettings> jwtOptions,
         IConfiguration configuration,
+        IHostEnvironment environment,
         ILogger<TcpChatServer> logger)
     {
         _router = router;
         _repository = repository;
         _spaces = spaces;
         _hub = hub;
+        _sessions = sessions;
         _push = push;
         _jwt = jwtOptions.Value;
         _logger = logger;
@@ -61,6 +68,23 @@ public sealed class TcpChatServer : BackgroundService
         _listener = new TcpListener(
             IPAddress.Parse(bindAddress),
             port);
+
+        if (!configuration.GetValue("Tcp:TlsDisabled", false))
+        {
+            var dataDirectory = ServerDataPaths.ResolveDataDirectory(environment);
+            var pfxPath = configuration["Tls:PfxPath"]
+                ?? Path.Combine(dataDirectory, "lan-tls.pfx");
+            var passwordPath = Path.Combine(dataDirectory, "lan-tls.password.txt");
+            var password = configuration["Tls:PfxPassword"]
+                ?? (File.Exists(passwordPath) ? File.ReadAllText(passwordPath).Trim() : string.Empty);
+            if (!File.Exists(pfxPath))
+            {
+                throw new InvalidOperationException(
+                    $"TCP TLS-сертификат не найден: {pfxPath}. Для локальной отладки можно задать Tcp:TlsDisabled=true.");
+            }
+
+            _serverCertificate = new X509Certificate2(pfxPath, password);
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -101,12 +125,25 @@ public sealed class TcpChatServer : BackgroundService
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken stoppingToken)
     {
-        var session = new TcpSession(client);
         var userId = string.Empty;
+        Stream? stream = null;
+        TcpSession? session = null;
 
         try
         {
-            using var stream = client.GetStream();
+            stream = client.GetStream();
+            if (_serverCertificate is not null)
+            {
+                var tls = new SslStream(stream, leaveInnerStreamOpen: false);
+                await tls.AuthenticateAsServerAsync(
+                    _serverCertificate,
+                    clientCertificateRequired: false,
+                    SslProtocols.Tls12 | SslProtocols.Tls13,
+                    checkCertificateRevocation: false);
+                stream = tls;
+            }
+
+            session = new TcpSession(client, stream);
             var principal = await AuthenticateAsync(stream, stoppingToken);
             if (principal is null)
             {
@@ -122,13 +159,37 @@ public sealed class TcpChatServer : BackgroundService
                 return;
             }
 
-            var userSessions = _sessions.GetOrAdd(userId, _ => new ConcurrentDictionary<Guid, TcpSession>());
-            userSessions[session.Id] = session;
+            _sessions.Add(userId, session);
 
             await WriteFrameAsync(
                 stream,
                 new TcpFrame { Type = "auth_ok", UserId = userId, Username = user.Username },
                 stoppingToken);
+
+            // Отдаём сообщения, накопленные пока клиент был офлайн.
+            var pending = await _repository.GetPendingAsync(userId, stoppingToken);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            foreach (var item in pending)
+            {
+                try
+                {
+                    var envelope = ChatJson.Deserialize<EncryptedEnvelope>(item.Json);
+                    if (envelope is null ||
+                        (envelope.ExpireAtUnixMs.HasValue && envelope.ExpireAtUnixMs.Value <= now))
+                    {
+                        continue;
+                    }
+
+                    await WriteFrameAsync(
+                        stream,
+                        new TcpFrame { Type = "message", Envelope = envelope },
+                        stoppingToken);
+                }
+                catch (JsonException ex)
+                {
+                    _logger.LogWarning(ex, "Повреждённый конверт {MessageId} пропущен", item.Id);
+                }
+            }
 
             while (!stoppingToken.IsCancellationRequested)
             {
@@ -151,13 +212,19 @@ public sealed class TcpChatServer : BackgroundService
         }
         finally
         {
-            if (!string.IsNullOrEmpty(userId) &&
-                _sessions.TryGetValue(userId, out var list))
+            if (session is not null)
             {
-                list.TryRemove(session.Id, out _);
-            }
+                if (!string.IsNullOrEmpty(userId))
+                {
+                    _sessions.Remove(userId, session.Id);
+                }
 
-            session.Dispose();
+                session.Dispose();
+            }
+            else
+            {
+                stream?.Dispose();
+            }
         }
     }
 
@@ -182,15 +249,59 @@ public sealed class TcpChatServer : BackgroundService
                     new TcpFrame { Type = "message", Envelope = route.Envelope },
                     cancellationToken);
 
-                var recipient = await _repository.GetUserByIdAsync(route.RecipientUserId!);
-                var senderName = principal.FindFirstValue(ClaimTypes.Name) ?? "SecureChat";
-                if (!string.IsNullOrEmpty(recipient?.PushTopic))
-                    await _push.NotifyAsync(recipient.PushTopic, senderName, cancellationToken);
-
+                // ACK раньше push: ntfy не должен задерживать доставку.
                 await SendToUserAsync(
                     principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty,
                     new TcpFrame { Type = "ack", Id = frame.Envelope.Id, Accepted = true },
                     cancellationToken);
+
+                var recipient = await _repository.GetUserByIdAsync(route.RecipientUserId!, cancellationToken);
+                var senderName = principal.FindFirstValue(ClaimTypes.Name) ?? "SecureChat";
+                if (!string.IsNullOrEmpty(recipient?.PushTopic))
+                    await _push.NotifyAsync(recipient.PushTopic, senderName, cancellationToken);
+                return;
+            }
+
+            case "ack":
+            {
+                var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                var ids = frame.Payload?.Deserialize<string[]>(FrameJsonOptions) ?? Array.Empty<string>();
+                if (ids.Length == 0)
+                {
+                    return;
+                }
+
+                var delivered = await _repository.MarkDeliveredAsync(userId, ids, cancellationToken);
+                foreach (var group in delivered.GroupBy(item => item.SenderId))
+                {
+                    await SendToUserAsync(group.Key, new TcpFrame
+                    {
+                        Type = "messagesDelivered",
+                        Message = string.Join(",", group.Select(item => item.Id))
+                    }, cancellationToken);
+                }
+                return;
+            }
+
+            case "read":
+            {
+                var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                var ids = frame.Payload?.Deserialize<string[]>(FrameJsonOptions) ?? Array.Empty<string>();
+                if (ids.Length == 0)
+                {
+                    return;
+                }
+
+                var messages = await _repository.GetRecipientMessagesAsync(
+                    userId, ids, cancellationToken);
+                foreach (var group in messages.GroupBy(item => item.SenderId))
+                {
+                    await SendToUserAsync(group.Key, new TcpFrame
+                    {
+                        Type = "messagesRead",
+                        Message = string.Join(",", group.Select(item => item.Id))
+                    }, cancellationToken);
+                }
                 return;
             }
 
@@ -302,6 +413,17 @@ public sealed class TcpChatServer : BackgroundService
                     return;
                 }
 
+                if (request.Cipher is null ||
+                    string.IsNullOrWhiteSpace(request.Cipher.Ciphertext) ||
+                    request.Cipher.Ciphertext.Length > 32_000 ||
+                    request.Cipher.Nonce.Length > 64 ||
+                    request.Cipher.Signature.Length > 512 ||
+                    !Guid.TryParse(request.Cipher.MessageId, out _))
+                {
+                    await SendErrorAsync(principal, frame.Id, "Некорректное сообщение", cancellationToken);
+                    return;
+                }
+
                 // Проверка подписи — та же, что в SignalR-хабе.
                 if (!SpaceCrypto.VerifyMessage(
                         request.SpaceId, request.Cipher.MessageId, userId, request.Cipher,
@@ -334,22 +456,15 @@ public sealed class TcpChatServer : BackgroundService
                     Type = "spaceMessage",
                     Payload = JsonSerializer.SerializeToElement(message, SpaceJsonOptions)
                 };
-                foreach (var memberId in memberIds)
-                {
-                    await SendToUserAsync(memberId, eventFrame, cancellationToken);
-                }
+                await SendToUsersAsync(memberIds, eventFrame, cancellationToken);
 
                 // Мост Transport → SignalR: получатели на WebSocket тоже должны
                 // увидеть сообщение, отправленное по TCP.
                 await _hub.Clients.Group($"space:{request.SpaceId}")
                     .SendAsync("SpaceMessage", message, cancellationToken);
 
-                var topics = new List<string>();
-                foreach (var memberId in memberIds.Where(id => id != userId))
-                {
-                    var member = await _repository.GetUserByIdAsync(memberId, cancellationToken);
-                    if (!string.IsNullOrEmpty(member?.PushTopic)) topics.Add(member.PushTopic);
-                }
+                var recipientIds = memberIds.Where(id => id != userId).ToList();
+                var topics = await _repository.GetPushTopicsAsync(recipientIds, cancellationToken);
                 await _push.NotifyManyAsync(topics, sender.Username, cancellationToken);
 
                 await SendToCallerAsync(principal, new TcpFrame
@@ -380,7 +495,7 @@ public sealed class TcpChatServer : BackgroundService
                 { await SendErrorAsync(principal, frame.Id, "Не удалось изменить", cancellationToken); return; }
                 var ids = await _spaces.GetMemberIdsAsync(req.SpaceId, cancellationToken);
                 var evt = new TcpFrame { Type = "spaceMessageUpdated", Payload = JsonSerializer.SerializeToElement(message, SpaceJsonOptions) };
-                foreach (var id in ids) await SendToUserAsync(id, evt, cancellationToken);
+                await SendToUsersAsync(ids, evt, cancellationToken);
                 await _hub.Clients.Group($"space:{req.SpaceId}").SendAsync("SpaceMessageUpdated", message, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.edit.result", Id = frame.Id, Payload = JsonSerializer.SerializeToElement(message, SpaceJsonOptions) }, cancellationToken);
                 return;
@@ -400,7 +515,7 @@ public sealed class TcpChatServer : BackgroundService
                 { await SendErrorAsync(principal, frame.Id, "Не удалось удалить", cancellationToken); return; }
                 var ids = await _spaces.GetMemberIdsAsync(req.SpaceId, cancellationToken);
                 var evt = new TcpFrame { Type = "spaceMessageDeleted", Message = req.MessageId, Id = req.SpaceId };
-                foreach (var id in ids) await SendToUserAsync(id, evt, cancellationToken);
+                await SendToUsersAsync(ids, evt, cancellationToken);
                 await _hub.Clients.Group($"space:{req.SpaceId}").SendAsync("SpaceMessageDeleted", req.SpaceId, req.MessageId, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.delete.result", Id = frame.Id, Accepted = true }, cancellationToken);
                 return;
@@ -413,13 +528,13 @@ public sealed class TcpChatServer : BackgroundService
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
                 var space = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
                 if (space is null || string.IsNullOrEmpty(space.MyRole)) { await SendErrorAsync(principal, frame.Id, "Нет доступа", cancellationToken); return; }
-                await _spaces.SetReactionAsync(req.MessageId, userId, req.Emoji, req.On, cancellationToken);
+                await _spaces.SetReactionAsync(req.SpaceId, req.MessageId, userId, req.Emoji, req.On, cancellationToken);
                 var msg = await _spaces.GetEncryptedMessageAsync(req.SpaceId, req.MessageId, cancellationToken);
                 if (msg is not null)
                 {
                     var ids = await _spaces.GetMemberIdsAsync(req.SpaceId, cancellationToken);
                     var evt = new TcpFrame { Type = "spaceMessageUpdated", Payload = JsonSerializer.SerializeToElement(msg, SpaceJsonOptions) };
-                    foreach (var id in ids) await SendToUserAsync(id, evt, cancellationToken);
+                    await SendToUsersAsync(ids, evt, cancellationToken);
                     await _hub.Clients.Group($"space:{req.SpaceId}").SendAsync("SpaceMessageUpdated", msg, cancellationToken);
                 }
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.reaction.result", Id = frame.Id, Accepted = true }, cancellationToken);
@@ -439,7 +554,7 @@ public sealed class TcpChatServer : BackgroundService
                 {
                     var ids = await _spaces.GetMemberIdsAsync(req.SpaceId, cancellationToken);
                     var evt = new TcpFrame { Type = "spaceMessageUpdated", Payload = JsonSerializer.SerializeToElement(msg, SpaceJsonOptions) };
-                    foreach (var id in ids) await SendToUserAsync(id, evt, cancellationToken);
+                    await SendToUsersAsync(ids, evt, cancellationToken);
                     await _hub.Clients.Group($"space:{req.SpaceId}").SendAsync("SpaceMessageUpdated", msg, cancellationToken);
                 }
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.pinned.result", Id = frame.Id, Accepted = true }, cancellationToken);
@@ -463,6 +578,12 @@ public sealed class TcpChatServer : BackgroundService
                 var req = frame.Payload?.Deserialize<TcpSpaceIdRequest>(SpaceJsonOptions);
                 if (req is null) { await SendErrorAsync(principal, frame.Id, "Некорректный запрос", cancellationToken); return; }
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                var leaveSpace = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
+                if (leaveSpace?.MyRole == SpaceRoles.Owner)
+                {
+                    await SendErrorAsync(principal, frame.Id, "Владелец не может покинуть пространство", cancellationToken);
+                    return;
+                }
                 await _spaces.RemoveMemberAsync(req.SpaceId, userId, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.leave.result", Id = frame.Id, Accepted = true }, cancellationToken);
                 return;
@@ -488,7 +609,17 @@ public sealed class TcpChatServer : BackgroundService
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
                 var space = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
                 if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin)) { await SendErrorAsync(principal, frame.Id, "Нет права", cancellationToken); return; }
-                await _spaces.UpdateMemberAsync(req.SpaceId, req.UserId, req.Role ?? string.Empty, req.CanPost ?? false, cancellationToken);
+                var members = await _spaces.GetMembersAsync(req.SpaceId, cancellationToken);
+                var target = members.FirstOrDefault(m => m.UserId == req.UserId);
+                if (target is null || target.Role == SpaceRoles.Owner ||
+                    (req.Role is not null && req.Role is not (SpaceRoles.Admin or SpaceRoles.Member or SpaceRoles.Guest)))
+                { await SendErrorAsync(principal, frame.Id, "Недопустимая роль", cancellationToken); return; }
+                await _spaces.UpdateMemberAsync(
+                    req.SpaceId,
+                    req.UserId,
+                    string.IsNullOrWhiteSpace(req.Role) ? target.Role : req.Role,
+                    req.CanPost ?? target.CanPost,
+                    cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.updateMember.result", Id = frame.Id, Accepted = true }, cancellationToken);
                 return;
             }
@@ -500,6 +631,10 @@ public sealed class TcpChatServer : BackgroundService
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
                 var space = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
                 if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin)) { await SendErrorAsync(principal, frame.Id, "Нет права", cancellationToken); return; }
+                var targetMembers = await _spaces.GetMembersAsync(req.SpaceId, cancellationToken);
+                var targetMember = targetMembers.FirstOrDefault(m => m.UserId == req.UserId);
+                if (targetMember is null || targetMember.Role == SpaceRoles.Owner)
+                { await SendErrorAsync(principal, frame.Id, "Владельца удалить нельзя", cancellationToken); return; }
                 await _spaces.RemoveMemberAsync(req.SpaceId, req.UserId, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.removeMember.result", Id = frame.Id, Accepted = true }, cancellationToken);
                 return;
@@ -524,7 +659,7 @@ public sealed class TcpChatServer : BackgroundService
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
                 var space = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
                 if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin)) { await SendErrorAsync(principal, frame.Id, "Нет права", cancellationToken); return; }
-                await _spaces.DeleteTopicAsync(req.TopicId, cancellationToken);
+                await _spaces.DeleteTopicAsync(req.SpaceId, req.TopicId, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.deleteTopic.result", Id = frame.Id, Accepted = true }, cancellationToken);
                 return;
             }
@@ -583,6 +718,9 @@ public sealed class TcpChatServer : BackgroundService
                 var target = await _repository.GetUserByUsernameAsync(req.Username, cancellationToken);
                 if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin) || target is null)
                 { await SendErrorAsync(principal, frame.Id, "Нет права или пользователь не найден", cancellationToken); return; }
+                var existingMembers = await _spaces.GetMembersAsync(req.SpaceId, cancellationToken);
+                if (existingMembers.Any(m => m.UserId == target.Id))
+                { await SendErrorAsync(principal, frame.Id, "Пользователь уже состоит в пространстве", cancellationToken); return; }
                 await _spaces.AddMemberAsync(req.SpaceId, target.Id, SpaceRoles.Member, space.Type == SpaceTypes.Group, cancellationToken);
                 var inviteResult = new InviteSpaceMemberResult { Success = true, Username = target.Username, UserId = target.Id };
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.invite.result", Id = frame.Id, Payload = JsonSerializer.SerializeToElement(inviteResult, SpaceJsonOptions) }, cancellationToken);
@@ -610,7 +748,11 @@ public sealed class TcpChatServer : BackgroundService
                 try
                 {
                     var parsed = ChatJson.Deserialize<SpaceKeyEnvelope>(req.EnvelopeJson);
-                    if (parsed is null)
+                    if (parsed is null ||
+                        string.IsNullOrWhiteSpace(parsed.EphemeralPublicKey) ||
+                        string.IsNullOrWhiteSpace(parsed.Nonce) ||
+                        string.IsNullOrWhiteSpace(parsed.Tag) ||
+                        string.IsNullOrWhiteSpace(parsed.Ciphertext))
                     {
                         await SendErrorAsync(principal, frame.Id, "Некорректный ключ", cancellationToken);
                         return;
@@ -650,12 +792,11 @@ public sealed class TcpChatServer : BackgroundService
                 if (keys.ContainsKey(userId)) { await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.keyRequest.result", Id = frame.Id, Accepted = true }, cancellationToken); return; }
                 var username = principal.FindFirstValue(ClaimTypes.Name) ?? string.Empty;
                 var ids = await _spaces.GetMemberIdsAsync(req.SpaceId, cancellationToken);
-                foreach (var id in ids)
-                    await SendToUserAsync(id, new TcpFrame
-                    {
-                        Type = "spaceMemberNeedKey",
-                        Payload = JsonSerializer.SerializeToElement(new { spaceId = req.SpaceId, userId, username }, SpaceJsonOptions)
-                    }, cancellationToken);
+                await SendToUsersAsync(ids, new TcpFrame
+                {
+                    Type = "spaceMemberNeedKey",
+                    Payload = JsonSerializer.SerializeToElement(new { spaceId = req.SpaceId, userId, username }, SpaceJsonOptions)
+                }, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.keyRequest.result", Id = frame.Id, Accepted = true }, cancellationToken);
                 return;
             }
@@ -689,28 +830,31 @@ public sealed class TcpChatServer : BackgroundService
 
             case "spaces.rotateKey":
             {
-                var req = frame.Payload?.Deserialize<TcpSpaceIdRequest>(SpaceJsonOptions);
-                if (req is null) { await SendErrorAsync(principal, frame.Id, "Некорректный запрос", cancellationToken); return; }
+                var req = frame.Payload?.Deserialize<TcpSpaceKeyRotateRequest>(SpaceJsonOptions);
+                if (req is null || !IsValidKeyEnvelope(req.Envelopes.Values.FirstOrDefault()))
+                { await SendErrorAsync(principal, frame.Id, "Некорректный запрос", cancellationToken); return; }
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
                 var space = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
                 if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin))
                 { await SendErrorAsync(principal, frame.Id, "Нет права", cancellationToken); return; }
-                var newKey = SpaceCrypto.CreateSpaceKey();
+                if (!req.Envelopes.TryGetValue(userId, out var own) || !IsValidKeyEnvelope(own))
+                { await SendErrorAsync(principal, frame.Id, "Нет ключа для себя", cancellationToken); return; }
+
+                // Ключ создан на клиенте: сервер хранит только готовые конверты.
                 var members = await _spaces.GetMembersAsync(req.SpaceId, cancellationToken);
-                foreach (var member in members)
+                var memberIds = new HashSet<string>(members.Select(m => m.UserId), StringComparer.Ordinal);
+                foreach (var (targetId, envelope) in req.Envelopes)
                 {
-                    var profile = await _repository.GetUserByIdAsync(member.UserId, cancellationToken);
-                    if (profile is null || string.IsNullOrWhiteSpace(profile.EncryptionPublicKey)) continue;
-                    var envelope = SpaceCrypto.EncryptSpaceKey(newKey, req.SpaceId, member.UserId, profile.EncryptionPublicKey);
-                    await _spaces.SaveSpaceKeyAsync(req.SpaceId, member.UserId, JsonSerializer.Serialize(envelope, SpaceJsonOptions), cancellationToken);
+                    if (!memberIds.Contains(targetId) || !IsValidKeyEnvelope(envelope)) continue;
+                    await _spaces.SaveSpaceKeyAsync(req.SpaceId, targetId, envelope, cancellationToken);
                 }
+
                 var ids = await _spaces.GetMemberIdsAsync(req.SpaceId, cancellationToken);
-                foreach (var id in ids)
-                    await SendToUserAsync(id, new TcpFrame
-                    {
-                        Type = "spaceKeyRotated",
-                        Payload = JsonSerializer.SerializeToElement(req.SpaceId, SpaceJsonOptions)
-                    }, cancellationToken);
+                await SendToUsersAsync(ids, new TcpFrame
+                {
+                    Type = "spaceKeyRotated",
+                    Payload = JsonSerializer.SerializeToElement(req.SpaceId, SpaceJsonOptions)
+                }, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.rotateKey.result", Id = frame.Id, Accepted = true }, cancellationToken);
                 return;
             }
@@ -726,7 +870,7 @@ public sealed class TcpChatServer : BackgroundService
 
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
                 var space = await _spaces.GetAsync(request.SpaceId, userId, cancellationToken);
-                if (space is null)
+                if (space is null || (!space.IsPublic && string.IsNullOrEmpty(space.MyRole)))
                 {
                     await SendErrorAsync(principal, frame.Id, "Пространство недоступно", cancellationToken);
                     return;
@@ -796,12 +940,11 @@ public sealed class TcpChatServer : BackgroundService
                 if (topic is not null)
                 {
                     var ids = await _spaces.GetMemberIdsAsync(req.SpaceId, cancellationToken);
-                    foreach (var id in ids)
-                        await SendToUserAsync(id, new TcpFrame
-                        {
-                            Type = "topicUpdated",
-                            Payload = JsonSerializer.SerializeToElement(topic, SpaceJsonOptions)
-                        }, cancellationToken);
+                    await SendToUsersAsync(ids, new TcpFrame
+                    {
+                        Type = "topicUpdated",
+                        Payload = JsonSerializer.SerializeToElement(topic, SpaceJsonOptions)
+                    }, cancellationToken);
                 }
 
                 await SendToCallerAsync(principal, new TcpFrame
@@ -854,6 +997,35 @@ public sealed class TcpChatServer : BackgroundService
         PropertyNameCaseInsensitive = true
     };
 
+    /// <summary>Единые настройки кадров TCP: не создаём объект на каждый кадр.</summary>
+    internal static readonly JsonSerializerOptions FrameJsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static bool IsValidKeyEnvelope(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json.Length > 16_384)
+        {
+            return false;
+        }
+
+        try
+        {
+            var envelope = ChatJson.Deserialize<SpaceKeyEnvelope>(json);
+            return envelope is not null &&
+                !string.IsNullOrWhiteSpace(envelope.EphemeralPublicKey) &&
+                !string.IsNullOrWhiteSpace(envelope.Nonce) &&
+                !string.IsNullOrWhiteSpace(envelope.Tag) &&
+                !string.IsNullOrWhiteSpace(envelope.Ciphertext);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     private async Task SendToCallerAsync(
         ClaimsPrincipal principal,
         TcpFrame frame,
@@ -879,16 +1051,18 @@ public sealed class TcpChatServer : BackgroundService
 
     private async Task SendToUserAsync(string userId, TcpFrame frame, CancellationToken cancellationToken)
     {
-        if (!_sessions.TryGetValue(userId, out var sessions))
+        var sessions = _sessions.Get(userId);
+        if (sessions.Count == 0)
         {
             return;
         }
 
-        foreach (var session in sessions.Values)
+        var payload = TcpSession.Serialize(frame);
+        foreach (var session in sessions)
         {
             try
             {
-                await session.WriteAsync(frame, cancellationToken);
+                await session.WritePayloadAsync(payload, cancellationToken);
             }
             catch
             {
@@ -897,7 +1071,36 @@ public sealed class TcpChatServer : BackgroundService
         }
     }
 
-    private async Task<ClaimsPrincipal?> AuthenticateAsync(NetworkStream stream, CancellationToken cancellationToken)
+    /// <summary>Рассылает один кадр всем участникам, сериализуя его один раз.</summary>
+    private async Task SendToUsersAsync(
+        IEnumerable<string> userIds,
+        TcpFrame frame,
+        CancellationToken cancellationToken)
+    {
+        var payload = TcpSession.Serialize(frame);
+        foreach (var userId in userIds.Distinct(StringComparer.Ordinal))
+        {
+            var sessions = _sessions.Get(userId);
+            if (sessions.Count == 0)
+            {
+                continue;
+            }
+
+            foreach (var session in sessions)
+            {
+                try
+                {
+                    await session.WritePayloadAsync(payload, cancellationToken);
+                }
+                catch
+                {
+                    // Соединение закроется и будет удалено в finally.
+                }
+            }
+        }
+    }
+
+    private async Task<ClaimsPrincipal?> AuthenticateAsync(Stream stream, CancellationToken cancellationToken)
     {
         var frame = await ReadFrameAsync(stream, cancellationToken);
         if (frame is null || frame.Type != "auth" || string.IsNullOrWhiteSpace(frame.Token))
@@ -954,7 +1157,7 @@ public sealed class TcpChatServer : BackgroundService
         }
     }
 
-    private static async Task<TcpFrame?> ReadFrameAsync(NetworkStream stream, CancellationToken cancellationToken)
+    private static async Task<TcpFrame?> ReadFrameAsync(Stream stream, CancellationToken cancellationToken)
     {
         var header = new byte[4];
         var read = 0;
@@ -990,10 +1193,7 @@ public sealed class TcpChatServer : BackgroundService
 
         try
         {
-            return JsonSerializer.Deserialize<TcpFrame>(payload, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            });
+            return JsonSerializer.Deserialize<TcpFrame>(payload, FrameJsonOptions);
         }
         catch (JsonException)
         {
@@ -1001,12 +1201,9 @@ public sealed class TcpChatServer : BackgroundService
         }
     }
 
-    private static async Task WriteFrameAsync(NetworkStream stream, TcpFrame frame, CancellationToken cancellationToken)
+    private static async Task WriteFrameAsync(Stream stream, TcpFrame frame, CancellationToken cancellationToken)
     {
-        var payload = JsonSerializer.SerializeToUtf8Bytes(frame, new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-        });
+        var payload = TcpSession.Serialize(frame);
 
         var header = new byte[4];
         BinaryPrimitives.WriteInt32BigEndian(header, payload.Length);
@@ -1035,32 +1232,37 @@ public sealed class TcpFrame
 }
 
 /// <summary>Одно TCP-соединение пользователя.</summary>
-internal sealed class TcpSession : IDisposable
+public sealed class TcpSession : IDisposable
 {
     private readonly TcpClient _client;
+    private readonly Stream _stream;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
-    public TcpSession(TcpClient client) => _client = client;
+    public TcpSession(TcpClient client, Stream stream)
+    {
+        _client = client;
+        _stream = stream;
+    }
 
     public Guid Id { get; } = Guid.NewGuid();
 
-    public async Task WriteAsync(TcpFrame frame, CancellationToken cancellationToken)
+    public static byte[] Serialize(TcpFrame frame) =>
+        JsonSerializer.SerializeToUtf8Bytes(frame, TcpChatServer.FrameJsonOptions);
+
+    public Task WriteAsync(TcpFrame frame, CancellationToken cancellationToken) =>
+        WritePayloadAsync(Serialize(frame), cancellationToken);
+
+    public async Task WritePayloadAsync(byte[] payload, CancellationToken cancellationToken)
     {
         await _writeLock.WaitAsync(cancellationToken);
         try
         {
-            var stream = _client.GetStream();
-            var payload = JsonSerializer.SerializeToUtf8Bytes(frame, new JsonSerializerOptions
-            {
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-            });
-
             var header = new byte[4];
             BinaryPrimitives.WriteInt32BigEndian(header, payload.Length);
 
-            await stream.WriteAsync(header, cancellationToken);
-            await stream.WriteAsync(payload, cancellationToken);
-            await stream.FlushAsync(cancellationToken);
+            await _stream.WriteAsync(header, cancellationToken);
+            await _stream.WriteAsync(payload, cancellationToken);
+            await _stream.FlushAsync(cancellationToken);
         }
         finally
         {
@@ -1079,7 +1281,37 @@ internal sealed class TcpSession : IDisposable
             // Игнорируем ошибки закрытия.
         }
 
+        _stream.Dispose();
         _client.Dispose();
         _writeLock.Dispose();
     }
+}
+
+/// <summary>
+/// Активные TCP-сессии. Общий синглтон позволяет доставлять сообщения
+/// между TCP и SignalR и закрывать сессии при отзыве токена.
+/// </summary>
+public sealed class TcpSessionRegistry
+{
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, TcpSession>> _byUser = new();
+
+    public void Add(string userId, TcpSession session) =>
+        _byUser.GetOrAdd(userId, _ => new ConcurrentDictionary<Guid, TcpSession>())[session.Id] = session;
+
+    public void Remove(string userId, Guid sessionId)
+    {
+        if (!_byUser.TryGetValue(userId, out var sessions)) return;
+        sessions.TryRemove(sessionId, out _);
+        if (sessions.IsEmpty)
+        {
+            _byUser.TryRemove(userId, out _);
+        }
+    }
+
+    public IReadOnlyCollection<TcpSession> Get(string userId) =>
+        _byUser.TryGetValue(userId, out var sessions)
+            ? sessions.Values.ToList()
+            : Array.Empty<TcpSession>();
+
+    public IReadOnlyCollection<string> UserIds => _byUser.Keys.ToList();
 }

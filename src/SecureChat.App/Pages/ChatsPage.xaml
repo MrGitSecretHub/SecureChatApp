@@ -18,7 +18,7 @@
                     Style="{DynamicResource IconButtonActive}"
                     TextColor="{DynamicResource TextPrimary}"
                     WidthRequest="36"
-                    HeightRequest="36"
+                    MinimumHeightRequest="36"
                     Padding="0"
                     VerticalOptions="Center"
                     Clicked="OnAddContactClicked"
@@ -27,7 +27,7 @@
                     Text="🔍"
                     Style="{DynamicResource IconButtonActive}"
                     WidthRequest="36"
-                    HeightRequest="36"
+                    MinimumHeightRequest="36"
                     Padding="0"
                     VerticalOptions="Center"
                     Clicked="OnDiscoverClicked"
@@ -36,7 +36,7 @@
                     Text="👥"
                     Style="{DynamicResource IconButtonActive}"
                     WidthRequest="36"
-                    HeightRequest="36"
+                    MinimumHeightRequest="36"
                     Padding="0"
                     VerticalOptions="Center"
                     Clicked="OnGroupsClicked"
@@ -45,7 +45,7 @@
                     Text="🤖"
                     Style="{DynamicResource IconButtonActive}"
                     WidthRequest="36"
-                    HeightRequest="36"
+                    MinimumHeightRequest="36"
                     Padding="0"
                     VerticalOptions="Center"
                     Clicked="OnAiChatClicked"
@@ -63,7 +63,7 @@
         <!-- Поиск по сообщениям -->
         <SearchBar Grid.Row="3"
                    x:Name="MessageSearchEntry"
-                   HeightRequest="36"
+                   MinimumHeightRequest="36"
                    FontSize="13"
                    Placeholder="{DynamicResource s_ui_118}"
                    SearchButtonPressed="OnSearchMessagesPressed" />
@@ -71,7 +71,7 @@
         <!-- Вкладки списка, как папки в Telegram -->
         <ScrollView Grid.Row="4"
                     Orientation="Horizontal"
-                    HeightRequest="30"
+                    MinimumHeightRequest="30"
                     Margin="0">
             <HorizontalStackLayout Spacing="6">
                 <Button x:Name="FolderAllButton"
@@ -79,7 +79,7 @@
                         CommandParameter="Все"
                         Clicked="OnFolderClicked"
                         FontSize="11"
-                        HeightRequest="30"
+                        MinimumHeightRequest="30"
                         Padding="8,2"
                         CornerRadius="14" />
                 <Button x:Name="FolderUnreadButton"
@@ -87,7 +87,7 @@
                         CommandParameter="Непрочитанные"
                         Clicked="OnFolderClicked"
                         FontSize="11"
-                        HeightRequest="30"
+                        MinimumHeightRequest="30"
                         Padding="8,2"
                         CornerRadius="14" />
                 <Button x:Name="FolderMutedButton"
@@ -95,7 +95,7 @@
                         CommandParameter="Без звука"
                         Clicked="OnFolderClicked"
                         FontSize="11"
-                        HeightRequest="30"
+                        MinimumHeightRequest="30"
                         Padding="8,2"
                         CornerRadius="14" />
                 <Button x:Name="FolderArchiveButton"
@@ -103,7 +103,7 @@
                         CommandParameter="Архив"
                         Clicked="OnFolderClicked"
                         FontSize="11"
-                        HeightRequest="30"
+                        MinimumHeightRequest="30"
                         Padding="8,2"
                         CornerRadius="14" />
                 <!-- Пользовательские папки: чипы создаются кодом -->
@@ -112,7 +112,7 @@
                         Text="⋯"
                         Clicked="OnFoldersManageClicked"
                         FontSize="12"
-                        HeightRequest="30"
+                        MinimumHeightRequest="30"
                         Padding="8,2"
                         CornerRadius="14"
                         ToolTipProperties.Text="{DynamicResource s_ui_111}" />
@@ -162,7 +162,7 @@
 
                             <!-- Аватар -->
                             <Grid WidthRequest="36"
-                                  HeightRequest="36">
+                                  MinimumHeightRequest="36">
                                 <Border StrokeThickness="0"
                                         BackgroundColor="{Binding AvatarColor}">
                                     <Border.StrokeShape>
@@ -178,7 +178,7 @@
                                 <Image Source="{Binding AvatarSource}"
                                        Aspect="AspectFill"
                                        WidthRequest="36"
-                                       HeightRequest="36">
+                                       MinimumHeightRequest="36">
                                 </Image>
                             </Grid>
 
@@ -248,38 +248,48 @@
                   ColumnDefinitions="*,*,*,*,*"
                   ColumnSpacing="0">
                 <VerticalStackLayout Grid.Column="0" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="💬" FontSize="20" WidthRequest="48" HeightRequest="34"
+                    <Button Text="💬" FontSize="20" WidthRequest="48" HeightRequest="44"
                             BackgroundColor="Transparent" TextColor="{DynamicResource Accent}"
-                            Padding="0" Clicked="OnAddContactClicked" />
-                    <Label Text="Чаты" FontSize="10" TextColor="{DynamicResource Accent}"
+                            SemanticProperties.Description="{DynamicResource chats_title}"
+                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
+                            Clicked="OnChatsTabClicked" />
+                    <Label Text="{DynamicResource chats_title}" FontSize="10" TextColor="{DynamicResource Accent}"
                            HorizontalTextAlignment="Center" />
                 </VerticalStackLayout>
                 <VerticalStackLayout Grid.Column="1" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="👥" FontSize="20" WidthRequest="48" HeightRequest="34"
+                    <Button Text="👥" FontSize="20" WidthRequest="48" HeightRequest="44"
                             BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
-                            Padding="0" Clicked="OnGroupsClicked" />
-                    <Label Text="Группы" FontSize="10" TextColor="{DynamicResource TextMuted}"
+                            SemanticProperties.Description="{DynamicResource spaces_groups}"
+                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
+                            Clicked="OnGroupsClicked" />
+                    <Label Text="{DynamicResource spaces_groups}" FontSize="10" TextColor="{DynamicResource TextMuted}"
                            HorizontalTextAlignment="Center" />
                 </VerticalStackLayout>
                 <VerticalStackLayout Grid.Column="2" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="🔍" FontSize="20" WidthRequest="48" HeightRequest="34"
+                    <Button Text="🔍" FontSize="20" WidthRequest="48" HeightRequest="44"
                             BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
-                            Padding="0" Clicked="OnDiscoverClicked" />
-                    <Label Text="Каталог" FontSize="10" TextColor="{DynamicResource TextMuted}"
+                            SemanticProperties.Description="{DynamicResource discover_title}"
+                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
+                            Clicked="OnDiscoverClicked" />
+                    <Label Text="{DynamicResource discover_title}" FontSize="10" TextColor="{DynamicResource TextMuted}"
                            HorizontalTextAlignment="Center" />
                 </VerticalStackLayout>
                 <VerticalStackLayout Grid.Column="3" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="🌐" FontSize="20" WidthRequest="48" HeightRequest="34"
+                    <Button Text="🌐" FontSize="20" WidthRequest="48" HeightRequest="44"
                             BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
-                            Padding="0" Clicked="OnBrowserClicked" />
-                    <Label Text="Браузер" FontSize="10" TextColor="{DynamicResource TextMuted}"
+                            SemanticProperties.Description="{DynamicResource s_ui_003}"
+                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
+                            Clicked="OnBrowserClicked" />
+                    <Label Text="{DynamicResource s_ui_003}" FontSize="10" TextColor="{DynamicResource TextMuted}"
                            HorizontalTextAlignment="Center" />
                 </VerticalStackLayout>
                 <VerticalStackLayout Grid.Column="4" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="⚙" FontSize="20" WidthRequest="48" HeightRequest="34"
+                    <Button Text="⚙" FontSize="20" WidthRequest="48" HeightRequest="44"
                             BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
-                            Padding="0" Clicked="OnMyProfileClicked" />
-                    <Label Text="Настройки" FontSize="10" TextColor="{DynamicResource TextMuted}"
+                            SemanticProperties.Description="{DynamicResource settings_title}"
+                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
+                            Clicked="OnMyProfileClicked" />
+                    <Label Text="{DynamicResource settings_title}" FontSize="10" TextColor="{DynamicResource TextMuted}"
                            HorizontalTextAlignment="Center" />
                 </VerticalStackLayout>
             

@@ -311,8 +311,7 @@ public sealed class ChatService : IDisposable
 
         if (_usingTcp && _tcp.IsConnected)
         {
-            await _tcp.SendAsync(envelope, cancellationToken);
-            return new SendEnvelopeResult { Accepted = true };
+            return await _tcp.SendEnvelopeAsync(envelope, cancellationToken);
         }
 
         var connection = _connection
@@ -333,6 +332,12 @@ public sealed class ChatService : IDisposable
             return;
         }
 
+        if (_usingTcp && _tcp.IsConnected)
+        {
+            await _tcp.AckAsync(messageIds, cancellationToken);
+            return;
+        }
+
         await _connection!.InvokeAsync<int>(
             "AckMessages",
             messageIds.ToArray(),
@@ -345,6 +350,12 @@ public sealed class ChatService : IDisposable
     {
         if (!IsConnected)
         {
+            return;
+        }
+
+        if (_usingTcp && _tcp.IsConnected)
+        {
+            await _tcp.ReadAsync(messageIds, cancellationToken);
             return;
         }
 

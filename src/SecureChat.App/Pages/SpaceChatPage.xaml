@@ -39,8 +39,8 @@
         <!-- Шапка: тип, название, кнопки -->
         <Grid Grid.Row="0"
               ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto"
-              ColumnSpacing="8"
-              Padding="14,10"
+              ColumnSpacing="4"
+              Padding="8,8"
               BackgroundColor="{DynamicResource Surface}">
             <Border Grid.Column="0"
                     WidthRequest="42"
@@ -60,6 +60,7 @@
             <VerticalStackLayout Grid.Column="1"
                                  Spacing="2"
                                  Margin="4,0,0,0"
+                                 MinimumWidthRequest="110"
                                  VerticalOptions="Center">
                 <VerticalStackLayout.GestureRecognizers>
                     <TapGestureRecognizer Tapped="OnHeaderTapped" />
@@ -512,13 +513,16 @@
                         x:Name="MessagesView"
                         Margin="0,4,0,0"
                         SelectionMode="None"
-                        ItemsUpdatingScrollMode="KeepLastItemInView"
+                        ItemsUpdatingScrollMode="KeepScrollOffset"
                         BackgroundColor="Transparent"
                         Scrolled="OnMessagesScrolled"
                         VerticalOptions="End">
             <CollectionView.ItemTemplate>
                 <DataTemplate x:DataType="views:SpaceMessageVm">
-                    <VerticalStackLayout Spacing="0" IsVisible="{Binding VisibleInFeed}">
+                    <VerticalStackLayout Spacing="0"
+                                         IsVisible="{Binding VisibleInFeed}"
+                                         Loaded="OnSpaceMessageRowLoaded"
+                                         Unloaded="OnSpaceMessageRowUnloaded">
 
                         <!-- Разделитель дат, как в личных чатах -->
                         <Border IsVisible="{Binding HasDateLabel}"

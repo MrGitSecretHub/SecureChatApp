@@ -24,6 +24,11 @@ public sealed class StoredMessage
     public string MediaKey { get; set; } = string.Empty;
     public string MediaNonce { get; set; } = string.Empty;
     public string MediaTag { get; set; } = string.Empty;
+    public int MediaWidth { get; set; }
+    public int MediaHeight { get; set; }
+    public long MediaDurationMs { get; set; }
+    public string? ThumbnailBase64 { get; set; }
+    public string? ThumbnailContentType { get; set; }
     public bool MediaDownloaded { get; set; }
     public bool IsFavorite { get; set; }
     public bool IsForwarded { get; set; }
@@ -282,6 +287,18 @@ public sealed class LocalStore
         Path.Combine(MediaDirectory, messageId + ".pending");
 
     /// <summary>
+    /// Удаляет локальные файлы вложения. Ключ файла — messageId, не MediaId:
+    /// расшифровка использует messageId как AAD.
+    /// </summary>
+    private void DeleteMediaFiles(string messageId)
+    {
+        if (string.IsNullOrWhiteSpace(messageId)) return;
+        DeletePendingUploadFile(messageId);
+        try { File.Delete(MediaPath(messageId)); } catch { }
+        try { File.Delete(MediaPath(messageId) + ".thumb"); } catch { }
+    }
+
+    /// <summary>
     /// Загружает историю владельца <paramref name="username"/>. Если в памяти открыта
     /// история другого аккаунта, она заменяется историей этого пользователя.
     /// </summary>
@@ -319,7 +336,16 @@ public sealed class LocalStore
             if (File.Exists(FilePath))
             {
                 var protectedBytes = await File.ReadAllBytesAsync(FilePath);
-                _state = Decrypt(protectedBytes);
+                try
+                {
+                    // AES + JSON-десериализация большого файла не должны
+                    // блокировать UI-поток при старте.
+                    _state = await Task.Run(() => Decrypt(protectedBytes));
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(protectedBytes);
+                }
             }
             else
             {
@@ -342,7 +368,7 @@ public sealed class LocalStore
                 .Where(item => !item.IsArchived)
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
-                .Select(Clone)
+                .Select(CloneHeader)
                 .ToList();
         }
         finally
@@ -361,7 +387,7 @@ public sealed class LocalStore
                 .Where(item => item.IsArchived)
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
-                .Select(Clone)
+                .Select(CloneHeader)
                 .ToList();
         }
         finally
@@ -914,6 +940,46 @@ public sealed class LocalStore
     /// Возвращает исходящие сообщения, которые не удалось отправить при потере
     /// связи. Они отправляются автоматически после переподключения.
     /// </summary>
+    /// <summary>
+    /// Сообщения, застрявшие в «Отправка» после аварийного завершения,
+    /// возвращает в очередь. Вызывается один раз при старте.
+    /// </summary>
+    public async Task<int> RequeueStaleSendingAsync(TimeSpan olderThan)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var cutoff = DateTimeOffset.UtcNow.Subtract(olderThan).ToUnixTimeMilliseconds();
+            var changed = 0;
+            foreach (var conversation in _state!.Conversations)
+            {
+                foreach (var message in conversation.Messages)
+                {
+                    if (!message.IsMine ||
+                        message.SentAtUnixMs >= cutoff ||
+                        !string.Equals(message.DeliveryStatus, "Отправка", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    message.DeliveryStatus = QueuedStatus;
+                    changed++;
+                }
+            }
+
+            if (changed > 0)
+            {
+                await SaveAsync();
+            }
+            return changed;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<PendingOutgoingMessage>> GetPendingOutgoingAsync()
     {
         await _lock.WaitAsync();
@@ -956,7 +1022,7 @@ public sealed class LocalStore
             if (removed)
             {
                 await SaveAsync();
-                DeletePendingUploadFile(messageId);
+                DeleteMediaFiles(messageId);
             }
 
             return removed;
@@ -1016,7 +1082,7 @@ public sealed class LocalStore
             if (removed)
             {
                 await SaveAsync();
-                DeletePendingUploadFile(messageId);
+                DeleteMediaFiles(messageId);
             }
 
             return removed;
@@ -1289,6 +1355,12 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             var conversation = Find(profile.Username);
+            var changed = false;
+            var avatar = profile.AvatarBase64 ?? string.Empty;
+            var bio = profile.Bio ?? string.Empty;
+            var status = profile.OnlineStatus ?? "Онлайн";
+            var statusColor = profile.OnlineStatusColor ?? "#3BA55D";
+
             if (conversation is null)
             {
                 conversation = new StoredConversation
@@ -1298,13 +1370,14 @@ public sealed class LocalStore
                     EncryptionPublicKey = profile.EncryptionPublicKey,
                     SigningPublicKey = profile.SigningPublicKey,
                     Fingerprint = profile.Fingerprint,
-                    AvatarBase64 = profile.AvatarBase64 ?? string.Empty,
-                    Bio = profile.Bio ?? string.Empty,
-                    OnlineStatus = profile.OnlineStatus ?? "Онлайн",
-                    OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D",
+                    AvatarBase64 = avatar,
+                    Bio = bio,
+                    OnlineStatus = status,
+                    OnlineStatusColor = statusColor,
                     LastSeenUnixMs = profile.LastSeenUnixMs
                 };
                 _state!.Conversations.Add(conversation);
+                changed = true;
             }
             else
             {
@@ -1319,22 +1392,36 @@ public sealed class LocalStore
                 {
                     conversation.KeysChanged = true;
                     conversation.KeyVerified = false;
+                    changed = true;
                 }
+
+                changed |= conversation.UserId != profile.Id ||
+                           !string.Equals(conversation.Fingerprint, profile.Fingerprint, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.AvatarBase64 ?? string.Empty, avatar, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.Bio, bio, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.OnlineStatus, status, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.OnlineStatusColor, statusColor, StringComparison.Ordinal) ||
+                           conversation.LastSeenUnixMs != profile.LastSeenUnixMs;
 
                 conversation.UserId = profile.Id;
                 conversation.Username = profile.Username;
                 conversation.EncryptionPublicKey = profile.EncryptionPublicKey;
                 conversation.SigningPublicKey = profile.SigningPublicKey;
                 conversation.Fingerprint = profile.Fingerprint;
-                conversation.OnlineStatus = profile.OnlineStatus ?? "Онлайн";
-                conversation.OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D";
+                conversation.OnlineStatus = status;
+                conversation.OnlineStatusColor = statusColor;
                 conversation.LastSeenUnixMs = profile.LastSeenUnixMs;
-                conversation.AvatarBase64 = profile.AvatarBase64;
-                conversation.Bio = profile.Bio ?? string.Empty;
+                conversation.AvatarBase64 = avatar;
+                conversation.Bio = bio;
             }
 
-            await SaveAsync();
-            return Clone(conversation);
+            // Профиль presence обновляется часто; не переписываем всю
+            // историю, если данные не изменились.
+            if (changed)
+            {
+                await SaveAsync();
+            }
+            return CloneHeader(conversation);
         }
         finally
         {
@@ -1431,7 +1518,11 @@ public sealed class LocalStore
                 var expired = conversation.Messages
                     .Where(m => m.ExpireAtUnixMs > 0 && m.ExpireAtUnixMs <= now)
                     .ToList();
-                foreach (var message in expired) conversation.Messages.Remove(message);
+                foreach (var message in expired)
+                {
+                    conversation.Messages.Remove(message);
+                    DeleteMediaFiles(message.Id);
+                }
                 removed += expired.Count;
             }
             if (removed > 0) await SaveAsync();
@@ -1881,6 +1972,7 @@ public sealed class LocalStore
         }
 
         var protectedBytes = await File.ReadAllBytesAsync(path);
+        try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch { }
         return DecryptMedia(messageId, protectedBytes);
     }
 
@@ -2166,13 +2258,16 @@ public sealed class LocalStore
         }
 
         long removed = 0;
+        var deletedIds = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             if (!Directory.Exists(MediaDirectory)) return 0;
 
             var files = new DirectoryInfo(MediaDirectory)
                 .EnumerateFiles("*.bin")
-                .OrderBy(file => file.LastWriteTimeUtc)
+                .OrderBy(file => file.LastAccessTimeUtc > DateTime.MinValue
+                    ? file.LastAccessTimeUtc
+                    : file.LastWriteTimeUtc)
                 .ToList();
             var total = files.Sum(file => file.Length);
             foreach (var file in files)
@@ -2184,11 +2279,43 @@ public sealed class LocalStore
                     file.Delete();
                     total -= length;
                     removed += length;
+                    deletedIds.Add(Path.GetFileNameWithoutExtension(file.Name));
                 }
                 catch { }
             }
         }
         catch { }
+
+        if (deletedIds.Count > 0)
+        {
+            await _lock.WaitAsync();
+            try
+            {
+                EnsureInitialized();
+                var changed = false;
+                foreach (var conversation in _state!.Conversations)
+                {
+                    foreach (var message in conversation.Messages)
+                    {
+                        if (message.MediaDownloaded &&
+                            deletedIds.Contains(message.Id))
+                        {
+                            message.MediaDownloaded = false;
+                            changed = true;
+                        }
+                    }
+                }
+
+                if (changed)
+                {
+                    await SaveAsync();
+                }
+            }
+            finally
+            {
+                _lock.Release();
+            }
+        }
 
         return removed;
     }
@@ -2917,7 +3044,19 @@ public sealed class LocalStore
         return ChatJson.Deserialize<LocalState>(json);
     }
 
-    private static StoredConversation Clone(StoredConversation source) => new()
+    private static StoredConversation Clone(StoredConversation source)
+    {
+        var clone = CloneHeader(source);
+        clone.Messages = source.Messages.Select(CloneMessage).ToList();
+        return clone;
+    }
+
+    /// <summary>
+    /// Копия без переписки: списку чатов нужны только шапка, последнее
+    /// сообщение и счётчики. Глубокое клонирование всей истории здесь
+    /// стоило десятки миллисекунд на каждое входящее сообщение.
+    /// </summary>
+    private static StoredConversation CloneHeader(StoredConversation source) => new()
     {
         UserId = source.UserId,
         Username = source.Username,
@@ -2937,8 +3076,7 @@ public sealed class LocalStore
         KeyVerified = source.KeyVerified,
         IsArchived = source.IsArchived,
         IsMuted = source.IsMuted,
-        TtlMinutes = source.TtlMinutes,
-        Messages = source.Messages.Select(CloneMessage).ToList()
+        TtlMinutes = source.TtlMinutes
     };
 
     private static StoredMessage CloneMessage(StoredMessage source) => new()
@@ -2957,6 +3095,11 @@ public sealed class LocalStore
         MediaKey = source.MediaKey,
         MediaNonce = source.MediaNonce,
         MediaTag = source.MediaTag,
+        MediaWidth = source.MediaWidth,
+        MediaHeight = source.MediaHeight,
+        MediaDurationMs = source.MediaDurationMs,
+        ThumbnailBase64 = source.ThumbnailBase64,
+        ThumbnailContentType = source.ThumbnailContentType,
         MediaDownloaded = source.MediaDownloaded,
         IsFavorite = source.IsFavorite,
         IsForwarded = source.IsForwarded,
@@ -3077,10 +3220,17 @@ public sealed class LocalStore
         try
         {
             EnsureInitialized();
+            // Индекс по id строится один раз: RemoveAll в цикле давал O(N²)
+            // на каждую пачку входящих сообщений пространства.
+            var positions = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var i = 0; i < _state!.SpaceMessages.Count; i++)
+            {
+                positions[_state.SpaceMessages[i].Id] = i;
+            }
+
             foreach (var item in items)
             {
-                _state!.SpaceMessages.RemoveAll(m => m.Id == item.Message.Id);
-                _state.SpaceMessages.Add(new StoredSpaceMessage
+                var stored = new StoredSpaceMessage
                 {
                     Id = item.Message.Id,
                     SpaceId = spaceId,
@@ -3092,7 +3242,17 @@ public sealed class LocalStore
                     IsPinned = item.Message.IsPinned,
                     ViewCount = item.Message.ViewCount,
                     PayloadJson = item.PayloadJson
-                });
+                };
+
+                if (positions.TryGetValue(stored.Id, out var position))
+                {
+                    _state.SpaceMessages[position] = stored;
+                }
+                else
+                {
+                    positions[stored.Id] = _state.SpaceMessages.Count;
+                    _state.SpaceMessages.Add(stored);
+                }
             }
 
             // Ограничиваем кэш 1000 сообщений на пространство.

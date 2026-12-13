@@ -82,6 +82,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     /// </summary>
     public string AuthorText { get; set; } = string.Empty;
     public bool IsMine { get; init; }
+
+    /// <summary>Один раз анимировать появление пузыря для живого сообщения.</summary>
+    public bool PlayAppearMotion { get; set; }
     public string Kind { get; init; } = "text";
     public SpaceMediaAttachment? Media { get; init; }
     public string? ReplyToMessageId { get; init; }

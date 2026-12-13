@@ -136,6 +136,9 @@ public sealed class ChatManager
     public async Task StartAsync()
     {
         await _localStore.InitializeAsync(_session.Username);
+        // Если процесс убили посреди отправки, возвращаем такие сообщения
+        // в очередь, иначе они навсегда останутся со статусом «Отправка».
+        await _localStore.RequeueStaleSendingAsync(TimeSpan.FromMinutes(2));
         _ = PurgeExpiredMessagesAsync();
         // Не позволяем кэшу вложений расти бесконечно (лимит 500 МБ).
         _ = _localStore.TrimMediaCacheAsync(500L * 1024 * 1024);
@@ -422,22 +425,41 @@ public sealed class ChatManager
 
         try
         {
-            await _apiClient.UploadMediaAsync(
+            var digest = Convert.ToHexString(SHA256.HashData(ciphertext));
+            var chunked = await _apiClient.UploadMediaChunkedAsync(
                 _session.ServerUrl,
                 _session.Token!,
                 message.MediaId,
                 conversation.UserId,
-                ciphertext);
+                ciphertext,
+                digest,
+                progress: null,
+                cancellationToken: default);
+            if (!chunked)
+            {
+                await _apiClient.UploadMediaAsync(
+                    _session.ServerUrl,
+                    _session.Token!,
+                    message.MediaId,
+                    conversation.UserId,
+                    ciphertext);
+            }
         }
         catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
         {
             // Файл уже на сервере (например, предыдущая попытка прервалась).
         }
-        catch (ApiException ex)
+        catch (ApiException ex) when ((int)ex.StatusCode < 500)
         {
+            // Неверные параметры — повтор не поможет.
             await _localStore.DeletePendingUploadAsync(message.Id);
             await SetStatusAsync(new[] { message.Id }, "Ошибка");
             Error?.Invoke($"Не удалось отправить вложение: {ex.Message}");
+            return false;
+        }
+        catch
+        {
+            // Сеть/5xx: сохраняем .pending для следующей попытки.
             return false;
         }
 
@@ -475,7 +497,12 @@ public sealed class ChatManager
                 Size = message.MediaSize,
                 Key = message.MediaKey,
                 Nonce = message.MediaNonce,
-                Tag = message.MediaTag
+                Tag = message.MediaTag,
+                Width = message.MediaWidth,
+                Height = message.MediaHeight,
+                DurationMs = message.MediaDurationMs,
+                ThumbnailBase64 = message.ThumbnailBase64,
+                ThumbnailContentType = message.ThumbnailContentType
             };
         }
 
@@ -636,6 +663,22 @@ public sealed class ChatManager
 
     private bool IsSelfUser(string userId) =>
         string.Equals(userId, RequireUser().Id, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Блокирует отправку, пока пользователь не подтвердил смену ключей:
+    /// иначе подменённый encryption key молча прочитает исходящие сообщения.
+    /// </summary>
+    private void EnsureKeysTrusted(StoredConversation conversation)
+    {
+        if (conversation.KeysChanged &&
+            !conversation.KeyVerified &&
+            !IsSelfUser(conversation.UserId))
+        {
+            throw new InvalidOperationException(Loc.T(
+                "keys_changed_block",
+                "Ключи собеседника изменились. Откройте профиль, сверьте отпечаток и подтвердите ключ, чтобы продолжить отправку."));
+        }
+    }
 
     /// <summary>Сообщения в «Избранном» хранятся только на устройстве и на сервер не уходят.</summary>
     private async Task SaveSelfMessageAsync(
@@ -813,6 +856,7 @@ public sealed class ChatManager
 
         var conversation = await _localStore.GetConversationAsync(username)
             ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
 
         await SendMessageToUserAsync(
             conversation.UserId,
@@ -846,6 +890,7 @@ public sealed class ChatManager
 
         var conversation = await _localStore.GetConversationAsync(username)
             ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
 
         var message = await _localStore.GetMessageAsync(username, messageId);
         if (message is null || !message.IsMine)
@@ -978,6 +1023,8 @@ public sealed class ChatManager
                 CreatedAt = DateTimeOffset.UtcNow
             });
 
+        EnsureKeysTrusted(conversation);
+
         var localMessage = new StoredMessage
         {
             Id = messageId,
@@ -986,6 +1033,7 @@ public sealed class ChatManager
             ExpireAtUnixMs = expireAtUnixMs ?? 0,
             IsMine = true,
             Status = LocalStore.QueuedStatus,
+            DeliveryStatus = LocalStore.QueuedStatus,
             IsForwarded = isForwarded,
             ForwardedFrom = isForwarded ? forwardedFrom : null,
             Kind = kind,
@@ -1034,6 +1082,22 @@ public sealed class ChatManager
         }
     }
 
+    /// <summary>Удаляет локальную копию в конкретном чате (для отмены очереди).</summary>
+    public async Task DeleteMessageAsync(string messageId, string username)
+    {
+        if (string.IsNullOrWhiteSpace(messageId) || string.IsNullOrWhiteSpace(username))
+        {
+            return;
+        }
+
+        var removed = await _localStore.DeleteMessageAsync(username, messageId);
+        if (removed)
+        {
+            ConversationsChanged?.Invoke();
+            MessageDeleted?.Invoke(messageId);
+        }
+    }
+
     /// <summary>Отмечает одноразовое сообщение как просмотренное: оно исчезает
     /// у обеих сторон.</summary>
     public async Task ConsumeViewOnceAsync(string messageId)
@@ -1053,10 +1117,25 @@ public sealed class ChatManager
             // Нет связи — удаляем хотя бы локально.
         }
 
-        if (!success)
+        var username = _activeChat;
+        if (!string.IsNullOrWhiteSpace(username))
         {
-            var username = _activeChat;
-            if (!string.IsNullOrWhiteSpace(username))
+            var message = await _localStore.GetMessageAsync(username, messageId);
+            if (!string.IsNullOrWhiteSpace(message?.MediaId))
+            {
+                // Иначе получатель сможет скачать файл по старому ID после просмотра.
+                try
+                {
+                    await _apiClient.DeleteMediaAsync(
+                        _session.ServerUrl, _session.Token!, message.MediaId);
+                }
+                catch
+                {
+                    // Нет сети — локальная копия всё равно удаляется ниже.
+                }
+            }
+
+            if (!success)
             {
                 await _localStore.DeleteMessageAsync(username, messageId);
                 MessageDeleted?.Invoke(messageId);
@@ -1459,6 +1538,7 @@ public sealed class ChatManager
 
         var conversation = await _localStore.GetConversationAsync(username)
             ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
 
         var safeName = SanitizeFileName(fileName);
         var normalizedContentType = string.IsNullOrWhiteSpace(contentType)
@@ -1492,6 +1572,13 @@ public sealed class ChatManager
         var mediaId = Guid.NewGuid().ToString("N");
         var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+        var (thumbBytes, thumbWidth, thumbHeight) = await Task.Run(
+            () => MediaCompression.MakeAttachmentThumbnail(data, normalizedContentType),
+            cancellationToken);
+        var thumbBase64 = thumbBytes.Length > 0 && thumbBytes.Length <= 48 * 1024
+            ? Convert.ToBase64String(thumbBytes)
+            : null;
+
         var encryptedMedia = await Task.Run(() => MediaCrypto.Encrypt(data, mediaId), cancellationToken);
 
         // Сохраняем и расшифрованный файл для просмотра, и шифротекст для
@@ -1507,6 +1594,7 @@ public sealed class ChatManager
             SentAtUnixMs = sentAt,
             IsMine = true,
             Status = LocalStore.QueuedStatus,
+            DeliveryStatus = LocalStore.QueuedStatus,
             Kind = kind,
             MediaId = mediaId,
             FileName = safeName,
@@ -1515,6 +1603,10 @@ public sealed class ChatManager
             MediaKey = encryptedMedia.Key,
             MediaNonce = encryptedMedia.Nonce,
             MediaTag = encryptedMedia.Tag,
+            MediaWidth = thumbWidth,
+            MediaHeight = thumbHeight,
+            ThumbnailBase64 = thumbBase64,
+            ThumbnailContentType = thumbBase64 is null ? null : "image/jpeg",
             MediaDownloaded = true,
             IsForwarded = isForwarded,
             ForwardedFrom = isForwarded ? forwardedFrom : null,
@@ -1549,14 +1641,28 @@ public sealed class ChatManager
                     progress?.Report((int)(bytes * 100 / data.Length));
                 }
             });
-            await _apiClient.UploadMediaAsync(
+            var digest = Convert.ToHexString(SHA256.HashData(encryptedMedia.Ciphertext));
+            var chunked = await _apiClient.UploadMediaChunkedAsync(
                 _session.ServerUrl,
                 _session.Token!,
                 mediaId,
                 conversation.UserId,
                 encryptedMedia.Ciphertext,
+                digest,
                 uploadProgress,
                 cancellationToken);
+            if (!chunked)
+            {
+                // Старый сервер без чанков — обычная загрузка целиком.
+                await _apiClient.UploadMediaAsync(
+                    _session.ServerUrl,
+                    _session.Token!,
+                    mediaId,
+                    conversation.UserId,
+                    encryptedMedia.Ciphertext,
+                    uploadProgress,
+                    cancellationToken);
+            }
             await _localStore.DeletePendingUploadAsync(messageId);
         }
         catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
@@ -1982,6 +2088,11 @@ public sealed class ChatManager
                 MediaKey = media?.Key ?? string.Empty,
                 MediaNonce = media?.Nonce ?? string.Empty,
                 MediaTag = media?.Tag ?? string.Empty,
+                MediaWidth = media?.Width ?? 0,
+                MediaHeight = media?.Height ?? 0,
+                MediaDurationMs = media?.DurationMs ?? 0,
+                ThumbnailBase64 = media?.ThumbnailBase64,
+                ThumbnailContentType = media?.ThumbnailContentType,
                 MediaDownloaded = false,
                 SenderUsername = envelope.SenderUsername,
                 SenderAvatarBase64 = fetchedProfile?.AvatarBase64,

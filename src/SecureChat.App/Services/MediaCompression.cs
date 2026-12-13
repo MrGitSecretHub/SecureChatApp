@@ -99,6 +99,38 @@ public static class MediaCompression
     /// закрытия просмотрщика заставляла CollectionView заново декодировать
     /// многомегабайтный файл, и окно могло зависнуть.
     /// </summary>
+    /// <summary>Миниатюра фиксированного размера для вложения внутри E2E-конверта.</summary>
+    public static (byte[] Data, int Width, int Height) MakeAttachmentThumbnail(
+        byte[] data, string contentType, int maxSide = 320)
+    {
+        if (!contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+            contentType.Contains("gif", StringComparison.OrdinalIgnoreCase))
+        {
+            return (Array.Empty<byte>(), 0, 0);
+        }
+
+        try
+        {
+            using var bitmap = SKBitmap.Decode(data);
+            if (bitmap is null) return (Array.Empty<byte>(), 0, 0);
+
+            var scale = Math.Min(1.0, (double)maxSide / Math.Max(bitmap.Width, bitmap.Height));
+            var w = Math.Max(1, (int)Math.Round(bitmap.Width * scale));
+            var h = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
+            using var resized = bitmap.Resize(new SKImageInfo(w, h), SKFilterQuality.Medium);
+            if (resized is null) return (Array.Empty<byte>(), bitmap.Width, bitmap.Height);
+            using var image = SKImage.FromBitmap(resized);
+            using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 62);
+            using var target = new MemoryStream();
+            encoded.SaveTo(target);
+            return (target.ToArray(), w, h);
+        }
+        catch
+        {
+            return (Array.Empty<byte>(), 0, 0);
+        }
+    }
+
     public static byte[] MakeThumbnail(byte[] data, string contentType, int maxSide = 640)
     {
         if (data.Length < 200 * 1024 ||

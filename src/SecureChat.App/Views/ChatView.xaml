@@ -311,6 +311,8 @@
                 <CollectionView.ItemTemplate>
                     <DataTemplate x:DataType="views:MessageVm">
                         <VerticalStackLayout IsVisible="{Binding MatchesSearch}"
+                                             Loaded="OnMessageRowLoaded"
+                                             Unloaded="OnMessageRowUnloaded"
                                              Spacing="0">
 
                             <!-- Разделитель дат -->
@@ -720,7 +722,7 @@
                                                 <views:GifWebView IsVisible="{Binding IsAnimatedGif}"
                                                                   Bytes="{Binding GifBytes}"
                                                                   SurfaceHex="{Binding GifSurfaceHex}" />
-                                                <Image Source="{Binding ImageSource}"
+                                                <Image Source="{Binding DisplayImageSource}"
                                                        IsVisible="{Binding IsStaticImage}"
                                                        Aspect="AspectFit"
                                                        MaximumWidthRequest="340"
@@ -1525,6 +1527,18 @@
 
         </Grid>
 
+        <!-- Затемнение под правой панелью -->
+        <BoxView Grid.Column="0"
+                 Grid.ColumnSpan="2"
+                 x:Name="InfoPanelScrim"
+                 Color="#000000"
+                 Opacity="0"
+                 IsVisible="False">
+            <BoxView.GestureRecognizers>
+                <TapGestureRecognizer Tapped="OnInfoPanelScrimTapped" />
+            </BoxView.GestureRecognizers>
+        </BoxView>
+
         <!-- ПРАВАЯ ПАНЕЛЬ: ПРОФИЛЬ / МЕДИА / ЗАКРЕПЛЁННЫЕ -->
         <Border Grid.Column="0"
                 Grid.ColumnSpan="2"
@@ -1885,7 +1899,8 @@
               Grid.ColumnSpan="2"
               x:Name="ContextMenuOverlay"
               IsVisible="False">
-            <BoxView Color="#000000"
+            <BoxView x:Name="ContextMenuScrim"
+                     Color="#000000"
                      Opacity="0.45">
                 <BoxView.GestureRecognizers>
                     <TapGestureRecognizer Tapped="OnContextMenuDismissed" />

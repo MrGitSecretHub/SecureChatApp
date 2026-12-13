@@ -25,8 +25,16 @@ builder.Configuration.AddJsonFile(
     optional: true,
     reloadOnChange: true);
 
-// Cлушаем на всех сетевых интерфейсах, чтобы клиенты из LAN (Android/LDPlayer) могли подключиться.
-builder.WebHost.UseUrls("http://0.0.0.0:5080", "https://0.0.0.0:5443");
+// В production только HTTPS: HTTP-порт нужен лишь для локальной отладки,
+// иначе пароли/JWT уходят открытым текстом.
+if (builder.Environment.IsDevelopment())
+{
+    builder.WebHost.UseUrls("http://0.0.0.0:5080", "https://0.0.0.0:5443");
+}
+else
+{
+    builder.WebHost.UseUrls("https://0.0.0.0:5443");
+}
 
 var jwtSettings = JwtSettings.Load(
     builder.Configuration,
@@ -40,6 +48,7 @@ builder.Services.AddSingleton<SpaceRepository>();
 builder.Services.AddSingleton<StoryRepository>();
 builder.Services.AddSingleton<EnvelopeRouter>();
 builder.Services.AddSingleton<PresenceTracker>();
+builder.Services.AddSingleton<TcpSessionRegistry>();
 builder.Services.AddSingleton<PushNotificationService>();
 builder.Services.AddSingleton<LoginGuard>();
 builder.Services.AddHostedService<TcpChatServer>();
@@ -133,11 +142,11 @@ builder.Services.AddRateLimiter(options =>
 // Без него Kestrel отдаёт dev-сертификат localhost, и клиенты по IP его отклоняют.
 var lanCertificate = LanTlsCertificate.TryLoad(ServerDataPaths.ResolveDataDirectory(builder.Environment));
 
-// Kestrel по умолчанию режет тело запроса на 30 МБ: поднимаем под лимит медиа
-// (плюс небольшой запас под обрамление HTTP-запроса).
+// Безопасный лимит по умолчанию: большие тела разрешены только эндпоинтам
+// с явным [RequestSizeLimit] (медиа, архив истории, бэкап identity).
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Limits.MaxRequestBodySize = MediaLimits.MaxBytes + 64L * 1024;
+    options.Limits.MaxRequestBodySize = 2L * 1024 * 1024;
     if (lanCertificate is not null)
     {
         options.ConfigureHttpsDefaults(https => https.ServerCertificate = lanCertificate);
@@ -184,6 +193,11 @@ app.Use(async (context, next) =>
 });
 
 app.UseRateLimiter();
+
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+}
 
 // Статические файлы (в том числе админский редактор БД /admin/db.html).
 app.UseStaticFiles();

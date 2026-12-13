@@ -1,6 +1,6 @@
 namespace SecureChat.Core.Contracts;
 
-/// <summary>Сброс пароля по резервному коду (без e-mail/SMTP).</summary>
+/// <summary>Сброс пароля по сид-коду.</summary>
 public sealed class RecoverRequest
 {
     public required string Username { get; set; }

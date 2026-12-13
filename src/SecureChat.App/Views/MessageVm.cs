@@ -67,6 +67,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     private string _dateLabel = string.Empty;
     private bool _showAvatar;
     private ImageSource? _imageSource;
+    private ImageSource? _thumbnailSource;
     private string? _username;
     private bool _isArchived;
     private readonly List<string> _urls = new();
@@ -755,6 +756,10 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>GIF-изображение — показывается бейдж и анимация.</summary>
     public bool IsGif => _contentType.StartsWith("image/gif", StringComparison.OrdinalIgnoreCase);
 
+    public int MediaWidth { get; private set; }
+    public int MediaHeight { get; private set; }
+    public long MediaDurationMs { get; private set; }
+
     public long MediaSize
     {
         get => _mediaSize;
@@ -1033,6 +1038,13 @@ public sealed class MessageVm : INotifyPropertyChanged
         set => Set(ref _isSelected, value);
     }
 
+    /// <summary>
+    /// Один раз анимировать появление пузыря. Выставляется только для
+    /// нового живого сообщения; при загрузке истории и переиспользовании
+    /// контейнера остаётся false.
+    /// </summary>
+    public bool PlayAppearMotion { get; set; }
+
     public bool MatchesSearch
     {
         // Голоса — внутренние данные опроса, в ленте не показываются.
@@ -1080,8 +1092,15 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public ImageSource? ImageSource => _imageSource;
 
-    public bool IsImageReady => IsImage && _imageSource is not null;
-    public bool IsImagePending => IsImage && _imageSource is null;
+    /// <summary>Что показывать в ленте: полное изображение или лёгкое превью.</summary>
+    public ImageSource? DisplayImageSource => _imageSource ?? _thumbnailSource;
+
+    /// <summary>Лёгкое превью из E2E-конверта — доступно без скачивания полного файла.</summary>
+    public ImageSource? ThumbnailSource => _thumbnailSource;
+    public bool HasThumbnail => _thumbnailSource is not null;
+
+    public bool IsImageReady => IsImage && (_imageSource ?? _thumbnailSource) is not null;
+    public bool IsImagePending => IsImage && (_imageSource ?? _thumbnailSource) is null;
     public bool IsFilePending => IsFile && !_mediaDownloaded;
     public string ActionButtonText => _mediaDownloaded ? "Открыть" : "Загрузить";
     public string FileSizeText => FormatSize(_mediaSize);
@@ -1116,17 +1135,31 @@ public sealed class MessageVm : INotifyPropertyChanged
     {
         if (Set(ref _imageSource, source, nameof(ImageSource)))
         {
+            Notify(nameof(DisplayImageSource));
             Notify(nameof(IsImageReady));
             Notify(nameof(IsImagePending));
         }
     }
 
-    /// <summary>Освобождает картинку, ушедшую далеко за пределы экрана.</summary>
+    /// <summary>Освобождает полную картинку; лёгкое превью оставляем.</summary>
     public void ReleaseImage()
     {
         if (!IsStaticImage || IsAlbum || _imageSource is null) return;
         _gifBytes = null;
         SetImage(null);
+    }
+
+    public void SetThumbnailBytes(byte[] bytes)
+    {
+        if (Set(ref _thumbnailSource,
+                ImageSource.FromStream(() => new MemoryStream(bytes)),
+                nameof(ThumbnailSource)))
+        {
+            Notify(nameof(HasThumbnail));
+            Notify(nameof(DisplayImageSource));
+            Notify(nameof(IsImageReady));
+            Notify(nameof(IsImagePending));
+        }
     }
 
     /// <summary>Байты расшифрованного GIF (заполняются после скачивания).</summary>
@@ -1191,7 +1224,15 @@ public sealed class MessageVm : INotifyPropertyChanged
         FileName = message.FileName;
         ContentType = message.ContentType;
         MediaSize = message.MediaSize;
+        MediaWidth = message.MediaWidth;
+        MediaHeight = message.MediaHeight;
+        MediaDurationMs = message.MediaDurationMs;
         MediaDownloaded = message.MediaDownloaded;
+        if (!string.IsNullOrWhiteSpace(message.ThumbnailBase64) && _thumbnailSource is null)
+        {
+            try { SetThumbnailBytes(Convert.FromBase64String(message.ThumbnailBase64)); }
+            catch { }
+        }
         IsPinned = message.IsPinned;
         IsBookmarked = message.IsBookmarked;
         IsEdited = message.IsEdited;
