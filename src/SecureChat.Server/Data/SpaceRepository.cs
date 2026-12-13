@@ -505,12 +505,16 @@ public sealed class SpaceRepository
         CancellationToken cancellationToken = default)
     {
         // ID задаёт клиент: конверты ключа зашифрованы с привязкой к spaceId.
-        if (!Guid.TryParse(request.SpaceId, out var parsedId))
+        // Для прямых вызовов (тесты, миграции) допускаем генерацию на сервере.
+        if (!string.IsNullOrWhiteSpace(request.SpaceId) &&
+            !Guid.TryParse(request.SpaceId, out _))
         {
             throw new ArgumentException("Некорректный ID пространства.", nameof(request));
         }
 
-        var id = parsedId.ToString("N");
+        var id = Guid.TryParse(request.SpaceId, out var parsedId)
+            ? parsedId.ToString("N")
+            : Guid.NewGuid().ToString("N");
         var now = DateTimeOffset.UtcNow;
 
         await _writeLock.WaitAsync(cancellationToken);
