@@ -670,15 +670,23 @@ public sealed class ChatRepository
                 DELETE FROM SpaceMembers WHERE UserId = $userId;
                 """);
 
-            // Личные чаты, вложения, истории и бан.
+            // Истории инициализирует StoryRepository; в тестах/упрощённом
+            // запуске таблиц может не быть.
+            if (await TableExistsAsync(connection, transaction, "Stories", cancellationToken))
+            {
+                await ExecuteForUserAsync(connection, transaction, userId, cancellationToken, """
+                    DELETE FROM StoryViews
+                    WHERE ViewerId = $userId
+                       OR StoryId IN (SELECT Id FROM Stories WHERE OwnerId = $userId);
+                    DELETE FROM StoryEnvelopes
+                    WHERE RecipientId = $userId
+                       OR StoryId IN (SELECT Id FROM Stories WHERE OwnerId = $userId);
+                    DELETE FROM Stories WHERE OwnerId = $userId;
+                    """);
+            }
+
+            // Личные чаты, вложения и бан.
             await ExecuteForUserAsync(connection, transaction, userId, cancellationToken, """
-                DELETE FROM StoryViews
-                WHERE ViewerId = $userId
-                   OR StoryId IN (SELECT Id FROM Stories WHERE OwnerId = $userId);
-                DELETE FROM StoryEnvelopes
-                WHERE RecipientId = $userId
-                   OR StoryId IN (SELECT Id FROM Stories WHERE OwnerId = $userId);
-                DELETE FROM Stories WHERE OwnerId = $userId;
                 DELETE FROM Messages WHERE SenderId = $userId OR RecipientId = $userId;
                 DELETE FROM Media WHERE SenderId = $userId OR RecipientId = $userId;
                 DELETE FROM BannedUsers WHERE UserId = $userId;
@@ -731,6 +739,22 @@ public sealed class ChatRepository
         {
             _writeLock.Release();
         }
+    }
+
+    private static async Task<bool> TableExistsAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string table,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT 1 FROM sqlite_master
+            WHERE type = 'table' AND name = $name LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$name", table);
+        return await command.ExecuteScalarAsync(cancellationToken) is not null;
     }
 
     private static async Task ExecuteForUserAsync(
