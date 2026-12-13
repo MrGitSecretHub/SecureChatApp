@@ -43,7 +43,7 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.21" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="9.0.21" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
-    <PackageReference Include="SkiaSharp" Version="2.88.9" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
     <PackageReference Include="ZXing.Net.Maui.Controls" Version="0.5.2" />
 
   </ItemGroup>
