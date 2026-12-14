@@ -55,6 +55,14 @@ public sealed class AiChatPage : ContentPage
         FontSize = 11,
         TextColor = (Color)Application.Current!.Resources["TextMuted"]
     };
+    private readonly Label _modelChipText = new()
+    {
+        FontSize = 12,
+        FontAttributes = FontAttributes.Bold,
+        TextColor = (Color)Application.Current!.Resources["Accent"],
+        LineBreakMode = LineBreakMode.TailTruncation,
+        MaximumWidthRequest = 220
+    };
     private readonly FlexLayout _suggestions = new()
     {
         Direction = FlexDirection.Row,
@@ -266,12 +274,35 @@ public sealed class AiChatPage : ContentPage
         _header.Children.Add(_webButton);
         Grid.SetColumn(_webButton, 1);
 
-        var modelChip = new Label
+        var modelChip = new Border
         {
-            Text = "✨",
-            FontSize = 18,
+            BackgroundColor = (Color)Application.Current!.Resources["AccentSoft"],
+            StrokeThickness = 0,
+            Padding = new Thickness(10, 5),
+            VerticalOptions = LayoutOptions.Center
+        };
+        modelChip.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 };
+        modelChip.Content = new HorizontalStackLayout
+        {
+            Spacing = 4,
             VerticalOptions = LayoutOptions.Center,
-            HorizontalTextAlignment = TextAlignment.Center
+            Children =
+            {
+                new Label
+                {
+                    Text = "✨",
+                    FontSize = 13,
+                    VerticalOptions = LayoutOptions.Center
+                },
+                _modelChipText,
+                new Label
+                {
+                    Text = "▾",
+                    FontSize = 11,
+                    TextColor = (Color)Application.Current!.Resources["Accent"],
+                    VerticalOptions = LayoutOptions.Center
+                }
+            }
         };
         var modelTap = new TapGestureRecognizer();
         modelTap.Tapped += async (_, _) => await SelectModelAsync();
@@ -376,56 +407,27 @@ public sealed class AiChatPage : ContentPage
         UpdateModelInfo();
     }
 
-    private void UpdateModelInfo() =>
-        _modelInfo.Text = string.Format(
-            Loc.T("ai_model_info_fmt", "{0} · {1}"),
-            _aiSettings.Provider.Display,
-            string.IsNullOrWhiteSpace(_aiSettings.Model) ? "—" : _aiSettings.Model);
+    private void UpdateModelInfo()
+    {
+        var model = string.IsNullOrWhiteSpace(_aiSettings.Model) ? "—" : _aiSettings.Model;
+        _modelInfo.Text = _aiSettings.Provider.Display;
+        _modelChipText.Text = model;
+    }
 
     /// <summary>Быстрый выбор модели из шапки без ухода в настройки.</summary>
     private async Task SelectModelAsync()
     {
-        IReadOnlyList<string> models;
-        try
-        {
-            models = await _ai.GetModelsAsync();
-        }
-        catch (Exception ex)
-        {
-            await DisplayAlert(
-                Loc.T("ai_model_error_title", "Модели"),
-                ex.Message,
-                Loc.T("common_ok", "OK"));
-            return;
-        }
-
-        var actions = models
-            .Where(model => !string.IsNullOrWhiteSpace(model))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-        var current = _aiSettings.Model;
-        if (!string.IsNullOrWhiteSpace(current) && !actions.Contains(current))
-        {
-            actions.Insert(0, current);
-        }
-
-        var settingsAction = Loc.T("ai_model_settings", "Настройки ИИ…");
-        actions.Add(settingsAction);
-
-        var choice = await DisplayActionSheet(
-            Loc.T("ai_choose_model", "Модель"),
-            Loc.T("common_cancel", "Отмена"),
-            null,
-            actions.ToArray());
-        if (string.IsNullOrWhiteSpace(choice) ||
-            choice == Loc.T("common_cancel", "Отмена"))
-        {
-            return;
-        }
-
-        if (choice == settingsAction)
+        var picker = new AiModelPickerPage(_ai, _aiSettings);
+        await Navigation.PushModalAsync(picker);
+        var choice = await picker.Result;
+        if (choice == AiModelPickerPage.SettingsSentinel)
         {
             await Navigation.PushAsync(new AiSettingsPage());
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(choice))
+        {
             return;
         }
 
@@ -599,11 +601,13 @@ public sealed class AiChatPage : ContentPage
         var button = new Button
         {
             Text = label,
-            FontSize = 12,
-            Padding = new Thickness(10, 4),
-            CornerRadius = 12,
+            FontSize = 13,
+            Padding = new Thickness(14, 8),
+            CornerRadius = 16,
+            Margin = new Thickness(2),
+            MinimumHeightRequest = 40,
             BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
-            TextColor = (Color)Application.Current!.Resources["TextMuted"]
+            TextColor = (Color)Application.Current!.Resources["TextPrimary"]
         };
         button.Clicked += (_, _) =>
         {
@@ -660,6 +664,7 @@ public sealed class AiChatPage : ContentPage
     private void RenderCurrent()
     {
         _bubbles.Children.Clear();
+        UpdateModelInfo();
         _chatTitle.Text = _current?.Title ?? Loc.T("ai_new_chat", "Новый чат");
         var empty = _current is null || _current.Messages.Count == 0;
         _suggestions.IsVisible = empty;
@@ -947,6 +952,7 @@ public sealed class AiChatPage : ContentPage
             _send.Text = "➤";
             _send.IsEnabled = true;
             _busy = false;
+            UpdateModelInfo();
         }
     }
 

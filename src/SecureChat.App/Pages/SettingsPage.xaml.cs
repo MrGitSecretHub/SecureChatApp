@@ -33,6 +33,7 @@ public partial class SettingsPage : ContentPage
     private bool _syncHasBackup;
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
     private bool _showAllThemes;
+    private bool _initializing;
     private bool _tcpTunnelInitialized;
     private bool _proxyInitialized;
     private readonly ObservableCollection<ThemeTileVm> _themeItems = new();
@@ -69,6 +70,7 @@ public partial class SettingsPage : ContentPage
 
     protected override void OnAppearing()
     {
+        _initializing = true;
         base.OnAppearing();
         UsernameLabel.Text = _session.Username;
         ServerLabel.Text = _session.ServerUrl;
@@ -108,6 +110,7 @@ public partial class SettingsPage : ContentPage
         // и списки — это было главной причиной задержки при переходе.
         if (_fullyInitialized)
         {
+            _initializing = false;
             _ = RefreshMediaCacheAsync();
             return;
         }
@@ -269,6 +272,7 @@ public partial class SettingsPage : ContentPage
         TranslateTargetPicker.SelectedIndex = targetIndex < 0 ? 0 : targetIndex + 1;
 
         _fullyInitialized = true;
+        _initializing = false;
     }
 
     /// <summary>Показывает активную свою тему (или подсказку, что своих тем нет).</summary>
@@ -396,6 +400,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnLanguageChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         if (LanguagePicker.SelectedIndex < 0 ||
             LanguagePicker.SelectedIndex >= LocalizationService.Languages.Count)
         {
@@ -411,6 +416,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnFontScaleChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.FontScale = FontScalePicker.SelectedIndex switch
         {
             0 => "small",
@@ -424,6 +430,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnBubbleShapeChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.BubbleShape = BubbleShapePicker.SelectedIndex switch
         {
             1 => "soft",
@@ -462,6 +469,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnDensityChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.Density = DensityPicker.SelectedIndex switch
         {
             0 => "compact",
@@ -543,6 +551,7 @@ public partial class SettingsPage : ContentPage
     /// <summary>Выбор темы в плитках: применяем оформление и сохраняем его.</summary>
     private async void OnThemeSelected(object? sender, SelectionChangedEventArgs e)
     {
+        if (_initializing) return;
         if (e.CurrentSelection.FirstOrDefault() is not ThemeTileVm tile)
         {
             return;
@@ -604,6 +613,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnThemeChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.Theme = ThemePicker.SelectedIndex >= 0 &&
             ThemePicker.SelectedIndex < ThemeCatalog.Themes.Length
             ? ThemeCatalog.Themes[ThemePicker.SelectedIndex].Name
@@ -759,6 +769,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnAutoNightToggled(object sender, ToggledEventArgs e)
     {
+        if (_initializing) return;
         _session.AutoNightMode = e.Value;
         App.ApplyAppearance();
         UpdateThemePreview();
@@ -869,6 +880,7 @@ public partial class SettingsPage : ContentPage
     /// <summary>Режим автозагрузки вложений.</summary>
     private async void OnAvatarShapeChanged(object? sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.AvatarShape = AvatarShapePicker.SelectedIndex switch
         {
             1 => "Rounded",
@@ -1864,6 +1876,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnTransportChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.TransportMode = TransportPicker.SelectedIndex switch
         {
             1 => "SignalR",

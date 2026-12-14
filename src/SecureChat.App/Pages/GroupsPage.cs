@@ -236,7 +236,7 @@ public sealed class GroupsPage : ContentPage
                 {
                     Text = SpaceMembersText(space.MemberCount) +
                            (space.TopicCount > 0
-                               ? " · " + string.Format(Loc.T("space_topics_count", "{0} тем"), space.TopicCount)
+                               ? " " + string.Format(Loc.T("rs_009", "· {0} тем"), space.TopicCount)
                                : string.Empty),
                     FontSize = 10,
                     TextColor = (Color)Application.Current!.Resources["TextMuted"]
@@ -295,21 +295,17 @@ public sealed class GroupsPage : ContentPage
     private static string TypeLabel(string type) => type switch
     {
         var value when string.Equals(value, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase) =>
-            Loc.T("space_type_group", "Группа"),
+            Loc.T("rs_040", "Группа"),
         var value when string.Equals(value, SpaceTypes.Channel, StringComparison.OrdinalIgnoreCase) =>
-            Loc.T("space_type_channel", "Канал"),
+            Loc.T("rs_065", "Канал"),
         var value when string.Equals(value, SpaceTypes.Forum, StringComparison.OrdinalIgnoreCase) =>
-            Loc.T("space_type_forum", "Форум"),
-        _ => Loc.T("space_type_community", "Сообщество")
+            Loc.T("rs_165", "Форум"),
+        _ => Loc.T("rs_150", "Сообщество")
     };
 
-    private static string SpaceMembersText(int count) => count switch
-    {
-        <= 0 => Loc.T("space_no_members", "Нет участников"),
-        1 => $"{count} " + Loc.T("space_member_one", "участник"),
-        >= 2 and <= 4 => $"{count} " + Loc.T("space_member_few", "участника"),
-        _ => $"{count} " + Loc.T("space_member_many", "участников")
-    };
+    private static string SpaceMembersText(int count) => count <= 0
+        ? Loc.T("rs_130", "Пока нет участников.")
+        : string.Format(Loc.T("uc_000", "{0} участников"), count);
 
     private async void OnCreateClicked(object? sender, EventArgs e)
     {

@@ -1301,5 +1301,7 @@
   "ai_think_web": "🌐 İnternette arıyorum…",
   "ai_web_context": "Bu arama sonuçlarını kullan ve kaynakları belirt:\n",
   "ai_empty_reply": "Asistan boş bir yanıt döndürdü.",
-  "ai_model_changed_new_chat": "Model değişti — yeni sohbet başlatıldı."
+  "ai_model_changed_new_chat": "Model değişti — yeni sohbet başlatıldı.",
+  "browser_start_caption": "Bir adres veya arama sorgusu girin. Sohbetlerdeki bağlantılar burada açılır.",
+  "browser_error_caption": "Adresi ve bağlantıyı kontrol edip tekrar deneyin."
 }

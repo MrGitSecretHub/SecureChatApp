@@ -1301,5 +1301,7 @@
   "ai_think_web": "🌐 Buscando en internet…",
   "ai_web_context": "Usa estos resultados de búsqueda y cita las fuentes:\n",
   "ai_empty_reply": "El asistente devolvió una respuesta vacía.",
-  "ai_model_changed_new_chat": "Modelo cambiado: se inició un chat nuevo."
+  "ai_model_changed_new_chat": "Modelo cambiado: se inició un chat nuevo.",
+  "browser_start_caption": "Introduce una dirección o una búsqueda. Los enlaces de los chats se abren aquí.",
+  "browser_error_caption": "Comprueba la dirección y la conexión, y vuelve a intentarlo."
 }

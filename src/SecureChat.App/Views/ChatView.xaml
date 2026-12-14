@@ -83,10 +83,10 @@
                      IsVisible="False"
                      InputTransparent="True" />
 
-            <!-- Шапка: собеседник и действия -->
+            <!-- Шапка: собеседник и действия. -->
             <Grid x:Name="HeaderGrid"
                   Grid.Row="0"
-                  ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto"
+                  ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto"
                   ColumnSpacing="6"
                   Padding="14,10"
                   BackgroundColor="{DynamicResource Surface}">
@@ -133,22 +133,17 @@
                         ToolTipProperties.Text="{DynamicResource s_verify_hint}"
                         IsVisible="False" />
                 <Button Grid.Column="3"
-                        Text="📖"
-                        Style="{DynamicResource IconButton}"
-                        Clicked="OnStoriesClicked"
-                        ToolTipProperties.Text="{DynamicResource stories_title}" />
-                <Button Grid.Column="4"
                         Text="🔍"
                         Style="{DynamicResource IconButton}"
                         Clicked="OnSearchInChatClicked"
                         ToolTipProperties.Text="{DynamicResource s_ui_119}" />
-                <Button Grid.Column="5"
+                <Button Grid.Column="4"
                         x:Name="ChatMenuButton"
                         Text="⋮"
                         Style="{DynamicResource IconButton}"
                         Clicked="OnChatMenuClicked"
                         ToolTipProperties.Text="{DynamicResource s_ui_065}" />
-                <Button Grid.Column="6"
+                <Button Grid.Column="5"
                         x:Name="CloseChatButton"
                         Text="✕"
                         Style="{DynamicResource IconButton}"
@@ -293,7 +288,12 @@
             </Border>
 
             <!-- Сообщения -->
-            <CollectionView Grid.Row="4"
+            <Grid x:Name="MessagesColumn"
+                  Grid.Row="4"
+                  MaximumWidthRequest="960"
+                  HorizontalOptions="Center"
+                  IsClippedToBounds="True">
+            <CollectionView
                             x:Name="MessagesView"
                             SelectionMode="None"
                             ItemsLayout="VerticalList"
@@ -631,8 +631,8 @@
                                                 </Border.StrokeShape>
                                                 <Image Source="{Binding AlbumImage0}"
                                                        Aspect="AspectFill"
-                                                       WidthRequest="140"
-                                                       HeightRequest="140" />
+                                                       WidthRequest="136"
+                                                       HeightRequest="136" />
                                             </Border>
                                             <Border Grid.Row="0"
                                                     Grid.Column="1"
@@ -643,8 +643,8 @@
                                                 </Border.StrokeShape>
                                                 <Image Source="{Binding AlbumImage1}"
                                                        Aspect="AspectFill"
-                                                       WidthRequest="140"
-                                                       HeightRequest="140" />
+                                                       WidthRequest="136"
+                                                       HeightRequest="136" />
                                             </Border>
                                             <Border Grid.Row="1"
                                                     Grid.Column="0"
@@ -655,8 +655,8 @@
                                                 </Border.StrokeShape>
                                                 <Image Source="{Binding AlbumImage2}"
                                                        Aspect="AspectFill"
-                                                       WidthRequest="140"
-                                                       HeightRequest="140" />
+                                                       WidthRequest="136"
+                                                       HeightRequest="136" />
                                             </Border>
                                             <Border Grid.Row="1"
                                                     Grid.Column="1"
@@ -667,8 +667,8 @@
                                                 </Border.StrokeShape>
                                                 <Image Source="{Binding AlbumImage3}"
                                                        Aspect="AspectFill"
-                                                       WidthRequest="140"
-                                                       HeightRequest="140" />
+                                                       WidthRequest="136"
+                                                       HeightRequest="136" />
                                             </Border>
                                             <Label Grid.Row="2"
                                                    Grid.ColumnSpan="2"
@@ -726,7 +726,7 @@
                                                 <Image Source="{Binding DisplayImageSource}"
                                                        IsVisible="{Binding IsStaticImage}"
                                                        Aspect="AspectFit"
-                                                       MaximumWidthRequest="{OnPlatform WinUI=420, Android=300}"
+                                                       MaximumWidthRequest="{OnPlatform WinUI=420, Android=288}"
                                                        MaximumHeightRequest="240"
                                                        HorizontalOptions="Start" />
                                             </Grid>
@@ -1108,14 +1108,15 @@
                     </DataTemplate>
                 </CollectionView.ItemTemplate>
             </CollectionView>
+            </Grid>
 
             <Button Grid.Row="4"
                     x:Name="ScrollToBottomButton"
                     Text="↓"
-                    FontSize="20"
-                    WidthRequest="44"
-                    HeightRequest="44"
-                    CornerRadius="22"
+                    FontSize="15"
+                    WidthRequest="48"
+                    HeightRequest="48"
+                    CornerRadius="24"
                     Padding="0"
                     HorizontalOptions="End"
                     VerticalOptions="End"
@@ -1287,6 +1288,8 @@
             <!-- Поле ввода -->
             <Border x:Name="Composer"
                     Grid.Row="7"
+                    MaximumWidthRequest="960"
+                    HorizontalOptions="Center"
                     BackgroundColor="{DynamicResource SurfaceAlt}"
                     StrokeThickness="0"
                     Padding="8,10">
@@ -1468,8 +1471,9 @@
                                     Text="⚡"
                                     Style="{DynamicResource IconButton}"
                                     VerticalOptions="End"
+                                    IsVisible="{OnPlatform Android=False, WinUI=True}"
                                     Clicked="OnActionsClicked"
-                                    ToolTipProperties.Text="Действия"  WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
+                                    ToolTipProperties.Text="{DynamicResource s_ui_065}"  WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
                             <Button x:Name="EmojiButton"
                                     Text="😊"
                                     Style="{DynamicResource IconButton}"
@@ -1480,6 +1484,7 @@
                                     Text="👁"
                                     Style="{DynamicResource IconButton}"
                                     VerticalOptions="End"
+                                    IsVisible="{OnPlatform Android=False, WinUI=True}"
                                     Clicked="OnViewOnceToggled"
                                     ToolTipProperties.Text="{DynamicResource s_ui_093}"  WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
                         </HorizontalStackLayout>
@@ -1902,17 +1907,19 @@
               x:Name="ContextMenuOverlay"
               IsVisible="False">
             <BoxView x:Name="ContextMenuScrim"
-                     Color="#000000"
-                     Opacity="0.45">
+                     Color="Transparent"
+                     Opacity="1">
                 <BoxView.GestureRecognizers>
                     <TapGestureRecognizer Tapped="OnContextMenuDismissed" />
                 </BoxView.GestureRecognizers>
             </BoxView>
             <Border x:Name="ContextMenuBorder"
-                    WidthRequest="230"
+                    WidthRequest="248"
                     Padding="6"
+                    Margin="12,62,0,0"
                     HorizontalOptions="Start"
                     VerticalOptions="Start"
+                    ZIndex="10"
                     BackgroundColor="{DynamicResource SurfaceAlt}"
                     Stroke="{DynamicResource BorderColor}"
                     StrokeThickness="1">

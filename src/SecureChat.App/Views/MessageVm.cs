@@ -1109,24 +1109,48 @@ public sealed class MessageVm : INotifyPropertyChanged
     public ObservableCollection<ReactionChipVm> ReactionChips { get; } = new();
     public bool HasReactions => ReactionChips.Count > 0;
 
+    /// <summary>Светлый ли фон своего пузыря: от этого зависит цвет метаданных.</summary>
+    private bool MineBubbleIsLight
+    {
+        get
+        {
+            var background = Res("MessageMe");
+            var luminance = 0.299 * background.Red +
+                            0.587 * background.Green +
+                            0.114 * background.Blue;
+            return luminance > 0.6;
+        }
+    }
+
     public Color MetaColor => IsMine
-        ? Color.FromArgb("#CCFFFFFF")
+        ? MineBubbleIsLight
+            ? Colors.Black.WithAlpha(0.55f)
+            : Colors.White.WithAlpha(0.8f)
         : Res("TextMuted");
 
     public Color DeliveryColor => DeliveryStatus switch
     {
-        "Доставлено" => IsMine ? Color.FromArgb("#D9FFFFFF") : Res("Success"),
-        "Прочитано" => IsMine ? Colors.White : Res("Accent"),
-        "Отправлено" => IsMine ? Color.FromArgb("#B3FFFFFF") : Res("TextMuted"),
-        "Отправка" => IsMine ? Color.FromArgb("#B3FFFFFF") : Res("TextMuted"),
+        "Доставлено" => IsMine
+            ? MineBubbleIsLight ? Res("Success") : Colors.White.WithAlpha(0.85f)
+            : Res("Success"),
+        "Прочитано" => IsMine
+            ? MineBubbleIsLight ? Res("Accent") : Colors.White
+            : Res("Accent"),
+        "Отправлено" or "Отправка" => IsMine
+            ? MineBubbleIsLight ? Res("TextMuted") : Colors.White.WithAlpha(0.7f)
+            : Res("TextMuted"),
         "В очереди" => Res("Warning"),
         "Ошибка" or "Не отправлено" => Res("Danger"),
-        _ => IsMine ? Color.FromArgb("#99FFFFFF") : Res("TextDisabled")
+        _ => IsMine
+            ? MineBubbleIsLight ? Res("TextDisabled") : Colors.White.WithAlpha(0.6f)
+            : Res("TextDisabled")
     };
 
-    /// <summary>Фон вложенных карточек внутри пузыря: на своём — полупрозрачный белый.</summary>
+    /// <summary>Фон вложенных карточек внутри пузыря: полупрозрачный слой под тему.</summary>
     public Color InnerSurfaceColor => IsMine
-        ? Color.FromArgb("#26FFFFFF")
+        ? MineBubbleIsLight
+            ? Colors.Black.WithAlpha(0.06f)
+            : Colors.White.WithAlpha(0.15f)
         : Res("SurfaceAlt");
 
     public Style TextStyle => StyleRes(IsMine ? "MessageTextMe" : "MessageTextThem");

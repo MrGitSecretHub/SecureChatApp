@@ -1301,5 +1301,7 @@
   "ai_think_web": "🌐 正在搜索网络…",
   "ai_web_context": "请使用以下搜索结果并注明来源：\n",
   "ai_empty_reply": "助手返回了空回答。",
-  "ai_model_changed_new_chat": "模型已更改——已开始新对话。"
+  "ai_model_changed_new_chat": "模型已更改——已开始新对话。",
+  "browser_start_caption": "输入地址或搜索内容。聊天中的链接将在此打开。",
+  "browser_error_caption": "请检查地址和网络连接，然后重试。"
 }

@@ -46,19 +46,15 @@ public partial class DesktopSpacesPage : ContentPage
 
     private static string TypeLabel(string type) => type switch
     {
-        SpaceTypes.Channel => Loc.T("space_type_channel", "Канал"),
-        SpaceTypes.Forum => Loc.T("space_type_forum", "Форум"),
-        SpaceTypes.Community => Loc.T("space_type_community", "Сообщество"),
-        _ => Loc.T("space_type_group", "Группа")
+        SpaceTypes.Channel => Loc.T("rs_065", "Канал"),
+        SpaceTypes.Forum => Loc.T("rs_165", "Форум"),
+        SpaceTypes.Community => Loc.T("rs_150", "Сообщество"),
+        _ => Loc.T("rs_040", "Группа")
     };
 
-    private static string MembersText(int count) => count switch
-    {
-        <= 0 => Loc.T("space_no_members", "Нет участников"),
-        1 => $"{count} " + Loc.T("space_member_one", "участник"),
-        >= 2 and <= 4 => $"{count} " + Loc.T("space_member_few", "участника"),
-        _ => $"{count} " + Loc.T("space_member_many", "участников")
-    };
+    private static string MembersText(int count) => count <= 0
+        ? Loc.T("rs_130", "Пока нет участников.")
+        : string.Format(Loc.T("uc_000", "{0} участников"), count);
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
 
@@ -87,41 +83,26 @@ public partial class DesktopSpacesPage : ContentPage
         if (mine.Count > 0)
         {
             SpaceGroups.Children.Add(SectionLabel(
-                string.Format(Loc.T("space_section_mine", "Мои пространства ({0})"), mine.Count)));
+                $"{Loc.T("spaces_section_my", "Мои пространства")} ({mine.Count})"));
             AddCards(mine);
         }
         var others = filtered.Where(s => string.IsNullOrEmpty(s.MyRole)).ToList();
         if (others.Count > 0)
         {
             SpaceGroups.Children.Add(SectionLabel(
-                string.Format(Loc.T("space_section_available", "Доступные ({0})"), others.Count)));
+                $"{Loc.T("spaces_section_available", "Доступные")} ({others.Count})"));
             AddCards(others);
         }
 
         if (filtered.Count == 0)
         {
-            SpaceGroups.Children.Add(new VerticalStackLayout
+            SpaceGroups.Children.Add(new Label
             {
-                Spacing = 6,
+                Text = Loc.T("ui_087", "Ничего не найдено"),
+                FontSize = 14,
+                HorizontalTextAlignment = TextAlignment.Center,
                 Margin = new Thickness(12, 24),
-                Children =
-                {
-                    new Label
-                    {
-                        Text = Loc.T("space_nothing_found", "Ничего не найдено"),
-                        FontSize = 15,
-                        FontAttributes = FontAttributes.Bold,
-                        HorizontalTextAlignment = TextAlignment.Center,
-                        TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White
-                    },
-                    new Label
-                    {
-                        Text = Loc.T("space_try_other_filter", "Измените запрос или фильтр типа."),
-                        FontSize = 12,
-                        HorizontalTextAlignment = TextAlignment.Center,
-                        TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray
-                    }
-                }
+                TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray
             });
         }
 
@@ -135,8 +116,8 @@ public partial class DesktopSpacesPage : ContentPage
         {
             _selected = null;
             DetailBody.IsVisible = false;
-            DetailTitle.Text = Loc.T("space_title", "Пространства");
-            DetailSubtitle.Text = Loc.T("space_pick_hint", "Выберите пространство слева");
+            DetailTitle.Text = Loc.T("spaces_title", "Пространства");
+            DetailSubtitle.Text = Loc.T("ui_020", "Выберите чат");
         }
     }
 
@@ -270,7 +251,9 @@ public partial class DesktopSpacesPage : ContentPage
         DetailType.TextColor = SecureChat.App.Views.SpaceAvatar.ColorFor(string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);
         DetailType.Text = TypeLabel(space.Type);
         DetailMembers.Text = MembersText(space.MemberCount) +
-            (space.TopicCount > 0 ? " · " + string.Format(Loc.T("space_topics_count", "{0} тем"), space.TopicCount) : string.Empty);
+            (space.TopicCount > 0
+                ? " " + string.Format(Loc.T("rs_009", "· {0} тем"), space.TopicCount)
+                : string.Empty);
         DetailDescription.Text = space.Description;
     }
 

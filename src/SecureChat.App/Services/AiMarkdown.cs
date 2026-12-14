@@ -9,6 +9,8 @@ namespace SecureChat.App.Services;
 public static class AiMarkdown
 {
     private static readonly Regex Bold = new(@"\*\*(.+?)\*\*", RegexOptions.Compiled);
+    private static string MonoFont =>
+        DeviceInfo.Platform == DevicePlatform.WinUI ? "Consolas" : "monospace";
 
     public static FormattedString ToFormatted(string text, Color normal, Color bold)
     {
@@ -16,14 +18,33 @@ public static class AiMarkdown
         if (string.IsNullOrWhiteSpace(text)) return result;
 
         var lines = text.Replace("\r\n", "\n").Split('\n');
+        var inCode = false;
         for (var index = 0; index < lines.Length; index++)
         {
+            var line = lines[index];
+            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+            {
+                inCode = !inCode;
+                continue;
+            }
+
             if (index > 0)
             {
                 result.Spans.Add(new Span { Text = "\n", TextColor = normal });
             }
 
-            var line = lines[index];
+            if (inCode)
+            {
+                result.Spans.Add(new Span
+                {
+                    Text = line,
+                    TextColor = normal,
+                    FontFamily = MonoFont,
+                    FontSize = 13
+                });
+                continue;
+            }
+
             var prefix = string.Empty;
             var trimmed = line.TrimStart();
 

@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:local="clr-namespace:SecureChat.App.Pages"
              x:Class="SecureChat.App.Pages.SettingsPage"
-             Title="{DynamicResource s_settings_title}">
+             Title="{DynamicResource s_settings_title}"
+              BackgroundColor="{DynamicResource PageBackground}">
     <ContentPage.Resources>
         <ResourceDictionary>
             <local:ThemeNameToBackgroundColorConverter x:Key="ThemeToBgConverter" />
@@ -538,7 +539,6 @@
                         <!-- Скрытый Picker оставлен для совместимости кода инициализации -->
                         <Picker x:Name="ThemePicker"
                                 IsVisible="False"
-                                SelectedIndexChanged="OnThemeChanged"
                                 TextColor="{DynamicResource TextPrimary}" />
                     </VerticalStackLayout>
 

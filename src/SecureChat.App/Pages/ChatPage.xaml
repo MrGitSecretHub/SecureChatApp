@@ -4,7 +4,6 @@
              xmlns:views="clr-namespace:SecureChat.App.Views"
              x:Class="SecureChat.App.Pages.ChatPage"
              Title="{DynamicResource s_ui_172}"
-             Shell.NavBarIsVisible="False"
              NavigationPage.HasNavigationBar="False">
     <views:ChatView x:Name="Chat" />
 </ContentPage>

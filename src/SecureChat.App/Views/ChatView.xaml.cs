@@ -223,6 +223,10 @@ public partial class ChatView : ContentView
         MessagesView.ItemsSource = _messages;
         MediaItemsView.ItemsSource = _mediaItems;
         PinnedItemsView.ItemsSource = _pinnedItems;
+        if (DeviceInfo.Platform == DevicePlatform.Android)
+        {
+            CloseChatButton.Text = "←";
+        }
         Loaded += OnViewLoaded;
         Unloaded += OnViewUnloaded;
     }
@@ -2896,6 +2900,12 @@ public partial class ChatView : ContentView
             return Task.CompletedTask;
         });
 
+        AddMenuItem(Loc.T("stories_title", "Истории"), () =>
+        {
+            OnStoriesClicked(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        });
+
         AddMenuItem(Loc.T("rs_219", "🖼 Обои чата"), SetWallpaperAsync);
 
         AddMenuItem(Loc.T("rs_206", "📤 Экспорт истории чата"), () =>
@@ -2919,9 +2929,9 @@ public partial class ChatView : ContentView
         }
 
         // Панель открывается под кнопкой ⋮ в правом верхнем углу.
-        var width = 248.0;
-        var x = Math.Max(0, (Width <= 0 ? width + 12 : Width - width - 12));
-        ContextMenuBorder.WidthRequest = width;
+        const double menuWidth = 248;
+        var x = Math.Max(12, Width - menuWidth - 12);
+        ContextMenuBorder.WidthRequest = menuWidth;
         ContextMenuBorder.Margin = new Thickness(x, 62, 0, 0);
         ContextMenuOverlay.IsVisible = true;
         ContextMenuScrim.Opacity = 0;
@@ -3083,12 +3093,17 @@ public partial class ChatView : ContentView
             return;
         }
 
-        // На широком окне держим читаемую колонку, а не растягиваем
-        // короткие сообщения на весь экран.
-        var inset = Math.Max(0, (width - 960) / 2);
-        MessagesView.Margin = new Thickness(inset, 0);
-        Composer.Margin = new Thickness(inset, 0);
-        HeaderGrid.Padding = new Thickness(14 + inset, 10, 14 + inset, 10);
+        // Фиксируем читаемую колонку: MaximumWidthRequest сам по себе
+        // на Windows не ограничивает CollectionView и шапку.
+        var column = Math.Min(960, width);
+        if (Math.Abs(MessagesColumn.WidthRequest - column) < 1 &&
+            Math.Abs(Composer.WidthRequest - column) < 1)
+        {
+            return;
+        }
+
+        MessagesColumn.WidthRequest = column;
+        Composer.WidthRequest = column;
     }
 
     private void OnMessagesScrolled(object? sender, ItemsViewScrolledEventArgs e)

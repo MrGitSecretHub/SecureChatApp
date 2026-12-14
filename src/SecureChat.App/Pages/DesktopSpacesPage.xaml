@@ -70,8 +70,8 @@
 
         <!-- Правая панель: детали выбранного пространства -->
         <Grid Grid.Column="2" x:Name="DetailPane" Padding="24" RowDefinitions="Auto,Auto,*,Auto">
-            <Label x:Name="DetailTitle" Text="{DynamicResource s_ui_024}" Style="{DynamicResource H1}" />
-            <Label x:Name="DetailSubtitle" Grid.Row="1" Text="Выберите пространство слева" Style="{DynamicResource Caption}" />
+            <Label x:Name="DetailTitle" Text="{DynamicResource ui_024}" Style="{DynamicResource H1}" />
+            <Label x:Name="DetailSubtitle" Grid.Row="1" Text="{DynamicResource ui_020}" Style="{DynamicResource Caption}" />
             <VerticalStackLayout Grid.Row="2" x:Name="DetailBody" Spacing="12" VerticalOptions="Start" IsVisible="False">
                 <Border Style="{DynamicResource Card}" Padding="16">
                     <VerticalStackLayout Spacing="8">
@@ -81,23 +81,23 @@
                         <Label x:Name="DetailDescription" FontSize="13" TextColor="{DynamicResource TextSecondary}" LineBreakMode="WordWrap" />
                     </VerticalStackLayout>
                 </Border>
-                <Button x:Name="OpenSpaceButton" Text="Открыть пространство" Style="{DynamicResource PrimaryButton}" Clicked="OnOpenSpaceClicked" />
-                <Button x:Name="DetailStoriesButton" Text="Истории пространства" Style="{DynamicResource SecondaryButton}" Clicked="OnDetailStoriesClicked" />
+                <Button x:Name="OpenSpaceButton" Text="{DynamicResource ui_097}" Style="{DynamicResource PrimaryButton}" Clicked="OnOpenSpaceClicked" />
+                <Button x:Name="DetailStoriesButton" Text="{DynamicResource stories_title}" Style="{DynamicResource SecondaryButton}" Clicked="OnDetailStoriesClicked" />
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                     <Button x:Name="DetailMediaButton" Grid.Column="0"
-                            Text="📷 Медиа" Style="{DynamicResource SecondaryButton}"
+                            Text="{DynamicResource ui_062}" Style="{DynamicResource SecondaryButton}"
                             Clicked="OnDetailMediaClicked" />
                     <Button x:Name="DetailSettingsButton" Grid.Column="1"
-                            Text="⚙ Настройки" Style="{DynamicResource SecondaryButton}"
+                            Text="{DynamicResource common_settings}" Style="{DynamicResource SecondaryButton}"
                             Clicked="OnDetailSettingsClicked" />
                 </Grid>
             </VerticalStackLayout>
             <VerticalStackLayout Grid.Row="3" Spacing="8" HorizontalOptions="Start">
-                <Button x:Name="CreateSpaceButton" Text="{DynamicResource s_spaces_create}"
+                <Button x:Name="CreateSpaceButton" Text="{DynamicResource spaces_create}"
                         Style="{DynamicResource PrimaryButton}" MaximumWidthRequest="320"
                         HorizontalOptions="Start" Clicked="OnCreateSpaceClicked" />
                 <Button x:Name="CommunitiesCatalogButton"
-                        Text="{DynamicResource s_community_catalog}"
+                        Text="{DynamicResource community_catalog}"
                         Style="{DynamicResource SecondaryButton}" MaximumWidthRequest="320"
                         HorizontalOptions="Start" Clicked="OnCommunitiesClicked" />
             </VerticalStackLayout>
