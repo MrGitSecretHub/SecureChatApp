@@ -749,7 +749,7 @@
                                             <views:PollView Poll="{Binding Poll}" />
                                         </VerticalStackLayout>
 
-                                        <!-- Встроенное видео-файл: крупный плеер как в Telegram -->
+                                        <!-- Видео: встроенный плеер после загрузки или превью первого кадра -->
                                         <Grid IsVisible="{Binding IsVideoFile}"
                                               Margin="0,2">
                                             <views:GifWebView IsVisible="{Binding IsVideoReady}"
@@ -757,37 +757,115 @@
                                                               Bytes="{Binding VideoBytes}"
                                                               MediaContentType="{Binding ContentType}"
                                                               SurfaceHex="#000000" />
-                                            <Grid IsVisible="{Binding IsVideoPending}"
-                                                  ColumnDefinitions="*,Auto"
-                                                  ColumnSpacing="8">
-                                                <VerticalStackLayout Grid.Column="0" Spacing="4">
-                                                    <Label Text="{DynamicResource s_ui_037}"
-                                                           FontSize="12"
-                                                           TextColor="{DynamicResource TextMuted}"
-                                                           IsVisible="{Binding ShowMediaDownloadText}" />
-                                                    <ProgressBar Progress="{Binding MediaProgress}"
-                                                                 ProgressColor="{DynamicResource Accent}"
-                                                                 BackgroundColor="{DynamicResource BorderColor}"
-                                                                 HeightRequest="4"
-                                                                 IsVisible="{Binding IsMediaDownloading}" />
-                                                    <Label Text="{Binding MediaProgressText}"
-                                                           FontSize="11"
-                                                           TextColor="{DynamicResource TextMuted}"
-                                                           IsVisible="{Binding IsMediaDownloading}" />
-                                                </VerticalStackLayout>
-                                                <Button Grid.Column="1"
-                                                        Text="✕"
-                                                        Style="{DynamicResource IconButton}"
-                                                        Clicked="OnCancelMediaDownloadClicked"
-                                                        CommandParameter="{Binding Id}"
-                                                        WidthRequest="30"
-                                                        HeightRequest="30"
-                                                        VerticalOptions="Center" />
-                                            </Grid>
+                                            <Border IsVisible="{Binding ShowVideoCard}"
+                                                    WidthRequest="280"
+                                                    HeightRequest="180"
+                                                    BackgroundColor="#111111"
+                                                    StrokeThickness="0"
+                                                    Padding="0">
+                                                <Border.StrokeShape>
+                                                    <RoundRectangle CornerRadius="12" />
+                                                </Border.StrokeShape>
+                                                <Border.GestureRecognizers>
+                                                    <TapGestureRecognizer Tapped="OnVideoCardTapped" />
+                                                </Border.GestureRecognizers>
+                                                <Grid>
+                                                    <Image Source="{Binding VideoThumbnailSource}"
+                                                           Aspect="AspectFill"
+                                                           IsVisible="{Binding HasVideoThumbnail}" />
+                                                    <Border IsVisible="{Binding HasVideoThumbnail}"
+                                                            BackgroundColor="#22000000"
+                                                            StrokeThickness="0" />
+                                                    <Border IsVisible="{Binding ShowVideoPlayIcon}"
+                                                            WidthRequest="52"
+                                                            HeightRequest="52"
+                                                            BackgroundColor="#CC000000"
+                                                            StrokeThickness="0"
+                                                            HorizontalOptions="Center"
+                                                            VerticalOptions="Center">
+                                                        <Border.StrokeShape>
+                                                            <Ellipse />
+                                                        </Border.StrokeShape>
+                                                        <Label Text="▶"
+                                                               FontSize="20"
+                                                               TextColor="White"
+                                                               Margin="3,0,0,0"
+                                                               HorizontalOptions="Center"
+                                                               VerticalOptions="Center" />
+                                                    </Border>
+                                                    <Border IsVisible="{Binding HasVideoDuration}"
+                                                            VerticalOptions="End"
+                                                            HorizontalOptions="Start"
+                                                            Margin="6"
+                                                            BackgroundColor="#AA000000"
+                                                            Padding="5,1"
+                                                            StrokeThickness="0">
+                                                        <Label Text="{Binding VideoDurationText}"
+                                                               FontSize="10"
+                                                               TextColor="White" />
+                                                    </Border>
+                                                    <Border VerticalOptions="Start"
+                                                            HorizontalOptions="End"
+                                                            Margin="6"
+                                                            BackgroundColor="#AA000000"
+                                                            Padding="5,1"
+                                                            StrokeThickness="0">
+                                                        <Label Text="{Binding FileSizeText}"
+                                                               FontSize="10"
+                                                               TextColor="White" />
+                                                    </Border>
+                                                    <Grid IsVisible="{Binding IsMediaDownloading}"
+                                                          BackgroundColor="#99000000">
+                                                        <VerticalStackLayout Spacing="5"
+                                                                             VerticalOptions="Center"
+                                                                             HorizontalOptions="Center">
+                                                            <Label Text="{Binding MediaProgressText}"
+                                                                   FontSize="12"
+                                                                   TextColor="White"
+                                                                   HorizontalTextAlignment="Center" />
+                                                            <ProgressBar Progress="{Binding MediaProgress}"
+                                                                         WidthRequest="180"
+                                                                         ProgressColor="{DynamicResource Accent}"
+                                                                         BackgroundColor="#55FFFFFF"
+                                                                         HeightRequest="4" />
+                                                        </VerticalStackLayout>
+                                                    </Grid>
+                                                    <Button IsVisible="{Binding ShowVideoAction}"
+                                                            Text="{Binding VideoActionText}"
+                                                            FontSize="11"
+                                                            TextColor="White"
+                                                            BackgroundColor="#CC000000"
+                                                            CornerRadius="10"
+                                                            WidthRequest="78"
+                                                            HeightRequest="28"
+                                                            MinimumHeightRequest="28"
+                                                            Padding="6,1"
+                                                            HorizontalOptions="End"
+                                                            VerticalOptions="End"
+                                                            Margin="6"
+                                                            CommandParameter="{Binding .}"
+                                                            Clicked="OnMediaActionClicked" />
+                                                    <Button IsVisible="{Binding IsMediaDownloading}"
+                                                            Text="✕"
+                                                            FontSize="12"
+                                                            TextColor="White"
+                                                            BackgroundColor="#CC000000"
+                                                            CornerRadius="14"
+                                                            Padding="0"
+                                                            WidthRequest="28"
+                                                            HeightRequest="28"
+                                                            MinimumHeightRequest="28"
+                                                            HorizontalOptions="Start"
+                                                            VerticalOptions="Start"
+                                                            Margin="6,4,0,0"
+                                                            CommandParameter="{Binding Id}"
+                                                            Clicked="OnCancelMediaDownloadClicked" />
+                                                </Grid>
+                                            </Border>
                                         </Grid>
 
                                         <!-- Файл -->
-                                        <Border IsVisible="{Binding IsFile}"
+                                        <Border IsVisible="{Binding ShowFileCard}"
                                                 BackgroundColor="{Binding InnerSurfaceColor}"
                                                 StrokeThickness="0"
                                                 Padding="10">

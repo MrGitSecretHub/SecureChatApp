@@ -1317,5 +1317,11 @@
   "invite_invalid": "Diese Einladung ist ungültig oder widerrufen.",
   "invite_join_confirm": "„{0}“ beitreten?",
   "invite_copy_app_link": "App-Link kopieren",
-  "invite_sms": "Per SMS einladen"
+  "invite_sms": "Per SMS einladen",
+  "browser_find": "Auf der Seite finden",
+  "media_transfers_title": "Downloads",
+  "perm_storage": "Zugriff auf Gerätedateien erforderlich.",
+  "attach_danger_title": "Gefährlicher Anhang",
+  "attach_danger_body": "Die Datei „{0}“ kann ausführbar sein oder einen vorgetäuschten Typ haben ({1}). Öffnen Sie sie nur, wenn Sie dem Absender vertrauen.",
+  "attach_open_anyway": "Trotzdem öffnen"
 }

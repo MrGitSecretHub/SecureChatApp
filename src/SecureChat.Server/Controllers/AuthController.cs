@@ -44,6 +44,9 @@ public sealed class AuthController : ControllerBase
     {
         if (!_guard.IsLocked(key, out var until)) return null;
         var minutes = Math.Max(1, (int)Math.Ceiling((until - DateTimeOffset.UtcNow).TotalMinutes));
+        _logger.LogWarning(
+            "Попытка входа/восстановления заблокирована: {Key}, IP {Ip}",
+            key, HttpContext.Connection.RemoteIpAddress);
         return StatusCode(StatusCodes.Status423Locked, new ApiError
         {
             Error = $"Слишком много неудачных попыток. Повторите через {minutes} мин."
@@ -138,12 +141,18 @@ public sealed class AuthController : ControllerBase
         {
             _hasher.VerifyDummy(request.AuthSecret ?? string.Empty);
             _guard.RecordFailure(guardKey);
+            _logger.LogWarning(
+                "Неудачная попытка входа: пользователь {Username}, IP {Ip}",
+                login, HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new ApiError { Error = "Неверное имя пользователя или пароль." });
         }
 
         if (!_hasher.Verify(request.AuthSecret, user.AuthHash, user.AuthSalt))
         {
             _guard.RecordFailure(guardKey);
+            _logger.LogWarning(
+                "Неудачная попытка входа: пользователь {Username}, IP {Ip}",
+                login, HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new ApiError { Error = "Неверное имя пользователя или пароль." });
         }
 
@@ -196,6 +205,9 @@ public sealed class AuthController : ControllerBase
         {
             _hasher.VerifyDummy(normalized);
             _guard.RecordFailure(guardKey);
+            _logger.LogWarning(
+                "Неудачная попытка восстановления: пользователь {Username}, IP {Ip}",
+                username, HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new ApiError
             {
                 Error = "Неверный логин или резервный код."
@@ -285,6 +297,9 @@ public sealed class AuthController : ControllerBase
 
         if (!_hasher.Verify(request.CurrentAuthSecret, user.AuthHash, user.AuthSalt))
         {
+            _logger.LogWarning(
+                "Неверный текущий пароль при смене пароля: пользователь {Username}, IP {Ip}",
+                user.Username, HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new ApiError { Error = "Текущий пароль неверен." });
         }
 
@@ -326,9 +341,13 @@ public sealed class AuthController : ControllerBase
             return Unauthorized();
         }
 
-        return await _repository.IncrementTokenVersionAsync(userId, cancellationToken)
-            ? NoContent()
-            : NotFound();
+        if (await _repository.IncrementTokenVersionAsync(userId, cancellationToken))
+        {
+            _logger.LogInformation("Все сессии отозваны пользователем {UserId}", userId);
+            return NoContent();
+        }
+
+        return NotFound();
     }
 
     /// <summary>Удаляет аккаунт и все связанные данные без возможности восстановления.</summary>

@@ -1317,5 +1317,11 @@
   "invite_invalid": "Esta invitación no es válida o está revocada.",
   "invite_join_confirm": "¿Unirse a \"{0}\"?",
   "invite_copy_app_link": "Copiar enlace de la aplicación",
-  "invite_sms": "Invitar por SMS"
+  "invite_sms": "Invitar por SMS",
+  "browser_find": "Buscar en la pagina",
+  "media_transfers_title": "Descargas",
+  "perm_storage": "Se requiere permiso de acceso al almacenamiento.",
+  "attach_danger_title": "Adjunto peligroso",
+  "attach_danger_body": "El archivo «{0}» puede ser ejecutable o tener un tipo falsificado ({1}). Ábrelo solo si confías en el remitente.",
+  "attach_open_anyway": "Abrir de todos modos"
 }

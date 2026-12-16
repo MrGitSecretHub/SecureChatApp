@@ -1373,7 +1373,7 @@ public partial class SettingsPage : ContentPage
         try
         {
             var path = Path.Combine(FileSystem.CacheDirectory, "securechat-crash.log");
-            await File.WriteAllTextAsync(path, CrashLog.Read());
+            await File.WriteAllTextAsync(path, CrashLog.ReadRedacted());
             await Share.Default.RequestAsync(new ShareFileRequest
             {
                 Title = Loc.T("s_crash_log_title", "Лог ошибок"),

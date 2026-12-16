@@ -1,5 +1,7 @@
 #if WINDOWS
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml.Input;
+using Windows.UI.Core;
 
 namespace SecureChat.App.Views;
 
@@ -38,55 +40,88 @@ public partial class MentionEntryView
 
     private void OnNativeKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        // Меню закрыто — стандартное поведение поля ввода.
-        if (!MentionMenu.IsVisible)
+        if (MentionMenu.IsVisible)
         {
-            return;
-        }
+            switch (e.Key)
+            {
+                case Windows.System.VirtualKey.Up:
+                    OnMenuNavigationCommand(-1);
+                    e.Handled = true;
+                    return;
 
-        switch (e.Key)
-        {
-            case Windows.System.VirtualKey.Up:
-                OnMenuNavigationCommand(-1);
-                e.Handled = true;
-                break;
+                case Windows.System.VirtualKey.Down:
+                    OnMenuNavigationCommand(1);
+                    e.Handled = true;
+                    return;
 
-            case Windows.System.VirtualKey.Down:
-                OnMenuNavigationCommand(1);
-                e.Handled = true;
-                break;
+                case Windows.System.VirtualKey.Escape:
+                    OnMenuDismissCommand();
+                    e.Handled = true;
+                    return;
 
-            case Windows.System.VirtualKey.Enter:
-                if (_rowUsernames.Count > 0)
-                {
+                case Windows.System.VirtualKey.Enter when _rowUsernames.Count > 0:
                     OnMenuAcceptCommand();
                     e.Handled = true;
-                }
+                    return;
+            }
+        }
 
-                break;
-
-            case Windows.System.VirtualKey.Escape:
-                OnMenuDismissCommand();
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            var shift = InputKeyboardSource.GetKeyStateForCurrentThread(
+                Windows.System.VirtualKey.Shift);
+            if ((shift & CoreVirtualKeyStates.Down) == 0)
+            {
+                // Enter отправляет, Shift+Enter оставляет перенос строки.
+                OnInnerCompleted(this, EventArgs.Empty);
                 e.Handled = true;
-                break;
+            }
         }
     }
 }
 #else
 namespace SecureChat.App.Views;
 
-/// <summary>Android и прочие платформы: выбор упоминания касанием,
-/// клавиатурная навигация не требуется.</summary>
+/// <summary>Android: Enter отправляет сообщение, Shift+Enter добавляет перенос строки.</summary>
 public partial class MentionEntryView
 {
+    private Android.Widget.EditText? _nativeEditor;
+    private bool _androidHooksAttached;
+
     partial void AttachPlatformHooks()
     {
-        // Клавиатурные хуки нужны только на Windows.
+        if (_androidHooksAttached ||
+            InnerEntry.Handler?.PlatformView is not Android.Widget.EditText native)
+        {
+            return;
+        }
+
+        _nativeEditor = native;
+        _nativeEditor.KeyPress += OnNativeKeyPress;
+        _androidHooksAttached = true;
     }
 
     partial void DetachPlatformHooks()
     {
-        // Клавиатурные хуки нужны только на Windows.
+        if (_nativeEditor is not null && _androidHooksAttached)
+        {
+            _nativeEditor.KeyPress -= OnNativeKeyPress;
+        }
+
+        _androidHooksAttached = false;
+        _nativeEditor = null;
+    }
+
+    private void OnNativeKeyPress(object? sender, Android.Views.View.KeyEventArgs e)
+    {
+        if (e.KeyCode != Android.Views.Keycode.Enter ||
+            e.Event?.IsShiftPressed == true)
+        {
+            return;
+        }
+
+        OnInnerCompleted(this, EventArgs.Empty);
+        e.Handled = true;
     }
 }
 #endif

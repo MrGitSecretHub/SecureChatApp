@@ -151,6 +151,43 @@
                     ToolTipProperties.Text="{DynamicResource browser_menu}" />
         </Grid>
 
+        <!-- Поиск по странице -->
+        <Grid x:Name="FindBar"
+              Grid.Row="0"
+              Grid.ZIndex="20"
+              IsVisible="False"
+              ColumnDefinitions="Auto,*,Auto,Auto,Auto"
+              ColumnSpacing="4"
+              Padding="10,8"
+              BackgroundColor="{DynamicResource Surface}">
+            <Button Text="←"
+                    FontSize="18"
+                    Style="{DynamicResource IconButton}"
+                    Clicked="OnFindCloseClicked" />
+            <Entry x:Name="FindEntry"
+                   Grid.Column="1"
+                   Placeholder="{DynamicResource common_search}"
+                   ReturnType="Search"
+                   TextChanged="OnFindTextChanged"
+                   Completed="OnFindNextClicked" />
+            <Button Grid.Column="2"
+                    Text="↑"
+                    FontSize="18"
+                    Style="{DynamicResource IconButton}"
+                    Clicked="OnFindPreviousClicked" />
+            <Button Grid.Column="3"
+                    Text="↓"
+                    FontSize="18"
+                    Style="{DynamicResource IconButton}"
+                    Clicked="OnFindNextClicked" />
+            <Label x:Name="FindStatus"
+                   Grid.Column="4"
+                   Text="—"
+                   FontSize="13"
+                   TextColor="{DynamicResource TextMuted}"
+                   VerticalOptions="Center" />
+        </Grid>
+
         <!-- Вкладки -->
         <Border Grid.Row="1"
                 x:Name="TabsBar"

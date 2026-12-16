@@ -1317,5 +1317,11 @@
   "invite_invalid": "Este convite é inválido ou revogado.",
   "invite_join_confirm": "Participar de \"{0}\"?",
   "invite_copy_app_link": "Copiar link do aplicativo",
-  "invite_sms": "Convidar por SMS"
+  "invite_sms": "Convidar por SMS",
+  "browser_find": "Encontrar na página",
+  "media_transfers_title": "Transferências",
+  "perm_storage": "É necessária permissão de acesso ao armazenamento.",
+  "attach_danger_title": "Anexo perigoso",
+  "attach_danger_body": "O arquivo \"{0}\" pode ser executável ou ter um tipo falsificado ({1}). Abra apenas se confiar no remetente.",
+  "attach_open_anyway": "Abrir mesmo assim"
 }

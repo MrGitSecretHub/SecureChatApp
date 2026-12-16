@@ -73,12 +73,60 @@
             <Label x:Name="DetailTitle" Text="{DynamicResource ui_024}" Style="{DynamicResource H1}" />
             <Label x:Name="DetailSubtitle" Grid.Row="1" Text="{DynamicResource ui_020}" Style="{DynamicResource Caption}" />
             <VerticalStackLayout Grid.Row="2" x:Name="DetailBody" Spacing="12" VerticalOptions="Start" IsVisible="False">
-                <Border Style="{DynamicResource Card}" Padding="16">
-                    <VerticalStackLayout Spacing="8">
-                        <Label x:Name="DetailName" FontSize="20" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" />
-                        <Label x:Name="DetailType" FontSize="13" TextColor="{DynamicResource Accent}" />
-                        <Label x:Name="DetailMembers" FontSize="12" TextColor="{DynamicResource TextMuted}" />
-                        <Label x:Name="DetailDescription" FontSize="13" TextColor="{DynamicResource TextSecondary}" LineBreakMode="WordWrap" />
+                <Border Style="{DynamicResource Card}" Padding="20">
+                    <VerticalStackLayout Spacing="14">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
+                            <Border x:Name="DetailAvatar"
+                                    WidthRequest="64" HeightRequest="64"
+                                    StrokeThickness="0"
+                                    VerticalOptions="Center">
+                                <Border.StrokeShape>
+                                    <RoundRectangle CornerRadius="16" />
+                                </Border.StrokeShape>
+                                <Label x:Name="DetailAvatarLabel"
+                                       FontSize="28" FontAttributes="Bold"
+                                       TextColor="{DynamicResource AccentText}"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                            </Border>
+                            <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
+                                <Label x:Name="DetailName" FontSize="20" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" />
+                                <Label x:Name="DetailType" FontSize="13" TextColor="{DynamicResource Accent}" />
+                                <Label x:Name="DetailDescription" FontSize="13" TextColor="{DynamicResource TextSecondary}" LineBreakMode="WordWrap" />
+                            </VerticalStackLayout>
+                        </Grid>
+
+                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" />
+
+                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                            <VerticalStackLayout Spacing="2">
+                                <Label x:Name="DetailMembers" FontSize="17" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" HorizontalOptions="Center" />
+                                <Label Text="{DynamicResource ui_168}" FontSize="11" TextColor="{DynamicResource TextMuted}" HorizontalOptions="Center" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                <Label x:Name="DetailTopics" FontSize="17" FontAttributes="Bold" TextColor="{DynamicResource TextPrimary}" HorizontalOptions="Center" />
+                                <Label Text="{DynamicResource forum_topics}" FontSize="11" TextColor="{DynamicResource TextMuted}" HorizontalOptions="Center" />
+                            </VerticalStackLayout>
+                            <VerticalStackLayout Grid.Column="2" Spacing="2">
+                                <Label x:Name="DetailUnread" FontSize="17" FontAttributes="Bold" TextColor="{DynamicResource Accent}" HorizontalOptions="Center" />
+                                <Label Text="{DynamicResource s_chats_unread}" FontSize="11" TextColor="{DynamicResource TextMuted}" HorizontalOptions="Center" />
+                            </VerticalStackLayout>
+                        </Grid>
+
+                        <Border x:Name="DetailPreviewCard"
+                                Padding="12"
+                                StrokeThickness="0"
+                                BackgroundColor="{DynamicResource SurfaceAlt}"
+                                IsVisible="False">
+                            <Border.StrokeShape>
+                                <RoundRectangle CornerRadius="10" />
+                            </Border.StrokeShape>
+                            <Label x:Name="DetailPreview"
+                                   FontSize="13"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   MaxLines="3"
+                                   LineBreakMode="WordWrap" />
+                        </Border>
                     </VerticalStackLayout>
                 </Border>
                 <Button x:Name="OpenSpaceButton" Text="{DynamicResource ui_097}" Style="{DynamicResource PrimaryButton}" Clicked="OnOpenSpaceClicked" />

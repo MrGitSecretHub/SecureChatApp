@@ -27,13 +27,14 @@
             <Border.StrokeShape>
                 <RoundRectangle CornerRadius="20" />
             </Border.StrokeShape>
-            <Entry x:Name="InnerEntry"
-                   BackgroundColor="Transparent"
-                   MinimumHeightRequest="42"
-                   VerticalOptions="Center"
-                   ReturnType="Send"
-                   TextChanged="OnInnerTextChanged"
-                   Completed="OnInnerCompleted" />
+            <Editor x:Name="InnerEntry"
+                    BackgroundColor="Transparent"
+                    MinimumHeightRequest="42"
+                    MaximumHeightRequest="140"
+                    AutoSize="TextChanges"
+                    VerticalOptions="Center"
+                    TextChanged="OnInnerTextChanged"
+                    Completed="OnInnerCompleted" />
         </Border>
     </Grid>
 </ContentView>

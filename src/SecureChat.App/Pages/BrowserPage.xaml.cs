@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SecureChat.App.Services;
 
 namespace SecureChat.App.Pages;
@@ -441,11 +442,20 @@ public partial class BrowserPage : ContentPage
             Loc.T("browser_menu", "Действия"),
             Loc.T("common_cancel", "Отмена"),
             null,
+            Loc.T("browser_find", "Найти на странице"),
             Loc.T("browser_new_tab", "Новая вкладка"),
             Loc.T("browser_close_tab", "Закрыть вкладку"),
             Loc.T("browser_copy_link", "Копировать ссылку"),
             Loc.T("browser_home", "Домашняя страница"),
             Loc.T("browser_external", "Открыть в системном браузере"));
+
+        if (string.Equals(action, Loc.T("browser_find", "Найти на странице"), StringComparison.Ordinal))
+        {
+            FindBar.IsVisible = true;
+            FindStatus.Text = "—";
+            FindEntry.Focus();
+            return;
+        }
 
         if (string.Equals(action, Loc.T("browser_new_tab", "Новая вкладка"), StringComparison.Ordinal))
         {
@@ -480,6 +490,62 @@ public partial class BrowserPage : ContentPage
         {
             OnOpenExternalClicked(sender, e);
         }
+    }
+
+    private async Task<string?> TryEvaluateScriptAsync(string script)
+    {
+        if (string.IsNullOrWhiteSpace(ActiveTab.Url) ||
+            ActiveView.Handler?.PlatformView is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await ActiveView.EvaluateJavaScriptAsync(script);
+        }
+        catch
+        {
+            // WebView2 ещё не готов или страница закрыта — поиск просто недоступен.
+            return null;
+        }
+    }
+
+    private void OnFindCloseClicked(object sender, EventArgs e)
+    {
+        FindBar.IsVisible = false;
+        FindEntry.Text = string.Empty;
+        FindStatus.Text = "—";
+        _ = TryEvaluateScriptAsync(
+            "(() => { try { window.getSelection().removeAllRanges(); } catch (e) {} return true; })()");
+    }
+
+    private void OnFindTextChanged(object sender, TextChangedEventArgs e) =>
+        _ = FindInPageAsync(backwards: false);
+
+    private void OnFindNextClicked(object sender, EventArgs e) =>
+        _ = FindInPageAsync(backwards: false);
+
+    private void OnFindPreviousClicked(object sender, EventArgs e) =>
+        _ = FindInPageAsync(backwards: true);
+
+    private async Task FindInPageAsync(bool backwards)
+    {
+        var query = FindEntry.Text?.Trim() ?? string.Empty;
+        if (query.Length == 0)
+        {
+            FindStatus.Text = "—";
+            return;
+        }
+
+        var literal = JsonSerializer.Serialize(query);
+        var script =
+            $"(() => {{ try {{ window.getSelection().removeAllRanges(); }} catch (e) {{}} " +
+            $"return window.find({literal}, false, {backwards.ToString().ToLowerInvariant()}, true); }})()";
+        var result = await TryEvaluateScriptAsync(script);
+        FindStatus.Text = string.Equals(result?.Trim(), "true", StringComparison.OrdinalIgnoreCase)
+            ? "✓"
+            : "—";
     }
 
     private async Task OnTabNavigatingAsync(BrowserTab tab, WebNavigatingEventArgs e)

@@ -50,7 +50,7 @@ public partial class MentionEntryView : ContentView
     public event EventHandler<TextChangedEventArgs>? TextChanged;
 
     /// <summary>Внутренний Entry: для платформенных хуков (Ctrl+V) и фокуса.</summary>
-    public Microsoft.Maui.Controls.Entry Editable => InnerEntry;
+    public Microsoft.Maui.Controls.InputView Editable => InnerEntry;
 
     /// <summary>Логины участников пространства для меню упоминаний.</summary>
     public void SetMembers(IEnumerable<string> usernames)

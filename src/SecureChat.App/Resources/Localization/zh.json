@@ -1317,5 +1317,11 @@
   "invite_invalid": "此邀请无效或已撤销。",
   "invite_join_confirm": "加入“{0}”？",
   "invite_copy_app_link": "复制应用程序链接",
-  "invite_sms": "通过短信邀请"
+  "invite_sms": "通过短信邀请",
+  "browser_find": "在页面中查找",
+  "media_transfers_title": "下载",
+  "perm_storage": "需要存储访问权限。",
+  "attach_danger_title": "危险附件",
+  "attach_danger_body": "文件“{0}”可能是可执行文件或伪造了文件类型（{1}）。仅在信任发件人时打开。",
+  "attach_open_anyway": "仍然打开"
 }

@@ -27,7 +27,15 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public int TransferProgress
     {
         get => _transferProgress;
-        set { if (Set(ref _transferProgress, value)) OnPropertyChanged(nameof(TransferProgressText)); }
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 100);
+            if (Set(ref _transferProgress, clamped))
+            {
+                OnPropertyChanged(nameof(TransferProgressText));
+                OnPropertyChanged(nameof(IsTransferring));
+            }
+        }
     }
 
     public string TransferProgressText => TransferProgress + "%";

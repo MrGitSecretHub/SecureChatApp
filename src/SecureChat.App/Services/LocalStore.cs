@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -188,6 +189,10 @@ public sealed class LocalState
     /// <summary>Кэш расшифрованных сообщений пространств.</summary>
     public List<StoredSpaceMessage> SpaceMessages { get; set; } = new();
 
+    /// <summary>TOFU-ключи подписи участников пространств: spaceId|userId → signing public key.</summary>
+    public Dictionary<string, string> SpaceMemberSigningKeys { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Последнее прочитанное сообщение темы форума: spaceId|topicId -> Unix ms.</summary>
     public Dictionary<string, long> SpaceTopicLastRead { get; set; } =
         new(StringComparer.OrdinalIgnoreCase);
@@ -248,7 +253,11 @@ public sealed class LocalStore
     private const string DeviceKeyPrefix = "local.key";
 
     private static readonly byte[] MediaMagic = Encoding.ASCII.GetBytes("SCMD");
-    private const byte MediaVersion = 1;
+    private const byte MediaVersion = 2;
+    private const byte LegacyMediaVersion = 1;
+    private const byte PackVersion = 1;
+    private const int MediaChunkSize = 4 * 1024 * 1024;
+    private const int MediaChunkedHeaderLength = 4 + 1 + 12 + 8 + 4;
     private const string MediaDirectoryName = "securechat.media";
 
     /// <summary>Статус исходящего сообщения, которое ждёт восстановления сети.</summary>
@@ -1948,9 +1957,241 @@ public sealed class LocalStore
         }
     }
 
-    public async Task<byte[]?> LoadMediaAsync(string messageId)
+    public async Task<bool> SaveMessageThumbnailAsync(
+        string username,
+        string messageId,
+        string thumbnailBase64,
+        int width,
+        int height)
     {
         await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var message = Find(username)?.Messages.FirstOrDefault(item => item.Id == messageId);
+            if (message is null)
+            {
+                return false;
+            }
+
+            message.ThumbnailBase64 = thumbnailBase64;
+            message.ThumbnailContentType = "image/jpeg";
+            message.MediaWidth = width;
+            message.MediaHeight = height;
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Возвращает закреплённый TOFU-ключ подписи участника пространства.</summary>
+    public async Task<string?> GetSpaceMemberSigningKeyAsync(string spaceId, string userId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            if (string.IsNullOrWhiteSpace(spaceId) || string.IsNullOrWhiteSpace(userId))
+            {
+                return null;
+            }
+
+            return _state!.SpaceMemberSigningKeys.TryGetValue($"{spaceId}:{userId}", out var key) &&
+                   !string.IsNullOrWhiteSpace(key)
+                ? key
+                : null;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Закрепляет TOFU-ключ подписи при первом валидном сообщении участника пространства.</summary>
+    public async Task<bool> TryPinSpaceMemberSigningKeyAsync(
+        string spaceId,
+        string userId,
+        string signingPublicKey)
+    {
+        if (string.IsNullOrWhiteSpace(spaceId) ||
+            string.IsNullOrWhiteSpace(userId) ||
+            string.IsNullOrWhiteSpace(signingPublicKey))
+        {
+            return false;
+        }
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var storeKey = $"{spaceId}:{userId}";
+            if (_state!.SpaceMemberSigningKeys.TryGetValue(storeKey, out var existing) &&
+                !string.IsNullOrWhiteSpace(existing))
+            {
+                return string.Equals(existing, signingPublicKey, StringComparison.Ordinal);
+            }
+
+            _state.SpaceMemberSigningKeys[storeKey] = signingPublicKey;
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Потоково расшифровывает локальное вложение v2 сразу в файл (кеш плеера).
+    /// Не держит в памяти весь файл — нужно для больших видео на Android.
+    /// Возвращает false, если локального файла нет или это старый формат v1.
+    /// </summary>
+    public async Task<bool> ExportMediaFileAsync(
+        string messageId,
+        string destinationPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Guid.TryParse(messageId, out _))
+        {
+            return false;
+        }
+
+        await _lock.WaitAsync(cancellationToken);
+        try
+        {
+            EnsureInitialized();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        var sourcePath = MediaPath(messageId);
+        if (!File.Exists(sourcePath))
+        {
+            return false;
+        }
+
+        var tempPath = destinationPath + ".tmp";
+        try
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            await using var input = new FileStream(
+                sourcePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                128 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var header = new byte[MediaChunkedHeaderLength];
+            var headerRead = await input.ReadAtLeastAsync(
+                header,
+                header.Length,
+                throwOnEndOfStream: false,
+                cancellationToken);
+            if (headerRead < header.Length ||
+                !header.AsSpan(0, MediaMagic.Length).SequenceEqual(MediaMagic))
+            {
+                return false;
+            }
+
+            var version = header[MediaMagic.Length];
+            if (version == LegacyMediaVersion)
+            {
+                // Старый единый AesGcm на Android не тянет большие видео:
+                // удаляем файл, чтобы вызывающий код перекачал вложение в v2.
+                if (input.Length > MediaLimits.InlineVideoMaxBytes)
+                {
+                    input.Close();
+                    try { File.Delete(sourcePath); } catch { }
+                }
+                return false;
+            }
+
+            if (version != MediaVersion)
+            {
+                return false;
+            }
+
+            var baseNonce = header.AsSpan(MediaMagic.Length + 1, 12).ToArray();
+            var originalLength = BinaryPrimitives.ReadInt64LittleEndian(
+                header.AsSpan(MediaMagic.Length + 1 + 12, 8));
+            var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(
+                header.AsSpan(MediaMagic.Length + 1 + 12 + 8, 4));
+            if (originalLength < 0 ||
+                originalLength > MediaLimits.MaxBytes ||
+                chunkSize <= 0 ||
+                chunkSize > 64 * 1024 * 1024)
+            {
+                return false;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+            await using (var output = new FileStream(
+                tempPath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                128 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                var encrypted = new byte[chunkSize];
+                var plain = new byte[chunkSize];
+                var tag = new byte[16];
+                long written = 0;
+                var chunkIndex = 0;
+                while (written < originalLength)
+                {
+                    var length = (int)Math.Min(chunkSize, originalLength - written);
+                    await input.ReadExactlyAsync(
+                        encrypted.AsMemory(0, length),
+                        cancellationToken);
+                    await input.ReadExactlyAsync(tag, cancellationToken);
+                    using var aes = new AesGcm(_deviceKey, 16);
+                    aes.Decrypt(
+                        MediaChunkNonce(baseNonce, chunkIndex),
+                        encrypted.AsSpan(0, length),
+                        tag,
+                        plain.AsSpan(0, length),
+                        MediaChunkAad(messageId, chunkIndex));
+                    await output.WriteAsync(plain.AsMemory(0, length), cancellationToken);
+                    written += length;
+                    chunkIndex++;
+                }
+
+                if (input.Position != input.Length)
+                {
+                    throw new CryptographicException("Повреждённый файл вложения.");
+                }
+            }
+
+            File.Move(tempPath, destinationPath, overwrite: true);
+            try { File.SetLastAccessTimeUtc(sourcePath, DateTime.UtcNow); } catch { }
+            return true;
+        }
+        catch (CryptographicException)
+        {
+            try { File.Delete(tempPath); } catch { }
+            try { File.Delete(sourcePath); } catch { }
+            return false;
+        }
+        catch (EndOfStreamException)
+        {
+            try { File.Delete(tempPath); } catch { }
+            return false;
+        }
+        catch
+        {
+            try { File.Delete(tempPath); } catch { }
+            throw;
+        }
+    }
+
+    public async Task<byte[]?> LoadMediaAsync(string messageId)
+    {        await _lock.WaitAsync();
         try
         {
             EnsureInitialized();
@@ -1973,7 +2214,18 @@ public sealed class LocalStore
 
         var protectedBytes = await File.ReadAllBytesAsync(path);
         try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch { }
-        return DecryptMedia(messageId, protectedBytes);
+        try
+        {
+            return DecryptMedia(messageId, protectedBytes);
+        }
+        catch (CryptographicException)
+        {
+            // Старый формат (v1, единый AesGcm на весь файл) на Android не
+            // расшифровывает большие вложения. Удаляем файл — вызывающий код
+            // перекачает его и сохранит уже в чанковом формате v2.
+            try { File.Delete(path); } catch { }
+            return null;
+        }
     }
 
     // ================================================================
@@ -2107,7 +2359,7 @@ public sealed class LocalStore
             var offset = 0;
             MediaMagic.CopyTo(result, offset);
             offset += MediaMagic.Length;
-            result[offset++] = MediaVersion;
+            result[offset++] = PackVersion;
             nonce.CopyTo(result, offset);
             offset += nonce.Length;
             tag.CopyTo(result, offset);
@@ -2160,7 +2412,7 @@ public sealed class LocalStore
 
         var offset = MediaMagic.Length;
         var version = protectedBytes[offset++];
-        if (version != MediaVersion)
+        if (version != PackVersion)
         {
             throw new CryptographicException("Неподдерживаемая версия файла пака.");
         }
@@ -2948,63 +3200,149 @@ public sealed class LocalStore
             throw new ArgumentException("Некорректный идентификатор сообщения.", nameof(messageId));
         }
 
-        var nonce = RandomNumberGenerator.GetBytes(12);
-        var tag = new byte[16];
-        var ciphertext = new byte[plaintext.Length];
-        var aad = MediaAad(messageId);
-
-        using (var aes = new AesGcm(_deviceKey, 16))
-        {
-            aes.Encrypt(nonce, plaintext, ciphertext, tag, aad);
-        }
-
-        var result = new byte[MediaMagic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
-        var offset = 0;
-        MediaMagic.CopyTo(result, offset);
-        offset += MediaMagic.Length;
-        result[offset++] = MediaVersion;
-        nonce.CopyTo(result, offset);
-        offset += nonce.Length;
-        tag.CopyTo(result, offset);
-        offset += tag.Length;
-        ciphertext.CopyTo(result, offset);
+        var baseNonce = RandomNumberGenerator.GetBytes(12);
+        var header = new byte[MediaChunkedHeaderLength];
+        MediaMagic.CopyTo(header, 0);
+        header[MediaMagic.Length] = MediaVersion;
+        baseNonce.CopyTo(header, MediaMagic.Length + 1);
+        BinaryPrimitives.WriteInt64LittleEndian(
+            header.AsSpan(MediaMagic.Length + 1 + 12, 8), plaintext.LongLength);
+        BinaryPrimitives.WriteInt32LittleEndian(
+            header.AsSpan(MediaMagic.Length + 1 + 12 + 8, 4), MediaChunkSize);
 
         Directory.CreateDirectory(MediaDirectory);
         var path = MediaPath(messageId);
         var tempPath = path + ".tmp";
-        await File.WriteAllBytesAsync(tempPath, result);
-        File.Move(tempPath, path, overwrite: true);
+        try
+        {
+            await using (var stream = new FileStream(
+                tempPath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                128 * 1024,
+                FileOptions.Asynchronous))
+            {
+                await stream.WriteAsync(header);
+                if (plaintext.Length > 0)
+                {
+                    var ciphertext = new byte[Math.Min(MediaChunkSize, plaintext.Length)];
+                    var tag = new byte[16];
+                    var index = 0;
+                    for (var offset = 0; offset < plaintext.Length; offset += MediaChunkSize, index++)
+                    {
+                        var length = Math.Min(MediaChunkSize, plaintext.Length - offset);
+                        var nonce = MediaChunkNonce(baseNonce, index);
+                        using var aes = new AesGcm(_deviceKey, 16);
+                        aes.Encrypt(
+                            nonce,
+                            plaintext.AsSpan(offset, length),
+                            ciphertext.AsSpan(0, length),
+                            tag,
+                            MediaChunkAad(messageId, index));
+                        await stream.WriteAsync(ciphertext.AsMemory(0, length));
+                        await stream.WriteAsync(tag.AsMemory());
+                    }
+                }
+            }
+
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tempPath); } catch { }
+            throw;
+        }
     }
 
     private byte[] DecryptMedia(string messageId, byte[] protectedBytes)
     {
-        if (protectedBytes.Length < MediaMagic.Length + 1 + 12 + 16 ||
+        if (protectedBytes.Length < MediaMagic.Length + 2 ||
             !protectedBytes.AsSpan(0, MediaMagic.Length).SequenceEqual(MediaMagic))
         {
             throw new CryptographicException("Повреждённый файл вложения.");
         }
 
-        var offset = MediaMagic.Length;
-        var version = protectedBytes[offset++];
-        if (version != MediaVersion)
+        var version = protectedBytes[MediaMagic.Length];
+        if (version == LegacyMediaVersion)
+        {
+            if (protectedBytes.Length < MediaMagic.Length + 1 + 12 + 16)
+            {
+                throw new CryptographicException("Повреждённый файл вложения.");
+            }
+
+            var offset = MediaMagic.Length + 1;
+            var nonce = protectedBytes.AsSpan(offset, 12);
+            offset += 12;
+            var tag = protectedBytes.AsSpan(offset, 16);
+            offset += 16;
+            var ciphertext = protectedBytes.AsSpan(offset);
+
+            var legacyPlaintext = new byte[ciphertext.Length];
+            using var legacyAes = new AesGcm(_deviceKey, 16);
+            legacyAes.Decrypt(nonce, ciphertext, tag, legacyPlaintext, MediaAad(messageId));
+            return legacyPlaintext;
+        }
+
+        if (version != MediaVersion || protectedBytes.Length < MediaChunkedHeaderLength)
         {
             throw new CryptographicException("Неподдерживаемая версия файла вложения.");
         }
 
-        var nonce = protectedBytes.AsSpan(offset, 12);
-        offset += 12;
-        var tag = protectedBytes.AsSpan(offset, 16);
-        offset += 16;
-        var ciphertext = protectedBytes.AsSpan(offset);
-
-        var plaintext = new byte[ciphertext.Length];
-        using (var aes = new AesGcm(_deviceKey, 16))
+        var baseNonce = protectedBytes.AsSpan(MediaMagic.Length + 1, 12).ToArray();
+        var originalLength = BinaryPrimitives.ReadInt64LittleEndian(
+            protectedBytes.AsSpan(MediaMagic.Length + 1 + 12, 8));
+        var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(
+            protectedBytes.AsSpan(MediaMagic.Length + 1 + 12 + 8, 4));
+        if (originalLength < 0 || originalLength > int.MaxValue ||
+            chunkSize <= 0 || chunkSize > 64 * 1024 * 1024)
         {
-            aes.Decrypt(nonce, ciphertext, tag, plaintext, MediaAad(messageId));
+            throw new CryptographicException("Повреждённый файл вложения.");
+        }
+
+        var plaintext = new byte[(int)originalLength];
+        var readOffset = MediaChunkedHeaderLength;
+        var written = 0L;
+        var chunkIndex = 0;
+        while (written < originalLength)
+        {
+            var length = (int)Math.Min(chunkSize, originalLength - written);
+            if (readOffset + length + 16 > protectedBytes.Length)
+            {
+                throw new CryptographicException("Повреждённый файл вложения.");
+            }
+
+            var tag = protectedBytes.AsSpan(readOffset + length, 16);
+            using var aes = new AesGcm(_deviceKey, 16);
+            aes.Decrypt(
+                MediaChunkNonce(baseNonce, chunkIndex),
+                protectedBytes.AsSpan(readOffset, length),
+                tag,
+                plaintext.AsSpan((int)written, length),
+                MediaChunkAad(messageId, chunkIndex));
+            readOffset += length + 16;
+            written += length;
+            chunkIndex++;
+        }
+
+        if (readOffset != protectedBytes.Length)
+        {
+            throw new CryptographicException("Повреждённый файл вложения.");
         }
 
         return plaintext;
     }
+
+    private static byte[] MediaChunkNonce(byte[] baseNonce, int chunkIndex)
+    {
+        var nonce = new byte[12];
+        baseNonce.AsSpan(0, 4).CopyTo(nonce);
+        BinaryPrimitives.WriteInt64BigEndian(nonce.AsSpan(4, 8), chunkIndex);
+        return nonce;
+    }
+
+    private static byte[] MediaChunkAad(string messageId, int chunkIndex) =>
+        Encoding.UTF8.GetBytes($"SecureChat.LocalMedia.v2|{messageId}|{chunkIndex}");
 
     private static byte[] MediaAad(string messageId) =>
         Encoding.UTF8.GetBytes($"SecureChat.LocalMedia.v1|{messageId}");

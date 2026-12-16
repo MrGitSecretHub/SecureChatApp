@@ -476,7 +476,17 @@ public sealed class ApiException : Exception
         if (!response.IsSuccessStatusCode)
         {
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
-            CrashLog.Step($"media:response {(int)response.StatusCode} {body}");
+            CrashLog.Step(
+                $"media:response {(int)response.StatusCode} " +
+                body[..Math.Min(body.Length, 300)]);
+            if (response.StatusCode == HttpStatusCode.NotFound &&
+                body.Contains("Not Found", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ApiException(
+                    response.StatusCode,
+                    Loc.T("rs_143",
+                        "Сервер работает старой версии. Обновите SecureChat.Server и проверьте адрес сервера."));
+            }
         }
         await EnsureSuccessAsync(response, cancellationToken);
     }
@@ -627,13 +637,52 @@ public sealed class ApiException : Exception
         }
 
         // Читаем поток частями, чтобы показывать прогресс и не держать
-        // в памяти две копии файла.
+        // в памяти лишние копии файла (на Android большие видео иначе дают OOM).
         var total = response.Content.Headers.ContentLength ?? 0;
+        CrashLog.Step($"media:GET total={total}");
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var output = new MemoryStream();
         var buffer = new byte[128 * 1024];
         long downloaded = 0;
 
+        if (total is > 0 and <= MediaLimits.MaxBytes)
+        {
+            var result = new byte[(int)total];
+            var offset = 0;
+            while (offset < result.Length)
+            {
+                var count = await stream.ReadAsync(
+                    buffer.AsMemory(0, Math.Min(buffer.Length, result.Length - offset)),
+                    cancellationToken);
+                if (count <= 0)
+                {
+                    break;
+                }
+
+                Buffer.BlockCopy(buffer, 0, result, offset, count);
+                offset += count;
+                downloaded += count;
+                progress?.Report(downloaded);
+            }
+
+            if (offset < result.Length)
+            {
+                CrashLog.Step($"media:GET short read={offset} declared={total}");
+                var shortened = new byte[offset];
+                Buffer.BlockCopy(result, 0, shortened, 0, offset);
+                return shortened;
+            }
+
+            // Сервер не должен присылать больше заявленного Content-Length.
+            if (await stream.ReadAsync(buffer.AsMemory(0, 1), cancellationToken) > 0)
+            {
+                throw new ApiException(response.StatusCode, "Некорректный размер вложения.");
+            }
+
+            CrashLog.Step($"media:GET done={downloaded} declared={total}");
+            return result;
+        }
+
+        using var output = new MemoryStream(1024 * 1024);
         while (true)
         {
             var count = await stream.ReadAsync(buffer, cancellationToken);
@@ -652,7 +701,10 @@ public sealed class ApiException : Exception
             progress?.Report(downloaded);
         }
 
-        return output.ToArray();
+        var bytes = output.GetBuffer();
+        return downloaded == bytes.Length
+            ? bytes
+            : bytes.AsSpan(0, (int)downloaded).ToArray();
     }
 
     /// <summary>Удаляет вложение на сервере (в том числе для view-once).</summary>

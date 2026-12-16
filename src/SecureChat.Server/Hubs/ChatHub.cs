@@ -1078,6 +1078,7 @@ public sealed class ChatHub : Hub
             Tag = cipher.Tag,
             Ciphertext = cipher.Ciphertext,
             Signature = cipher.Signature,
+            SigningPublicKey = sender.SigningPublicKey,
             SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         };
 
@@ -1118,6 +1119,7 @@ public sealed class ChatHub : Hub
         message.Tag = cipher.Tag;
         message.Ciphertext = cipher.Ciphertext;
         message.Signature = cipher.Signature;
+        message.SigningPublicKey = sender.SigningPublicKey;
         message.EditedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         if (!await _spaces.UpdateEncryptedMessageAsync(message))

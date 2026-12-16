@@ -1,4 +1,5 @@
 using Microsoft.Maui.Graphics.Platform;
+using Microsoft.Maui.Storage;
 using SkiaSharp;
 
 namespace SecureChat.App.Services;
@@ -99,10 +100,116 @@ public static class MediaCompression
     /// закрытия просмотрщика заставляла CollectionView заново декодировать
     /// многомегабайтный файл, и окно могло зависнуть.
     /// </summary>
-    /// <summary>Миниатюра фиксированного размера для вложения внутри E2E-конверта.</summary>
+    /// <summary>Миниатюра (первый кадр) видеофайла для превью в пузыре.</summary>
+    public static (byte[] Data, int Width, int Height) MakeVideoThumbnailFromFile(
+        string filePath, int maxSide = 320)
+    {
+        try
+        {
+#if ANDROID
+            using var retriever = new Android.Media.MediaMetadataRetriever();
+            retriever.SetDataSource(filePath);
+            using var frame = retriever.GetFrameAtTime(0);
+            if (frame is null || frame.Width <= 0 || frame.Height <= 0)
+            {
+                return (Array.Empty<byte>(), 0, 0);
+            }
+
+            var scale = Math.Min(1.0, (double)maxSide / Math.Max(frame.Width, frame.Height));
+            var width = Math.Max(1, (int)Math.Round(frame.Width * scale));
+            var height = Math.Max(1, (int)Math.Round(frame.Height * scale));
+            using var scaled = Android.Graphics.Bitmap.CreateScaledBitmap(
+                frame, width, height, true);
+            using var output = new MemoryStream();
+            scaled.Compress(
+                Android.Graphics.Bitmap.CompressFormat.Jpeg,
+                62,
+                output);
+            var bytes = output.ToArray();
+            return bytes.Length > 0
+                ? (bytes, width, height)
+                : (Array.Empty<byte>(), 0, 0);
+#elif WINDOWS
+            var file = Windows.Storage.StorageFile
+                .GetFileFromPathAsync(filePath)
+                .AsTask().GetAwaiter().GetResult();
+            var clip = Windows.Media.Editing.MediaClip
+                .CreateFromFileAsync(file)
+                .AsTask().GetAwaiter().GetResult();
+            var composition = new Windows.Media.Editing.MediaComposition();
+            composition.Clips.Add(clip);
+            using var stream = composition.GetThumbnailAsync(
+                    TimeSpan.Zero,
+                    maxSide,
+                    maxSide,
+                    Windows.Media.Editing.VideoFramePrecision.NearestFrame)
+                .AsTask().GetAwaiter().GetResult();
+            using var net = stream.AsStreamForRead();
+            using var bitmap = SKBitmap.Decode(net);
+            if (bitmap is null || bitmap.Width <= 0 || bitmap.Height <= 0)
+            {
+                return (Array.Empty<byte>(), 0, 0);
+            }
+
+            var scale = Math.Min(1.0, (double)maxSide / Math.Max(bitmap.Width, bitmap.Height));
+            var width = Math.Max(1, (int)Math.Round(bitmap.Width * scale));
+            var height = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
+            using var resized = bitmap.Resize(new SKImageInfo(width, height), SKFilterQuality.Medium);
+            if (resized is null)
+            {
+                return (Array.Empty<byte>(), 0, 0);
+            }
+
+            using var image = SKImage.FromBitmap(resized);
+            using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 62);
+            using var target = new MemoryStream();
+            encoded.SaveTo(target);
+            return (target.ToArray(), width, height);
+#else
+            _ = filePath;
+            _ = maxSide;
+            return (Array.Empty<byte>(), 0, 0);
+#endif
+        }
+        catch
+        {
+            return (Array.Empty<byte>(), 0, 0);
+        }
+    }
+
+    private static (byte[] Data, int Width, int Height) MakeVideoThumbnail(
+        byte[] data, int maxSide)
+    {
+        string? temp = null;
+        try
+        {
+            temp = Path.Combine(
+                FileSystem.CacheDirectory,
+                $"vthumb_{Guid.NewGuid():N}.mp4");
+            File.WriteAllBytes(temp, data);
+            return MakeVideoThumbnailFromFile(temp, maxSide);
+        }
+        catch
+        {
+            return (Array.Empty<byte>(), 0, 0);
+        }
+        finally
+        {
+            if (temp is not null)
+            {
+                try { File.Delete(temp); } catch { }
+            }
+        }
+    }
+
     public static (byte[] Data, int Width, int Height) MakeAttachmentThumbnail(
         byte[] data, string contentType, int maxSide = 320)
     {
+        if (contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+        {
+            return MakeVideoThumbnail(data, maxSide);
+        }
+
         if (!contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
             contentType.Contains("gif", StringComparison.OrdinalIgnoreCase))
         {

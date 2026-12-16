@@ -21,6 +21,7 @@ public partial class ChatsPage : ContentPage
     private IReadOnlyList<StoredChatFolder> _folders = Array.Empty<StoredChatFolder>();
     private bool _subscribed;
     private bool _linkSubscribed;
+    private readonly ToolbarItem _transfersToolbarItem;
     private bool _processingLink;
     private bool _firstLoad = true;
     private string _lastConversationsSignature = string.Empty;
@@ -33,6 +34,17 @@ public partial class ChatsPage : ContentPage
     {
         InitializeComponent();
         ConversationsView.ItemsSource = _conversations;
+
+        _transfersToolbarItem = new ToolbarItem
+        {
+            Text = "⇩",
+            Priority = 1,
+            Command = new Command(async () =>
+                await Navigation.PushAsync(new MediaTransfersPage()))
+        };
+        ToolbarItems.Add(_transfersToolbarItem);
+        _chatManager.TransfersChanged += OnTransfersChanged;
+        OnTransfersChanged();
     }
 
     protected override async void OnAppearing()
@@ -117,6 +129,13 @@ public partial class ChatsPage : ContentPage
             _processingLink = false;
         }
     }
+
+    private void OnTransfersChanged() =>
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            var count = _chatManager.ActiveTransfers.Count;
+            _transfersToolbarItem.Text = count > 0 ? $"⇩{count}" : "⇩";
+        });
 
     private void OnConversationsChanged() => ScheduleRefresh();
 

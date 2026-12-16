@@ -1317,5 +1317,11 @@
   "invite_invalid": "This invite is invalid or revoked.",
   "invite_join_confirm": "Join \"{0}\"?",
   "invite_copy_app_link": "Copy app link",
-  "invite_sms": "Invite via SMS"
+  "invite_sms": "Invite via SMS",
+  "browser_find": "Find in page",
+  "media_transfers_title": "Downloads",
+  "perm_storage": "Storage access permission is required.",
+  "attach_danger_title": "Dangerous attachment",
+  "attach_danger_body": "The file \"{0}\" may be executable or have a spoofed type ({1}). Open it only if you trust the sender.",
+  "attach_open_anyway": "Open anyway"
 }

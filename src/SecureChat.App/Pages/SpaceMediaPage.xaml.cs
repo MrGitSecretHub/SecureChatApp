@@ -123,6 +123,11 @@ public partial class SpaceMediaPage : ContentPage
                 await File.WriteAllBytesAsync(path, bytes);
             }
 
+            if (!await AttachmentSafety.ConfirmOpenAsync(this, message.FileName, message.Media?.ContentType))
+            {
+                return;
+            }
+
             if (message.IsImage)
             {
                 message.SetImageContent(bytes);

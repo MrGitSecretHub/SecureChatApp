@@ -1317,5 +1317,11 @@
   "invite_invalid": "Questo invito non è valido o è stato revocato.",
   "invite_join_confirm": "Partecipare a \"{0}\"?",
   "invite_copy_app_link": "Copia il collegamento dell'app",
-  "invite_sms": "Invito tramite SMS"
+  "invite_sms": "Invito tramite SMS",
+  "browser_find": "Trova nella pagina",
+  "media_transfers_title": "Download",
+  "perm_storage": "È necessario il permesso di accesso allo spazio di archiviazione.",
+  "attach_danger_title": "Allegato pericoloso",
+  "attach_danger_body": "Il file «{0}» potrebbe essere eseguibile o avere un tipo falsificato ({1}). Aprilo solo se ti fidi del mittente.",
+  "attach_open_anyway": "Apri comunque"
 }

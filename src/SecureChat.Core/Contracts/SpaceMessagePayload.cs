@@ -234,6 +234,22 @@ public static class SpacePayloadCodec
                 ?? new SpaceMessagePayload();
         }
 
+        // Старые записи могли быть закэшированы без префикса: не показываем
+        // сырой JSON как текст сообщения или превью темы.
+        var trimmed = plaintext.TrimStart();
+        if (trimmed.StartsWith('{'))
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<SpaceMessagePayload>(trimmed)
+                    ?? new SpaceMessagePayload();
+            }
+            catch (JsonException)
+            {
+                // Битый JSON ниже обрабатываем как обычный текст.
+            }
+        }
+
         return new SpaceMessagePayload { Text = plaintext };
     }
 }

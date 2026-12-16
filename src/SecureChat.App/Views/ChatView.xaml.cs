@@ -58,6 +58,7 @@ public partial class ChatView : ContentView
     private readonly List<MessageVm> _allPollVotes = new();
     private readonly ObservableCollection<MediaListItemVm> _mediaItems = new();
     private readonly ObservableCollection<MessageVm> _pinnedItems = new();
+    private readonly HashSet<string> _mediaActionInProgress = new();
 
     private string? _username;
     private bool _subscribed;
@@ -1917,6 +1918,28 @@ public partial class ChatView : ContentView
     }
 
     /// <summary>
+    /// На Android до 13 системный выбор файлов возвращает обычный путь на
+    /// карте памяти — без разрешения на чтение он падает с Permission denied.
+    /// </summary>
+#if ANDROID
+    private static async Task<bool> EnsureStorageReadPermissionAsync()
+    {
+        if (Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.Tiramisu)
+        {
+            return true;
+        }
+
+        var status = await Permissions.CheckStatusAsync<Permissions.StorageRead>();
+        if (status != PermissionStatus.Granted)
+        {
+            status = await Permissions.RequestAsync<Permissions.StorageRead>();
+        }
+
+        return status == PermissionStatus.Granted;
+    }
+#endif
+
+    /// <summary>
     /// Опции выбора файлов. На Windows фильтр расширений не ставим вовсе:
     /// белый список всегда неполный, и файл вне списка просто не виден
     /// в диалоге (выглядит как «пустое окно выбора»). Вид сообщения всё равно
@@ -2002,6 +2025,14 @@ public partial class ChatView : ContentView
         }
 
         var action = (sender as Element)?.StyleId;
+#if ANDROID
+        if (action is "photo" or "file" or "music" &&
+            !await EnsureStorageReadPermissionAsync())
+        {
+            ShowHint(Loc.T("perm_storage", "Нужен доступ к файлам устройства."), isError: true);
+            return;
+        }
+#endif
         switch (action)
         {
             case "photo":
@@ -3923,9 +3954,13 @@ public partial class ChatView : ContentView
         }
         catch (Exception ex)
         {
+            CrashLog.Write(ex);
             ShowHint(string.Format(Loc.T("rs_086"), ex.Message), isError: true);
         }
     }
+
+    private void OnVideoCardTapped(object? sender, TappedEventArgs e) =>
+        OnMediaActionClicked(sender, EventArgs.Empty);
 
     private async void OnMediaActionClicked(object sender, EventArgs e)
     {
@@ -3942,6 +3977,15 @@ public partial class ChatView : ContentView
             return;
         }
 
+        // Нажатие на кнопку внутри карточки может всплыть и к TapGestureRecognizer
+        // самой карточки: защищаемся от двойного открытия и параллельного экспорта.
+        if (!_mediaActionInProgress.Add(message.Id))
+        {
+            return;
+        }
+
+        try
+        {
         try
         {
             if (!message.MediaDownloaded)
@@ -3955,16 +3999,60 @@ public partial class ChatView : ContentView
                 await _chatManager.EnsureMediaAsync(user, message.Id, manual: true);
             }
 
-            var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
+            var exported = await _chatManager.ExportLocalMediaAsync(message.Id, path);
+            if (!exported)
+            {
+                var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
+                if (bytes is null && message.MediaDownloaded)
+                {
+                    // В базе помечено как загруженное, но локальный файл отсутствует
+                    // (например, после переустановки) — принудительно скачиваем заново.
+                    if (!_chatManager.IsOnline)
+                    {
+                        ShowHint(Loc.T("rs_103", "Нет подключения: вложение загрузится, когда связь восстановится."), isError: true);
+                        return;
+                    }
+
+                    message.SetMediaDownloaded(false);
+                    await _chatManager.EnsureMediaAsync(user, message.Id, manual: true, force: true);
+                    exported = await _chatManager.ExportLocalMediaAsync(message.Id, path);
+                    bytes = exported ? null : await _chatManager.GetLocalMediaAsync(message.Id);
+                }
+
+                if (bytes is not null)
+                {
+                    await File.WriteAllBytesAsync(path, bytes);
+                    exported = true;
+                }
+
+                if (!exported)
+                {
+                    ShowHint(Loc.T("uc_008", "Вложение недоступно на этом устройстве."), isError: true);
+                    return;
+                }
+            }
+
             var page = HostPage;
-            if (bytes is null || page is null)
+            if (page is null)
             {
                 ShowHint(Loc.T("uc_008", "Вложение недоступно на этом устройстве."), isError: true);
                 return;
             }
 
-            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
-            await File.WriteAllBytesAsync(path, bytes);
+            message.SetMediaDownloaded(true);
+
+            if (!await AttachmentSafety.ConfirmOpenAsync(page, message.FileName, message.ContentType))
+            {
+                return;
+            }
+
+            // Старые видео без превью: первый кадр можно извлечь из уже
+            // расшифрованного файла в кеше, не загружая его целиком в память.
+            if (message.IsVideoFile && !message.HasVideoThumbnail)
+            {
+                _ = EnsureVideoThumbnailAsync(message, path, user);
+            }
 
             // Видео и аудио открываем во встроенном плеере, остальное — системным приложением.
             if (IsPlayableMedia(message.ContentType, message.FileName))
@@ -3987,7 +4075,40 @@ public partial class ChatView : ContentView
         }
         catch (Exception ex)
         {
+            CrashLog.Write(ex);
             ShowHint(string.Format(Loc.T("rs_084"), ex.Message), isError: true);
+        }
+        }
+        finally
+        {
+            _mediaActionInProgress.Remove(message.Id);
+        }
+    }
+
+    private async Task EnsureVideoThumbnailAsync(MessageVm message, string path, string username)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return;
+            }
+
+            var (thumbBytes, thumbWidth, thumbHeight) = await Task.Run(
+                () => MediaCompression.MakeVideoThumbnailFromFile(path));
+            if (thumbBytes.Length == 0 || thumbBytes.Length > 48 * 1024)
+            {
+                return;
+            }
+
+            var thumbBase64 = Convert.ToBase64String(thumbBytes);
+            MainThread.BeginInvokeOnMainThread(() => message.SetThumbnailBytes(thumbBytes));
+            await _chatManager.SaveMessageThumbnailAsync(
+                username, message.Id, thumbBase64, thumbWidth, thumbHeight);
+        }
+        catch
+        {
+            // Превью не критично: карточка видео покажет заглушку.
         }
     }
 

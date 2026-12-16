@@ -47,6 +47,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private bool _promptOpen;
     private bool _disposed;
     private bool _linkSubscribed;
+    private bool _transfersSubscribed;
     private bool _processingLink;
     private bool? _compactMode;
     private double _sidebarWidth = Preferences.Get("ui.sidebarWidth", 300d);
@@ -202,6 +203,12 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             _linkSubscribed = true;
             App.PendingLinkChanged += OnPendingLinkChanged;
         }
+        if (!_transfersSubscribed)
+        {
+            _transfersSubscribed = true;
+            _chatManager.TransfersChanged += OnTransfersChanged;
+            OnTransfersChanged();
+        }
         await ProcessPendingLinkAsync();
 
         // Автопроверка обновлений Windows (не чаще раза в сутки).
@@ -299,6 +306,12 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         {
             _linkSubscribed = false;
             App.PendingLinkChanged -= OnPendingLinkChanged;
+        }
+
+        if (_transfersSubscribed)
+        {
+            _transfersSubscribed = false;
+            _chatManager.TransfersChanged -= OnTransfersChanged;
         }
 
         if (_selectedUsername is not null)
@@ -795,6 +808,16 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
     private async void OnSearchUsersClicked(object sender, EventArgs e) =>
         await Navigation.PushAsync(new SearchUsersPage());
+
+    private async void OnTransfersClicked(object sender, EventArgs e) =>
+        await Navigation.PushAsync(new MediaTransfersPage());
+
+    private void OnTransfersChanged() =>
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            var count = _chatManager.ActiveTransfers.Count;
+            TransfersButton.Text = count > 0 ? $"⇩{count}" : "⇩";
+        });
 
     private async void OnInviteClicked(object sender, EventArgs e)
     {

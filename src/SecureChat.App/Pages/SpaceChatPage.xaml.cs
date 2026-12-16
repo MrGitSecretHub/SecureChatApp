@@ -2166,6 +2166,11 @@ KeyWaitBanner.IsVisible = false;
                 return;
             }
 
+            if (!await AttachmentSafety.ConfirmOpenAsync(page, message.FileName, message.Media?.ContentType))
+            {
+                return;
+            }
+
             if (message.IsVoice)
             {
                 await PlayVoiceInline(message, bytes);
@@ -3376,6 +3381,15 @@ KeyWaitBanner.IsVisible = false;
     {
         if (_suppressTopicSelection) return;
         if (e.CurrentSelection.FirstOrDefault() is not TopicVm topic) return;
+
+        // CollectionView может прислать SelectionChanged уже после сброса флага
+        // фильтрации. Повторная загрузка той же темы уводила UI в рекурсию.
+        if (string.Equals(topic.Id, _topicId, StringComparison.Ordinal) &&
+            string.Equals(topic.Id, _loadedTopicId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         _topicId = topic.Id;
         _topicTitle = topic.Title;
         _currentTopicClosed = topic.IsClosed;

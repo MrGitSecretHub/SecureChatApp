@@ -217,14 +217,21 @@ public partial class DesktopSpacesPage : ContentPage
             Grid.SetColumn(info, 1); grid.Children.Add(info);
             Grid.SetColumn(meta, 2); grid.Children.Add(meta);
 
+            var isActive = string.Equals(space.Id, _selected?.Id, StringComparison.OrdinalIgnoreCase);
+            var borderColor = (Color?)Application.Current?.Resources["BorderColor"] ?? Colors.Gray;
+            var accent = (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue;
+            var surface = (Color?)Application.Current?.Resources["Surface"] ?? Colors.Transparent;
+            var accentSoft = (Color?)Application.Current?.Resources["AccentSoft"] ?? surface;
             var row = new Border
             {
-                StrokeThickness = 0,
-                Padding = 2,
-                BackgroundColor = Colors.Transparent,
+                Margin = new Thickness(4, 2),
+                Padding = new Thickness(8, 6),
+                StrokeThickness = 1,
+                Stroke = isActive ? accent : borderColor,
+                BackgroundColor = isActive ? accentSoft : surface,
                 Content = grid
             };
-            row.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 10 };
+            row.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 };
             var tap = new TapGestureRecognizer();
             tap.Tapped += (_, _) => SelectSpace(space);
             row.GestureRecognizers.Add(tap);
@@ -237,24 +244,39 @@ public partial class DesktopSpacesPage : ContentPage
     {
         _selected = space;
         var selectedColor = (Color?)Application.Current?.Resources["AccentSoft"] ?? Colors.Transparent;
+        var surface = (Color?)Application.Current?.Resources["Surface"] ?? Colors.Transparent;
+        var accent = (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue;
+        var borderColor = (Color?)Application.Current?.Resources["BorderColor"] ?? Colors.Gray;
         foreach (var pair in _rows)
         {
-            pair.Value.BackgroundColor = string.Equals(pair.Key, space.Id, StringComparison.OrdinalIgnoreCase)
-                ? selectedColor
-                : Colors.Transparent;
+            var selected = string.Equals(pair.Key, space.Id, StringComparison.OrdinalIgnoreCase);
+            pair.Value.BackgroundColor = selected ? selectedColor : surface;
+            pair.Value.Stroke = selected ? accent : borderColor;
         }
 
         DetailTitle.Text = space.Name;
         DetailSubtitle.Text = $"{TypeLabel(space.Type)} · {MembersText(space.MemberCount)}";
         DetailBody.IsVisible = true;
+
+        DetailAvatar.BackgroundColor = SecureChat.App.Views.SpaceAvatar.ColorFor(
+            string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);
+        DetailAvatarLabel.Text = SecureChat.App.Views.SpaceAvatar.GlyphFor(space.Type);
         DetailName.Text = space.Name;
-        DetailType.TextColor = SecureChat.App.Views.SpaceAvatar.ColorFor(string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);
+        DetailType.TextColor = SecureChat.App.Views.SpaceAvatar.ColorFor(
+            string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);
         DetailType.Text = TypeLabel(space.Type);
-        DetailMembers.Text = MembersText(space.MemberCount) +
-            (space.TopicCount > 0
-                ? " " + string.Format(Loc.T("rs_009", "· {0} тем"), space.TopicCount)
-                : string.Empty);
+        DetailMembers.Text = space.MemberCount.ToString();
+        DetailTopics.Text = space.TopicCount.ToString();
+        DetailUnread.Text = _unread.TryGetValue(space.Id, out var unread) && unread > 0
+            ? (unread > 99 ? "99+" : unread.ToString())
+            : "0";
         DetailDescription.Text = space.Description;
+
+        var preview = string.IsNullOrWhiteSpace(space.LastMessageText)
+            ? string.Empty
+            : MessagePreview.Build(space.LastMessageText, 160);
+        DetailPreview.Text = preview;
+        DetailPreviewCard.IsVisible = !string.IsNullOrWhiteSpace(preview);
     }
 
     private async void OnOpenSpaceClicked(object sender, EventArgs e)

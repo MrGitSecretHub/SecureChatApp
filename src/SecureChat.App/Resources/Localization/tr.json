@@ -1317,5 +1317,11 @@
   "invite_invalid": "Bu davet geçersiz veya iptal edildi.",
   "invite_join_confirm": "\"{0}\" katılmak ister misiniz?",
   "invite_copy_app_link": "Uygulama bağlantısını kopyala",
-  "invite_sms": "SMS ile davet et"
+  "invite_sms": "SMS ile davet et",
+  "browser_find": "Sayfada bul",
+  "media_transfers_title": "İndirilenler",
+  "perm_storage": "Depolama erişim izni gerekli.",
+  "attach_danger_title": "Tehlikeli ek",
+  "attach_danger_body": "\"{0}\" dosyası çalıştırılabilir olabilir veya sahte bir türe sahip olabilir ({1}). Yalnızca gönderene güveniyorsanız açın.",
+  "attach_open_anyway": "Yine de aç"
 }

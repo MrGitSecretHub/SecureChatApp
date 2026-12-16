@@ -1,5 +1,7 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -27,7 +29,7 @@ public sealed class LinkPreviewService
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private const int MaxReadBytes = 256 * 1024;
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private readonly HttpClient _http = CreateClient();
     private readonly Dictionary<string, LinkPreview?> _cache = new(StringComparer.OrdinalIgnoreCase);
 
     // Запросы сериализуются: словарь-кэш не потокобезопасен, и одновременных
@@ -38,6 +40,148 @@ public sealed class LinkPreviewService
     {
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (compatible; SecureChat/1.0; +https://secure.chat/bot)");
+    }
+
+    /// <summary>
+    /// Клиент для превью не ходит на localhost/приватные IP и не следует
+    /// редиректам автоматически — это закрывает SSRF через ссылки в сообщениях.
+    /// </summary>
+    private static HttpClient CreateClient()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(5),
+            ConnectCallback = ConnectPublicAsync
+        };
+        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(8) };
+    }
+
+    private static async ValueTask<Stream> ConnectPublicAsync(
+        SocketsHttpConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        var addresses = await Dns.GetHostAddressesAsync(
+            context.DnsEndPoint.Host,
+            cancellationToken);
+        foreach (var address in addresses)
+        {
+            if (!IsPublicAddress(address))
+            {
+                continue;
+            }
+
+            var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+            {
+                NoDelay = true
+            };
+            try
+            {
+                await socket.ConnectAsync(address, context.DnsEndPoint.Port, cancellationToken);
+                return new NetworkStream(socket, ownsSocket: true);
+            }
+            catch
+            {
+                socket.Dispose();
+            }
+        }
+
+        throw new HttpRequestException("Запрос к локальному или приватному адресу заблокирован.");
+    }
+
+    private static bool IsPublicAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        if (IPAddress.IsLoopback(address))
+        {
+            return false;
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var bytes = address.GetAddressBytes();
+            if (bytes[0] == 0 || bytes[0] == 10 || bytes[0] == 127 || bytes[0] >= 224)
+            {
+                return false;
+            }
+
+            if (bytes[0] == 169 && bytes[1] == 254)
+            {
+                return false;
+            }
+
+            if (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
+            {
+                return false;
+            }
+
+            if (bytes[0] == 192 && bytes[1] == 168)
+            {
+                return false;
+            }
+
+            if (bytes[0] == 100 && bytes[1] is >= 64 and <= 127)
+            {
+                return false;
+            }
+
+            if (bytes[0] == 192 && bytes[1] == 0 && bytes[2] == 0)
+            {
+                return false;
+            }
+
+            if (bytes[0] == 198 && bytes[1] is 18 or 19)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        if (address.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (address.Equals(IPAddress.IPv6Any) || address.Equals(IPAddress.IPv6Loopback))
+            {
+                return false;
+            }
+
+            var bytes = address.GetAddressBytes();
+            if ((bytes[0] & 0xfe) == 0xfc)
+            {
+                return false; // fc00::/7 — unique local
+            }
+
+            if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80)
+            {
+                return false; // fe80::/10 — link-local
+            }
+
+            return bytes[0] != 0xff; // multicast
+        }
+
+        return false;
+    }
+
+    private static bool IsPublicHttpUri(Uri? uri)
+    {
+        if (uri is null ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
+        if (uri.IsLoopback ||
+            string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return !IPAddress.TryParse(uri.DnsSafeHost, out var ip) || IsPublicAddress(ip);
     }
 
     /// <summary>Возвращает кэшированное превью или загружает его с сайта.</summary>
@@ -84,52 +228,89 @@ public sealed class LinkPreviewService
 
     private async Task<LinkPreview?> FetchHtmlPreviewAsync(string url, CancellationToken ct)
     {
-        using var response = await _http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!response.IsSuccessStatusCode)
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var currentUri) ||
+            !IsPublicHttpUri(currentUri))
         {
+            CrashLog.Security("link_preview", "unsafe_url_blocked");
             return null;
         }
 
-        var contentType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
-        if (!contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
+        for (var redirects = 0; redirects <= 3; redirects++)
         {
-            return null;
+            using var response = await _http.GetAsync(
+                currentUri,
+                HttpCompletionOption.ResponseHeadersRead,
+                ct);
+
+            if ((int)response.StatusCode is 301 or 302 or 303 or 307 or 308)
+            {
+                var location = response.Headers.Location;
+                if (redirects == 3 || location is null)
+                {
+                    return null;
+                }
+
+                var next = location.IsAbsoluteUri
+                    ? location
+                    : new Uri(currentUri, location);
+                if (!IsPublicHttpUri(next))
+                {
+                    CrashLog.Security("link_preview", "unsafe_redirect_blocked");
+                    return null;
+                }
+
+                currentUri = next;
+                continue;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            var contentType = response.Content.Headers.ContentType?.MediaType ?? string.Empty;
+            if (!contentType.StartsWith("text/html", StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+
+            using var stream = await response.Content.ReadAsStreamAsync(ct);
+            var html = await ReadHeadAsync(stream, ct);
+            var meta = ParseMetaTags(html);
+
+            var title = meta.GetValueOrDefault("title");
+            if (string.IsNullOrWhiteSpace(title))
+            {
+                var m = TitleRegex.Match(html);
+                title = m.Success ? m.Groups[1].Value.Trim() : null;
+            }
+
+            var description = meta.GetValueOrDefault("description");
+            var siteName = meta.GetValueOrDefault("site_name");
+            if (!string.IsNullOrWhiteSpace(siteName) && string.IsNullOrWhiteSpace(title))
+            {
+                title = siteName;
+            }
+
+            var imageUrl = ResolveImageUrl(currentUri.ToString(), meta.GetValueOrDefault("image"));
+
+            if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(description) &&
+                imageUrl is null)
+            {
+                return null;
+            }
+
+            return new LinkPreview
+            {
+                Url = url,
+                Title = title?.Trim(),
+                Description = description?.Trim(),
+                ImageUrl = imageUrl,
+                Domain = currentUri.Host,
+            };
         }
 
-        using var stream = await response.Content.ReadAsStreamAsync(ct);
-        var html = await ReadHeadAsync(stream, ct);
-        var meta = ParseMetaTags(html);
-
-        var title = meta.GetValueOrDefault("title");
-        if (string.IsNullOrWhiteSpace(title))
-        {
-            var m = TitleRegex.Match(html);
-            title = m.Success ? m.Groups[1].Value.Trim() : null;
-        }
-
-        var description = meta.GetValueOrDefault("description");
-        var siteName = meta.GetValueOrDefault("site_name");
-        if (!string.IsNullOrWhiteSpace(siteName) && string.IsNullOrWhiteSpace(title))
-        {
-            title = siteName;
-        }
-
-        var imageUrl = ResolveImageUrl(url, meta.GetValueOrDefault("image"));
-
-        if (string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(description) &&
-            imageUrl is null)
-        {
-            return null;
-        }
-
-        return new LinkPreview
-        {
-            Url = url,
-            Title = title?.Trim(),
-            Description = description?.Trim(),
-            ImageUrl = imageUrl,
-            Domain = new Uri(url).Host,
-        };
+        return null;
     }
 
     private async Task<LinkPreview?> FetchYouTubePreviewAsync(string pageUrl, string videoId, CancellationToken ct)
@@ -246,19 +427,21 @@ public sealed class LinkPreviewService
 
         if (Uri.TryCreate(imageUrl, UriKind.Absolute, out var absolute))
         {
-            return absolute.ToString();
+            return IsPublicHttpUri(absolute) ? absolute.ToString() : null;
         }
 
         if (imageUrl.StartsWith("//", StringComparison.Ordinal))
         {
             var pageUri = new Uri(pageUrl);
-            return $"{pageUri.Scheme}:{imageUrl}";
+            var resolved = new Uri($"{pageUri.Scheme}:{imageUrl}");
+            return IsPublicHttpUri(resolved) ? resolved.ToString() : null;
         }
 
         try
         {
             var baseUri = new Uri(pageUrl);
-            if (Uri.TryCreate(baseUri, imageUrl, out var resolved))
+            if (Uri.TryCreate(baseUri, imageUrl, out var resolved) &&
+                IsPublicHttpUri(resolved))
             {
                 return resolved.ToString();
             }

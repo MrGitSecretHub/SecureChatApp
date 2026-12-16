@@ -444,6 +444,7 @@ public sealed class TcpChatServer : BackgroundService
                     Tag = request.Cipher.Tag,
                     Ciphertext = request.Cipher.Ciphertext,
                     Signature = request.Cipher.Signature,
+                    SigningPublicKey = sender.SigningPublicKey,
                     SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                 };
 
@@ -490,6 +491,7 @@ public sealed class TcpChatServer : BackgroundService
                 { await SendErrorAsync(principal, frame.Id, "Нет права на правку", cancellationToken); return; }
                 message.Nonce = req.Cipher.Nonce; message.Tag = req.Cipher.Tag;
                 message.Ciphertext = req.Cipher.Ciphertext; message.Signature = req.Cipher.Signature;
+                message.SigningPublicKey = sender.SigningPublicKey;
                 message.EditedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 if (!await _spaces.UpdateEncryptedMessageAsync(message, cancellationToken))
                 { await SendErrorAsync(principal, frame.Id, "Не удалось изменить", cancellationToken); return; }

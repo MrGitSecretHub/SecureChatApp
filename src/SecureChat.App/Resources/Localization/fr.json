@@ -1317,5 +1317,11 @@
   "invite_invalid": "Cette invitation est invalide ou révoquée.",
   "invite_join_confirm": "Rejoindre \"{0}\" ?",
   "invite_copy_app_link": "Copier le lien de l'application",
-  "invite_sms": "Inviter par SMS"
+  "invite_sms": "Inviter par SMS",
+  "browser_find": "Rechercher dans la page",
+  "media_transfers_title": "Téléchargements",
+  "perm_storage": "L'autorisation d'accès au stockage est requise.",
+  "attach_danger_title": "Pièce jointe dangereuse",
+  "attach_danger_body": "Le fichier « {0} » peut être exécutable ou avoir un type usurpé ({1}). Ouvrez-le uniquement si vous faites confiance à l'expéditeur.",
+  "attach_open_anyway": "Ouvrir quand même"
 }

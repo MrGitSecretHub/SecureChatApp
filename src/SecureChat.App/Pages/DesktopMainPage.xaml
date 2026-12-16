@@ -41,7 +41,7 @@
                        TextColor="{DynamicResource TextPrimary}"
                        VerticalOptions="Center" />
                 <Grid Grid.Column="2"
-                      ColumnDefinitions="Auto,Auto,Auto,Auto,Auto"
+                      ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
                       ColumnSpacing="1"
                       VerticalOptions="Center">
                     <Label Grid.Column="0"
@@ -83,6 +83,16 @@
                             MinimumHeightRequest="28"
                             Clicked="OnInviteClicked"
                             ToolTipProperties.Text="{DynamicResource rs_135}" />
+                    <Button Grid.Column="5"
+                            x:Name="TransfersButton"
+                            Text="⇩"
+                            FontSize="16"
+                            Style="{DynamicResource IconButton}"
+                            Padding="4"
+                            MinimumWidthRequest="28"
+                            MinimumHeightRequest="28"
+                            Clicked="OnTransfersClicked"
+                            ToolTipProperties.Text="{DynamicResource media_transfers_title}" />
                 
         </Grid>
             </Grid>

@@ -51,7 +51,8 @@ builder.Services.AddSingleton<EnvelopeRouter>();
 builder.Services.AddSingleton<PresenceTracker>();
 builder.Services.AddSingleton<TcpSessionRegistry>();
 builder.Services.AddSingleton<PushNotificationService>();
-builder.Services.AddSingleton<LoginGuard>();
+builder.Services.AddSingleton(sp => new LoginGuard(
+    Path.Combine(ServerDataPaths.ResolveDataDirectory(builder.Environment), "login-guard.json")));
 builder.Services.AddHostedService<TcpChatServer>();
 
 builder.Services.AddControllers();
@@ -105,6 +106,10 @@ builder.Services
                     userId, context.HttpContext.RequestAborted);
                 if (currentVersion != tokenVersion)
                 {
+                    context.HttpContext.RequestServices
+                        .GetRequiredService<ILoggerFactory>()
+                        .CreateLogger("Security")
+                        .LogWarning("HTTP-токен отклонён: версия сессии отозвана ({UserId})", userId);
                     context.Fail("Сессия отозвана.");
                 }
             }

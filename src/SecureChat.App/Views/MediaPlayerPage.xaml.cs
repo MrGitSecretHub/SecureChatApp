@@ -1,3 +1,4 @@
+using Microsoft.Maui.ApplicationModel;
 using SecureChat.App.Services;
 
 namespace SecureChat.App.Views;
@@ -16,6 +17,8 @@ public partial class MediaPlayerPage : ContentPage
 {
     private readonly string _filePath;
     private readonly string? _contentType;
+    private bool _useExternalPlayer;
+    private bool _externalOpened;
 
     public MediaPlayerPage(string filePath, string? fileName, string? contentType, bool isVideoCircle = false)
     {
@@ -46,8 +49,15 @@ public partial class MediaPlayerPage : ContentPage
 
         MediaWebView.Source = new UrlWebViewSource { Url = new Uri(htmlPath).AbsoluteUri };
 #else
-        // Android: встраиваем файл как data URI — WebView не зависит
-        // от доступа к file://.
+#if ANDROID
+        // Большое видео нельзя превращать в base64 data URI: строка +30%
+        // и гарантированный OutOfMemory. Открываем системным плеером.
+        if (new FileInfo(filePath).Length > 8 * 1024 * 1024)
+        {
+            _useExternalPlayer = true;
+            return;
+        }
+#endif
         var mime = ResolveMime(contentType, filePath);
         var bytes = File.ReadAllBytes(filePath);
         var base64 = Convert.ToBase64String(bytes);
@@ -58,6 +68,43 @@ public partial class MediaPlayerPage : ContentPage
             Html = BuildMediaHtml(dataUri, isAudio, isVideoCircle, safeTitle)
         };
 #endif
+    }
+
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        if (!_useExternalPlayer || _externalOpened)
+        {
+            return;
+        }
+
+        _externalOpened = true;
+        try
+        {
+            await Launcher.Default.OpenAsync(new OpenFileRequest(
+                string.IsNullOrWhiteSpace(Title) ? "Видео" : Title,
+                new ReadOnlyFile(_filePath)));
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+        }
+
+        try
+        {
+            if (Navigation.ModalStack.Count > 0)
+            {
+                await Navigation.PopModalAsync();
+            }
+            else if (Navigation.NavigationStack.Count > 1)
+            {
+                await Navigation.PopAsync();
+            }
+        }
+        catch
+        {
+            // Плеер уже закрыт пользователем.
+        }
     }
 
     public string? FileName => Title;

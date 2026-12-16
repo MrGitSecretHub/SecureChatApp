@@ -1059,7 +1059,7 @@ public sealed class SpaceService
         }
 
         var mediaId = Guid.NewGuid().ToString("N");
-        var encrypted = await Task.Run(() => MediaCrypto.Encrypt(data, mediaId), cancellationToken);
+        var encrypted = await Task.Run(() => PlatformMediaCrypto.Encrypt(data, mediaId), cancellationToken);
 
         var uploadProgress = new Progress<long>(bytes =>
         {
@@ -1122,7 +1122,7 @@ public sealed class SpaceService
         }
 
         await AppServices.Get<LocalStore>().CacheSpaceMessagesAsync(
-            spaceId, new[] { (sent, ChatJson.Serialize(payload)) });
+            spaceId, new[] { (sent, SpacePayloadCodec.Encode(payload)) });
         return sent;
     }
 
@@ -1496,7 +1496,7 @@ public sealed class SpaceService
             cancellationToken);
 
         return await Task.Run(
-            () => MediaCrypto.Decrypt(media.Id, ciphertext, media.Key, media.Nonce, media.Tag),
+            () => PlatformMediaCrypto.Decrypt(media.Id, ciphertext, media.Key, media.Nonce, media.Tag),
             cancellationToken);
     }
 
@@ -1512,6 +1512,79 @@ public sealed class SpaceService
             return null;
         }
 
+        // Подпись проверяем на клиенте до расшифровки: серверу нельзя доверять
+        // роль единственного валидатора (ср. Discord libdave/roster-атаки).
+        // Ключ подписи отправителя закрепляется TOFU при первом валидном сообщении.
+        var localStore = AppServices.Get<LocalStore>();
+        var pinnedKey = await localStore.GetSpaceMemberSigningKeyAsync(spaceId, message.SenderId);
+        if (!string.IsNullOrWhiteSpace(pinnedKey) &&
+            !string.IsNullOrWhiteSpace(message.SigningPublicKey) &&
+            !string.Equals(pinnedKey, message.SigningPublicKey, StringComparison.Ordinal))
+        {
+            CrashLog.Security("space", "signing_key_changed");
+            return null;
+        }
+
+        var senderSigningKey = string.IsNullOrWhiteSpace(pinnedKey)
+            ? message.SigningPublicKey
+            : pinnedKey;
+        if (string.IsNullOrWhiteSpace(senderSigningKey) &&
+            string.IsNullOrWhiteSpace(pinnedKey) &&
+            !string.IsNullOrWhiteSpace(message.SenderUsername))
+        {
+            // Совместимость со старым сервером, который ещё не присылает
+            // SigningPublicKey в DTO сообщения пространства.
+            try
+            {
+                var profile = await _apiClient.GetUserAsync(
+                    _session.ServerUrl,
+                    _session.Token!,
+                    message.SenderUsername,
+                    cancellationToken);
+                if (string.Equals(profile.Id, message.SenderId, StringComparison.Ordinal))
+                {
+                    senderSigningKey = profile.SigningPublicKey;
+                }
+            }
+            catch
+            {
+                // Ниже ключ будет отклонён как отсутствующий.
+            }
+        }
+
+        if (!PublicKeyValidator.IsValidSigningKey(senderSigningKey))
+        {
+            CrashLog.Security("space", "missing_signing_key");
+            return null;
+        }
+
+        var cipher = new SpaceCipher
+        {
+            MessageId = message.Id,
+            TopicId = message.TopicId,
+            Nonce = message.Nonce,
+            Tag = message.Tag,
+            Ciphertext = message.Ciphertext,
+            Signature = message.Signature
+        };
+
+        if (!SpaceCrypto.VerifyMessage(
+                spaceId,
+                message.Id,
+                message.SenderId,
+                cipher,
+                senderSigningKey))
+        {
+            CrashLog.Security("space", "signature_invalid");
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(pinnedKey))
+        {
+            await localStore.TryPinSpaceMemberSigningKeyAsync(
+                spaceId, message.SenderId, senderSigningKey);
+        }
+
         try
         {
             var plaintext = SpaceCrypto.DecryptMessage(
@@ -1519,24 +1592,31 @@ public sealed class SpaceService
                 spaceId,
                 message.Id,
                 message.SenderId,
-                new SpaceCipher
-                {
-                    MessageId = message.Id,
-                    TopicId = message.TopicId,
-                    Nonce = message.Nonce,
-                    Tag = message.Tag,
-                    Ciphertext = message.Ciphertext,
-                    Signature = message.Signature
-                });
+                cipher);
 
-            return SpacePayloadCodec.Decode(plaintext);
+            var decoded = SpacePayloadCodec.Decode(plaintext);
+            if (decoded.Media is not null)
+            {
+                decoded.Media.FileName = AttachmentSafety.SanitizeFileName(decoded.Media.FileName);
+                if (AttachmentSafety.IsDangerous(
+                        decoded.Media.FileName,
+                        decoded.Media.ContentType,
+                        out var dangerReason))
+                {
+                    CrashLog.Security("space_media", $"incoming_dangerous_attachment reason={dangerReason}");
+                }
+            }
+
+            return decoded;
         }
         catch (CryptographicException)
         {
+            CrashLog.Security("space", "decrypt_failed");
             return null;
         }
         catch (FormatException)
         {
+            CrashLog.Security("space", "decrypt_failed");
             return null;
         }
     }

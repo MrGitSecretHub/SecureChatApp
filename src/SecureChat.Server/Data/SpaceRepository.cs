@@ -760,7 +760,7 @@ public sealed class SpaceRepository
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT u.Id, u.Username, m.Role, m.CanPost, m.MutedUntilUnixMs
+            SELECT u.Id, u.Username, m.Role, m.CanPost, m.MutedUntilUnixMs, u.SigningPublicKey
             FROM SpaceMembers m
             JOIN Users u ON u.Id = m.UserId
             WHERE m.SpaceId = $spaceId
@@ -780,6 +780,7 @@ public sealed class SpaceRepository
                 CanPost = reader.GetInt64(3) == 1,
                 OnlineStatus = "Онлайн",
                 MutedUntilUnixMs = reader.GetInt64(4),
+                SigningPublicKey = reader.IsDBNull(5) ? string.Empty : reader.GetString(5)
             });
         }
 
@@ -1460,30 +1461,33 @@ public sealed class SpaceRepository
         command.CommandText = topicId is null
             ? withoutTopicOnly
                 ? """
-                  SELECT Id, SpaceId, TopicId, SenderId, SenderUsername,
-                         Nonce, Tag, Ciphertext, Signature, SentAtUnixMs,
-                         EditedAtUnixMs, IsPinned
-                  FROM SpaceMessages
-                  WHERE SpaceId = $spaceId AND TopicId IS NULL AND Ciphertext <> ''
-                  ORDER BY SentAtUnixMs DESC
+                  SELECT m.Id, m.SpaceId, m.TopicId, m.SenderId, m.SenderUsername,
+                         m.Nonce, m.Tag, m.Ciphertext, m.Signature, m.SentAtUnixMs,
+                         m.EditedAtUnixMs, m.IsPinned, COALESCE(u.SigningPublicKey, '')
+                  FROM SpaceMessages m
+                  LEFT JOIN Users u ON u.Id = m.SenderId
+                  WHERE m.SpaceId = $spaceId AND m.TopicId IS NULL AND m.Ciphertext <> ''
+                  ORDER BY m.SentAtUnixMs DESC
                   LIMIT $limit;
                   """
                 : """
-                  SELECT Id, SpaceId, TopicId, SenderId, SenderUsername,
-                         Nonce, Tag, Ciphertext, Signature, SentAtUnixMs,
-                         EditedAtUnixMs, IsPinned
-                  FROM SpaceMessages
-                  WHERE SpaceId = $spaceId AND Ciphertext <> ''
-                  ORDER BY SentAtUnixMs DESC
+                  SELECT m.Id, m.SpaceId, m.TopicId, m.SenderId, m.SenderUsername,
+                         m.Nonce, m.Tag, m.Ciphertext, m.Signature, m.SentAtUnixMs,
+                         m.EditedAtUnixMs, m.IsPinned, COALESCE(u.SigningPublicKey, '')
+                  FROM SpaceMessages m
+                  LEFT JOIN Users u ON u.Id = m.SenderId
+                  WHERE m.SpaceId = $spaceId AND m.Ciphertext <> ''
+                  ORDER BY m.SentAtUnixMs DESC
                   LIMIT $limit;
                   """
             : """
-              SELECT Id, SpaceId, TopicId, SenderId, SenderUsername,
-                     Nonce, Tag, Ciphertext, Signature, SentAtUnixMs,
-                     EditedAtUnixMs, IsPinned
-              FROM SpaceMessages
-              WHERE SpaceId = $spaceId AND TopicId = $topicId AND Ciphertext <> ''
-              ORDER BY SentAtUnixMs DESC
+              SELECT m.Id, m.SpaceId, m.TopicId, m.SenderId, m.SenderUsername,
+                     m.Nonce, m.Tag, m.Ciphertext, m.Signature, m.SentAtUnixMs,
+                     m.EditedAtUnixMs, m.IsPinned, COALESCE(u.SigningPublicKey, '')
+              FROM SpaceMessages m
+              LEFT JOIN Users u ON u.Id = m.SenderId
+              WHERE m.SpaceId = $spaceId AND m.TopicId = $topicId AND m.Ciphertext <> ''
+              ORDER BY m.SentAtUnixMs DESC
               LIMIT $limit;
               """;
         command.Parameters.AddWithValue("$spaceId", spaceId);
@@ -1510,7 +1514,8 @@ public sealed class SpaceRepository
                 Signature = reader.GetString(8),
                 SentAtUnixMs = reader.GetInt64(9),
                 EditedAtUnixMs = reader.GetInt64(10),
-                IsPinned = reader.GetInt64(11) != 0
+                IsPinned = reader.GetInt64(11) != 0,
+                SigningPublicKey = reader.IsDBNull(12) ? string.Empty : reader.GetString(12)
             });
         }
 
@@ -1531,11 +1536,12 @@ public sealed class SpaceRepository
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, SpaceId, TopicId, SenderId, SenderUsername,
-                   Nonce, Tag, Ciphertext, Signature, SentAtUnixMs,
-                   EditedAtUnixMs, IsPinned
-            FROM SpaceMessages
-            WHERE SpaceId = $spaceId AND Id = $id
+            SELECT m.Id, m.SpaceId, m.TopicId, m.SenderId, m.SenderUsername,
+                   m.Nonce, m.Tag, m.Ciphertext, m.Signature, m.SentAtUnixMs,
+                   m.EditedAtUnixMs, m.IsPinned, COALESCE(u.SigningPublicKey, '')
+            FROM SpaceMessages m
+            LEFT JOIN Users u ON u.Id = m.SenderId
+            WHERE m.SpaceId = $spaceId AND m.Id = $id
             LIMIT 1;
             """;
         command.Parameters.AddWithValue("$spaceId", spaceId);
@@ -1702,7 +1708,8 @@ public sealed class SpaceRepository
         Signature = reader.GetString(8),
         SentAtUnixMs = reader.GetInt64(9),
         EditedAtUnixMs = reader.GetInt64(10),
-        IsPinned = reader.GetInt64(11) != 0
+        IsPinned = reader.GetInt64(11) != 0,
+        SigningPublicKey = reader.IsDBNull(12) ? string.Empty : reader.GetString(12)
     };
 
     /// <summary>Загружает реакции для списка сообщений одним запросом.</summary>

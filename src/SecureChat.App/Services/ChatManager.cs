@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using Microsoft.Maui.ApplicationModel;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -92,6 +94,9 @@ public sealed class ChatManager
     public event Action<StoredMessage, string>? IncomingMessage;
     public event Action<string>? MessageDeleted;
     public event Action<string, string>? MessageStatusChanged;
+    public ObservableCollection<MediaTransferVm> ActiveTransfers { get; } = new();
+    public event Action? TransfersChanged;
+
     public event Action<string, string>? MessageMediaChanged;
 
     /// <summary>Прогресс загрузки вложения: идентификатор, чат, скачано байт, всего байт.</summary>
@@ -797,11 +802,24 @@ public sealed class ChatManager
     public Task<byte[]?> GetLocalMediaAsync(string messageId) =>
         _localStore.LoadMediaAsync(messageId);
 
+    /// <summary>Потоково расшифровывает локальное вложение v2 в файл кеша.</summary>
+    public Task<bool> ExportLocalMediaAsync(string messageId, string destinationPath, CancellationToken cancellationToken = default) =>
+        _localStore.ExportMediaFileAsync(messageId, destinationPath, cancellationToken);
+
+    /// <summary>Сохраняет сгенерированное превью видео в локальную историю.</summary>
+    public Task<bool> SaveMessageThumbnailAsync(
+        string username,
+        string messageId,
+        string thumbnailBase64,
+        int width,
+        int height) =>
+        _localStore.SaveMessageThumbnailAsync(username, messageId, thumbnailBase64, width, height);
+
     /// <summary>
     /// Загружает вложение с сервера, если его ещё нет локально. Повторный
     /// вызов для того же сообщения переиспользует уже идущую загрузку.
     /// </summary>
-    public Task EnsureMediaAsync(string username, string messageId, bool manual = false)
+    public Task EnsureMediaAsync(string username, string messageId, bool manual = false, bool force = false)
     {
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(messageId))
         {
@@ -817,7 +835,7 @@ public sealed class ChatManager
 
         return _mediaDownloads.GetOrAdd(
             messageId,
-            _ => DownloadMediaCoreAsync(username, messageId));
+            _ => DownloadMediaCoreAsync(username, messageId, force));
     }
 
     /// <summary>Обновляет аватар/ник контакта с сервера (после смены профиля другим устройством).</summary>
@@ -1579,7 +1597,7 @@ public sealed class ChatManager
             ? Convert.ToBase64String(thumbBytes)
             : null;
 
-        var encryptedMedia = await Task.Run(() => MediaCrypto.Encrypt(data, mediaId), cancellationToken);
+        var encryptedMedia = await Task.Run(() => PlatformMediaCrypto.Encrypt(data, mediaId), cancellationToken);
 
         // Сохраняем и расшифрованный файл для просмотра, и шифротекст для
         // отправки. Если связи нет, шифротекст останется на устройстве
@@ -1705,16 +1723,17 @@ public sealed class ChatManager
         await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
     }
 
-    private async Task DownloadMediaCoreAsync(string username, string messageId)
+    private async Task DownloadMediaCoreAsync(string username, string messageId, bool force = false)
     {
         var cts = new CancellationTokenSource();
         _mediaDownloadCts[messageId] = cts;
+        MediaTransferVm? transfer = null;
 
         try
         {
             var message = await _localStore.GetMessageAsync(username, messageId);
             if (message is null ||
-                message.MediaDownloaded ||
+                (message.MediaDownloaded && !force) ||
                 string.IsNullOrWhiteSpace(message.MediaId) ||
                 !_session.IsAuthenticated ||
                 !_chatService.IsConnected)
@@ -1722,26 +1741,46 @@ public sealed class ChatManager
                 return;
             }
 
+            CrashLog.Step(
+                $"media:dl start id={messageId} size={message.MediaSize} ct={message.ContentType}");
+
+            transfer = new MediaTransferVm(
+                messageId,
+                username,
+                message.FileName ?? string.Empty,
+                message.MediaSize);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                ActiveTransfers.Add(transfer);
+                TransfersChanged?.Invoke();
+            });
+
             var progress = new Progress<long>(downloaded =>
+            {
+                MainThread.BeginInvokeOnMainThread(() => transfer.Update(downloaded));
                 MessageMediaProgress?.Invoke(
                     messageId,
                     username,
                     downloaded,
-                    message.MediaSize > 0 ? message.MediaSize : 0));
+                    message.MediaSize > 0 ? message.MediaSize : 0);
+            });
 
-            var ciphertext = await _apiClient.DownloadMediaAsync(
+            byte[]? ciphertext = await _apiClient.DownloadMediaAsync(
                 _session.ServerUrl,
                 _session.Token!,
                 message.MediaId,
                 progress,
                 cts.Token);
+            CrashLog.Step($"media:dl downloaded len={ciphertext?.Length}");
 
-            var plaintext = await Task.Run(() => MediaCrypto.Decrypt(
+            var plaintext = await Task.Run(() => PlatformMediaCrypto.Decrypt(
                 message.MediaId,
-                ciphertext,
+                ciphertext!,
                 message.MediaKey,
                 message.MediaNonce,
                 message.MediaTag));
+            ciphertext = null;
+            CrashLog.Step($"media:dl decrypted len={plaintext.Length}");
 
             if (message.MediaSize > 0 && plaintext.LongLength != message.MediaSize)
             {
@@ -1750,6 +1789,7 @@ public sealed class ChatManager
 
             if (await _localStore.SaveMessageMediaAsync(username, messageId, plaintext))
             {
+                CrashLog.Step("media:dl saved");
                 MessageMediaChanged?.Invoke(messageId, username);
             }
         }
@@ -1768,6 +1808,7 @@ public sealed class ChatManager
         }
         catch (Exception ex)
         {
+            CrashLog.Write(ex);
             if (_chatService.IsConnected)
             {
                 Error?.Invoke(string.Format(
@@ -1777,6 +1818,15 @@ public sealed class ChatManager
         }
         finally
         {
+            if (transfer is not null)
+            {
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    ActiveTransfers.Remove(transfer);
+                    TransfersChanged?.Invoke();
+                });
+            }
+
             _mediaDownloads.TryRemove(messageId, out _);
             _mediaDownloadCts.TryRemove(messageId, out var source);
             source?.Dispose();
@@ -1861,21 +1911,8 @@ public sealed class ChatManager
         }
     }
 
-    private static string SanitizeFileName(string fileName)
-    {
-        var name = Path.GetFileName(fileName.Trim());
-        if (string.IsNullOrWhiteSpace(name))
-        {
-            name = "file";
-        }
-
-        foreach (var invalid in Path.GetInvalidFileNameChars())
-        {
-            name = name.Replace(invalid, '_');
-        }
-
-        return name.Length <= 200 ? name : name[..200];
-    }
+    private static string SanitizeFileName(string fileName) =>
+        AttachmentSafety.SanitizeFileName(fileName);
 
     private static string BuildMediaPreview(string kind, string fileName) =>
         kind switch
@@ -1999,6 +2036,7 @@ public sealed class ChatManager
                     }
                     catch (CryptographicException)
                     {
+                        CrashLog.Security("e2e", "signature_or_decrypt_failed");
                         Error?.Invoke(
                             "Не удалось проверить подпись входящего сообщения. Сообщение отклонено.");
                         return;
@@ -2022,6 +2060,7 @@ public sealed class ChatManager
 
                     if (!signedByNewKey)
                     {
+                        CrashLog.Security("e2e", "signature_invalid_after_key_change");
                         Error?.Invoke(
                             "Не удалось проверить подпись входящего сообщения. Сообщение отклонено.");
                         return;
@@ -2030,6 +2069,7 @@ public sealed class ChatManager
                     // Ключ действительно сменился. Помечаем и НЕ сохраняем сообщение,
                     // НЕ шлём ACK — конверт останется на сервере до подтверждения.
                     await _localStore.MarkKeysChangedAsync(envelope.SenderUsername);
+                    CrashLog.Security("e2e", "contact_key_changed");
                     Error?.Invoke(
                         "Ключ контакта изменился. Сверьте отпечаток с собеседником, " +
                         "затем подтвердите его в чате. Сообщение пока не показывается.");
@@ -2055,11 +2095,16 @@ public sealed class ChatManager
                 media = payload.Media;
                 if (media is null || !IsValidMedia(media))
                 {
+                    CrashLog.Security("media", "incoming_media_validation_rejected");
                     Error?.Invoke("Получено сообщение с некорректным вложением. Оно отклонено.");
                     return;
                 }
 
                 media.FileName = SanitizeFileName(media.FileName);
+                if (AttachmentSafety.IsDangerous(media.FileName, media.ContentType, out var dangerReason))
+                {
+                    CrashLog.Security("media", $"incoming_dangerous_attachment reason={dangerReason}");
+                }
             }
 
             conversation = fetchedProfile is null

@@ -88,6 +88,9 @@ public sealed class SpaceMemberDto
     public bool CanPost { get; set; } = true;
     public string OnlineStatus { get; set; } = "Онлайн";
 
+    /// <summary>Версия TOFU-ключа подписи отправителя сообщения пространства.</summary>
+    public string SigningPublicKey { get; set; } = string.Empty;
+
     /// <summary>До какого времени участнику запрещено писать (Unix мс); 0 — не замучен.</summary>
     public long MutedUntilUnixMs { get; set; }
 }
@@ -148,6 +151,9 @@ public sealed class SpaceMessageDto
     public long EditedAtUnixMs { get; set; }
     public bool IsPinned { get; set; }
     public List<Reaction> Reactions { get; set; } = new();
+
+    /// <summary>TOFU-ключ подписи отправителя, нужен клиенту для локальной проверки подписи.</summary>
+    public string SigningPublicKey { get; set; } = string.Empty;
 
     /// <summary>Сколько участников просмотрели пост канала.</summary>
     public int ViewCount { get; set; }

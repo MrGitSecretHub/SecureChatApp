@@ -237,6 +237,7 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public bool IsImage => Kind == MessageKinds.Image;
     public bool IsFile => Kind == MessageKinds.File;
+    public bool ShowFileCard => IsFile && !IsVideoFile;
     public bool IsVoice => Kind == MessageKinds.Voice;
     public bool IsVideoCircle => Kind == MessageKinds.VideoCircle;
 
@@ -262,6 +263,14 @@ public sealed class MessageVm : INotifyPropertyChanged
     public bool ShowVideoFallback => IsVideoOversize;
 
     public bool IsVideoPending => IsVideoMedia && !IsVideoOversize && VideoBytes is null;
+
+    /// <summary>Карточка видео с превью первого кадра, пока встроенный плеер не готов.</summary>
+    public bool ShowVideoCard => IsVideoFile && !IsVideoReady;
+    public ImageSource? VideoThumbnailSource => _thumbnailSource;
+    public bool HasVideoThumbnail => IsVideoFile && _thumbnailSource is not null;
+    public bool ShowVideoAction => ShowVideoCard && !IsMediaDownloading;
+    public bool ShowVideoPlayIcon => ShowVideoCard && !IsMediaDownloading;
+    public string VideoActionText => ActionButtonText;
 
     /// <summary>Иконка вложения по виду: фото, видео, голосовое, кружок, аудио, документ.</summary>
     public string MediaIcon => Kind switch
@@ -400,6 +409,8 @@ public sealed class MessageVm : INotifyPropertyChanged
             Notify(nameof(ShowMediaDownloadText));
             Notify(nameof(MediaProgress));
             Notify(nameof(MediaProgressText));
+            Notify(nameof(ShowVideoAction));
+            Notify(nameof(ShowVideoPlayIcon));
             return;
         }
 
@@ -411,6 +422,8 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(ShowMediaDownloadText));
         Notify(nameof(MediaProgress));
         Notify(nameof(MediaProgressText));
+        Notify(nameof(ShowVideoAction));
+        Notify(nameof(ShowVideoPlayIcon));
     }
 
     /// <summary>Длительность видео из mp4-заголовка, «ММ:СС»; пусто — неизвестна.</summary>
@@ -433,6 +446,9 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(VideoBytes));
         Notify(nameof(IsVideoReady));
         Notify(nameof(IsVideoPending));
+        Notify(nameof(ShowVideoCard));
+        Notify(nameof(ShowVideoAction));
+        Notify(nameof(ShowVideoPlayIcon));
         Notify(nameof(VideoDurationText));
         Notify(nameof(HasVideoDuration));
     }
@@ -781,9 +797,14 @@ public sealed class MessageVm : INotifyPropertyChanged
             {
                 Notify(nameof(IsFilePending));
                 Notify(nameof(ActionButtonText));
+                Notify(nameof(VideoActionText));
+                Notify(nameof(ShowVideoAction));
+                Notify(nameof(CanOpenFile));
             }
         }
     }
+
+    public void SetMediaDownloaded(bool value) => MediaDownloaded = value;
 
     public bool IsPinned
     {
@@ -1191,6 +1212,9 @@ public sealed class MessageVm : INotifyPropertyChanged
             Notify(nameof(DisplayImageSource));
             Notify(nameof(IsImageReady));
             Notify(nameof(IsImagePending));
+            Notify(nameof(VideoThumbnailSource));
+            Notify(nameof(HasVideoThumbnail));
+            Notify(nameof(ShowVideoCard));
         }
     }
 
