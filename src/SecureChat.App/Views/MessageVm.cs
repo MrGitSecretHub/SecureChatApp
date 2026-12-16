@@ -34,7 +34,7 @@ public sealed class MessageVm : INotifyPropertyChanged
             return AvatarImageCache.GetOrAdd(base64, static b =>
             {
                 var bytes = Convert.FromBase64String(b);
-                return ImageSource.FromStream(() => new MemoryStream(bytes));
+                return SafeImageSource.FromStream(() => new MemoryStream(bytes));
             });
         }
         catch { return null; }
@@ -1205,7 +1205,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     public void SetThumbnailBytes(byte[] bytes)
     {
         if (Set(ref _thumbnailSource,
-                ImageSource.FromStream(() => new MemoryStream(bytes)),
+                SafeImageSource.FromStream(() => new MemoryStream(bytes)),
                 nameof(ThumbnailSource)))
         {
             Notify(nameof(HasThumbnail));
@@ -1235,7 +1235,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Картинка по байтам: ImageSource + хранение GIF-байтов для GifWebView.</summary>
     public void SetImageBytes(byte[] bytes)
     {
-        SetImage(ImageSource.FromStream(() => new MemoryStream(bytes)));
+        SetImage(SafeImageSource.FromStream(() => new MemoryStream(bytes)));
         if (IsAnimatedGif)
         {
             _gifBytes = bytes;

@@ -242,7 +242,7 @@ public sealed class StoryCreatePage : ContentPage
                 return;
             }
             _image = Convert.ToBase64String(bytes);
-            _preview.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+            _preview.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
             _removePhoto.IsVisible = true;
         }
         catch (Exception ex)

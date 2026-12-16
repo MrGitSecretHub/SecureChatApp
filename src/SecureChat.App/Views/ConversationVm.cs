@@ -32,7 +32,7 @@ public sealed class ConversationVm : INotifyPropertyChanged
         try
         {
             return AvatarCache.GetOrAdd(base64, static b =>
-                ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
+                SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
         }
         catch { return null; }
     }

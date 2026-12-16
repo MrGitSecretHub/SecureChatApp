@@ -177,7 +177,7 @@ public partial class GifPickerView : ContentView
 
         if (cell.BytesProvider is not null)
         {
-            image.Source = ImageSource.FromStream(() =>
+            image.Source = SafeImageSource.FromStream(() =>
                 new MemoryStream(cell.BytesProvider()));
         }
         else if (cell.Remote is not null)

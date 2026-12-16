@@ -104,7 +104,7 @@ public partial class UserProfilePage : ContentPage
         try
         {
             var bytes = Convert.FromBase64String(_avatars[_avatarIndex]);
-            AvatarImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+            AvatarImage.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
         }
         catch { }
     }
@@ -141,7 +141,7 @@ public partial class UserProfilePage : ContentPage
             try
             {
                 var bytes = Convert.FromBase64String(profile.CoverBase64);
-                CoverImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+                CoverImage.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
                 CoverImage.IsVisible = true;
             }
             catch { }
@@ -164,7 +164,7 @@ public partial class UserProfilePage : ContentPage
             try
             {
                 var bytes = Convert.FromBase64String(profile.AvatarBase64!);
-                AvatarImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+                AvatarImage.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
             }
             catch (FormatException)
             {
@@ -211,7 +211,7 @@ public partial class UserProfilePage : ContentPage
                         var bytes = Convert.FromBase64String(item.ImageBase64);
                         content.Content = new Image
                         {
-                            Source = ImageSource.FromStream(() => new MemoryStream(bytes)),
+                            Source = SafeImageSource.FromStream(() => new MemoryStream(bytes)),
                             Aspect = Aspect.AspectFill
                         };
                     }

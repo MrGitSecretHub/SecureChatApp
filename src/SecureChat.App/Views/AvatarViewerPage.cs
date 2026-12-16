@@ -1,3 +1,4 @@
+using SecureChat.App.Services;
 namespace SecureChat.App.Views;
 
 /// <summary>
@@ -114,7 +115,7 @@ public sealed class AvatarViewerPage : ContentPage
         try
         {
             var bytes = Convert.FromBase64String(_avatars[_index]);
-            _image.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+            _image.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
         }
         catch { }
         var many = _avatars.Count > 1;

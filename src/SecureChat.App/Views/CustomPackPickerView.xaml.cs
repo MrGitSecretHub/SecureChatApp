@@ -66,7 +66,7 @@ public partial class CustomPackPickerView : ContentView
                         IsGif = CustomPackService.KindForFile(item.FileName, item.ContentType)
                             == CustomPackService.GifPackKind,
                         Bytes = copy,
-                        Preview = ImageSource.FromStream(() => new MemoryStream(copy)),
+                        Preview = SafeImageSource.FromStream(() => new MemoryStream(copy)),
                     });
                 }
             }

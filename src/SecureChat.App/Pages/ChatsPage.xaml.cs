@@ -734,7 +734,7 @@ public partial class ChatsPage : ContentPage
                 {
                     try
                     {
-                        btn.ImageSource = ImageSource.FromStream(() =>
+                        btn.ImageSource = SafeImageSource.FromStream(() =>
                             new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
                         btn.Text = string.Empty;
                     }

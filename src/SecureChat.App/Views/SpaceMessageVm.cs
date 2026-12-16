@@ -659,7 +659,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
 
     public void SetImageBytes(byte[] bytes)
     {
-        ImageSource = ImageSource.FromStream(() => new MemoryStream(bytes));
+        ImageSource = SafeImageSource.FromStream(() => new MemoryStream(bytes));
         OnPropertyChanged(nameof(IsImageReady));
         OnPropertyChanged(nameof(IsImagePending));
         OnPropertyChanged(nameof(CanRetryImage));

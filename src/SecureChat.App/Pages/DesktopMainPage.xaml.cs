@@ -279,7 +279,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 {
                     try
                     {
-                        btn.ImageSource = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
+                        btn.ImageSource = SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
                         btn.Text = string.Empty;
                     }
                     catch (FormatException) { }
@@ -415,7 +415,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         if (!string.IsNullOrEmpty(_session.AvatarBase64))
         {
-            HeaderAvatar.Source = ImageSource.FromStream(() =>
+            HeaderAvatar.Source = SafeImageSource.FromStream(() =>
                 new MemoryStream(Convert.FromBase64String(_session.AvatarBase64)));
         }
         else
@@ -1433,7 +1433,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             if (string.IsNullOrWhiteSpace(base64)) return;
             var bytes = Convert.FromBase64String(base64!);
             MainThread.BeginInvokeOnMainThread(() =>
-                ToastAvatar.Source = ImageSource.FromStream(() => new MemoryStream(bytes)));
+                ToastAvatar.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes)));
         }
         catch { }
     }

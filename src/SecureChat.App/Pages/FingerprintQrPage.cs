@@ -1,3 +1,4 @@
+using SecureChat.App.Services;
 using QRCoder;
 
 namespace SecureChat.App.Pages;
@@ -19,7 +20,7 @@ public sealed class FingerprintQrPage : ContentPage
             var png = new PngByteQRCode(data).GetGraphic(12);
             qrImage = new Image
             {
-                Source = ImageSource.FromStream(() => new MemoryStream(png)),
+                Source = SafeImageSource.FromStream(() => new MemoryStream(png)),
                 WidthRequest = 260,
                 HeightRequest = 260,
                 HorizontalOptions = LayoutOptions.Center

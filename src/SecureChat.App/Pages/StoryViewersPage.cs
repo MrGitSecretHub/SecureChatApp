@@ -57,7 +57,7 @@ public sealed class StoryViewersPage : ContentPage
                 var bytes = Convert.FromBase64String(avatarBase64);
                 avatar.Content = new Image
                 {
-                    Source = ImageSource.FromStream(() => new MemoryStream(bytes)),
+                    Source = SafeImageSource.FromStream(() => new MemoryStream(bytes)),
                     Aspect = Aspect.AspectFill
                 };
             }

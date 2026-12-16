@@ -54,7 +54,7 @@ public partial class ImageViewerPage : ContentPage
         }
         else
         {
-            Image.Source = ImageSource.FromStream(() => new MemoryStream(imageBytes, writable: false));
+            Image.Source = SafeImageSource.FromStream(() => new MemoryStream(imageBytes, writable: false));
         }
     }
 

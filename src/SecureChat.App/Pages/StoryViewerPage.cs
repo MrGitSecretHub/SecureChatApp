@@ -372,7 +372,7 @@ public sealed class StoryViewerPage : ContentPage
         _avatar.IsVisible = avatarSource is not null;
         if (avatarSource is not null)
         {
-            try { _avatar.Source = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(avatarSource))); }
+            try { _avatar.Source = SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(avatarSource))); }
             catch (FormatException) { _avatar.IsVisible = false; }
         }
 
@@ -421,7 +421,7 @@ public sealed class StoryViewerPage : ContentPage
             {
                 // Не обнуляем Source заранее: иначе между историями
                 // появляется пустой кадр.
-                _image.Source = ImageSource.FromStream(
+                _image.Source = SafeImageSource.FromStream(
                     () => new MemoryStream(Convert.FromBase64String(story.ImageBase64)));
                 _image.Opacity = 0;
                 _ = UiMotion.ShowAsync(_image, UiMotion.Fast);

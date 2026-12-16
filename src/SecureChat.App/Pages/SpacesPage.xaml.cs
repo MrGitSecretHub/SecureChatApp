@@ -121,7 +121,7 @@ public partial class SpacesPage : ContentPage
                 {
                     try
                     {
-                        btn.ImageSource = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
+                        btn.ImageSource = SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
                         btn.Text = string.Empty;
                     }
                     catch (FormatException) { }

@@ -204,7 +204,7 @@ public sealed class DiscoverPage : ContentPage
                 var bytes = Convert.FromBase64String(avatarBase64);
                 avatar = new Image
                 {
-                    Source = ImageSource.FromStream(() => new MemoryStream(bytes)),
+                    Source = SafeImageSource.FromStream(() => new MemoryStream(bytes)),
                     Aspect = Aspect.AspectFill,
                     WidthRequest = 40,
                     HeightRequest = 40

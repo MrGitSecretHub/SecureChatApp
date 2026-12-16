@@ -1488,7 +1488,7 @@ public partial class ChatView : ContentView
         if (string.IsNullOrWhiteSpace(base64)) return null;
         return AvatarImageCache.GetOrAdd(base64, static b =>
         {
-            try { return ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))); }
+            try { return SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))); }
             catch { return null!; }
         }) as ImageSource;
     }
@@ -1551,7 +1551,7 @@ public partial class ChatView : ContentView
         try
         {
             var bytes = Convert.FromBase64String(_profileAvatars[_profileAvatarIndex]);
-            ProfileAvatar.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+            ProfileAvatar.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
         }
         catch { }
     }
@@ -4851,7 +4851,7 @@ public partial class ChatView : ContentView
         try
         {
             var bytes = Convert.FromBase64String(base64);
-            return ImageSource.FromStream(() => new MemoryStream(bytes));
+            return SafeImageSource.FromStream(() => new MemoryStream(bytes));
         }
         catch (FormatException)
         {

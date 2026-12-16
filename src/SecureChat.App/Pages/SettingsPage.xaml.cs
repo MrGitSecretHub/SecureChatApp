@@ -85,7 +85,7 @@ public partial class SettingsPage : ContentPage
         {
             var base64 = avatar;
             AvatarImage.Source = AvatarImageCache.GetOrAdd(base64, static b =>
-                ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
+                SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
         }
         else
         {
@@ -1109,7 +1109,7 @@ public partial class SettingsPage : ContentPage
             await SyncProfileAsync(throwOnError: true);
 
             // Показываем новый аватар только после успешного сохранения.
-            AvatarImage.Source = ImageSource.FromStream(() => new MemoryStream(data));
+            AvatarImage.Source = SafeImageSource.FromStream(() => new MemoryStream(data));
         }
         catch (Exception ex)
         {

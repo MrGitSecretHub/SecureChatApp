@@ -26,7 +26,7 @@ public sealed class SearchUserVm
     public ImageSource? AvatarSource =>
         string.IsNullOrWhiteSpace(AvatarBase64)
             ? null
-            : ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(AvatarBase64)));
+            : SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(AvatarBase64)));
 
     public bool HasAvatar => AvatarSource is not null;
 
