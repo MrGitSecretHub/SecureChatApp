@@ -114,6 +114,47 @@
                 </VerticalStackLayout>
             </Border>
 
+            <!-- Приглашение по ссылке -->
+            <Border Style="{DynamicResource Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="{DynamicResource rs_135}" Style="{DynamicResource H2}" />
+                    <Label Text="{DynamicResource invite_link_hint}"
+                           Style="{DynamicResource Caption}" />
+                    <Entry x:Name="InviteLinkEntry"
+                           IsReadOnly="True"
+                           IsVisible="False"
+                           FontSize="12" />
+                    <Button x:Name="CreateInviteButton"
+                            Text="{DynamicResource invite_link_get}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnCreateInviteClicked" />
+                    <Grid x:Name="InviteShareRow"
+                          ColumnDefinitions="*,*,*"
+                          ColumnSpacing="8"
+                          IsVisible="False">
+                        <Button Grid.Column="0"
+                                Text="{DynamicResource qr_share}"
+                                Style="{DynamicResource PrimaryButton}"
+                                Clicked="OnShareInviteClicked" />
+                        <Button Grid.Column="1"
+                                Text="{DynamicResource common_copy}"
+                                Style="{DynamicResource SecondaryButton}"
+                                Clicked="OnCopyInviteClicked" />
+                        <Button Grid.Column="2"
+                                x:Name="SmsInviteButton"
+                                Text="{DynamicResource invite_sms}"
+                                Style="{DynamicResource SecondaryButton}"
+                                IsVisible="False"
+                                Clicked="OnSmsInviteClicked" />
+                    </Grid>
+                    <Button x:Name="RevokeInviteButton"
+                            Text="{DynamicResource invite_link_revoke}"
+                            Style="{DynamicResource GhostButton}"
+                            IsVisible="False"
+                            Clicked="OnRevokeInviteClicked" />
+                </VerticalStackLayout>
+            </Border>
+
             <!-- Участники -->
             <Border Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="10">

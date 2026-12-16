@@ -2,6 +2,7 @@ using SecureChat.App.Pages;
 using SecureChat.App.Services;
 using SecureChat.Core.Serialization;
 #if WINDOWS
+using Microsoft.Win32;
 using SecureChat.App.WinUI;
 #endif
 
@@ -27,6 +28,53 @@ public partial class App : Application
     private const string ProxyKey = "net.proxy";
     private const string CustomThemesKey = "ui.customThemes";
     private const string ActiveCustomThemeKey = "ui.activeCustomTheme";
+
+    public static string? PendingInviteToken { get; private set; }
+    public static string? PendingChatUsername { get; private set; }
+    public static event Action? PendingLinkChanged;
+
+    public static bool HasPendingLink =>
+        !string.IsNullOrWhiteSpace(PendingInviteToken) ||
+        !string.IsNullOrWhiteSpace(PendingChatUsername);
+
+    /// <summary>Разбирает входящую ссылку securechat:// или https://.../invite|u/...</summary>
+    public static bool HandleIncomingLink(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var changed = false;
+        if (DeepLink.TryParseInviteToken(raw, out var token))
+        {
+            PendingInviteToken = token;
+            PendingChatUsername = null;
+            changed = true;
+        }
+        else if (DeepLink.TryParseUserLink(raw, out var username))
+        {
+            PendingChatUsername = username;
+            PendingInviteToken = null;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            MainThread.BeginInvokeOnMainThread(() => PendingLinkChanged?.Invoke());
+        }
+
+        return changed;
+    }
+
+    public static (string? InviteToken, string? Username) TakePendingLink()
+    {
+        var invite = PendingInviteToken;
+        var username = PendingChatUsername;
+        PendingInviteToken = null;
+        PendingChatUsername = null;
+        return (invite, username);
+    }
 
     /// <summary>Пресеты акцентного цвета в духе Telegram / Discord / Signal.</summary>
     public static readonly (string Name, string Color)[] AccentPresets =
@@ -769,9 +817,48 @@ public partial class App : Application
         }
     }
 
+#if WINDOWS
+    private static void RegisterUriScheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\securechat");
+            if (key is null) return;
+            key.SetValue(string.Empty, "URL:SecureChat Protocol");
+            key.SetValue("URL Protocol", string.Empty);
+            using var command = key.CreateSubKey(@"shell\open\command");
+            command?.SetValue(string.Empty, $"\"{Environment.ProcessPath}\" \"%1\"");
+        }
+        catch
+        {
+            // Регистрация протокола не критична для работы приложения.
+        }
+    }
+#endif
+
     protected override Window CreateWindow(IActivationState? activationState)
     {
         AppServices.Get<NotificationService>().Initialize();
+
+#if WINDOWS
+        RegisterUriScheme();
+        try
+        {
+            foreach (var arg in Environment.GetCommandLineArgs().Skip(1))
+            {
+                if (arg.StartsWith("securechat:", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Contains("/invite/", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Contains("/u/", StringComparison.OrdinalIgnoreCase))
+                {
+                    HandleIncomingLink(arg);
+                }
+            }
+        }
+        catch
+        {
+            // Некорректные аргументы запуска игнорируем.
+        }
+#endif
 
         var window = new Window(new NavigationPage(AppServices.Get<LoginPage>()))
         {

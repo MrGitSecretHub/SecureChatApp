@@ -23,6 +23,95 @@ public static class DeepLink
 {
     private const string Scheme = "securechat";
 
+    /// <summary>Публичная ссылка-приглашение в пространство.</summary>
+    public static string BuildInviteLink(string serverUrl, string token) =>
+        $"{serverUrl.TrimEnd('/')}/invite/{Uri.EscapeDataString(token)}";
+
+    /// <summary>Публичная ссылка на личный чат с пользователем.</summary>
+    public static string BuildUserLink(string serverUrl, string username) =>
+        $"{serverUrl.TrimEnd('/')}/u/{Uri.EscapeDataString(username)}";
+
+    /// <summary>Ссылка для приглашения нового пользователя в приложение.</summary>
+    public const string AppInviteLink =
+        "https://github.com/MrGitSecretHub/SecureChatApp/releases/latest";
+
+    public static bool TryParseInviteToken(string? raw, out string token)
+    {
+        token = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var text = raw.Trim();
+        if (text.StartsWith($"{Scheme}://invite/", StringComparison.OrdinalIgnoreCase))
+        {
+            return Accept(text[$"{Scheme}://invite/".Length..], out token);
+        }
+
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
+        var segments = uri.AbsolutePath
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(Uri.UnescapeDataString)
+            .ToArray();
+        return segments.Length >= 2 &&
+               string.Equals(segments[0], "invite", StringComparison.OrdinalIgnoreCase) &&
+               Accept(segments[1], out token);
+    }
+
+    public static bool TryParseUserLink(string? raw, out string username)
+    {
+        username = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var text = raw.Trim();
+        if (text.StartsWith($"{Scheme}://u/", StringComparison.OrdinalIgnoreCase))
+        {
+            username = CleanSegment(text[$"{Scheme}://u/".Length..]);
+            return username.Length > 0;
+        }
+
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
+        var segments = uri.AbsolutePath
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(Uri.UnescapeDataString)
+            .ToArray();
+        if (segments.Length < 2 ||
+            !string.Equals(segments[0], "u", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        username = segments[1].Trim().TrimStart('@');
+        return username.Length is > 0 and <= 64;
+    }
+
+    private static bool Accept(string raw, out string token)
+    {
+        token = CleanSegment(raw);
+        return token.Length is >= 8 and <= 96 &&
+               token.All(c => char.IsLetterOrDigit(c) || c is '-' or '_');
+    }
+
+    private static string CleanSegment(string raw)
+    {
+        var cut = raw.IndexOfAny(new[] { '?', '#', '/' });
+        return (cut >= 0 ? raw[..cut] : raw).Trim().TrimEnd('/');
+    }
+
     public static string BuildMessageLink(string chatKind, string chatId, string messageId,
         string? topicId = null)
     {

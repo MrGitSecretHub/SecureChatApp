@@ -1303,5 +1303,19 @@
   "ai_empty_reply": "O assistente retornou uma resposta vazia.",
   "ai_model_changed_new_chat": "Modelo alterado — nova conversa iniciada.",
   "browser_start_caption": "Introduza um endereço ou uma pesquisa. Os links dos chats abrem aqui.",
-  "browser_error_caption": "Verifique o endereço e a ligação e tente novamente."
+  "browser_error_caption": "Verifique o endereço e a ligação e tente novamente.",
+  "invite_my_chat": "Meu link de bate-papo",
+  "invite_app": "Convidar para SecureChat",
+  "invite_open_link": "Abrir link",
+  "invite_open_hint": "Cole um link de convite ou de bate-papo.",
+  "invite_app_text": "Junte-se a mim no SecureChat: {0}",
+  "invite_chat_text": "Envie-me uma mensagem no SecureChat: {0}",
+  "invite_space_text": "Junte-se a \"{0}\" no SecureChat: {1}",
+  "invite_link_hint": "Qualquer pessoa com o link pode ingressar neste espaço.",
+  "invite_link_get": "Obter link de convite",
+  "invite_link_revoke": "Revogar link",
+  "invite_invalid": "Este convite é inválido ou revogado.",
+  "invite_join_confirm": "Participar de \"{0}\"?",
+  "invite_copy_app_link": "Copiar link do aplicativo",
+  "invite_sms": "Convidar por SMS"
 }

@@ -18,7 +18,7 @@ public sealed class ConversationVm : INotifyPropertyChanged
     private ImageSource? _avatarSource;
     private string? _avatarBase64;
     private string _onlineStatus = "Онлайн";
-    private string _onlineStatusColor = "#3BA55D";
+    private string _onlineStatusColor = string.Empty;
     private bool _isArchived;
     private bool _isMuted;
 
@@ -55,7 +55,16 @@ public sealed class ConversationVm : INotifyPropertyChanged
     public bool HasUnread
     {
         get => _hasUnread;
-        set => Set(ref _hasUnread, value, nameof(HasUnread));
+        set
+        {
+            var changed = _hasUnread != value;
+            Set(ref _hasUnread, value, nameof(HasUnread));
+            if (changed)
+            {
+                Notify(nameof(NameWeight));
+                Notify(nameof(PreviewColor));
+            }
+        }
     }
     public bool KeysChanged
     {
@@ -91,7 +100,12 @@ public sealed class ConversationVm : INotifyPropertyChanged
     public string OnlineStatusColor
     {
         get => _onlineStatusColor;
-        set => Set(ref _onlineStatusColor, value, nameof(OnlineStatusColor));
+        set
+        {
+            var changed = _onlineStatusColor != value;
+            Set(ref _onlineStatusColor, value, nameof(OnlineStatusColor));
+            if (changed) Notify(nameof(PresenceColor));
+        }
     }
     public bool IsSelected
     {
@@ -108,6 +122,39 @@ public sealed class ConversationVm : INotifyPropertyChanged
         get => _isMuted;
         set => Set(ref _isMuted, value, nameof(IsMuted));
     }
+
+    /// <summary>Имя жирное, если есть непрочитанные сообщения.</summary>
+    public FontAttributes NameWeight => HasUnread
+        ? FontAttributes.Bold
+        : FontAttributes.None;
+
+    /// <summary>Превью не тускнеет, пока есть непрочитанные.</summary>
+    public Color PreviewColor => HasUnread
+        ? Res("TextPrimary")
+        : Res("TextMuted");
+
+    /// <summary>Отсутствие данных о присутствии — серый, а не зелёный.</summary>
+    public Color PresenceColor
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(_onlineStatusColor))
+            {
+                try { return Color.FromArgb(_onlineStatusColor); }
+                catch { }
+            }
+
+            return Res("OfflineDot");
+        }
+    }
+
+    public Color InitialColor => Res("AccentText");
+
+    private static Color Res(string key) =>
+        (Color)Application.Current!.Resources[key];
+
+    private void Notify(string property) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(property));
 
     public static ConversationVm From(StoredConversation source) => new()
     {
@@ -130,7 +177,7 @@ public sealed class ConversationVm : INotifyPropertyChanged
         AvatarBase64 = source.AvatarBase64,
         TimeText = FormatTime(source.LastMessageAtUnixMs),
         OnlineStatus = SecureChat.App.Services.PresenceText.Format(source.LastSeenUnixMs),
-        OnlineStatusColor = source.OnlineStatusColor ?? "#3BA55D"
+        OnlineStatusColor = source.OnlineStatusColor ?? string.Empty
     };
 
     /// <summary>
@@ -145,7 +192,7 @@ public sealed class ConversationVm : INotifyPropertyChanged
         var time = FormatTime(source.LastMessageAtUnixMs);
         var unread = source.UnreadCount > 99 ? "99+" : source.UnreadCount.ToString();
         var online = SecureChat.App.Services.PresenceText.Format(source.LastSeenUnixMs);
-        var onlineColor = source.OnlineStatusColor ?? "#3BA55D";
+        var onlineColor = source.OnlineStatusColor ?? string.Empty;
         var avatarSource = !string.IsNullOrEmpty(source.AvatarBase64)
             ? GetAvatar(source.AvatarBase64)
             : null;

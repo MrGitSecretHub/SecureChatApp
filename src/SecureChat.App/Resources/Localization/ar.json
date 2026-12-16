@@ -1303,5 +1303,19 @@
   "ai_empty_reply": "أعاد المساعد إجابة فارغة.",
   "ai_model_changed_new_chat": "تم تغيير النموذج — بدأت محادثة جديدة.",
   "browser_start_caption": "أدخل عنوانًا أو عبارة بحث. تُفتح روابط الدردشات هنا.",
-  "browser_error_caption": "تحقق من العنوان والاتصال ثم أعد المحاولة."
+  "browser_error_caption": "تحقق من العنوان والاتصال ثم أعد المحاولة.",
+  "invite_my_chat": "رابط الدردشة الخاص بي",
+  "invite_app": "دعوة إلى SecureChat",
+  "invite_open_link": "فتح الرابط",
+  "invite_open_hint": "الصق رابط الدعوة أو رابط الدردشة.",
+  "invite_app_text": "انضم إلي في SecureChat: {0}",
+  "invite_chat_text": "أرسل لي رسالة على SecureChat: {0}",
+  "invite_space_text": "انضم إلى \"{0}\" على SecureChat: {1}",
+  "invite_link_hint": "يمكن لأي شخص لديه الرابط الانضمام إلى هذه المساحة.",
+  "invite_link_get": "الحصول على رابط الدعوة",
+  "invite_link_revoke": "إبطال الارتباط",
+  "invite_invalid": "هذه الدعوة غير صالحة أو ملغاة.",
+  "invite_join_confirm": "هل تريد الانضمام إلى \"{0}\"؟",
+  "invite_copy_app_link": "انسخ رابط التطبيق",
+  "invite_sms": "الدعوة عبر الرسائل القصيرة"
 }

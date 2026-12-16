@@ -1303,5 +1303,19 @@
   "ai_empty_reply": "The assistant returned an empty answer.",
   "ai_model_changed_new_chat": "Model changed — started a new chat.",
   "browser_start_caption": "Enter an address or search query. Links from chats open here.",
-  "browser_error_caption": "Check the address and connection, then try again."
+  "browser_error_caption": "Check the address and connection, then try again.",
+  "invite_my_chat": "My chat link",
+  "invite_app": "Invite to SecureChat",
+  "invite_open_link": "Open link",
+  "invite_open_hint": "Paste an invite link or a chat link.",
+  "invite_app_text": "Join me on SecureChat: {0}",
+  "invite_chat_text": "Message me on SecureChat: {0}",
+  "invite_space_text": "Join \"{0}\" on SecureChat: {1}",
+  "invite_link_hint": "Anyone with the link can join this space.",
+  "invite_link_get": "Get invite link",
+  "invite_link_revoke": "Revoke link",
+  "invite_invalid": "This invite is invalid or revoked.",
+  "invite_join_confirm": "Join \"{0}\"?",
+  "invite_copy_app_link": "Copy app link",
+  "invite_sms": "Invite via SMS"
 }

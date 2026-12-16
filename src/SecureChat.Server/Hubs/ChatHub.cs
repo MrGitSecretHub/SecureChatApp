@@ -821,6 +821,123 @@ public sealed class ChatHub : Hub
         return added;
     }
 
+    /// <summary>Возвращает активную ссылку-приглашение (только для участника).</summary>
+    public async Task<SpaceInviteDto?> GetSpaceInvite(string spaceId)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return null;
+        }
+
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space is null || !await _spaces.IsMemberAsync(spaceId, userId))
+        {
+            return null;
+        }
+
+        return await _spaces.GetActiveInviteAsync(spaceId);
+    }
+
+    /// <summary>Создаёт (или возвращает существующую) ссылку-приглашение.</summary>
+    public async Task<SpaceInviteDto?> CreateSpaceInvite(string spaceId)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return null;
+        }
+
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space is null || !await _spaces.IsMemberAsync(spaceId, userId))
+        {
+            return null;
+        }
+
+        return await _spaces.GetOrCreateInviteAsync(spaceId, userId);
+    }
+
+    /// <summary>Отзывает все активные ссылки пространства (владелец/админ).</summary>
+    public async Task<bool> RevokeSpaceInvite(string spaceId)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return false;
+        }
+
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin))
+        {
+            return false;
+        }
+
+        return await _spaces.RevokeInvitesAsync(spaceId);
+    }
+
+    /// <summary>Вступление в пространство по ссылке-приглашению (включая приватные).</summary>
+    public async Task<JoinSpaceByInviteResult> JoinSpaceByInvite(string token)
+    {
+        var result = new JoinSpaceByInviteResult();
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(token))
+        {
+            result.Error = "invalid";
+            return result;
+        }
+
+        if (await _repository.IsUserBannedAsync(userId))
+        {
+            result.Error = "banned";
+            return result;
+        }
+
+        var invite = await _spaces.GetInviteAsync(token.Trim());
+        if (invite is null || invite.RevokedAtUnixMs > 0)
+        {
+            result.Error = "invalid";
+            return result;
+        }
+
+        var space = await _spaces.GetAsync(invite.SpaceId, userId);
+        if (space is null)
+        {
+            result.Error = "invalid";
+            return result;
+        }
+
+        var members = await _spaces.GetMembersAsync(space.Id);
+        if (members.Any(item => string.Equals(item.UserId, userId, StringComparison.Ordinal)))
+        {
+            result.Success = true;
+            result.Space = space;
+            return result;
+        }
+
+        var canPost = string.Equals(space.Type, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase);
+        var added = await _spaces.AddMemberAsync(space.Id, userId, SpaceRoles.Member, canPost);
+        if (!added)
+        {
+            result.Error = "error";
+            return result;
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"space:{space.Id}");
+        var joiner = await _repository.GetUserByIdAsync(userId);
+        await Clients.Group($"space:{space.Id}")
+            .SendAsync("SpaceMemberNeedKey", space.Id, userId, joiner?.Username ?? string.Empty);
+
+        var updated = await _spaces.GetAsync(space.Id, userId);
+        if (updated is not null)
+        {
+            await Clients.User(userId).SendAsync("SpaceAdded", updated);
+            result.Space = updated;
+        }
+
+        result.Success = true;
+        return result;
+    }
+
     /// <summary>Активность участника в пространстве (печатает, загрузка, запись).</summary>
     /// <summary>Сменяет общий ключ пространства и выдаёт его всем участникам.</summary>
     public async Task<bool> RotateSpaceKey(string spaceId, Dictionary<string, string>? envelopes)

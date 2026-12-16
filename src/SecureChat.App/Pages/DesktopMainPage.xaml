@@ -41,7 +41,7 @@
                        TextColor="{DynamicResource TextPrimary}"
                        VerticalOptions="Center" />
                 <Grid Grid.Column="2"
-                      ColumnDefinitions="Auto,Auto,Auto,Auto"
+                      ColumnDefinitions="Auto,Auto,Auto,Auto,Auto"
                       ColumnSpacing="1"
                       VerticalOptions="Center">
                     <Label Grid.Column="0"
@@ -75,6 +75,14 @@
                             MinimumHeightRequest="28"
                             Clicked="OnSearchUsersClicked"
                             ToolTipProperties.Text="{DynamicResource s_ui_123}" />
+                    <Button Grid.Column="4"
+                            Text="🔗"
+                            Style="{DynamicResource IconButton}"
+                            Padding="4"
+                            MinimumWidthRequest="28"
+                            MinimumHeightRequest="28"
+                            Clicked="OnInviteClicked"
+                            ToolTipProperties.Text="{DynamicResource rs_135}" />
                 
         </Grid>
             </Grid>
@@ -134,7 +142,8 @@
             </Border>
 
             <!-- Истории: первая строка сайдбара, над поиском и папками -->
-            <Grid Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="8"
+            <Grid x:Name="DesktopStoriesRow"
+                  Grid.Row="2" ColumnDefinitions="Auto,*" ColumnSpacing="8"
                   Margin="12,0,12,4">
                 <Button x:Name="StoriesAddButton"
                         Text="＋"
@@ -273,14 +282,14 @@
                                         <Label Grid.Column="0"
                                                Text="{Binding Username}"
                                                FontSize="15"
-                                               FontAttributes="Bold"
+                                               FontAttributes="{Binding NameWeight}"
                                                TextColor="{DynamicResource TextPrimary}"
                                                LineBreakMode="TailTruncation" />
                                         <Border Grid.Column="1"
                                                 WidthRequest="8"
                                                 HeightRequest="8"
                                                 StrokeThickness="0"
-                                                BackgroundColor="{Binding OnlineStatusColor}"
+                                                BackgroundColor="{Binding PresenceColor}"
                                                 VerticalOptions="Center">
                                             <Border.StrokeShape>
                                                 <Ellipse />
@@ -289,7 +298,7 @@
                                     </Grid>
                                     <Label Text="{Binding LastMessage}"
                                            FontSize="13"
-                                           TextColor="{DynamicResource TextMuted}"
+                                           TextColor="{Binding PreviewColor}"
                                            LineBreakMode="TailTruncation"
                                            MaxLines="1"
                                            IsVisible="{DynamicResource SidebarPreviewVisible}" />
@@ -306,16 +315,19 @@
                                            TextColor="{DynamicResource TextMuted}"
                                            HorizontalOptions="End"
                                            IsVisible="{DynamicResource SidebarPreviewVisible}" />
-                                    <Label Text="{Binding UnreadText}"
-                                           FontSize="11"
-                                           FontAttributes="Bold"
-                                           TextColor="{DynamicResource AccentText}"
-                                           BackgroundColor="{DynamicResource Accent}"
-                                           HorizontalTextAlignment="Center"
-                                           VerticalTextAlignment="Center"
-                                           Padding="7,2"
-                                           HorizontalOptions="End"
-                                           IsVisible="{Binding HasUnread}" />
+                                    <Border IsVisible="{Binding HasUnread}"
+                                            BackgroundColor="{DynamicResource Accent}"
+                                            StrokeThickness="0"
+                                            Padding="6,1"
+                                            HorizontalOptions="End">
+                                        <Border.StrokeShape>
+                                            <RoundRectangle CornerRadius="9" />
+                                        </Border.StrokeShape>
+                                        <Label Text="{Binding UnreadText}"
+                                               FontSize="10"
+                                               FontAttributes="Bold"
+                                               TextColor="{DynamicResource AccentText}" />
+                                    </Border>
                                 </VerticalStackLayout>
                                 <Button Grid.Column="3"
                                         Text="⋮"
@@ -388,7 +400,8 @@
 
         <!-- Разделитель -->
         <BoxView x:Name="ChatSplitter" Grid.Column="1"
-                 WidthRequest="1"
+                 WidthRequest="8"
+                 MinimumWidthRequest="8"
                  BackgroundColor="{DynamicResource BorderColor}" />
 
         <!-- ОБЛАСТЬ ЧАТА -->

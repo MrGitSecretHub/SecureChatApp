@@ -185,3 +185,26 @@ public sealed class SpaceCipher
     /// <summary>Подпись отправителя (ECDSA P-256, base64).</summary>
     public required string Signature { get; set; }
 }
+
+/// <summary>Данные ссылки-приглашения в пространство.</summary>
+public sealed class SpaceInviteDto
+{
+    public required string Token { get; set; }
+    public required string SpaceId { get; set; }
+    public string SpaceName { get; set; } = string.Empty;
+    public string SpaceType { get; set; } = SpaceTypes.Group;
+    public string InviterUsername { get; set; } = string.Empty;
+    public int MemberCount { get; set; }
+    public long CreatedAtUnixMs { get; set; }
+    public long RevokedAtUnixMs { get; set; }
+}
+
+/// <summary>Результат вступления по ссылке-приглашению.</summary>
+public sealed class JoinSpaceByInviteResult
+{
+    public bool Success { get; set; }
+
+    /// <summary>invalid / banned / error.</summary>
+    public string Error { get; set; } = string.Empty;
+    public SpaceDto? Space { get; set; }
+}

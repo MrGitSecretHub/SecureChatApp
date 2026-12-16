@@ -1303,5 +1303,19 @@
   "ai_empty_reply": "助手返回了空回答。",
   "ai_model_changed_new_chat": "模型已更改——已开始新对话。",
   "browser_start_caption": "输入地址或搜索内容。聊天中的链接将在此打开。",
-  "browser_error_caption": "请检查地址和网络连接，然后重试。"
+  "browser_error_caption": "请检查地址和网络连接，然后重试。",
+  "invite_my_chat": "我的聊天链接",
+  "invite_app": "邀请加入 SecureChat",
+  "invite_open_link": "打开链接",
+  "invite_open_hint": "粘贴邀请链接或聊天链接。",
+  "invite_app_text": "在 SecureChat 上加入我：{0}",
+  "invite_chat_text": "在 SecureChat 上给我发消息：{0}",
+  "invite_space_text": "在 SecureChat 上加入“{0}”：{1}",
+  "invite_link_hint": "知道链接的任何人都可以加入此空间。",
+  "invite_link_get": "获取邀请链接",
+  "invite_link_revoke": "撤销链接",
+  "invite_invalid": "此邀请无效或已撤销。",
+  "invite_join_confirm": "加入“{0}”？",
+  "invite_copy_app_link": "复制应用程序链接",
+  "invite_sms": "通过短信邀请"
 }

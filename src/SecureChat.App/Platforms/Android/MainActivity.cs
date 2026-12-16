@@ -19,18 +19,39 @@ namespace SecureChat.App;
         ConfigChanges.ScreenLayout |
         ConfigChanges.SmallestScreenSize |
         ConfigChanges.Density)]
+[IntentFilter(
+    new[] { "android.intent.action.VIEW" },
+    Categories = new[] { "android.intent.category.DEFAULT", "android.intent.category.BROWSABLE" },
+    DataScheme = "securechat")]
 public class MainActivity : MauiAppCompatActivity
 {
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        HandleDeepLink(Intent?.DataString);
         HandleNotificationIntent(Intent);
     }
 
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
+        HandleDeepLink(intent?.DataString);
         HandleNotificationIntent(intent);
+    }
+
+    private static void HandleDeepLink(string? raw)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                App.HandleIncomingLink(raw);
+            }
+        }
+        catch
+        {
+            // Некорректная ссылка не должна ронять приложение.
+        }
     }
 
     protected override void OnResume()

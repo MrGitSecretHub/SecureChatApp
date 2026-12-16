@@ -20,6 +20,8 @@ public partial class ChatsPage : ContentPage
     private IReadOnlyList<StoredConversation> _archived = Array.Empty<StoredConversation>();
     private IReadOnlyList<StoredChatFolder> _folders = Array.Empty<StoredChatFolder>();
     private bool _subscribed;
+    private bool _linkSubscribed;
+    private bool _processingLink;
     private bool _firstLoad = true;
     private string _lastConversationsSignature = string.Empty;
     private string _lastFoldersSignature = string.Empty;
@@ -48,6 +50,12 @@ public partial class ChatsPage : ContentPage
             _chatManager.ConnectionStateChanged += OnConnectionStateChanged;
         }
 
+        if (!_linkSubscribed)
+        {
+            _linkSubscribed = true;
+            App.PendingLinkChanged += OnPendingLinkChanged;
+        }
+
         await RefreshAsync();
         UpdateConnectionStatus(!_chatManager.IsOffline);
 
@@ -61,6 +69,8 @@ public partial class ChatsPage : ContentPage
         {
             await Navigation.PushAsync(new ChatPage(pending));
         }
+
+        await ProcessPendingLinkAsync();
 
         // Автопроверка обновлений не чаще раза в сутки.
         _ = AppServices.Get<UpdateService>().CheckOnStartupAsync(this);
@@ -78,6 +88,33 @@ public partial class ChatsPage : ContentPage
             _chatManager.ConversationDeleted -= OnConversationDeleted;
             _chatManager.Error -= OnError;
             _chatManager.ConnectionStateChanged -= OnConnectionStateChanged;
+        }
+
+        if (_linkSubscribed)
+        {
+            _linkSubscribed = false;
+            App.PendingLinkChanged -= OnPendingLinkChanged;
+        }
+    }
+
+    private void OnPendingLinkChanged() =>
+        MainThread.BeginInvokeOnMainThread(() => _ = ProcessPendingLinkAsync());
+
+    private async Task ProcessPendingLinkAsync()
+    {
+        if (_processingLink || !App.HasPendingLink)
+        {
+            return;
+        }
+
+        _processingLink = true;
+        try
+        {
+            await InviteLinkHandler.TryProcessPendingAsync(this, AppServices.Get<SpaceService>());
+        }
+        finally
+        {
+            _processingLink = false;
         }
     }
 
@@ -651,17 +688,13 @@ public partial class ChatsPage : ContentPage
             var groups = items.GroupBy(s => s.OwnerUsername, StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Max(s => s.CreatedAtUnixMs));
 
-            if (!groups.Any())
+            var any = groups.Any();
+            StoriesRow.IsVisible = any;
+            if (!any)
             {
-                ChatsStoriesStrip.Add(new Label
-                {
-                    Text = "🔑 " + Loc.T("stories_empty", "No stories yet"),
-                    FontSize = 12,
-                    TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
-                    VerticalOptions = LayoutOptions.Center
-                });
                 return;
             }
+
             foreach (var group in groups)
             {
                 var list = group.OrderByDescending(s => s.CreatedAtUnixMs).ToList();
@@ -705,7 +738,10 @@ public partial class ChatsPage : ContentPage
                 ChatsStoriesStrip.Add(ring);
             }
         }
-        catch { }
+        catch
+        {
+            StoriesRow.IsVisible = false;
+        }
     }
 
     private async void OnStoriesAddClicked(object? sender, EventArgs e)

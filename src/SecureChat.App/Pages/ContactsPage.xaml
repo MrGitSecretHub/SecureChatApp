@@ -35,6 +35,19 @@
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnScanQrClicked" />
                 </Grid>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <Button Grid.Column="0"
+                            Text="{DynamicResource invite_my_chat}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnMyLinkClicked" />
+                    <Button Grid.Column="1"
+                            Text="{DynamicResource invite_app}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnInviteAppClicked" />
+                </Grid>
+                <Button Text="{DynamicResource invite_open_link}"
+                        Style="{DynamicResource GhostButton}"
+                        Clicked="OnOpenInviteLinkClicked" />
             </VerticalStackLayout>
         </Border>
 

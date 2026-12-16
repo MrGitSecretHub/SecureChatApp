@@ -231,6 +231,22 @@ public sealed class ApiException : Exception
         return await ReadAsync<UserProfileDto>(response, cancellationToken);
     }
 
+    public async Task<SpaceInviteDto?> GetSpaceInviteInfoAsync(
+        string serverUrl,
+        string inviteToken,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, $"api/invites/{Uri.EscapeDataString(inviteToken)}"));
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        return await ReadAsync<SpaceInviteDto>(response, cancellationToken);
+    }
+
     public async Task<UserProfileDto> GetMeAsync(
         string serverUrl,
         string token,
@@ -452,10 +468,16 @@ public sealed class ApiException : Exception
         request.Content.Headers.ContentType =
             new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
 
+        CrashLog.Step($"media:POST {request.RequestUri}");
         using var response = await _http.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            CrashLog.Step($"media:response {(int)response.StatusCode} {body}");
+        }
         await EnsureSuccessAsync(response, cancellationToken);
     }
 

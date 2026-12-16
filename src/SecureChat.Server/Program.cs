@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
@@ -210,6 +211,92 @@ app.MapGet("/api/health", () => Results.Ok(new
     status = "ok",
     serverTime = DateTimeOffset.UtcNow
 }));
+
+static string InvitePage(
+    string title,
+    string subtitle,
+    string deepLink,
+    bool valid)
+{
+    static string E(string value) => System.Net.WebUtility.HtmlEncode(value);
+    var open = valid
+        ? $"<a class=\"btn\" href=\"{E(deepLink)}\">Открыть в SecureChat</a>"
+        : "<p class=\"warn\">Приглашение недействительно или отозвано.</p>";
+    return $$"""
+        <!doctype html>
+        <html lang="ru">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <meta name="referrer" content="no-referrer">
+          <title>SecureChat</title>
+          <style>
+            :root { color-scheme: dark; }
+            body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+                   font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+                   background: #0f1b1c; color: #e8f4f2; }
+            main { width: min(92vw, 420px); padding: 28px 24px; text-align: center;
+                   background: #162628; border: 1px solid #243c3f; border-radius: 18px; }
+            .logo { width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 18px;
+                    display: grid; place-items: center; font-weight: 800; font-size: 22px;
+                    background: #1e88c9; color: #fff; }
+            h1 { margin: 0 0 8px; font-size: 22px; }
+            p { margin: 0 0 18px; color: #9db7b6; line-height: 1.45; }
+            .warn { color: #ffb86b; }
+            .btn { display: block; padding: 12px 16px; margin: 8px 0; border-radius: 12px;
+                   background: #1e88c9; color: #fff; text-decoration: none; font-weight: 600; }
+            .btn.secondary { background: #243c3f; }
+            .hint { margin-top: 14px; font-size: 12px; color: #7f9998; }
+          </style>
+        </head>
+        <body>
+          <main>
+            <div class="logo">SC</div>
+            <h1>{{E(title)}}</h1>
+            <p>{{E(subtitle)}}</p>
+            {{open}}
+            <a class="btn secondary" href="https://github.com/MrGitSecretHub/SecureChatApp/releases/latest">Скачать SecureChat</a>
+            <p class="hint">Если приложение не установлено, скачайте его и откройте ссылку снова.</p>
+          </main>
+        </body>
+        </html>
+        """;
+}
+
+app.MapGet("/invite/{token}", async (
+    string token,
+    [FromServices] SpaceRepository spaces,
+    CancellationToken cancellationToken) =>
+{
+    var invite = await spaces.GetInviteAsync(token, cancellationToken);
+    if (invite is null || invite.RevokedAtUnixMs > 0)
+    {
+        return Results.Content(
+            InvitePage("Приглашение недействительно", "Ссылка отозвана или пространство больше не существует.", string.Empty, false),
+            "text/html; charset=utf-8");
+    }
+
+    var title = $"Приглашение в «{invite.SpaceName}»";
+    var subtitle = string.IsNullOrWhiteSpace(invite.InviterUsername)
+        ? $"Участников: {invite.MemberCount}"
+        : $"Вас приглашает @{invite.InviterUsername} · участников: {invite.MemberCount}";
+    var deepLink = $"securechat://invite/{Uri.EscapeDataString(token)}";
+    return Results.Content(
+        InvitePage(title, subtitle, deepLink, true),
+        "text/html; charset=utf-8");
+});
+
+app.MapGet("/u/{username}", (string username) =>
+{
+    var safe = System.Net.WebUtility.HtmlEncode(username);
+    var deepLink = $"securechat://u/{Uri.EscapeDataString(username)}";
+    return Results.Content(
+        InvitePage($"Написать @{username}", "Откройте личный чат в SecureChat.", deepLink, true),
+        "text/html; charset=utf-8");
+});
+
+app.MapGet("/download", () => Results.Redirect(
+    "https://github.com/MrGitSecretHub/SecureChatApp/releases/latest"));
 
 app.MapControllers();
 app.MapHub<ChatHub>("/hubs/chat");

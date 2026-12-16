@@ -1303,5 +1303,19 @@
   "ai_empty_reply": "Ассистент вернул пустой ответ.",
   "ai_model_changed_new_chat": "Модель изменена — начат новый чат.",
   "browser_start_caption": "Введите адрес или поисковый запрос. Ссылки из чатов открываются здесь.",
-  "browser_error_caption": "Проверьте адрес и подключение, затем повторите."
+  "browser_error_caption": "Проверьте адрес и подключение, затем повторите.",
+  "invite_my_chat": "Моя ссылка на чат",
+  "invite_app": "Пригласить в SecureChat",
+  "invite_open_link": "Открыть ссылку",
+  "invite_open_hint": "Вставьте ссылку-приглашение или ссылку на чат.",
+  "invite_app_text": "Присоединяйся ко мне в SecureChat: {0}",
+  "invite_chat_text": "Напиши мне в SecureChat: {0}",
+  "invite_space_text": "Вступай в «{0}» в SecureChat: {1}",
+  "invite_link_hint": "Любой, у кого есть ссылка, сможет вступить в пространство.",
+  "invite_link_get": "Получить ссылку",
+  "invite_link_revoke": "Отозвать ссылку",
+  "invite_invalid": "Приглашение недействительно или отозвано.",
+  "invite_join_confirm": "Вступить в «{0}»?",
+  "invite_copy_app_link": "Копировать ссылку на приложение",
+  "invite_sms": "Пригласить по SMS"
 }

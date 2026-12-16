@@ -2883,6 +2883,24 @@ public partial class ChatView : ContentView
     // МЕНЮ ЧАТА (⋮)
     // ================================================================
 
+    /// <summary>Готовит общие элементы контекстного меню к повторному открытию:
+    /// после закрытия анимация скрывает Border и scrim, и без сброса меню
+    /// открывалось бы только один раз.</summary>
+    private bool PrepareContextMenu()
+    {
+        if (_contextMenuClosing)
+        {
+            return false;
+        }
+
+        ContextMenuScrim.IsVisible = true;
+        ContextMenuScrim.Opacity = 0;
+        ContextMenuBorder.IsVisible = true;
+        ContextMenuBorder.Opacity = 1;
+        ContextMenuBorder.Scale = 1;
+        return true;
+    }
+
     /// <summary>Кнопка ⋮ в шапке — меню чата в стиле Telegram.</summary>
     private void OnChatMenuClicked(object sender, EventArgs e)
     {
@@ -2892,6 +2910,11 @@ public partial class ChatView : ContentView
     /// <summary>Меню чата: профиль, обои, экспорт, настройки, очистка и удаление.</summary>
     private void ShowChatMenu()
     {
+        if (!PrepareContextMenu())
+        {
+            return;
+        }
+
         ContextMenuItems.Children.Clear();
 
         AddMenuItem(Loc.T("rs_199", "👤 Профиль, медиа и закреплённые"), () =>
@@ -3254,6 +3277,43 @@ public partial class ChatView : ContentView
         }
     }
 
+    private async void OnActionMoreClicked(object sender, EventArgs e)
+    {
+        if (GetMessage(sender) is not { } message)
+        {
+            return;
+        }
+
+        var items = BuildExtraMenuItems(message);
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var page = HostPage;
+        if (page is null)
+        {
+            return;
+        }
+
+        var labels = items.Select(item => item.Label).ToArray();
+        var choice = await page.DisplayActionSheet(
+            Loc.T("s_ui_065", "Действия"),
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            labels);
+        if (string.IsNullOrWhiteSpace(choice))
+        {
+            return;
+        }
+
+        var chosen = items.FirstOrDefault(item => item.Label == choice);
+        if (chosen.Action is not null)
+        {
+            await chosen.Action();
+        }
+    }
+
     private async void OnActionTranslateClicked(object sender, EventArgs e)
     {
         CrashLog.Step("translate clicked");
@@ -3263,6 +3323,11 @@ public partial class ChatView : ContentView
             return;
         }
 
+        await TranslateMessageAsync(message);
+    }
+
+    private async Task TranslateMessageAsync(MessageVm message)
+    {
         var text = message.DisplayText;
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -3285,7 +3350,7 @@ public partial class ChatView : ContentView
         {
             CrashLog.Step($"translate error: {ex.Message}");
             message.SetTranslation(null);
-            var page = Application.Current?.MainPage;
+            var page = HostPage;
             if (page is not null)
             {
                 await page.DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
@@ -4223,59 +4288,92 @@ public partial class ChatView : ContentView
 
     private void ShowContextMenu(MessageVm message)
     {
+        if (!PrepareContextMenu())
+        {
+            return;
+        }
+
         ContextMenuItems.Children.Clear();
         AddMenuItem(Loc.T("rs_201", "📋 Копировать"), () => CopyMessageAsync(message));
         AddMenuItem(Loc.T("rs_185", "↩ Ответить"), () => { ReplyTo(message); return Task.CompletedTask; });
         AddMenuItem(Loc.T("rs_223", "😊 Реакция"), () => PickReactionAsync(message));
-        AddMenuItem("🧠 " + Loc.T("ai_action_summary", "Кратко о переписке"), () => AiSummarizeAsync());
-        AddMenuItem("💡 " + Loc.T("ai_action_explain", "Объяснить сообщение"), () => AiExplainAsync(message));
-        AddMenuItem("✍️ " + Loc.T("ai_action_reply", "Ответить за меня"), () => AiDraftReplyAsync(message));
         AddMenuItem(Loc.T("rs_210", "🔄 Переслать"), () => ForwardAsync(message));
-        AddMenuItem(message.IsPinned ? Loc.T("rs_204", "📌 Открепить") : Loc.T("rs_203", "📌 Закрепить"), () => TogglePinAsync(message));
-        AddMenuItem(message.IsBookmarked ? Loc.T("bookmark_remove", "🔖 Remove bookmark") : Loc.T("bookmark_add", "🔖 Add to bookmarks"), () => ToggleBookmarkAsync(message));
-        if (message.IsMine)
+        foreach (var item in BuildExtraMenuItems(message))
         {
-            if (message.Kind == MessageKinds.Text)
-            {
-                AddMenuItem(Loc.T("rs_192", "✏️ Редактировать"), () => { StartEdit(message); return Task.CompletedTask; });
-            }
-
-            AddMenuItem("🗑️ " + Loc.T("dg_075", "Удалить для себя"),
-                () => DeleteForMeAsync(message), isDanger: true);
-            AddMenuItem("🗑️ " + Loc.T("dg_074", "Удалить для всех"),
-                () => DeleteForEveryoneAsync(message), isDanger: true);
+            AddMenuItem(item.Label, item.Action, item.Danger);
         }
-        else
-        {
-            AddMenuItem("🗑️ " + Loc.T("dg_060", "Скрыть у себя"),
-                () => DeleteForMeAsync(message), isDanger: true);
-        }
-        if (message.HasUrls)
-        {
-            foreach (var url in message.Urls.Take(3))
-            {
-                var u = url;
-                AddMenuItem($"🔗 {Shorten(u, 38)}", () => OpenUrlAsync(u));
-            }
-            AddMenuItem(Loc.T("rs_202", "📋 Копировать ссылку"), () => CopyUrlsAsync(message));
-        }
-        AddMenuItem(Loc.T("rs_218", "🔗 Ссылка на сообщение"), () => CopyMessageLinkAsync(message));
-        if (message.Kind is not MessageKinds.Text and not MessageKinds.Sticker)
-        {
-            AddMenuItem(Loc.T("rs_200", "💾 Сохранить на устройство"), () => SaveMessageMediaAsync(message));
-        }
-        if (!string.Equals(_username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
-        {
-            AddMenuItem(message.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать"),
-                () => ToggleArchiveAsync(message));
-        }
-        AddMenuItem(Loc.T("rs_184", "ℹ️ Информация"), () => ShowMessageInfo(message));
 
         ClampContextMenuPosition();
         ContextMenuOverlay.IsVisible = true;
         ContextMenuScrim.Opacity = 0;
         _ = UiMotion.FadeInAsync(ContextMenuScrim, UiMotion.Fast);
         _ = UiMotion.PopInAsync(ContextMenuBorder);
+    }
+
+    private List<(string Label, Func<Task> Action, bool Danger)> BuildExtraMenuItems(MessageVm message)
+    {
+        var items = new List<(string Label, Func<Task> Action, bool Danger)>
+        {
+            ("🌐 " + Loc.T("msg_translate", "Перевести"),
+                () => TranslateMessageAsync(message), false)
+        };
+
+        if (!string.IsNullOrWhiteSpace(message.DisplayText))
+        {
+            items.Add(("🧠 " + Loc.T("ai_action_summary", "Кратко о переписке"),
+                () => AiSummarizeAsync(), false));
+            items.Add(("💡 " + Loc.T("ai_action_explain", "Объяснить сообщение"),
+                () => AiExplainAsync(message), false));
+            items.Add(("✍️ " + Loc.T("ai_action_reply", "Ответить за меня"),
+                () => AiDraftReplyAsync(message), false));
+        }
+
+        items.Add((message.IsPinned ? Loc.T("rs_204", "📌 Открепить") : Loc.T("rs_203", "📌 Закрепить"),
+            () => TogglePinAsync(message), false));
+        items.Add((message.IsBookmarked ? Loc.T("bookmark_remove", "🔖 Remove bookmark") : Loc.T("bookmark_add", "🔖 Add to bookmarks"),
+            () => ToggleBookmarkAsync(message), false));
+
+        if (message.IsMine)
+        {
+            if (message.Kind == MessageKinds.Text)
+            {
+                items.Add((Loc.T("rs_192", "✏️ Редактировать"),
+                    () => { StartEdit(message); return Task.CompletedTask; }, false));
+            }
+
+            items.Add(("🗑️ " + Loc.T("dg_075", "Удалить для себя"),
+                () => DeleteForMeAsync(message), true));
+            items.Add(("🗑️ " + Loc.T("dg_074", "Удалить для всех"),
+                () => DeleteForEveryoneAsync(message), true));
+        }
+        else
+        {
+            items.Add(("🗑️ " + Loc.T("dg_060", "Скрыть у себя"),
+                () => DeleteForMeAsync(message), true));
+        }
+
+        if (message.HasUrls)
+        {
+            foreach (var url in message.Urls.Take(3))
+            {
+                var u = url;
+                items.Add(($"🔗 {Shorten(u, 38)}", () => OpenUrlAsync(u), false));
+            }
+            items.Add((Loc.T("rs_202", "📋 Копировать ссылку"), () => CopyUrlsAsync(message), false));
+        }
+
+        items.Add((Loc.T("rs_218", "🔗 Ссылка на сообщение"), () => CopyMessageLinkAsync(message), false));
+        if (message.Kind is not MessageKinds.Text and not MessageKinds.Sticker)
+        {
+            items.Add((Loc.T("rs_200", "💾 Сохранить на устройство"), () => SaveMessageMediaAsync(message), false));
+        }
+        if (!string.Equals(_username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            items.Add((message.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать"),
+                () => ToggleArchiveAsync(message), false));
+        }
+        items.Add((Loc.T("rs_184", "ℹ️ Информация"), () => ShowMessageInfo(message), false));
+        return items;
     }
 
     /// <summary>Контекст переписки для ИИ: последние сообщения в хронологическом порядке.</summary>

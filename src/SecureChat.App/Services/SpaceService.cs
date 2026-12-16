@@ -639,6 +639,67 @@ public sealed class SpaceService
     }
 
     /// <summary>Подать заявку на вступление в приватное пространство.</summary>
+    public async Task<SpaceInviteDto?> GetInviteAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        var connection = await GetConnectionAsync();
+        if (connection is null)
+        {
+            return null;
+        }
+
+        return await connection.InvokeAsync<SpaceInviteDto?>(
+            "GetSpaceInvite", spaceId, cancellationToken);
+    }
+
+    public async Task<SpaceInviteDto?> CreateInviteAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        var connection = await GetConnectionAsync();
+        if (connection is null)
+        {
+            return null;
+        }
+
+        return await connection.InvokeAsync<SpaceInviteDto?>(
+            "CreateSpaceInvite", spaceId, cancellationToken);
+    }
+
+    public async Task<bool> RevokeInviteAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        var connection = await GetConnectionAsync();
+        if (connection is null)
+        {
+            return false;
+        }
+
+        return await connection.InvokeAsync<bool>(
+            "RevokeSpaceInvite", spaceId, cancellationToken);
+    }
+
+    public Task<SpaceInviteDto?> GetInviteInfoAsync(
+        string token,
+        CancellationToken cancellationToken = default) =>
+        _apiClient.GetSpaceInviteInfoAsync(_session.ServerUrl, token, cancellationToken);
+
+    public async Task<JoinSpaceByInviteResult> JoinByInviteAsync(
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        var connection = await GetConnectionAsync();
+        if (connection is null)
+        {
+            return new JoinSpaceByInviteResult { Error = "offline" };
+        }
+
+        return await connection.InvokeAsync<JoinSpaceByInviteResult>(
+            "JoinSpaceByInvite", token, cancellationToken);
+    }
+
     public async Task<bool> RequestToJoinAsync(
         string spaceId,
         string message,
@@ -1009,15 +1070,24 @@ public sealed class SpaceService
         });
 
         progress?.Report(5);
-        await AppServices.Get<ApiClient>().UploadMediaAsync(
-            _session.ServerUrl,
-            _session.Token!,
-            mediaId,
-            string.Empty,
-            encrypted.Ciphertext,
-            uploadProgress,
-            cancellationToken,
-            spaceId: spaceId);
+        CrashLog.Step($"space-media:upload:{mediaId}:{_session.ServerUrl}:space={spaceId}");
+        try
+        {
+            await AppServices.Get<ApiClient>().UploadMediaAsync(
+                _session.ServerUrl,
+                _session.Token!,
+                mediaId,
+                string.Empty,
+                encrypted.Ciphertext,
+                uploadProgress,
+                cancellationToken,
+                spaceId: spaceId);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            throw;
+        }
         progress?.Report(95);
 
         var payload = new SpaceMessagePayload

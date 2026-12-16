@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Controls;
 using SecureChat.App.Services;
 using SecureChat.App.Views;
@@ -16,6 +17,8 @@ public partial class SpaceSettingsPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
     private readonly ChatService _chatService = AppServices.Get<ChatService>();
+    private readonly AppSession _session = AppServices.Get<AppSession>();
+    private string? _inviteLink;
     private readonly ObservableCollection<SpaceMemberVm> _members = new();
     private readonly string _spaceId;
     private readonly string _spaceType;
@@ -100,6 +103,15 @@ public partial class SpaceSettingsPage : ContentPage
             // Секции по ролям, как в Telegram: владелец, администраторы, участники, гости.
             RebuildMemberRows();
             ErrorLabel.IsVisible = false;
+
+            try
+            {
+                ApplyInvite(await _spaces.GetInviteAsync(_spaceId));
+            }
+            catch
+            {
+                ApplyInvite(null);
+            }
         }
         catch (Exception ex)
         {
@@ -182,6 +194,139 @@ public partial class SpaceSettingsPage : ContentPage
         catch (Exception ex)
         {
             await this.ShowErrorAsync(ex);
+        }
+    }
+
+    private void ApplyInvite(SpaceInviteDto? invite)
+    {
+        _inviteLink = invite is null || invite.RevokedAtUnixMs > 0
+            ? null
+            : DeepLink.BuildInviteLink(_session.ServerUrl, invite.Token);
+        InviteLinkEntry.Text = _inviteLink ?? string.Empty;
+        InviteLinkEntry.IsVisible = _inviteLink is not null;
+        CreateInviteButton.IsVisible = _inviteLink is null;
+        InviteShareRow.IsVisible = _inviteLink is not null;
+        SmsInviteButton.IsVisible = _inviteLink is not null && InviteSms.IsSupported;
+        RevokeInviteButton.IsVisible = _inviteLink is not null && _isAdmin;
+    }
+
+    private async void OnCreateInviteClicked(object sender, EventArgs e)
+    {
+        CreateInviteButton.IsEnabled = false;
+        try
+        {
+            var invite = await _spaces.CreateInviteAsync(_spaceId);
+            if (invite is null)
+            {
+                await DisplayAlert(
+                    Loc.T("rs_135", "Пригласить"),
+                    Loc.T("invite_invalid", "Приглашение недействительно или отозвано."),
+                    "OK");
+                return;
+            }
+
+            ApplyInvite(invite);
+            await ShareInviteAsync();
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("rs_135", "Пригласить"), ex.Message, "OK");
+        }
+        finally
+        {
+            CreateInviteButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnShareInviteClicked(object sender, EventArgs e) =>
+        await ShareInviteAsync();
+
+    private async Task ShareInviteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_inviteLink))
+        {
+            return;
+        }
+
+        var spaceName = _space?.Name ?? NameEntry.Text?.Trim() ?? _spaceId;
+        var text = string.Format(
+            Loc.T("invite_space_text", "Вступай в «{0}» в SecureChat: {1}"),
+            spaceName,
+            _inviteLink);
+        try
+        {
+            await Share.Default.RequestAsync(new ShareTextRequest
+            {
+                Title = spaceName,
+                Text = text
+            });
+        }
+        catch
+        {
+            await Clipboard.Default.SetTextAsync(text);
+            await DisplayAlert(
+                Loc.T("rs_135", "Пригласить"),
+                Loc.T("fx_007", "Ссылка скопирована."),
+                "OK");
+        }
+    }
+
+    private async void OnCopyInviteClicked(object sender, EventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_inviteLink))
+        {
+            return;
+        }
+
+        await Clipboard.Default.SetTextAsync(_inviteLink);
+        await DisplayAlert(
+            Loc.T("rs_135", "Пригласить"),
+            Loc.T("fx_007", "Ссылка скопирована."),
+            "OK");
+    }
+
+    private async void OnSmsInviteClicked(object sender, EventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_inviteLink))
+        {
+            return;
+        }
+
+        var spaceName = _space?.Name ?? NameEntry.Text?.Trim() ?? _spaceId;
+        var text = string.Format(
+            Loc.T("invite_space_text", "Вступай в «{0}» в SecureChat: {1}"),
+            spaceName,
+            _inviteLink);
+        if (!await InviteSms.TrySendAsync(text))
+        {
+            await Clipboard.Default.SetTextAsync(text);
+            await DisplayAlert(
+                Loc.T("rs_135", "Пригласить"),
+                Loc.T("fx_007", "Ссылка скопирована."),
+                "OK");
+        }
+    }
+
+    private async void OnRevokeInviteClicked(object sender, EventArgs e)
+    {
+        var confirmed = await DisplayAlert(
+            Loc.T("invite_link_revoke", "Отозвать ссылку"),
+            Loc.T("rs_017", "Вы уверены?"),
+            Loc.T("common_yes", "Да"),
+            Loc.T("common_no", "Нет"));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            await _spaces.RevokeInviteAsync(_spaceId);
+            ApplyInvite(null);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
         }
     }
 

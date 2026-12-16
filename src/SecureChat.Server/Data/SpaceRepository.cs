@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -93,6 +94,18 @@ public sealed class SpaceRepository
                 UNIQUE (SpaceId, UserId),
                 FOREIGN KEY (SpaceId) REFERENCES Spaces(Id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS SpaceInvites (
+                Token        TEXT PRIMARY KEY,
+                SpaceId      TEXT NOT NULL,
+                CreatedBy    TEXT NOT NULL,
+                CreatedAt    INTEGER NOT NULL,
+                RevokedAt    INTEGER,
+                FOREIGN KEY (SpaceId) REFERENCES Spaces(Id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS IX_SpaceInvites_Space
+                ON SpaceInvites (SpaceId, RevokedAt);
 
             CREATE TABLE IF NOT EXISTS Topics (
                 Id          TEXT PRIMARY KEY,
@@ -808,6 +821,152 @@ public sealed class SpaceRepository
     // ============================== ЗАЯВКИ НА ВСТУПЛЕНИЕ ==============================
 
     /// <summary>Создаёт или обновляет заявку на вступление.</summary>
+    // ============================== ССЫЛКИ-ПРИГЛАШЕНИЯ ==============================
+
+    private static async Task<SpaceInviteDto?> ReadInviteAsync(
+        SqliteConnection connection,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT i.Token, i.SpaceId, s.Name, s.Type, COALESCE(u.Username, ''),
+                   i.CreatedAt, COALESCE(i.RevokedAt, 0),
+                   (SELECT COUNT(*) FROM SpaceMembers sm WHERE sm.SpaceId = i.SpaceId)
+            FROM SpaceInvites i
+            JOIN Spaces s ON s.Id = i.SpaceId
+            LEFT JOIN Users u ON u.Id = i.CreatedBy
+            WHERE i.Token = $token
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$token", token);
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        return new SpaceInviteDto
+        {
+            Token = reader.GetString(0),
+            SpaceId = reader.GetString(1),
+            SpaceName = reader.GetString(2),
+            SpaceType = reader.GetString(3),
+            InviterUsername = reader.GetString(4),
+            CreatedAtUnixMs = reader.GetInt64(5),
+            RevokedAtUnixMs = reader.GetInt64(6),
+            MemberCount = reader.GetInt32(7)
+        };
+    }
+
+    public async Task<SpaceInviteDto?> GetInviteAsync(
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return null;
+        }
+
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        return await ReadInviteAsync(connection, token.Trim(), cancellationToken);
+    }
+
+    public async Task<SpaceInviteDto?> GetActiveInviteAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT Token FROM SpaceInvites
+            WHERE SpaceId = $spaceId AND RevokedAt IS NULL
+            ORDER BY CreatedAt DESC
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$spaceId", spaceId);
+        var token = await command.ExecuteScalarAsync(cancellationToken) as string;
+        return string.IsNullOrWhiteSpace(token)
+            ? null
+            : await ReadInviteAsync(connection, token, cancellationToken);
+    }
+
+    public async Task<SpaceInviteDto?> GetOrCreateInviteAsync(
+        string spaceId,
+        string createdBy,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+
+            await using (var existing = connection.CreateCommand())
+            {
+                existing.CommandText = """
+                    SELECT Token FROM SpaceInvites
+                    WHERE SpaceId = $spaceId AND RevokedAt IS NULL
+                    ORDER BY CreatedAt DESC
+                    LIMIT 1;
+                    """;
+                existing.Parameters.AddWithValue("$spaceId", spaceId);
+                if (await existing.ExecuteScalarAsync(cancellationToken) is string active)
+                {
+                    return await ReadInviteAsync(connection, active, cancellationToken);
+                }
+            }
+
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+            await using (var insert = connection.CreateCommand())
+            {
+                insert.CommandText = """
+                    INSERT INTO SpaceInvites (Token, SpaceId, CreatedBy, CreatedAt, RevokedAt)
+                    VALUES ($token, $spaceId, $createdBy, $createdAt, NULL);
+                    """;
+                insert.Parameters.AddWithValue("$token", token);
+                insert.Parameters.AddWithValue("$spaceId", spaceId);
+                insert.Parameters.AddWithValue("$createdBy", createdBy);
+                insert.Parameters.AddWithValue("$createdAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            return await ReadInviteAsync(connection, token, cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<bool> RevokeInvitesAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE SpaceInvites
+                SET RevokedAt = $now
+                WHERE SpaceId = $spaceId AND RevokedAt IS NULL;
+                """;
+            command.Parameters.AddWithValue("$spaceId", spaceId);
+            command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     public async Task<bool> CreateJoinRequestAsync(
         string spaceId,
         string userId,
