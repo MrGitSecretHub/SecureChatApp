@@ -1328,5 +1328,7 @@
   "msg_retry_send": "↻ Renvoyer",
   "msg_retry_short": "↻ Réessayer",
   "msg_retry_started": "Nouvel envoi…",
-  "reply_origin_missing": "Message d'origine introuvable."
+  "reply_origin_missing": "Message d'origine introuvable.",
+  "s_security_log_view": "Journal de sécurité",
+  "attach_caption_all": "Appliquer la légende à tous les fichiers"
 }

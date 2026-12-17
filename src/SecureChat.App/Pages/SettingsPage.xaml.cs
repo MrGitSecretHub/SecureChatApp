@@ -1368,6 +1368,16 @@ public partial class SettingsPage : ContentPage
         await DisplayAlert(Loc.T("s_crash_log_title", "Лог ошибок"), text, "OK");
     }
 
+    private async void OnViewSecurityLogClicked(object sender, EventArgs e)
+    {
+        var text = CrashLog.ReadSecurity();
+        if (text.Length > 4000) text = text[..4000] + "…";
+        await DisplayAlert(
+            Loc.T("s_security_log_view", "Журнал безопасности"),
+            text,
+            "OK");
+    }
+
     private async void OnShareCrashLogClicked(object sender, EventArgs e)
     {
         try

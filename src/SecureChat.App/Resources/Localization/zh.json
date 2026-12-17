@@ -1328,5 +1328,7 @@
   "msg_retry_send": "↻ 重新发送",
   "msg_retry_short": "↻ 重试",
   "msg_retry_started": "正在重新发送…",
-  "reply_origin_missing": "未找到原始消息。"
+  "reply_origin_missing": "未找到原始消息。",
+  "s_security_log_view": "安全日志",
+  "attach_caption_all": "将说明应用到所有附件"
 }

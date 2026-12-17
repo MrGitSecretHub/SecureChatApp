@@ -1328,5 +1328,7 @@
   "msg_retry_send": "↻ Повторить отправку",
   "msg_retry_short": "↻ Повторить",
   "msg_retry_started": "Повторяем отправку…",
-  "reply_origin_missing": "Исходное сообщение не найдено."
+  "reply_origin_missing": "Исходное сообщение не найдено.",
+  "s_security_log_view": "Журнал безопасности",
+  "attach_caption_all": "Подпись ко всем вложениям"
 }

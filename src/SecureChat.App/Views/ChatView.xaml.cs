@@ -87,6 +87,12 @@ public partial class ChatView : ContentView
     public IEnumerable<PendingMediaItem> PendingMedia => _pendingMedia;
     private readonly ObservableCollection<StagedAttachmentVm> _stagedMedia = new();
     public IEnumerable<StagedAttachmentVm> StagedMedia => _stagedMedia;
+    private bool _captionAllItems;
+    public bool CaptionAllItems
+    {
+        get => _captionAllItems;
+        set => _captionAllItems = value;
+    }
     private bool _processingMediaQueue;
 
     /// <summary>Один элемент очереди отправки с прогрессом и возможностью отмены.</summary>
@@ -2155,13 +2161,15 @@ public partial class ChatView : ContentView
                 ?? (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
                     ? null
                     : MessageKinds.File);
-            _stagedMedia.Add(new StagedAttachmentVm
+            var entry = new StagedAttachmentVm
             {
                 FileName = file.FileName,
                 ContentType = contentType,
                 Data = data,
                 MessageKind = kind
-            });
+            };
+            _stagedMedia.Add(entry);
+            _ = entry.PreparePreviewAsync();
             added++;
         }
 
@@ -2244,7 +2252,7 @@ public partial class ChatView : ContentView
                     Data = prepared.Data,
                     ContentType = prepared.ContentType,
                     MessageKind = kind,
-                    Caption = albumIndex == 0 ? normalizedCaption : null,
+                    Caption = albumIndex == 0 || CaptionAllItems ? normalizedCaption : null,
                     AlbumId = albumId,
                     AlbumIndex = albumIndex,
                     AlbumCount = items.Count,
@@ -2840,13 +2848,15 @@ public partial class ChatView : ContentView
             var kind = contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
                 ? null
                 : MessageKinds.File;
-            _stagedMedia.Add(new StagedAttachmentVm
+            var entry = new StagedAttachmentVm
             {
                 FileName = name,
                 ContentType = contentType,
                 Data = data,
                 MessageKind = kind
-            });
+            };
+            _stagedMedia.Add(entry);
+            _ = entry.PreparePreviewAsync();
             added++;
         }
 

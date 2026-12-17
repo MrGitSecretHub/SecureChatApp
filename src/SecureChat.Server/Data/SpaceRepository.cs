@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Data.Sqlite;
 using SecureChat.Core.Contracts;
+using SecureChat.Server.Services;
 
 namespace SecureChat.Server.Data;
 
@@ -17,6 +18,8 @@ public sealed class SpaceRepository
     private readonly string _connectionString;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly ILogger<SpaceRepository> _logger;
+    private readonly InviteTokenProtection _inviteTokens;
+    private readonly int _inviteLifetimeDays;
 
     public SpaceRepository(
         IConfiguration configuration,
@@ -35,6 +38,10 @@ public sealed class SpaceRepository
         }
 
         _connectionString = builder.ToString();
+        _inviteTokens = new InviteTokenProtection(configuration, environment);
+        _inviteLifetimeDays = int.TryParse(configuration["Invites:LifetimeDays"], out var days)
+            ? Math.Max(0, days)
+            : 30;
     }
 
     private static async Task EnsureViewTableAsync(
@@ -167,6 +174,8 @@ public sealed class SpaceRepository
             """;
 
         await command.ExecuteNonQueryAsync(cancellationToken);
+        await EnsureInviteColumnsAsync(connection, cancellationToken);
+        await MigrateInviteTokensAsync(connection, cancellationToken);
         await EnsureMessageColumnsAsync(connection, cancellationToken);
         await EnsureMemberColumnsAsync(connection, cancellationToken);
         await EnsureSpaceColumnsAsync(connection, cancellationToken);
@@ -299,6 +308,91 @@ public sealed class SpaceRepository
             counts[reader.GetString(0)] = Convert.ToInt32(reader.GetInt64(1));
         foreach (var message in messages)
             message.ViewCount = counts.TryGetValue(message.Id, out var count) ? count : 0;
+    }
+
+    private static async Task EnsureInviteColumnsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await using var info = connection.CreateCommand();
+        info.CommandText = "PRAGMA table_info(SpaceInvites);";
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await info.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                existing.Add(reader.GetString(1));
+            }
+        }
+
+        var columns = new (string Name, string Definition)[]
+        {
+            ("TokenEncrypted", "TEXT NOT NULL DEFAULT ''"),
+            ("ExpiresAtUnixMs", "INTEGER NOT NULL DEFAULT 0")
+        };
+
+        foreach (var column in columns)
+        {
+            if (existing.Contains(column.Name))
+            {
+                continue;
+            }
+
+            await using var alter = connection.CreateCommand();
+            alter.CommandText =
+                $"ALTER TABLE SpaceInvites ADD COLUMN {column.Name} {column.Definition};";
+            await alter.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Одноразовая миграция старых приглашений: открытый токен заменяется
+    /// его SHA-256 хэшем, а для администратора сохраняется зашифрованная копия.
+    /// </summary>
+    private async Task MigrateInviteTokensAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var select = connection.CreateCommand();
+            select.CommandText = """
+                SELECT Token FROM SpaceInvites
+                WHERE Token <> '' AND LENGTH(Token) <> 64;
+                """;
+            var oldTokens = new List<string>();
+            await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    oldTokens.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var raw in oldTokens)
+            {
+                await using var update = connection.CreateCommand();
+                update.CommandText = """
+                    UPDATE SpaceInvites
+                    SET Token = $hash, TokenEncrypted = $encrypted
+                    WHERE Token = $raw;
+                    """;
+                update.Parameters.AddWithValue("$hash", _inviteTokens.Hash(raw));
+                update.Parameters.AddWithValue("$encrypted", _inviteTokens.Encrypt(raw));
+                update.Parameters.AddWithValue("$raw", raw);
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            if (oldTokens.Count > 0)
+            {
+                _logger.LogInformation("Мигрировано приглашений: {Count}", oldTokens.Count);
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     private static async Task EnsureMessageColumnsAsync(
@@ -824,7 +918,7 @@ public sealed class SpaceRepository
     /// <summary>Создаёт или обновляет заявку на вступление.</summary>
     // ============================== ССЫЛКИ-ПРИГЛАШЕНИЯ ==============================
 
-    private static async Task<SpaceInviteDto?> ReadInviteAsync(
+    private async Task<SpaceInviteDto?> ReadInviteAsync(
         SqliteConnection connection,
         string token,
         CancellationToken cancellationToken)
@@ -832,15 +926,16 @@ public sealed class SpaceRepository
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT i.Token, i.SpaceId, s.Name, s.Type, COALESCE(u.Username, ''),
-                   i.CreatedAt, COALESCE(i.RevokedAt, 0),
+                   i.CreatedAt, COALESCE(i.RevokedAt, 0), i.TokenEncrypted,
+                   i.ExpiresAtUnixMs,
                    (SELECT COUNT(*) FROM SpaceMembers sm WHERE sm.SpaceId = i.SpaceId)
             FROM SpaceInvites i
             JOIN Spaces s ON s.Id = i.SpaceId
             LEFT JOIN Users u ON u.Id = i.CreatedBy
-            WHERE i.Token = $token
+            WHERE i.Token = $tokenHash
             LIMIT 1;
             """;
-        command.Parameters.AddWithValue("$token", token);
+        command.Parameters.AddWithValue("$tokenHash", _inviteTokens.Hash(token));
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
@@ -848,16 +943,28 @@ public sealed class SpaceRepository
             return null;
         }
 
+        var expiresAt = reader.GetInt64(8);
+        if (expiresAt > 0 && expiresAt <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+        {
+            return null;
+        }
+
+        var rawToken = _inviteTokens.Decrypt(reader.IsDBNull(7) ? null : reader.GetString(7));
+        if (string.IsNullOrWhiteSpace(rawToken))
+        {
+            return null;
+        }
+
         return new SpaceInviteDto
         {
-            Token = reader.GetString(0),
+            Token = rawToken,
             SpaceId = reader.GetString(1),
             SpaceName = reader.GetString(2),
             SpaceType = reader.GetString(3),
             InviterUsername = reader.GetString(4),
             CreatedAtUnixMs = reader.GetInt64(5),
             RevokedAtUnixMs = reader.GetInt64(6),
-            MemberCount = reader.GetInt32(7)
+            MemberCount = reader.GetInt32(9)
         };
     }
 
@@ -881,15 +988,20 @@ public sealed class SpaceRepository
     {
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Token FROM SpaceInvites
+            SELECT TokenEncrypted FROM SpaceInvites
             WHERE SpaceId = $spaceId AND RevokedAt IS NULL
+              AND (ExpiresAtUnixMs = 0 OR ExpiresAtUnixMs > $now)
             ORDER BY CreatedAt DESC
             LIMIT 1;
             """;
         command.Parameters.AddWithValue("$spaceId", spaceId);
-        var token = await command.ExecuteScalarAsync(cancellationToken) as string;
+        command.Parameters.AddWithValue("$now", now);
+        var encrypted = await command.ExecuteScalarAsync(cancellationToken) as string;
+        var token = _inviteTokens.Decrypt(encrypted);
         return string.IsNullOrWhiteSpace(token)
             ? null
             : await ReadInviteAsync(connection, token, cancellationToken);
@@ -906,32 +1018,43 @@ public sealed class SpaceRepository
             await using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync(cancellationToken);
 
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             await using (var existing = connection.CreateCommand())
             {
                 existing.CommandText = """
-                    SELECT Token FROM SpaceInvites
+                    SELECT TokenEncrypted FROM SpaceInvites
                     WHERE SpaceId = $spaceId AND RevokedAt IS NULL
+                      AND (ExpiresAtUnixMs = 0 OR ExpiresAtUnixMs > $now)
                     ORDER BY CreatedAt DESC
                     LIMIT 1;
                     """;
                 existing.Parameters.AddWithValue("$spaceId", spaceId);
-                if (await existing.ExecuteScalarAsync(cancellationToken) is string active)
+                existing.Parameters.AddWithValue("$now", now);
+                var encrypted = await existing.ExecuteScalarAsync(cancellationToken) as string;
+                var active = _inviteTokens.Decrypt(encrypted);
+                if (!string.IsNullOrWhiteSpace(active))
                 {
                     return await ReadInviteAsync(connection, active, cancellationToken);
                 }
             }
 
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+            var expiresAt = _inviteLifetimeDays > 0
+                ? now + (long)_inviteLifetimeDays * 24 * 60 * 60 * 1000
+                : 0;
             await using (var insert = connection.CreateCommand())
             {
                 insert.CommandText = """
-                    INSERT INTO SpaceInvites (Token, SpaceId, CreatedBy, CreatedAt, RevokedAt)
-                    VALUES ($token, $spaceId, $createdBy, $createdAt, NULL);
+                    INSERT INTO SpaceInvites
+                        (Token, SpaceId, CreatedBy, CreatedAt, RevokedAt, TokenEncrypted, ExpiresAtUnixMs)
+                    VALUES ($hash, $spaceId, $createdBy, $createdAt, NULL, $encrypted, $expiresAt);
                     """;
-                insert.Parameters.AddWithValue("$token", token);
+                insert.Parameters.AddWithValue("$hash", _inviteTokens.Hash(token));
                 insert.Parameters.AddWithValue("$spaceId", spaceId);
                 insert.Parameters.AddWithValue("$createdBy", createdBy);
-                insert.Parameters.AddWithValue("$createdAt", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                insert.Parameters.AddWithValue("$createdAt", now);
+                insert.Parameters.AddWithValue("$encrypted", _inviteTokens.Encrypt(token));
+                insert.Parameters.AddWithValue("$expiresAt", expiresAt);
                 await insert.ExecuteNonQueryAsync(cancellationToken);
             }
 

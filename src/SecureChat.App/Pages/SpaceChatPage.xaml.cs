@@ -79,6 +79,12 @@ public partial class SpaceChatPage : ContentPage
     public IEnumerable<PendingMediaItem> PendingMedia => _pendingMedia;
     private readonly ObservableCollection<StagedAttachmentVm> _stagedMedia = new();
     public IEnumerable<StagedAttachmentVm> StagedMedia => _stagedMedia;
+    private bool _captionAllItems;
+    public bool CaptionAllItems
+    {
+        get => _captionAllItems;
+        set => _captionAllItems = value;
+    }
     private bool _processingMediaQueue;
 
     private CancellationTokenSource? _sendLongPressCts;
@@ -2955,13 +2961,15 @@ KeyWaitBanner.IsVisible = false;
                 kind = MessageKinds.File;
             }
 
-            _stagedMedia.Add(new StagedAttachmentVm
+            var entry = new StagedAttachmentVm
             {
                 FileName = file.FileName,
                 ContentType = contentType,
                 Data = data,
                 MessageKind = kind
-            });
+            };
+            _stagedMedia.Add(entry);
+            _ = entry.PreparePreviewAsync();
             added++;
         }
 
@@ -3014,7 +3022,7 @@ KeyWaitBanner.IsVisible = false;
                 item.ContentType,
                 item.Data,
                 item.MessageKind,
-                index == 0 ? normalizedCaption : null);
+                index == 0 || CaptionAllItems ? normalizedCaption : null);
             index++;
         }
 

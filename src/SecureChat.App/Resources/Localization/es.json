@@ -1328,5 +1328,7 @@
   "msg_retry_send": "↻ Reenviar",
   "msg_retry_short": "↻ Reintentar",
   "msg_retry_started": "Reintentando envío…",
-  "reply_origin_missing": "Mensaje original no encontrado."
+  "reply_origin_missing": "Mensaje original no encontrado.",
+  "s_security_log_view": "Registro de seguridad",
+  "attach_caption_all": "Aplicar comentario a todos los archivos"
 }

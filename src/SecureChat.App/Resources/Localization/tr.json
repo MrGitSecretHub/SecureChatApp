@@ -1328,5 +1328,7 @@
   "msg_retry_send": "↻ Yeniden gönder",
   "msg_retry_short": "↻ Yeniden dene",
   "msg_retry_started": "Yeniden gönderiliyor…",
-  "reply_origin_missing": "Orijinal mesaj bulunamadı."
+  "reply_origin_missing": "Orijinal mesaj bulunamadı.",
+  "s_security_log_view": "Güvenlik günlüğü",
+  "attach_caption_all": "Açıklamayı tüm eklere uygula"
 }

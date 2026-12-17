@@ -1328,5 +1328,7 @@
   "msg_retry_send": "↻ Invia di nuovo",
   "msg_retry_short": "↻ Riprova",
   "msg_retry_started": "Nuovo invio…",
-  "reply_origin_missing": "Messaggio originale non trovato."
+  "reply_origin_missing": "Messaggio originale non trovato.",
+  "s_security_log_view": "Registro di sicurezza",
+  "attach_caption_all": "Applica didascalia a tutti gli allegati"
 }

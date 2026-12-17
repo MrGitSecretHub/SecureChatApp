@@ -484,6 +484,9 @@
                     <Button Text="{DynamicResource s_crash_log_clear}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnClearCrashLogClicked" />
+                    <Button Text="{DynamicResource s_security_log_view}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnViewSecurityLogClicked" />
                 </VerticalStackLayout>
             </Border>
 

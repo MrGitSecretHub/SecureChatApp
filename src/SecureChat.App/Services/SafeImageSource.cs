@@ -8,6 +8,9 @@ namespace SecureChat.App.Services;
 /// </summary>
 public static class SafeImageSource
 {
+    public static ImageSource FromBytes(byte[] bytes) =>
+        FromStream(() => new MemoryStream(bytes, writable: false));
+
     public static ImageSource FromStream(Func<Stream> factory)
     {
 #if ANDROID

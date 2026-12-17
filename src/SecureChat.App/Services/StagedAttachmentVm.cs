@@ -1,13 +1,21 @@
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+
 namespace SecureChat.App.Services;
 
 /// <summary>Вложение, выбранное для отправки, но ещё не отправленное (ждёт подпись).</summary>
-public sealed class StagedAttachmentVm
+public sealed class StagedAttachmentVm : INotifyPropertyChanged
 {
     public string Id { get; } = Guid.NewGuid().ToString("N");
     public required string FileName { get; init; }
     public required string ContentType { get; init; }
     public required byte[] Data { get; init; }
     public string? MessageKind { get; init; }
+
+    private ImageSource? _preview;
+    public ImageSource? Preview => _preview;
+    public bool HasPreview => _preview is not null;
+    public bool HasNoPreview => _preview is null;
 
     public string KindEmoji => ContentType switch
     {
@@ -18,6 +26,34 @@ public sealed class StagedAttachmentVm
     };
 
     public string SizeText => FormatSize(Data.LongLength);
+
+    /// <summary>Готовит лёгкую миниатюру для панели вложений.</summary>
+    public async Task PreparePreviewAsync()
+    {
+        if (Data.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var (thumbnail, _, _) = await Task.Run(
+                () => MediaCompression.MakeAttachmentThumbnail(Data, ContentType, 96));
+            if (thumbnail.Length == 0)
+            {
+                return;
+            }
+
+            _preview = SafeImageSource.FromBytes(thumbnail);
+            OnPropertyChanged(nameof(Preview));
+            OnPropertyChanged(nameof(HasPreview));
+            OnPropertyChanged(nameof(HasNoPreview));
+        }
+        catch
+        {
+            // Превью необязательно: останется иконка типа файла.
+        }
+    }
 
     internal static string FormatSize(long bytes)
     {
@@ -33,4 +69,9 @@ public sealed class StagedAttachmentVm
 
         return $"{bytes / (1024.0 * 1024.0):0.#} МБ";
     }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }

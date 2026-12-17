@@ -1328,5 +1328,7 @@
   "msg_retry_send": "↻ Retry send",
   "msg_retry_short": "↻ Retry",
   "msg_retry_started": "Retrying…",
-  "reply_origin_missing": "Original message not found."
+  "reply_origin_missing": "Original message not found.",
+  "s_security_log_view": "Security log",
+  "attach_caption_all": "Apply caption to all items"
 }

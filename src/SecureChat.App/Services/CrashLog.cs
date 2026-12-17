@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace SecureChat.App.Services;
@@ -9,6 +10,7 @@ public static class CrashLog
     private const int MaxChars = 12000;
     private const int MaxBreadcrumbs = 8000;
     private const int MaxSecurityChars = 8000;
+    private const int RetentionDays = 14;
 
     private static readonly Regex JwtRegex = new(
         @"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
@@ -70,6 +72,7 @@ public static class CrashLog
         {
             lock (Gate)
             {
+                PruneByAge(Path);
                 var text = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {ex}{Environment.NewLine}";
                 var existing = File.Exists(Path) ? File.ReadAllText(Path) : string.Empty;
                 var combined = existing + text;
@@ -87,7 +90,8 @@ public static class CrashLog
         {
             lock (Gate)
             {
-                var line = $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}";
+                PruneByAge(BreadcrumbsPath);
+                var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}{Environment.NewLine}";
                 var existing = File.Exists(BreadcrumbsPath)
                     ? File.ReadAllText(BreadcrumbsPath)
                     : string.Empty;
@@ -133,7 +137,8 @@ public static class CrashLog
 
             lock (Gate)
             {
-                var line = $"{DateTime.Now:HH:mm:ss.fff} [{safeCategory}] {safeDetail}{Environment.NewLine}";
+                PruneByAge(SecurityPath);
+                var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{safeCategory}] {safeDetail}{Environment.NewLine}";
                 var existing = File.Exists(SecurityPath)
                     ? File.ReadAllText(SecurityPath)
                     : string.Empty;
@@ -148,6 +153,9 @@ public static class CrashLog
         }
         catch { }
     }
+
+    public static string ReadSecurity() =>
+        File.Exists(SecurityPath) ? File.ReadAllText(SecurityPath) : "Событий безопасности нет.";
 
     /// <summary>Лог с редактированием приватных данных — для шаринга и баг-репортов.</summary>
     public static string ReadRedacted() => Redact(Read());
@@ -171,6 +179,46 @@ public static class CrashLog
         result = PathRegex.Replace(result, "<path>");
         result = LongBase64Regex.Replace(result, "<data>");
         return result;
+    }
+
+    private static void PruneByAge(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return;
+            }
+
+            var lines = File.ReadAllLines(path);
+            var cutoff = DateTime.Now.AddDays(-RetentionDays);
+            var kept = lines.Where(line =>
+            {
+                if (line.Length >= 19 &&
+                    DateTime.TryParseExact(
+                        line[..19],
+                        "yyyy-MM-dd HH:mm:ss",
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.None,
+                        out var time))
+                {
+                    return time >= cutoff;
+                }
+
+                // Записи старого формата без даты удаляем при первой же записи.
+                return false;
+            }).ToList();
+
+            if (kept.Count == lines.Length)
+            {
+                return;
+            }
+
+            File.WriteAllText(
+                path,
+                kept.Count == 0 ? string.Empty : string.Join(Environment.NewLine, kept) + Environment.NewLine);
+        }
+        catch { }
     }
 
     public static void Clear()
