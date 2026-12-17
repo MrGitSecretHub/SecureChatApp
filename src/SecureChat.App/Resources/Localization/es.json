@@ -1323,5 +1323,6 @@
   "perm_storage": "Se requiere permiso de acceso al almacenamiento.",
   "attach_danger_title": "Adjunto peligroso",
   "attach_danger_body": "El archivo «{0}» puede ser ejecutable o tener un tipo falsificado ({1}). Ábrelo solo si confías en el remitente.",
-  "attach_open_anyway": "Abrir de todos modos"
+  "attach_open_anyway": "Abrir de todos modos",
+  "attach_caption_hint": "Añadir un comentario…"
 }

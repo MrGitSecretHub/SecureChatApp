@@ -1323,5 +1323,6 @@
   "perm_storage": "Depolama erişim izni gerekli.",
   "attach_danger_title": "Tehlikeli ek",
   "attach_danger_body": "\"{0}\" dosyası çalıştırılabilir olabilir veya sahte bir türe sahip olabilir ({1}). Yalnızca gönderene güveniyorsanız açın.",
-  "attach_open_anyway": "Yine de aç"
+  "attach_open_anyway": "Yine de aç",
+  "attach_caption_hint": "Açıklama ekleyin…"
 }

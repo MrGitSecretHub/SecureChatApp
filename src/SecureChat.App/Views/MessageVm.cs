@@ -41,6 +41,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     }
 
     private string _text = string.Empty;
+    private string _caption = string.Empty;
     private FormattedString? _textFormatted;
     private string _fileName = string.Empty;
     private byte[]? _gifBytes;
@@ -372,6 +373,7 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(AlbumLabel));
         Notify(nameof(AlbumCountLabel));
         Notify(nameof(ShowSingleImage));
+        Notify(nameof(ShowMediaCaption));
     }
 
     /// <summary>Идёт загрузка вложения (фото, видео или файла).</summary>
@@ -510,6 +512,12 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public bool ShowText => Kind == MessageKinds.Text && Poll is null;
     public bool CanOpenFile => IsFile;
+
+    public string Caption => _caption;
+
+    /// <summary>Подпись к медиа (фото, видео, файл, кружок и т.п.) под вложением.</summary>
+    public bool ShowMediaCaption =>
+        !ShowText && !IsSticker && !IsAlbumTail && !string.IsNullOrWhiteSpace(_caption);
 
     public string Text
     {
@@ -1277,6 +1285,13 @@ public sealed class MessageVm : INotifyPropertyChanged
     public void Update(StoredMessage message, string ownName, string peerName, string? peerAvatar = null)
     {
         Text = message.Text;
+        var caption = message.Caption ?? string.Empty;
+        if (!string.Equals(_caption, caption, StringComparison.Ordinal))
+        {
+            _caption = caption;
+            Notify(nameof(Caption));
+            Notify(nameof(ShowMediaCaption));
+        }
         FileName = message.FileName;
         ContentType = message.ContentType;
         MediaSize = message.MediaSize;

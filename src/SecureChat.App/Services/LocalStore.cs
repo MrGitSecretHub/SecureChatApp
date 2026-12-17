@@ -11,6 +11,10 @@ public sealed class StoredMessage
 {
     public string Id { get; set; } = string.Empty;
     public string Text { get; set; } = string.Empty;
+
+    /// <summary>Подпись к медиа-вложению; отображается под медиа в том же пузыре.</summary>
+    public string? Caption { get; set; }
+
     public long SentAtUnixMs { get; set; }
 
     /// <summary>Время автоудаления сообщения (0 — бессрочно).</summary>
@@ -874,13 +878,15 @@ public sealed class LocalStore
                 .SelectMany(conversation => conversation.Messages
                     .Where(message =>
                         !message.IsDraft &&
-                        !string.IsNullOrEmpty(message.Text) &&
-                        message.Text.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                        ((!string.IsNullOrEmpty(message.Text) &&
+                          message.Text.Contains(needle, StringComparison.OrdinalIgnoreCase)) ||
+                         (!string.IsNullOrEmpty(message.Caption) &&
+                          message.Caption.Contains(needle, StringComparison.OrdinalIgnoreCase))))
                     .Select(message => new StoredMessageSearchResult
                     {
                         Username = conversation.Username,
                         MessageId = message.Id,
-                        Text = message.Text,
+                        Text = !string.IsNullOrEmpty(message.Caption) ? message.Caption : message.Text,
                         SentAtUnixMs = message.SentAtUnixMs,
                         IsMine = message.IsMine,
                         Kind = message.Kind,
@@ -3421,6 +3427,7 @@ public sealed class LocalStore
     {
         Id = source.Id,
         Text = source.Text,
+        Caption = source.Caption,
         SentAtUnixMs = source.SentAtUnixMs,
         ExpireAtUnixMs = source.ExpireAtUnixMs,
         IsMine = source.IsMine,
@@ -3532,7 +3539,10 @@ public sealed class LocalStore
         if (message.Kind != SecureChat.Core.Contracts.MessageKinds.Poll &&
             message.Kind != SecureChat.Core.Contracts.MessageKinds.PollVote)
         {
-            return message.Text;
+            return message.Kind != SecureChat.Core.Contracts.MessageKinds.Text &&
+                   !string.IsNullOrWhiteSpace(message.Caption)
+                ? message.Caption!
+                : message.Text;
         }
 
         try

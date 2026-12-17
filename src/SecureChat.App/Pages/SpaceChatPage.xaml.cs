@@ -77,6 +77,8 @@ public partial class SpaceChatPage : ContentPage
     /// <summary>Очередь отправки медиа в пространстве.</summary>
     private readonly ObservableCollection<PendingMediaItem> _pendingMedia = new();
     public IEnumerable<PendingMediaItem> PendingMedia => _pendingMedia;
+    private readonly ObservableCollection<StagedAttachmentVm> _stagedMedia = new();
+    public IEnumerable<StagedAttachmentVm> StagedMedia => _stagedMedia;
     private bool _processingMediaQueue;
 
     private CancellationTokenSource? _sendLongPressCts;
@@ -92,6 +94,10 @@ public partial class SpaceChatPage : ContentPage
         public string ContentType { get; set; } = string.Empty;
         public byte[] Data { get; set; } = Array.Empty<byte>();
         public string? MessageKind { get; set; }
+
+        /// <summary>Подпись к медиа-сообщению пространства.</summary>
+        public string? Caption { get; set; }
+
         public SpaceMessageVm? MessageVm { get; set; }
         public CancellationTokenSource Cts { get; } = new();
 
@@ -132,6 +138,7 @@ public partial class SpaceChatPage : ContentPage
     public SpaceChatPage(string spaceId, string name, string type, bool canPost = true)
     {
         InitializeComponent();
+        BindingContext = this;
         SetupSendLongPress();
         LoadingPlaceholder.Content = new ActivityIndicator
         {
@@ -1119,7 +1126,18 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
-        var text = MessageEntry.Text?.Trim();
+        var text = MessageEntry.Text?.Trim() ?? string.Empty;
+
+        // Выбрано вложение: текст в поле ввода становится подписью к нему.
+        if (_stagedMedia.Count > 0 && _editingMessageId is null)
+        {
+            var staged = _stagedMedia.ToList();
+            MessageEntry.Text = string.Empty;
+            ClearStagedMedia();
+            await SendStagedAttachmentsAsync(staged, text);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(text))
         {
             return;
@@ -2672,21 +2690,21 @@ KeyWaitBanner.IsVisible = false;
                     var mediaFiles = await FilePicker.Default.PickMultipleAsync(
                         new PickOptions { PickerTitle = Loc.T("rs_036", "Выберите фото или видео") });
                     if (mediaFiles is null || !mediaFiles.Any()) return;
-                    await SendAttachmentsAsync(mediaFiles, isPhoto: true);
+                    await StageAttachmentsAsync(mediaFiles, isPhoto: true);
                     break;
 
                 case "file":
                     var files = await FilePicker.Default.PickMultipleAsync(
                         new PickOptions { PickerTitle = Loc.T("rs_035", "Выберите файлы") });
                     if (files is null || !files.Any()) return;
-                    await SendAttachmentsAsync(files, isPhoto: false);
+                    await StageAttachmentsAsync(files, isPhoto: false);
                     break;
 
                 case "music":
                     var audioFiles = await FilePicker.Default.PickMultipleAsync(
                         new PickOptions { PickerTitle = Loc.T("rs_029", "Выберите музыку") });
                     if (audioFiles is null || !audioFiles.Any()) return;
-                    await SendAttachmentsAsync(audioFiles, isPhoto: false);
+                    await StageAttachmentsAsync(audioFiles, isPhoto: false);
                     break;
 
                 case "voice":
@@ -2716,7 +2734,8 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
-    private void EnqueueMediaItem(string fileName, string contentType, byte[] data, string? kind)
+    private void EnqueueMediaItem(
+        string fileName, string contentType, byte[] data, string? kind, string? caption = null)
     {
         var prepared = kind is null
             ? MediaCompression.CompressImage(data, contentType)
@@ -2729,7 +2748,8 @@ KeyWaitBanner.IsVisible = false;
             FileName = fileName,
             Data = prepared.Data,
             ContentType = prepared.ContentType,
-            MessageKind = kind
+            MessageKind = kind,
+            Caption = caption
         });
     }
 
@@ -2773,7 +2793,7 @@ KeyWaitBanner.IsVisible = false;
                         item.FileName,
                         item.ContentType,
                         item.Data,
-                        string.Empty,
+                        item.Caption ?? string.Empty,
                         messageKind: item.MessageKind,
                         progress: progress,
                         cancellationToken: item.Cts.Token);
@@ -2853,9 +2873,9 @@ KeyWaitBanner.IsVisible = false;
     /// Читает выбранные файлы и ставит их в очередь отправки: фото
     /// пережимаются, слишком большие пропускаются с сообщением.
     /// </summary>
-    private async Task SendAttachmentsAsync(IEnumerable<FileResult> picked, bool isPhoto)
+    private async Task StageAttachmentsAsync(IEnumerable<FileResult> picked, bool isPhoto)
     {
-        var items = new List<(string FileName, byte[] Data, string ContentType, string? Kind)>();
+        var added = 0;
         foreach (var file in picked)
         {
             var data = await ReadAttachmentAsync(file);
@@ -2878,21 +2898,76 @@ KeyWaitBanner.IsVisible = false;
                 kind = MessageKinds.File;
             }
 
-            items.Add((file.FileName, data, contentType, kind));
+            _stagedMedia.Add(new StagedAttachmentVm
+            {
+                FileName = file.FileName,
+                ContentType = contentType,
+                Data = data,
+                MessageKind = kind
+            });
+            added++;
         }
 
-        if (items.Count == 0)
+        if (added > 0)
+        {
+            UpdateStagedMediaUi();
+            MessageEntry.FocusInput();
+        }
+    }
+
+    private void UpdateStagedMediaUi()
+    {
+        StagedMediaPanel.IsVisible = _stagedMedia.Count > 0;
+    }
+
+    private void ClearStagedMedia()
+    {
+        _stagedMedia.Clear();
+        UpdateStagedMediaUi();
+    }
+
+    private void OnRemoveStagedMediaClicked(object? sender, EventArgs e)
+    {
+        if (sender is Button { CommandParameter: string id })
+        {
+            var item = _stagedMedia.FirstOrDefault(entry => entry.Id == id);
+            if (item is not null)
+            {
+                _stagedMedia.Remove(item);
+                UpdateStagedMediaUi();
+            }
+        }
+    }
+
+    private async Task SendStagedAttachmentsAsync(
+        IReadOnlyList<StagedAttachmentVm> staged,
+        string caption)
+    {
+        if (staged.Count == 0)
         {
             return;
         }
 
-        foreach (var (fileName, data, contentType, kind) in items)
+        var normalizedCaption = string.IsNullOrWhiteSpace(caption) ? null : caption.Trim();
+        var index = 0;
+        foreach (var item in staged)
         {
-            EnqueueMediaItem(fileName, contentType, data, kind);
+            EnqueueMediaItem(
+                item.FileName,
+                item.ContentType,
+                item.Data,
+                item.MessageKind,
+                index == 0 ? normalizedCaption : null);
+            index++;
         }
 
-        SendQueuePanel.IsVisible = true;
-        _ = ProcessMediaQueueAsync();
+        if (_pendingMedia.Count > 0)
+        {
+            SendQueuePanel.IsVisible = true;
+            _ = ProcessMediaQueueAsync();
+        }
+
+        await Task.CompletedTask;
     }
 
     private async Task<(byte[] Data, string ContentType)?> RecordVoiceMessageAsync(Page page)
@@ -3393,6 +3468,7 @@ KeyWaitBanner.IsVisible = false;
         _topicId = topic.Id;
         _topicTitle = topic.Title;
         _currentTopicClosed = topic.IsClosed;
+        ClearStagedMedia();
         if (Microsoft.Maui.Devices.DeviceInfo.Platform !=
             Microsoft.Maui.Devices.DevicePlatform.WinUI)
         {
@@ -3418,6 +3494,7 @@ KeyWaitBanner.IsVisible = false;
         _topicId = created.Id;
         _topicTitle = created.Title;
         _currentTopicClosed = false;
+        ClearStagedMedia();
         if (_forumPaneVisible) await RefreshTopicsAsync();
         await LoadAsync();
     }

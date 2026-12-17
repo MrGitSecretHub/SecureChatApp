@@ -85,6 +85,8 @@ public partial class ChatView : ContentView
     /// <summary>Очередь отправки медиа (фото, видео, голосовые, кружки, файлы).</summary>
     private readonly ObservableCollection<PendingMediaItem> _pendingMedia = new();
     public IEnumerable<PendingMediaItem> PendingMedia => _pendingMedia;
+    private readonly ObservableCollection<StagedAttachmentVm> _stagedMedia = new();
+    public IEnumerable<StagedAttachmentVm> StagedMedia => _stagedMedia;
     private bool _processingMediaQueue;
 
     /// <summary>Один элемент очереди отправки с прогрессом и возможностью отмены.</summary>
@@ -98,6 +100,9 @@ public partial class ChatView : ContentView
         public string ContentType { get; set; } = string.Empty;
         public byte[] Data { get; set; } = Array.Empty<byte>();
         public string? MessageKind { get; set; }
+
+        /// <summary>Подпись к вложению; для альбома хранится только у первого элемента.</summary>
+        public string? Caption { get; set; }
 
         /// <summary>Идентификатор альбома (несколько фото одним блоком).</summary>
         public string? AlbumId { get; set; }
@@ -220,6 +225,7 @@ public partial class ChatView : ContentView
     public ChatView()
     {
         InitializeComponent();
+        BindingContext = this;
         SetupSendLongPress();
         MessagesView.ItemsSource = _messages;
         MediaItemsView.ItemsSource = _mediaItems;
@@ -748,6 +754,7 @@ public partial class ChatView : ContentView
         HideScrollToBottom();
         _mediaItems.Clear();
         _pinnedItems.Clear();
+        ClearStagedMedia();
 
         // Ответ и редактирование относятся к конкретному чату: при смене чата они сбрасываются,
         // иначе цитата из одного чата ушла бы в другой.
@@ -1858,6 +1865,42 @@ public partial class ChatView : ContentView
             return;
         }
 
+        // Выбрано вложение: текст в поле ввода становится подписью к нему.
+        if (_stagedMedia.Count > 0 && _editingMessageId is null)
+        {
+            var caption = (MessageEntry.Text ?? string.Empty).Trim();
+            var staged = _stagedMedia.ToList();
+            _sending = true;
+            MessageEntry.Text = string.Empty;
+            ClearStagedMedia();
+            try
+            {
+                var items = staged
+                    .Select(entry => (entry.FileName, entry.Data, entry.ContentType, entry.MessageKind))
+                    .ToList();
+                await SendAttachmentsAsync(user, items, caption);
+                ScrollToBottom();
+            }
+            catch (Exception ex)
+            {
+                if (IsCurrent(user))
+                {
+                    MessageEntry.Text = caption;
+                    foreach (var item in staged)
+                    {
+                        _stagedMedia.Add(item);
+                    }
+                    UpdateStagedMediaUi();
+                }
+                ShowHint(string.Format(Loc.T("rs_088"), ex.Message), isError: true);
+            }
+            finally
+            {
+                _sending = false;
+            }
+            return;
+        }
+
         var text = (MessageEntry.Text ?? string.Empty).Trim();
         if (text.Length == 0)
         {
@@ -2041,19 +2084,19 @@ public partial class ChatView : ContentView
                 // картинки сжимаются и уходят как фото, всё остальное — как файл.
                 var mediaFiles = await FilePicker.Default.PickMultipleAsync(
                     PickerOptions(Loc.T("rs_036", "Выберите фото или видео"), AttachMediaTypes));
-                await SendPickedFilesAsync(user, mediaFiles, messageKind: null);
+                await StagePickedFilesAsync(user, mediaFiles, messageKind: null);
                 break;
 
             case "file":
                 var files = await FilePicker.Default.PickMultipleAsync(
                     new PickOptions { PickerTitle = Loc.T("rs_035", "Выберите файлы") });
-                await SendPickedFilesAsync(user, files, MessageKinds.File);
+                await StagePickedFilesAsync(user, files, MessageKinds.File);
                 break;
 
             case "music":
                 var audioFiles = await FilePicker.Default.PickMultipleAsync(
                     PickerOptions(Loc.T("rs_029", "Выберите музыку"), AttachAudioTypes));
-                await SendPickedFilesAsync(user, audioFiles, MessageKinds.File);
+                await StagePickedFilesAsync(user, audioFiles, MessageKinds.File);
                 break;
 
             case "voice":
@@ -2083,10 +2126,10 @@ public partial class ChatView : ContentView
     }
 
     /// <summary>
-    /// Читает выбранные файлы и отправляет их одной очередью: фото
-    /// пережимаются, слишком большие пропускаются с подсказкой.
+    /// Выбирает файлы и складывает их в панель вложений, не отправляя сразу:
+    /// пользователь может добавить подпись в поле ввода и нажать «Отправить».
     /// </summary>
-    private async Task SendPickedFilesAsync(
+    private async Task StagePickedFilesAsync(
         string user, IEnumerable<FileResult>? files, string? messageKind)
     {
         var picked = files?.ToList() ?? new List<FileResult>();
@@ -2095,7 +2138,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var items = new List<(string FileName, byte[] Data, string ContentType, string? Kind)>();
+        var added = 0;
         foreach (var file in picked)
         {
             var data = await ReadAttachmentAsync(file);
@@ -2112,10 +2155,45 @@ public partial class ChatView : ContentView
                 ?? (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
                     ? null
                     : MessageKinds.File);
-            items.Add((file.FileName, data, contentType, kind));
+            _stagedMedia.Add(new StagedAttachmentVm
+            {
+                FileName = file.FileName,
+                ContentType = contentType,
+                Data = data,
+                MessageKind = kind
+            });
+            added++;
         }
 
-        await SendAttachmentsAsync(user, items);
+        if (added > 0)
+        {
+            UpdateStagedMediaUi();
+            MessageEntry.FocusInput();
+        }
+    }
+
+    private void UpdateStagedMediaUi()
+    {
+        StagedMediaPanel.IsVisible = _stagedMedia.Count > 0;
+    }
+
+    private void ClearStagedMedia()
+    {
+        _stagedMedia.Clear();
+        UpdateStagedMediaUi();
+    }
+
+    private void OnRemoveStagedMediaClicked(object? sender, EventArgs e)
+    {
+        if (sender is Button { CommandParameter: string id })
+        {
+            var item = _stagedMedia.FirstOrDefault(entry => entry.Id == id);
+            if (item is not null)
+            {
+                _stagedMedia.Remove(item);
+                UpdateStagedMediaUi();
+            }
+        }
     }
 
     /// <summary>Отправка одного вложения (записанные голосовое/кружок).</summary>
@@ -2130,7 +2208,8 @@ public partial class ChatView : ContentView
     /// </summary>
     private async Task SendAttachmentsAsync(
         string user,
-        IReadOnlyList<(string FileName, byte[] Data, string ContentType, string? Kind)> items)
+        IReadOnlyList<(string FileName, byte[] Data, string ContentType, string? Kind)> items,
+        string? caption = null)
     {
         if (items.Count == 0 || !IsCurrent(user))
         {
@@ -2141,9 +2220,11 @@ public partial class ChatView : ContentView
         try
         {
             // Несколько фото отправляются альбомом: у них общий идентификатор
-            // и номер в альбоме (как в Telegram).
+            // и номер в альбоме (как в Telegram). Подпись относится к первому
+            // вложению альбома.
             var albumId = items.Count > 1 ? Guid.NewGuid().ToString("N") : null;
             var albumIndex = 0;
+            var normalizedCaption = string.IsNullOrWhiteSpace(caption) ? null : caption.Trim();
 
             // Ответ на сообщение уходит вместе с вложениями, после этого панель ответа закрывается.
             var reply = _replyingTo;
@@ -2163,6 +2244,7 @@ public partial class ChatView : ContentView
                     Data = prepared.Data,
                     ContentType = prepared.ContentType,
                     MessageKind = kind,
+                    Caption = albumIndex == 0 ? normalizedCaption : null,
                     AlbumId = albumId,
                     AlbumIndex = albumIndex,
                     AlbumCount = items.Count,
@@ -2237,7 +2319,8 @@ public partial class ChatView : ContentView
                         replyToMessageId: item.ReplyToMessageId,
                         replyToText: item.ReplyToText,
                         replyToFileName: item.ReplyToFileName,
-                        replyToSender: item.ReplyToSender);
+                        replyToSender: item.ReplyToSender,
+                        caption: item.Caption);
 
                     item.Progress = 100;
                     item.Status = Loc.T("set_036", "Готово");
@@ -2726,7 +2809,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var items = new List<(string FileName, byte[] Data, string ContentType, string? Kind)>();
+        var added = 0;
         foreach (var (name, path) in files)
         {
             byte[] data;
@@ -2757,10 +2840,21 @@ public partial class ChatView : ContentView
             var kind = contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
                 ? null
                 : MessageKinds.File;
-            items.Add((name, data, contentType, kind));
+            _stagedMedia.Add(new StagedAttachmentVm
+            {
+                FileName = name,
+                ContentType = contentType,
+                Data = data,
+                MessageKind = kind
+            });
+            added++;
         }
 
-        await SendAttachmentsAsync(user, items);
+        if (added > 0)
+        {
+            UpdateStagedMediaUi();
+            MessageEntry.FocusInput();
+        }
     }
 
     /// <summary>Ctrl+V в поле ввода: файлы из буфера вставляются вложениями.</summary>
@@ -3751,7 +3845,8 @@ public partial class ChatView : ContentView
                     bytes,
                     isForwarded: true,
                     messageKind: message.Kind,
-                    forwardedFrom: origin);
+                    forwardedFrom: origin,
+                    caption: message.Caption);
             }
 
             ShowHint(string.Format(Loc.T("rs_125"), target.Username), isError: false);

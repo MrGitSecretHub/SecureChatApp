@@ -26,6 +26,10 @@ public sealed class EncryptedEnvelope
 public sealed class MessagePayload
 {
     public string Text { get; set; } = string.Empty;
+
+    /// <summary>Подпись к медиа-сообщению (фото, видео, файл и т.п.).</summary>
+    public string Caption { get; set; } = string.Empty;
+
     public long SentAtUnixMs { get; set; }
     public string Kind { get; set; } = MessageKinds.Text;
     public MediaAttachment? Media { get; set; }

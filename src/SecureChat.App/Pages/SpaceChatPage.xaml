@@ -1156,6 +1156,55 @@
                                              ItemPicked="OnCustomPackItemPicked" />
 
                 <!-- Очередь отправки вложений: прогресс и отмена -->
+                <Border x:Name="StagedMediaPanel"
+                        IsVisible="False"
+                        BackgroundColor="{DynamicResource Surface}"
+                        Stroke="{DynamicResource BorderColor}"
+                        StrokeThickness="1"
+                        Padding="8,6">
+                    <Border.StrokeShape>
+                        <RoundRectangle CornerRadius="10" />
+                    </Border.StrokeShape>
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="{DynamicResource attach_caption_hint}"
+                               FontSize="11"
+                               TextColor="{DynamicResource TextMuted}" />
+                        <VerticalStackLayout BindableLayout.ItemsSource="{Binding StagedMedia}"
+                                             Spacing="4">
+                            <BindableLayout.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnDefinitions="32,*,32" ColumnSpacing="6" Padding="2,1">
+                                        <Label Grid.Column="0"
+                                               Text="{Binding KindEmoji}"
+                                               FontSize="17"
+                                               VerticalOptions="Center" />
+                                        <VerticalStackLayout Grid.Column="1"
+                                                             Spacing="0"
+                                                             VerticalOptions="Center">
+                                            <Label Text="{Binding FileName}"
+                                                   FontSize="12"
+                                                   TextColor="{DynamicResource TextPrimary}"
+                                                   LineBreakMode="TailTruncation"
+                                                   MaxLines="1" />
+                                            <Label Text="{Binding SizeText}"
+                                                   FontSize="10"
+                                                   TextColor="{DynamicResource TextMuted}" />
+                                        </VerticalStackLayout>
+                                        <Button Grid.Column="2"
+                                                Text="✕"
+                                                Style="{DynamicResource IconButton}"
+                                                Clicked="OnRemoveStagedMediaClicked"
+                                                CommandParameter="{Binding Id}"
+                                                WidthRequest="30"
+                                                HeightRequest="30"
+                                                VerticalOptions="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </BindableLayout.ItemTemplate>
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+                
                 <Border x:Name="SendQueuePanel"
                         IsVisible="False"
                         BackgroundColor="{DynamicResource SurfaceAlt}"

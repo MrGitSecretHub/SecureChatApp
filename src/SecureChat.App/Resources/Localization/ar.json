@@ -1323,5 +1323,6 @@
   "perm_storage": "مطلوب إذن الوصول إلى ملفات الجهاز.",
   "attach_danger_title": "مرفق خطير",
   "attach_danger_body": "قد يكون الملف \"{0}\" قابلاً للتنفيذ أو نوعه مزيف ({1}). افتحه فقط إذا كنت تثق بالمرسل.",
-  "attach_open_anyway": "افتح على أي حال"
+  "attach_open_anyway": "افتح على أي حال",
+  "attach_caption_hint": "أضف تعليقًا…"
 }

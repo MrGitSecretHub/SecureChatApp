@@ -477,6 +477,7 @@ public sealed class ChatManager
         var payload = new MessagePayload
         {
             Text = message.Text,
+            Caption = message.Caption ?? string.Empty,
             Kind = message.Kind,
             IsPinned = message.IsPinned,
             IsForwarded = message.IsForwarded,
@@ -732,7 +733,8 @@ public sealed class ChatManager
         string? replyToMessageId = null,
         string? replyToText = null,
         string? replyToFileName = null,
-        string? replyToSender = null)
+        string? replyToSender = null,
+        string? caption = null)
     {
         var self = await GetOrCreateSelfConversationAsync();
         var messageId = Guid.NewGuid().ToString("N");
@@ -742,6 +744,7 @@ public sealed class ChatManager
         {
             Id = messageId,
             Text = BuildMediaPreview(kind, fileName),
+            Caption = NormalizeCaption(caption),
             SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             IsMine = true,
             Status = "Сохранено",
@@ -1534,7 +1537,8 @@ public sealed class ChatManager
         string? replyToText = null,
         string? replyToFileName = null,
         string? replyToSender = null,
-        bool isOnce = false)
+        bool isOnce = false,
+        string? caption = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(username);
         ArgumentNullException.ThrowIfNull(data);
@@ -1583,7 +1587,8 @@ public sealed class ChatManager
                 replyToMessageId,
                 replyToText,
                 replyToFileName,
-                replyToSender);
+                replyToSender,
+                caption);
             return;
         }
 
@@ -1609,6 +1614,7 @@ public sealed class ChatManager
         {
             Id = messageId,
             Text = BuildMediaPreview(kind, safeName),
+            Caption = NormalizeCaption(caption),
             SentAtUnixMs = sentAt,
             IsMine = true,
             Status = LocalStore.QueuedStatus,
@@ -1914,6 +1920,19 @@ public sealed class ChatManager
     private static string SanitizeFileName(string fileName) =>
         AttachmentSafety.SanitizeFileName(fileName);
 
+    /// <summary>Нормализует подпись к медиа: обрезает пробелы и ограничивает длину.</summary>
+    private static string? NormalizeCaption(string? caption)
+    {
+        if (string.IsNullOrWhiteSpace(caption))
+        {
+            return null;
+        }
+
+        var text = caption.Trim();
+        const int maxLength = 4096;
+        return text.Length <= maxLength ? text : text[..maxLength];
+    }
+
     private static string BuildMediaPreview(string kind, string fileName) =>
         kind switch
         {
@@ -2121,6 +2140,7 @@ public sealed class ChatManager
                 Text = IsTextLike(kind)
                     ? payload.Text
                     : BuildMediaPreview(kind, media!.FileName),
+                Caption = IsTextLike(kind) ? null : NormalizeCaption(payload.Caption),
                 SentAtUnixMs = envelope.SentAtUnixMs,
                 ExpireAtUnixMs = envelope.ExpireAtUnixMs ?? 0,
                 IsMine = false,

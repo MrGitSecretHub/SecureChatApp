@@ -1323,5 +1323,6 @@
   "perm_storage": "L'autorisation d'accès au stockage est requise.",
   "attach_danger_title": "Pièce jointe dangereuse",
   "attach_danger_body": "Le fichier « {0} » peut être exécutable ou avoir un type usurpé ({1}). Ouvrez-le uniquement si vous faites confiance à l'expéditeur.",
-  "attach_open_anyway": "Ouvrir quand même"
+  "attach_open_anyway": "Ouvrir quand même",
+  "attach_caption_hint": "Ajouter une légende…"
 }

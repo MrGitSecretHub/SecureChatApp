@@ -1323,5 +1323,6 @@
   "perm_storage": "È necessario il permesso di accesso allo spazio di archiviazione.",
   "attach_danger_title": "Allegato pericoloso",
   "attach_danger_body": "Il file «{0}» potrebbe essere eseguibile o avere un tipo falsificato ({1}). Aprilo solo se ti fidi del mittente.",
-  "attach_open_anyway": "Apri comunque"
+  "attach_open_anyway": "Apri comunque",
+  "attach_caption_hint": "Aggiungi una didascalia…"
 }

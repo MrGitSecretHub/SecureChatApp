@@ -1323,5 +1323,6 @@
   "perm_storage": "需要存储访问权限。",
   "attach_danger_title": "危险附件",
   "attach_danger_body": "文件“{0}”可能是可执行文件或伪造了文件类型（{1}）。仅在信任发件人时打开。",
-  "attach_open_anyway": "仍然打开"
+  "attach_open_anyway": "仍然打开",
+  "attach_caption_hint": "添加说明文字…"
 }

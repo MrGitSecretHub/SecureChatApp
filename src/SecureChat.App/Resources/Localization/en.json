@@ -1323,5 +1323,6 @@
   "perm_storage": "Storage access permission is required.",
   "attach_danger_title": "Dangerous attachment",
   "attach_danger_body": "The file \"{0}\" may be executable or have a spoofed type ({1}). Open it only if you trust the sender.",
-  "attach_open_anyway": "Open anyway"
+  "attach_open_anyway": "Open anyway",
+  "attach_caption_hint": "Add a caption…"
 }
