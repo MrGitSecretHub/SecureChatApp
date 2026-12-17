@@ -20,6 +20,7 @@ public sealed class UpdateService
     private const long CheckIntervalSeconds = 24 * 60 * 60;
 
     private static readonly HttpClient Http = CreateClient();
+    private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private bool _prompting;
 
     private static HttpClient CreateClient()
@@ -32,7 +33,85 @@ public sealed class UpdateService
     }
 
     /// <summary>Автоматическая проверка при запуске (не чаще раза в сутки).</summary>
-    public Task CheckOnStartupAsync(Page page) => CheckAsync(page, force: false);
+    public Task CheckOnStartupAsync(Page page)
+    {
+        // Остатки прошлых обновлений (архив, распакованные файлы) не должны
+        // задерживаться в кэше — чистим после запуска, когда install-скрипт уже отработал.
+        _ = CleanupStaleUpdateCacheAsync();
+        return CheckAsync(page, force: false);
+    }
+
+    private async Task CleanupStaleUpdateCacheAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5));
+            await _cacheLock.WaitAsync();
+            try
+            {
+                if (_prompting)
+                {
+                    return;
+                }
+
+#if WINDOWS
+                DeleteWindowsUpdateCacheDirectoryQuietly();
+                DeleteEmptyWindowsUpdatesParent();
+#elif ANDROID
+                var parent = Path.Combine(FileSystem.CacheDirectory, "updates");
+                if (Directory.Exists(parent))
+                {
+                    Directory.Delete(parent, recursive: true);
+                }
+#endif
+            }
+            finally
+            {
+                _cacheLock.Release();
+            }
+        }
+        catch
+        {
+            // Очистка кэша не должна мешать запуску приложения.
+        }
+    }
+
+#if WINDOWS
+    private static string WindowsUpdateCacheDirectory =>
+        Path.Combine(FileSystem.CacheDirectory, "updates", "win");
+
+    private static void DeleteWindowsUpdateCacheDirectoryQuietly()
+    {
+        try
+        {
+            var dir = WindowsUpdateCacheDirectory;
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+        catch
+        {
+            // Файл может быть занят старым apply-update.ps1 — удалится при следующем запуске.
+        }
+    }
+
+    private static void DeleteEmptyWindowsUpdatesParent()
+    {
+        try
+        {
+            var parent = Path.Combine(FileSystem.CacheDirectory, "updates");
+            if (Directory.Exists(parent) && !Directory.EnumerateFileSystemEntries(parent).Any())
+            {
+                Directory.Delete(parent);
+            }
+        }
+        catch
+        {
+            // Не критично.
+        }
+    }
+#endif
 
     /// <summary>Проверка по кнопке в настройках — всегда.</summary>
     public Task CheckManuallyAsync(Page page) => CheckAsync(page, force: true);
@@ -139,10 +218,12 @@ public sealed class UpdateService
                 Loc.T("common_ok", "OK"));
         }
 #elif WINDOWS
+        var dir = WindowsUpdateCacheDirectory;
+        var scriptStarted = false;
+        await _cacheLock.WaitAsync();
         try
         {
-            var dir = Path.Combine(FileSystem.CacheDirectory, "updates", "win");
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            DeleteWindowsUpdateCacheDirectoryQuietly();
             Directory.CreateDirectory(dir);
 
             var zipPath = Path.Combine(dir, fileName);
@@ -160,15 +241,36 @@ public sealed class UpdateService
             var appDir = AppContext.BaseDirectory
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var scriptPath = Path.Combine(dir, "apply-update.ps1");
+            // После копирования файлов скрипт удаляет распакованные файлы,
+            // архив, себя и пустые папки кэша обновления.
             var script = $@"param([int]$TargetPid)
+$ErrorActionPreference = 'Stop'
 $app = '{appDir.Replace("'", "''")}'
 $src = '{staging.Replace("'", "''")}'
-while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}
-Start-Sleep -Milliseconds 800
-Copy-Item -Path (Join-Path $src '*') -Destination $app -Recurse -Force
-Start-Process -FilePath (Join-Path $app 'SecureChat.App.exe')
-Remove-Item -Recurse -Force $src -ErrorAction SilentlyContinue
-Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue
+$dir = Split-Path -Parent $src
+try {{
+    while (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}
+    Start-Sleep -Milliseconds 800
+    Copy-Item -Path (Join-Path $src '*') -Destination $app -Recurse -Force
+    Start-Process -FilePath (Join-Path $app 'SecureChat.App.exe')
+}}
+finally {{
+    Remove-Item -LiteralPath $src -Recurse -Force -ErrorAction SilentlyContinue
+    Get-ChildItem -LiteralPath $dir -Filter '*.zip' -File -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $dir) {{
+        if (-not (Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)) {{
+            Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+        }}
+    }}
+    $parent = Split-Path -Parent $dir
+    if ($parent -and (Test-Path -LiteralPath $parent)) {{
+        if (-not (Get-ChildItem -LiteralPath $parent -Force -ErrorAction SilentlyContinue)) {{
+            Remove-Item -LiteralPath $parent -Force -ErrorAction SilentlyContinue
+        }}
+    }}
+}}
 ";
             await File.WriteAllTextAsync(scriptPath, script);
 
@@ -180,6 +282,7 @@ Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue
                 CreateNoWindow = true
             };
             Process.Start(startInfo);
+            scriptStarted = true;
 
             await page.DisplayAlert(
                 Loc.T("update_title", "Обновление"),
@@ -189,10 +292,21 @@ Remove-Item -Force $MyInvocation.MyCommand.Path -ErrorAction SilentlyContinue
         }
         catch
         {
+            if (!scriptStarted)
+            {
+                // Неудачная загрузка не должна оставлять мусор в кэше.
+                DeleteWindowsUpdateCacheDirectoryQuietly();
+                DeleteEmptyWindowsUpdatesParent();
+            }
+
             await page.DisplayAlert(
                 Loc.T("update_title", "Обновление"),
                 Loc.T("update_failed", "Не удалось скачать обновление."),
                 Loc.T("common_ok", "OK"));
+        }
+        finally
+        {
+            _cacheLock.Release();
         }
 #else
         await page.DisplayAlert(
