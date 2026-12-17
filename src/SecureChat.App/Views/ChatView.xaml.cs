@@ -954,6 +954,8 @@ public partial class ChatView : ContentView
         return target;
     }
 
+    private readonly HashSet<string> _viewOnceTextScheduled = new(StringComparer.Ordinal);
+
     private MessageVm CreateMessageVm(StoredMessage stored, string peer)
     {
         var vm = new MessageVm(stored, _session.Username, peer, _conversation?.AvatarBase64);
@@ -961,7 +963,22 @@ public partial class ChatView : ContentView
         vm.HashtagTapped += OnMessageHashtagTapped;
         vm.LinkTapped += OnMessageLinkTapped;
         vm.PollVoteRequested += OnPollVoteRequested;
+
+        // Старые текстовые «одноразовые» сообщения не имели сценария просмотра:
+        // считаем просмотром отображение в ленте и удаляем их с задержкой.
+        if (stored.IsOnce && !stored.IsMine && stored.Kind == MessageKinds.Text &&
+            _viewOnceTextScheduled.Add(stored.Id))
+        {
+            _ = ConsumeViewOnceTextAsync(stored.Id);
+        }
+
         return vm;
+    }
+
+    private async Task ConsumeViewOnceTextAsync(string messageId)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(8));
+        await _chatManager.ConsumeViewOnceAsync(messageId);
     }
 
     /// <summary>Тап по ссылке в тексте сообщения ЛС.</summary>
@@ -1175,12 +1192,17 @@ public partial class ChatView : ContentView
     }
 
     private static bool ShouldLoadMedia(MessageVm item) =>
-        item.IsImage && item.ImageSource is null;
+        item.IsImage && item.ImageSource is null && !item.IsViewOnceHidden;
 
     private async Task LoadMediaItemsAsync(List<MessageVm> targets, string user)
     {
         foreach (var item in targets)
         {
+            if (item.IsViewOnceHidden)
+            {
+                continue;
+            }
+
             await MediaLoadLimiter.WaitAsync();
             var copyItem = item;
             _ = Task.Run(async () =>
@@ -1910,6 +1932,14 @@ public partial class ChatView : ContentView
         var text = (MessageEntry.Text ?? string.Empty).Trim();
         if (text.Length == 0)
         {
+            return;
+        }
+
+        if (_viewOnceNext)
+        {
+            ShowHint(
+                Loc.T("view_once_media_only", "Одноразовыми могут быть только фото, видео, аудио и файлы."),
+                isError: true);
             return;
         }
 
@@ -4221,7 +4251,7 @@ public partial class ChatView : ContentView
     {
         try
         {
-            if (!File.Exists(path))
+            if (!File.Exists(path) || message.IsViewOnceHidden)
             {
                 return;
             }
@@ -4311,6 +4341,11 @@ public partial class ChatView : ContentView
             message.IsPlaying = true;
             player.Play();
             StartVoiceProgressTimer(message);
+
+            if (message.IsOnce && !message.IsMine)
+            {
+                await _chatManager.ConsumeViewOnceAsync(message.Id);
+            }
         }
         catch (Exception ex)
         {

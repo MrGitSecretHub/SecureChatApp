@@ -1330,5 +1330,6 @@
   "msg_retry_started": "पुनः भेजा जा रहा है…",
   "reply_origin_missing": "मूल संदेश नहीं मिला।",
   "s_security_log_view": "सुरक्षा लॉग",
-  "attach_caption_all": "सभी अटैचमेंट पर कैप्शन लगाएँ"
+  "attach_caption_all": "सभी अटैचमेंट पर कैप्शन लगाएँ",
+  "view_once_media_only": "केवल फ़ोटो, वीडियो, ऑडियो और फ़ाइलें एक बार देखी जा सकती हैं।"
 }

@@ -32,6 +32,8 @@ public sealed class ChatService : IDisposable
             MessagesRead?.Invoke(ids);
         _tcp.TypingReceived += (username, activity) =>
             TypingReceived?.Invoke(username, activity);
+        _tcp.PrivateMessageDeleted += messageId =>
+            PrivateMessageDeleted?.Invoke(messageId);
         _tcp.ConnectionStateChanged += state =>
             ConnectionStateChanged?.Invoke(state);
         _tcp.Error += message =>
@@ -402,13 +404,22 @@ public sealed class ChatService : IDisposable
             await ConnectAsync(cancellationToken);
         }
 
-        var connection = _connection
-            ?? throw new InvalidOperationException("Нет подключения к серверу.");
-
         if (_usingTcp)
         {
-            return false;
+            if (!_tcp.IsConnected)
+            {
+                return false;
+            }
+
+            var response = await _tcp.RequestAsync(
+                TcpMethods.ChatConsumeViewOnce,
+                new TcpViewOnceRequest { MessageId = messageId },
+                cancellationToken);
+            return response?.ValueKind == JsonValueKind.True;
         }
+
+        var connection = _connection
+            ?? throw new InvalidOperationException("Нет подключения к серверу.");
 
         return await connection.InvokeAsync<bool>(
             "ConsumeViewOnce",

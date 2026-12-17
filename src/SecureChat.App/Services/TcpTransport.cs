@@ -35,6 +35,7 @@ public sealed class TcpTransport : IDisposable
     public event Action<string[]>? MessagesDelivered;
     public event Action<string[]>? MessagesRead;
     public event Action<string, string>? TypingReceived;
+    public event Action<string>? PrivateMessageDeleted;
     public event Action<bool>? ConnectionStateChanged;
     public event Action<string>? Error;
 
@@ -264,6 +265,10 @@ public sealed class TcpTransport : IDisposable
 
                     case "typing":
                         TypingReceived?.Invoke(frame.Message ?? string.Empty, frame.Activities ?? "typing");
+                        break;
+
+                    case TcpEvents.PrivateMessageDeleted when !string.IsNullOrEmpty(frame.Message):
+                        PrivateMessageDeleted?.Invoke(frame.Message!);
                         break;
 
                     case "joinRequest":

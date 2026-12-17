@@ -312,6 +312,54 @@ public sealed class TcpChatServer : BackgroundService
                     cancellationToken);
                 return;
 
+            case TcpMethods.ChatConsumeViewOnce:
+            {
+                var request = frame.Payload?.Deserialize<TcpViewOnceRequest>(FrameJsonOptions);
+                if (request is null || string.IsNullOrWhiteSpace(request.MessageId))
+                {
+                    await SendErrorAsync(principal, frame.Id, "Некорректный запрос", cancellationToken);
+                    return;
+                }
+
+                var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                var message = await _repository.GetPrivateMessageAsync(request.MessageId, cancellationToken);
+                if (message is null)
+                {
+                    await SendToCallerAsync(principal, new TcpFrame
+                    {
+                        Type = "chat.viewOnce.result",
+                        Id = frame.Id,
+                        Payload = JsonSerializer.SerializeToElement(false)
+                    }, cancellationToken);
+                    return;
+                }
+
+                var (senderId, recipientId) = message.Value;
+                var allowed = string.Equals(senderId, userId, StringComparison.Ordinal) ||
+                              string.Equals(recipientId, userId, StringComparison.Ordinal);
+                var deleted = allowed && await _repository.DeletePrivateMessageByParticipantAsync(
+                    request.MessageId, userId, cancellationToken);
+
+                if (deleted)
+                {
+                    var deletedFrame = new TcpFrame
+                    {
+                        Type = TcpEvents.PrivateMessageDeleted,
+                        Message = request.MessageId
+                    };
+                    await SendToUserAsync(senderId, deletedFrame, cancellationToken);
+                    await SendToUserAsync(recipientId, deletedFrame, cancellationToken);
+                }
+
+                await SendToCallerAsync(principal, new TcpFrame
+                {
+                    Type = "chat.viewOnce.result",
+                    Id = frame.Id,
+                    Payload = JsonSerializer.SerializeToElement(deleted)
+                }, cancellationToken);
+                return;
+            }
+
             // ============================== ПРОСТРАНСТВА ==============================
 
             case "spaces.list":

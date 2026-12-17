@@ -1330,5 +1330,6 @@
   "msg_retry_started": "Retrying…",
   "reply_origin_missing": "Original message not found.",
   "s_security_log_view": "Security log",
-  "attach_caption_all": "Apply caption to all items"
+  "attach_caption_all": "Apply caption to all items",
+  "view_once_media_only": "Only photos, videos, audio and files can be view-once."
 }

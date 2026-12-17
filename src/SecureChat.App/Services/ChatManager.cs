@@ -573,8 +573,8 @@ public sealed class ChatManager
                 Width = message.MediaWidth,
                 Height = message.MediaHeight,
                 DurationMs = message.MediaDurationMs,
-                ThumbnailBase64 = message.ThumbnailBase64,
-                ThumbnailContentType = message.ThumbnailContentType
+                ThumbnailBase64 = message.IsOnce ? null : message.ThumbnailBase64,
+                ThumbnailContentType = message.IsOnce ? null : message.ThumbnailContentType
             };
         }
 
@@ -1186,7 +1186,8 @@ public sealed class ChatManager
     }
 
     /// <summary>Отмечает одноразовое сообщение как просмотренное: оно исчезает
-    /// у обеих сторон.</summary>
+    /// у обеих сторон. Локальная копия удаляется в любом случае,
+    /// независимо от push-события сервера.</summary>
     public async Task ConsumeViewOnceAsync(string messageId)
     {
         if (string.IsNullOrWhiteSpace(messageId))
@@ -1194,40 +1195,51 @@ public sealed class ChatManager
             return;
         }
 
-        var success = false;
+        var username = _activeChat;
+        var message = string.IsNullOrWhiteSpace(username)
+            ? null
+            : await _localStore.GetMessageAsync(username, messageId);
+        if (message is null)
+        {
+            foreach (var conversation in await _localStore.GetConversationsAsync())
+            {
+                message = await _localStore.GetMessageAsync(conversation.Username, messageId);
+                if (message is not null)
+                {
+                    username = conversation.Username;
+                    break;
+                }
+            }
+        }
+
         try
         {
-            success = await _chatService.ConsumeViewOnceAsync(messageId);
+            await _chatService.ConsumeViewOnceAsync(messageId);
         }
         catch
         {
             // Нет связи — удаляем хотя бы локально.
         }
 
-        var username = _activeChat;
-        if (!string.IsNullOrWhiteSpace(username))
+        if (!string.IsNullOrWhiteSpace(message?.MediaId))
         {
-            var message = await _localStore.GetMessageAsync(username, messageId);
-            if (!string.IsNullOrWhiteSpace(message?.MediaId))
+            // Иначе получатель сможет скачать файл по старому ID после просмотра.
+            try
             {
-                // Иначе получатель сможет скачать файл по старому ID после просмотра.
-                try
-                {
-                    await _apiClient.DeleteMediaAsync(
-                        _session.ServerUrl, _session.Token!, message.MediaId);
-                }
-                catch
-                {
-                    // Нет сети — локальная копия всё равно удаляется ниже.
-                }
+                await _apiClient.DeleteMediaAsync(
+                    _session.ServerUrl, _session.Token!, message.MediaId);
             }
+            catch
+            {
+                // Нет сети — локальная копия всё равно удаляется ниже.
+            }
+        }
 
-            if (!success)
-            {
-                await _localStore.DeleteMessageAsync(username, messageId);
-                MessageDeleted?.Invoke(messageId);
-                ConversationsChanged?.Invoke();
-            }
+        var removed = await _localStore.DeleteMessageEverywhereAsync(messageId);
+        if (removed)
+        {
+            MessageDeleted?.Invoke(messageId);
+            ConversationsChanged?.Invoke();
         }
     }
 
@@ -1661,9 +1673,11 @@ public sealed class ChatManager
         var mediaId = Guid.NewGuid().ToString("N");
         var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        var (thumbBytes, thumbWidth, thumbHeight) = await Task.Run(
-            () => MediaCompression.MakeAttachmentThumbnail(data, normalizedContentType),
-            cancellationToken);
+        var (thumbBytes, thumbWidth, thumbHeight) = isOnce
+            ? (Array.Empty<byte>(), 0, 0)
+            : await Task.Run(
+                () => MediaCompression.MakeAttachmentThumbnail(data, normalizedContentType),
+                cancellationToken);
         var thumbBase64 = thumbBytes.Length > 0 && thumbBytes.Length <= 48 * 1024
             ? Convert.ToBase64String(thumbBytes)
             : null;
@@ -2222,8 +2236,8 @@ public sealed class ChatManager
                 MediaWidth = media?.Width ?? 0,
                 MediaHeight = media?.Height ?? 0,
                 MediaDurationMs = media?.DurationMs ?? 0,
-                ThumbnailBase64 = media?.ThumbnailBase64,
-                ThumbnailContentType = media?.ThumbnailContentType,
+                ThumbnailBase64 = payload.IsOnce ? null : media?.ThumbnailBase64,
+                ThumbnailContentType = payload.IsOnce ? null : media?.ThumbnailContentType,
                 MediaDownloaded = false,
                 SenderUsername = envelope.SenderUsername,
                 SenderAvatarBase64 = fetchedProfile?.AvatarBase64,

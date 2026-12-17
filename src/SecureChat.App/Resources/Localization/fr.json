@@ -1330,5 +1330,6 @@
   "msg_retry_started": "Nouvel envoi…",
   "reply_origin_missing": "Message d'origine introuvable.",
   "s_security_log_view": "Journal de sécurité",
-  "attach_caption_all": "Appliquer la légende à tous les fichiers"
+  "attach_caption_all": "Appliquer la légende à tous les fichiers",
+  "view_once_media_only": "Seuls les photos, vidéos, audios et fichiers peuvent être à lecture unique."
 }

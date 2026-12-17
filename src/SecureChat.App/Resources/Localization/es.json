@@ -1330,5 +1330,6 @@
   "msg_retry_started": "Reintentando envío…",
   "reply_origin_missing": "Mensaje original no encontrado.",
   "s_security_log_view": "Registro de seguridad",
-  "attach_caption_all": "Aplicar comentario a todos los archivos"
+  "attach_caption_all": "Aplicar comentario a todos los archivos",
+  "view_once_media_only": "Solo las fotos, vídeos, audios y archivos pueden verse una sola vez."
 }

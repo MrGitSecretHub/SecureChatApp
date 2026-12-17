@@ -686,7 +686,7 @@
                                         <Grid IsVisible="{Binding ShowSingleImage}"
                                               RowDefinitions="Auto,Auto"
                                               RowSpacing="4">
-                                            <Border IsVisible="{Binding IsImagePending}"
+                                            <Border IsVisible="{Binding IsImagePendingNormal}"
                                                     BackgroundColor="{DynamicResource SurfaceAlt}"
                                                     StrokeThickness="0"
                                                     Padding="20,14">
@@ -721,6 +721,27 @@
                                                     </Grid>
                                                 </VerticalStackLayout>
 
+                                            </Border>
+                                            <Border IsVisible="{Binding IsViewOnceImagePending}"
+                                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                    StrokeThickness="0"
+                                                    Padding="20,14">
+                                                <Border.StrokeShape>
+                                                    <RoundRectangle CornerRadius="10" />
+                                                </Border.StrokeShape>
+                                                <VerticalStackLayout Spacing="8" HorizontalOptions="Start">
+                                                    <Label Text="{DynamicResource s_ui_195}"
+                                                           FontSize="12"
+                                                           TextColor="{DynamicResource TextMuted}" />
+                                                    <Button Text="{DynamicResource s_ui_129}"
+                                                            Style="{DynamicResource GhostButton}"
+                                                            FontSize="12"
+                                                            Padding="12,4"
+                                                            HeightRequest="32"
+                                                            HorizontalOptions="Start"
+                                                            CommandParameter="{Binding .}"
+                                                            Clicked="OnOpenImageClicked" />
+                                                </VerticalStackLayout>
                                             </Border>
                                             <Grid IsVisible="{Binding IsImageReady}">
                                                 <views:GifWebView IsVisible="{Binding IsAnimatedGif}"
@@ -1644,7 +1665,6 @@
                                     Text="👁"
                                     Style="{DynamicResource IconButton}"
                                     VerticalOptions="End"
-                                    IsVisible="{OnPlatform Android=False, WinUI=True}"
                                     Clicked="OnViewOnceToggled"
                                     ToolTipProperties.Text="{DynamicResource s_ui_093}"  WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
                         </HorizontalStackLayout>

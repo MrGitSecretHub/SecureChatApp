@@ -267,8 +267,8 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     /// <summary>Карточка видео с превью первого кадра, пока встроенный плеер не готов.</summary>
     public bool ShowVideoCard => IsVideoFile && !IsVideoReady;
-    public ImageSource? VideoThumbnailSource => _thumbnailSource;
-    public bool HasVideoThumbnail => IsVideoFile && _thumbnailSource is not null;
+    public ImageSource? VideoThumbnailSource => IsViewOnceHidden ? null : _thumbnailSource;
+    public bool HasVideoThumbnail => IsVideoFile && !IsViewOnceHidden && _thumbnailSource is not null;
     public bool ShowVideoAction => ShowVideoCard && !IsMediaDownloading;
     public bool ShowVideoPlayIcon => ShowVideoCard && !IsMediaDownloading;
     public string VideoActionText => ActionButtonText;
@@ -380,7 +380,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     public bool IsMediaDownloading { get; private set; }
 
     /// <summary>Показывать простую надпись «Загрузка…» (когда прогресса ещё нет).</summary>
-    public bool ShowMediaDownloadText => !IsMediaDownloading;
+    public bool ShowMediaDownloadText => !IsMediaDownloading && !IsViewOnceHidden;
 
     /// <summary>Прогресс загрузки вложения: 0..1.</summary>
     public double MediaProgress { get; private set; }
@@ -843,6 +843,11 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Одноразовое сообщение: исчезает после просмотра получателем.</summary>
     public bool IsOnce { get; set; }
 
+    /// <summary>Полученное одноразовое вложение: содержимое скрыто до нажатия «Открыть».</summary>
+    public bool IsViewOnceHidden => IsOnce && !IsMine;
+    public bool IsViewOnceImagePending => IsViewOnceHidden && IsImage;
+
+
     public bool IsForwarded
     {
         get => _isForwarded;
@@ -1131,16 +1136,19 @@ public sealed class MessageVm : INotifyPropertyChanged
     public ImageSource? ImageSource => _imageSource;
 
     /// <summary>Что показывать в ленте: полное изображение или лёгкое превью.</summary>
-    public ImageSource? DisplayImageSource => _imageSource ?? _thumbnailSource;
+    public ImageSource? DisplayImageSource => IsViewOnceHidden
+        ? null
+        : _imageSource ?? _thumbnailSource;
 
     /// <summary>Лёгкое превью из E2E-конверта — доступно без скачивания полного файла.</summary>
-    public ImageSource? ThumbnailSource => _thumbnailSource;
-    public bool HasThumbnail => _thumbnailSource is not null;
+    public ImageSource? ThumbnailSource => IsViewOnceHidden ? null : _thumbnailSource;
+    public bool HasThumbnail => !IsViewOnceHidden && _thumbnailSource is not null;
 
-    public bool IsImageReady => IsImage && (_imageSource ?? _thumbnailSource) is not null;
-    public bool IsImagePending => IsImage && (_imageSource ?? _thumbnailSource) is null;
+    public bool IsImageReady => IsImage && !IsViewOnceHidden && (_imageSource ?? _thumbnailSource) is not null;
+    public bool IsImagePending => IsImage && (!IsViewOnceHidden || (_imageSource ?? _thumbnailSource) is null);
+    public bool IsImagePendingNormal => IsImagePending && !IsViewOnceHidden;
     public bool IsFilePending => IsFile && !_mediaDownloaded;
-    public string ActionButtonText => _mediaDownloaded ? "Открыть" : "Загрузить";
+    public string ActionButtonText => _mediaDownloaded || IsViewOnceHidden ? "Открыть" : "Загрузить";
     public string FileSizeText => FormatSize(_mediaSize);
 
     public ObservableCollection<ReactionChipVm> ReactionChips { get; } = new();
@@ -1202,6 +1210,11 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public void SetImage(ImageSource? source)
     {
+        if (IsViewOnceHidden)
+        {
+            return;
+        }
+
         if (Set(ref _imageSource, source, nameof(ImageSource)))
         {
             Notify(nameof(DisplayImageSource));
@@ -1220,6 +1233,11 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public void SetThumbnailBytes(byte[] bytes)
     {
+        if (IsViewOnceHidden)
+        {
+            return;
+        }
+
         if (Set(ref _thumbnailSource,
                 SafeImageSource.FromStream(() => new MemoryStream(bytes)),
                 nameof(ThumbnailSource)))

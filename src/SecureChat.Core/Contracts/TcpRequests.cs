@@ -62,6 +62,12 @@ public sealed class TcpMessageIdsRequest
     public required List<string> Ids { get; set; }
 }
 
+/// <summary>Просмотр одноразового сообщения.</summary>
+public sealed class TcpViewOnceRequest
+{
+    public required string MessageId { get; set; }
+}
+
 /// <summary>Уведомление «печатает».</summary>
 public sealed class TcpTypingRequest
 {

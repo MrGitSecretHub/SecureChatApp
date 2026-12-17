@@ -1330,5 +1330,6 @@
   "msg_retry_started": "Повторяем отправку…",
   "reply_origin_missing": "Исходное сообщение не найдено.",
   "s_security_log_view": "Журнал безопасности",
-  "attach_caption_all": "Подпись ко всем вложениям"
+  "attach_caption_all": "Подпись ко всем вложениям",
+  "view_once_media_only": "Одноразовыми могут быть только фото, видео, аудио и файлы."
 }

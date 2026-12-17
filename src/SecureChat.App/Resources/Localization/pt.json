@@ -1330,5 +1330,6 @@
   "msg_retry_started": "Reenviando…",
   "reply_origin_missing": "Mensagem original não encontrada.",
   "s_security_log_view": "Registro de segurança",
-  "attach_caption_all": "Aplicar legenda a todos os anexos"
+  "attach_caption_all": "Aplicar legenda a todos os anexos",
+  "view_once_media_only": "Apenas fotos, vídeos, áudios e arquivos podem ser vistos uma vez."
 }
