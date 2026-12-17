@@ -4897,6 +4897,25 @@ public partial class ChatView : ContentView
     private void ScrollToMessage(MessageVm message) =>
         MessagesView.ScrollTo(message, position: ScrollToPosition.Center, animate: true);
 
+    /// <summary>Нажатие на цитату ответа — перейти к исходному сообщению.</summary>
+    private async void OnReplyQuoteTapped(object sender, TappedEventArgs e)
+    {
+        var source = GetMessage(sender);
+        if (source?.ReplyToMessageId is not { } id || string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        var target = await FindOrLoadMessageAsync(id);
+        if (target is null)
+        {
+            ShowHint(Loc.T("reply_origin_missing", "Исходное сообщение не найдено."), isError: true);
+            return;
+        }
+
+        ScrollToMessage(target);
+    }
+
     /// <summary>Превью для первых ссылок сообщения: загрузки идут последовательно,
     /// чтобы не создавать шквал запросов.</summary>
     private async Task EnsurePreviewAsync(MessageVm message)

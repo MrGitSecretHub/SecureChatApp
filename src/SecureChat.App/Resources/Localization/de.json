@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "Beschriftung hinzufügen…",
   "msg_retry_send": "↻ Erneut senden",
   "msg_retry_short": "↻ Wiederholen",
-  "msg_retry_started": "Erneuter Versand…"
+  "msg_retry_started": "Erneuter Versand…",
+  "reply_origin_missing": "Ursprüngliche Nachricht nicht gefunden."
 }

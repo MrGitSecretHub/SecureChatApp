@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "أضف تعليقًا…",
   "msg_retry_send": "↻ إعادة الإرسال",
   "msg_retry_short": "↻ إعادة المحاولة",
-  "msg_retry_started": "جارٍ إعادة الإرسال…"
+  "msg_retry_started": "جارٍ إعادة الإرسال…",
+  "reply_origin_missing": "لم يتم العثور على الرسالة الأصلية."
 }

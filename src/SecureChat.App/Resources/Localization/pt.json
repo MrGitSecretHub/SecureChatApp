@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "Adicionar legenda…",
   "msg_retry_send": "↻ Reenviar",
   "msg_retry_short": "↻ Tentar novamente",
-  "msg_retry_started": "Reenviando…"
+  "msg_retry_started": "Reenviando…",
+  "reply_origin_missing": "Mensagem original não encontrada."
 }

@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "Ajouter une légende…",
   "msg_retry_send": "↻ Renvoyer",
   "msg_retry_short": "↻ Réessayer",
-  "msg_retry_started": "Nouvel envoi…"
+  "msg_retry_started": "Nouvel envoi…",
+  "reply_origin_missing": "Message d'origine introuvable."
 }

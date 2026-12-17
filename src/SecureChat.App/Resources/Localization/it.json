@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "Aggiungi una didascalia…",
   "msg_retry_send": "↻ Invia di nuovo",
   "msg_retry_short": "↻ Riprova",
-  "msg_retry_started": "Nuovo invio…"
+  "msg_retry_started": "Nuovo invio…",
+  "reply_origin_missing": "Messaggio originale non trovato."
 }

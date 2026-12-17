@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "Add a caption…",
   "msg_retry_send": "↻ Retry send",
   "msg_retry_short": "↻ Retry",
-  "msg_retry_started": "Retrying…"
+  "msg_retry_started": "Retrying…",
+  "reply_origin_missing": "Original message not found."
 }

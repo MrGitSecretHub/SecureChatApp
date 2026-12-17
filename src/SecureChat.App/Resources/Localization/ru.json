@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "Добавьте подпись к вложению…",
   "msg_retry_send": "↻ Повторить отправку",
   "msg_retry_short": "↻ Повторить",
-  "msg_retry_started": "Повторяем отправку…"
+  "msg_retry_started": "Повторяем отправку…",
+  "reply_origin_missing": "Исходное сообщение не найдено."
 }

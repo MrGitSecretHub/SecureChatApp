@@ -395,6 +395,9 @@
                                             <Border.StrokeShape>
                                                 <RoundRectangle CornerRadius="8" />
                                             </Border.StrokeShape>
+                                            <Border.GestureRecognizers>
+                                                <TapGestureRecognizer Tapped="OnReplyQuoteTapped" />
+                                            </Border.GestureRecognizers>
                                             <VerticalStackLayout Spacing="1">
                                                 <Label Text="{Binding ReplyQuoteAuthorText}"
                                                        FontSize="12"

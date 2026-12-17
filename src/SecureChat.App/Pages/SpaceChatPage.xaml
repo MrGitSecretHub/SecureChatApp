@@ -610,6 +610,9 @@
                                     <Border.StrokeShape>
                                         <RoundRectangle CornerRadius="8" />
                                     </Border.StrokeShape>
+                                    <Border.GestureRecognizers>
+                                        <TapGestureRecognizer Tapped="OnReplyQuoteTapped" />
+                                    </Border.GestureRecognizers>
                                     <Label Text="{Binding ReplyToText}"
                                            FontSize="12"
                                            FontAttributes="Italic"

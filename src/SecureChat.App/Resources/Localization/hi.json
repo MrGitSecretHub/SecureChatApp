@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "कैप्शन जोड़ें…",
   "msg_retry_send": "↻ दोबारा भेजें",
   "msg_retry_short": "↻ पुनः प्रयास",
-  "msg_retry_started": "पुनः भेजा जा रहा है…"
+  "msg_retry_started": "पुनः भेजा जा रहा है…",
+  "reply_origin_missing": "मूल संदेश नहीं मिला।"
 }

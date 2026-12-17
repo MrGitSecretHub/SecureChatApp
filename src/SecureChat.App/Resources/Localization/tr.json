@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "Açıklama ekleyin…",
   "msg_retry_send": "↻ Yeniden gönder",
   "msg_retry_short": "↻ Yeniden dene",
-  "msg_retry_started": "Yeniden gönderiliyor…"
+  "msg_retry_started": "Yeniden gönderiliyor…",
+  "reply_origin_missing": "Orijinal mesaj bulunamadı."
 }

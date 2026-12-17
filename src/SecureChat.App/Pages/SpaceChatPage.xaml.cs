@@ -1864,6 +1864,63 @@ KeyWaitBanner.IsVisible = false;
     private void ScrollSpaceToBottomDeferred() =>
         Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(80), () => ScrollSpaceToBottom());
 
+    /// <summary>Нажатие на цитату ответа — перейти к исходному сообщению пространства.</summary>
+    private async void OnReplyQuoteTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is not BindableObject { BindingContext: SpaceMessageVm source })
+        {
+            return;
+        }
+
+        var targetId = source.ReplyToMessageId;
+        if (string.IsNullOrWhiteSpace(targetId))
+        {
+            return;
+        }
+
+        var target = _messages.FirstOrDefault(item => item.Id == targetId);
+        if (target is null)
+        {
+            try
+            {
+                var remote = await _spaces.GetMessagesAsync(_spaceId, _topicId);
+                var dto = remote.FirstOrDefault(item =>
+                    string.Equals(item.Id, targetId, StringComparison.Ordinal));
+                if (dto is not null)
+                {
+                    var payload = await _spaces.DecryptPayloadAsync(_spaceId, dto);
+                    if (payload is not null)
+                    {
+                        target = CreateVm(dto, payload);
+                        var index = 0;
+                        while (index < _messages.Count &&
+                               _messages[index].SentAtUnixMs < target.SentAtUnixMs)
+                        {
+                            index++;
+                        }
+
+                        _messages.Insert(index, target);
+                    }
+                }
+            }
+            catch
+            {
+                // Исходное сообщение могло быть удалено или недоступно в этой теме.
+            }
+        }
+
+        if (target is null)
+        {
+            await DisplayAlert(
+                Loc.T("common_error", "Ошибка"),
+                Loc.T("reply_origin_missing", "Исходное сообщение не найдено."),
+                "OK");
+            return;
+        }
+
+        MessagesView.ScrollTo(target, position: ScrollToPosition.Center, animate: true);
+    }
+
     private void OnMessagesScrolled(object? sender, ItemsViewScrolledEventArgs e)
     {
         _lastVisibleIndex = e.LastVisibleItemIndex;

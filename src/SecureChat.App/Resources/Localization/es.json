@@ -1327,5 +1327,6 @@
   "attach_caption_hint": "Añadir un comentario…",
   "msg_retry_send": "↻ Reenviar",
   "msg_retry_short": "↻ Reintentar",
-  "msg_retry_started": "Reintentando envío…"
+  "msg_retry_started": "Reintentando envío…",
+  "reply_origin_missing": "Mensaje original no encontrado."
 }
