@@ -1324,5 +1324,8 @@
   "attach_danger_title": "Dangerous attachment",
   "attach_danger_body": "The file \"{0}\" may be executable or have a spoofed type ({1}). Open it only if you trust the sender.",
   "attach_open_anyway": "Open anyway",
-  "attach_caption_hint": "Add a caption…"
+  "attach_caption_hint": "Add a caption…",
+  "msg_retry_send": "↻ Retry send",
+  "msg_retry_short": "↻ Retry",
+  "msg_retry_started": "Retrying…"
 }

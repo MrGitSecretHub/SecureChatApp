@@ -1324,5 +1324,8 @@
   "attach_danger_title": "مرفق خطير",
   "attach_danger_body": "قد يكون الملف \"{0}\" قابلاً للتنفيذ أو نوعه مزيف ({1}). افتحه فقط إذا كنت تثق بالمرسل.",
   "attach_open_anyway": "افتح على أي حال",
-  "attach_caption_hint": "أضف تعليقًا…"
+  "attach_caption_hint": "أضف تعليقًا…",
+  "msg_retry_send": "↻ إعادة الإرسال",
+  "msg_retry_short": "↻ إعادة المحاولة",
+  "msg_retry_started": "جارٍ إعادة الإرسال…"
 }

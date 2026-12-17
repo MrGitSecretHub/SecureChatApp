@@ -1324,5 +1324,8 @@
   "attach_danger_title": "Tehlikeli ek",
   "attach_danger_body": "\"{0}\" dosyası çalıştırılabilir olabilir veya sahte bir türe sahip olabilir ({1}). Yalnızca gönderene güveniyorsanız açın.",
   "attach_open_anyway": "Yine de aç",
-  "attach_caption_hint": "Açıklama ekleyin…"
+  "attach_caption_hint": "Açıklama ekleyin…",
+  "msg_retry_send": "↻ Yeniden gönder",
+  "msg_retry_short": "↻ Yeniden dene",
+  "msg_retry_started": "Yeniden gönderiliyor…"
 }

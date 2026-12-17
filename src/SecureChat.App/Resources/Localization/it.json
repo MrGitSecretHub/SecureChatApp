@@ -1324,5 +1324,8 @@
   "attach_danger_title": "Allegato pericoloso",
   "attach_danger_body": "Il file «{0}» potrebbe essere eseguibile o avere un tipo falsificato ({1}). Aprilo solo se ti fidi del mittente.",
   "attach_open_anyway": "Apri comunque",
-  "attach_caption_hint": "Aggiungi una didascalia…"
+  "attach_caption_hint": "Aggiungi una didascalia…",
+  "msg_retry_send": "↻ Invia di nuovo",
+  "msg_retry_short": "↻ Riprova",
+  "msg_retry_started": "Nuovo invio…"
 }

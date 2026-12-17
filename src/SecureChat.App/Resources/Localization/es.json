@@ -1324,5 +1324,8 @@
   "attach_danger_title": "Adjunto peligroso",
   "attach_danger_body": "El archivo «{0}» puede ser ejecutable o tener un tipo falsificado ({1}). Ábrelo solo si confías en el remitente.",
   "attach_open_anyway": "Abrir de todos modos",
-  "attach_caption_hint": "Añadir un comentario…"
+  "attach_caption_hint": "Añadir un comentario…",
+  "msg_retry_send": "↻ Reenviar",
+  "msg_retry_short": "↻ Reintentar",
+  "msg_retry_started": "Reintentando envío…"
 }

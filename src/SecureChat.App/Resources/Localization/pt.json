@@ -1324,5 +1324,8 @@
   "attach_danger_title": "Anexo perigoso",
   "attach_danger_body": "O arquivo \"{0}\" pode ser executável ou ter um tipo falsificado ({1}). Abra apenas se confiar no remetente.",
   "attach_open_anyway": "Abrir mesmo assim",
-  "attach_caption_hint": "Adicionar legenda…"
+  "attach_caption_hint": "Adicionar legenda…",
+  "msg_retry_send": "↻ Reenviar",
+  "msg_retry_short": "↻ Tentar novamente",
+  "msg_retry_started": "Reenviando…"
 }

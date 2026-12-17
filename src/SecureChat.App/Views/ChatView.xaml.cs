@@ -3534,6 +3534,33 @@ public partial class ChatView : ContentView
         }
     }
 
+    private async void OnActionRetryClicked(object sender, EventArgs e)
+    {
+        if (GetMessage(sender) is { } message)
+        {
+            await RetryAsync(message);
+        }
+    }
+
+    private async Task RetryAsync(MessageVm message)
+    {
+        var user = _username;
+        if (user is null || !message.CanRetry || !IsCurrent(user))
+        {
+            return;
+        }
+
+        try
+        {
+            await _chatManager.RetryMessageAsync(user, message.Id);
+            ShowHint(Loc.T("msg_retry_started", "Повторяем отправку…"), isError: false);
+        }
+        catch (Exception ex)
+        {
+            ShowHint(string.Format(Loc.T("rs_088"), ex.Message), isError: true);
+        }
+    }
+
     private async void OnActionPinClicked(object sender, EventArgs e)
     {
         if (GetMessage(sender) is { } message)
@@ -4528,11 +4555,15 @@ public partial class ChatView : ContentView
 
     private List<(string Label, Func<Task> Action, bool Danger)> BuildExtraMenuItems(MessageVm message)
     {
-        var items = new List<(string Label, Func<Task> Action, bool Danger)>
+        var items = new List<(string Label, Func<Task> Action, bool Danger)>();
+        if (message.CanRetry)
         {
-            ("🌐 " + Loc.T("msg_translate", "Перевести"),
-                () => TranslateMessageAsync(message), false)
-        };
+            items.Add((Loc.T("msg_retry_send", "↻ Повторить отправку"),
+                () => RetryAsync(message), false));
+        }
+
+        items.Add(("🌐 " + Loc.T("msg_translate", "Перевести"),
+                () => TranslateMessageAsync(message), false));
 
         if (!string.IsNullOrWhiteSpace(message.DisplayText))
         {

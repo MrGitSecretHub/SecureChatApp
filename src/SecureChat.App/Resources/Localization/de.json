@@ -1324,5 +1324,8 @@
   "attach_danger_title": "Gefährlicher Anhang",
   "attach_danger_body": "Die Datei „{0}“ kann ausführbar sein oder einen vorgetäuschten Typ haben ({1}). Öffnen Sie sie nur, wenn Sie dem Absender vertrauen.",
   "attach_open_anyway": "Trotzdem öffnen",
-  "attach_caption_hint": "Beschriftung hinzufügen…"
+  "attach_caption_hint": "Beschriftung hinzufügen…",
+  "msg_retry_send": "↻ Erneut senden",
+  "msg_retry_short": "↻ Wiederholen",
+  "msg_retry_started": "Erneuter Versand…"
 }

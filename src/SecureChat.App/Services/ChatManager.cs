@@ -410,6 +410,72 @@ public sealed class ChatManager
         }
     }
 
+    /// <summary>Повторно отправляет уже сохранённое исходящее сообщение с ошибкой.</summary>
+    public async Task RetryMessageAsync(string username, string messageId)
+    {
+        var message = await _localStore.GetMessageAsync(username, messageId);
+        if (message is null || !message.IsMine)
+        {
+            return;
+        }
+
+        if (message.DeliveryStatus is "Отправлено" or "Доставлено" or "Прочитано")
+        {
+            return;
+        }
+
+        if (IsSelfUser((await _localStore.GetConversationAsync(username))?.UserId ?? string.Empty))
+        {
+            return;
+        }
+
+        if (!_session.IsAuthenticated)
+        {
+            Error?.Invoke("Нет авторизации: сообщение останется в очереди.");
+            await SetStatusAsync(new[] { messageId }, LocalStore.QueuedStatus);
+            return;
+        }
+
+        var user = _session.User;
+        var identity = _session.Identity;
+        if (user is null || identity is null)
+        {
+            Error?.Invoke("Ключи устройства не загружены, повторите после входа.");
+            return;
+        }
+
+        var conversation = await _localStore.GetConversationAsync(username)
+            ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
+
+        if (!_chatService.IsConnected)
+        {
+            await SetStatusAsync(new[] { messageId }, LocalStore.QueuedStatus);
+            return;
+        }
+
+        if (!IsTextLike(message.Kind) &&
+            !await TryUploadPendingMediaAsync(message, conversation))
+        {
+            return;
+        }
+
+        using var signingKey = identity.CreateSigningKey();
+        var envelope = MessageCrypto.EncryptPayload(
+            message.Id,
+            user.Id,
+            user.Username,
+            conversation.UserId,
+            conversation.Username,
+            message.SentAtUnixMs,
+            CreatePayload(message),
+            conversation.EncryptionPublicKey,
+            signingKey,
+            message.ExpireAtUnixMs > 0 ? message.ExpireAtUnixMs : null);
+
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
+    }
+
     private async Task<bool> TryUploadPendingMediaAsync(
         StoredMessage message,
         StoredConversation conversation)

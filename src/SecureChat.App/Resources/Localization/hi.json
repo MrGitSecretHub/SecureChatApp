@@ -1324,5 +1324,8 @@
   "attach_danger_title": "खतरनाक अटैचमेंट",
   "attach_danger_body": "फ़ाइल \"{0}\" निष्पादन योग्य हो सकती है या उसका प्रकार नकली हो सकता है ({1})। इसे केवल तभी खोलें जब आप प्रेषक पर भरोसा करते हों।",
   "attach_open_anyway": "फिर भी खोलें",
-  "attach_caption_hint": "कैप्शन जोड़ें…"
+  "attach_caption_hint": "कैप्शन जोड़ें…",
+  "msg_retry_send": "↻ दोबारा भेजें",
+  "msg_retry_short": "↻ पुनः प्रयास",
+  "msg_retry_started": "पुनः भेजा जा रहा है…"
 }

@@ -1132,6 +1132,13 @@
                                                     Clicked="OnActionForwardClicked"
                                                     ToolTipProperties.Text="{DynamicResource s_ui_113}" />
                                             <Button Style="{StaticResource BubbleActionButton}"
+                                                    Text="↻"
+                                                    IsVisible="{Binding CanRetry}"
+                                                    CommandParameter="{Binding .}"
+                                                    Clicked="OnActionRetryClicked"
+                                                    TextColor="{DynamicResource Danger}"
+                                                    ToolTipProperties.Text="{DynamicResource msg_retry_send}" />
+                                            <Button Style="{StaticResource BubbleActionButton}"
                                                     Text="⋯"
                                                     CommandParameter="{Binding .}"
                                                     Clicked="OnActionMoreClicked"
@@ -1189,6 +1196,17 @@
                                                    TextColor="{Binding MetaColor}"
                                                    VerticalOptions="Center"
                                                    IsVisible="{DynamicResource ShowTimestamps}" />
+                                            <Button Text="{DynamicResource msg_retry_short}"
+                                                    FontSize="10"
+                                                    TextColor="{DynamicResource Danger}"
+                                                    BackgroundColor="Transparent"
+                                                    Padding="4,1"
+                                                    MinimumHeightRequest="24"
+                                                    VerticalOptions="Center"
+                                                    IsVisible="{Binding ShowRetryButton}"
+                                                    CommandParameter="{Binding .}"
+                                                    Clicked="OnActionRetryClicked"
+                                                    ToolTipProperties.Text="{DynamicResource msg_retry_send}" />
                                             <Label Text="{Binding DeliveryStatus, Converter={StaticResource DeliveryToDotsConverter}}"
                                                    Style="{StaticResource DeliveryDots}"
                                                    TextColor="{Binding DeliveryColor}"

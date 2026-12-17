@@ -513,6 +513,12 @@ public sealed class MessageVm : INotifyPropertyChanged
     public bool ShowText => Kind == MessageKinds.Text && Poll is null;
     public bool CanOpenFile => IsFile;
 
+    /// <summary>Неотправленное сообщение можно повторно отправить тем же ID.</summary>
+    public bool CanRetry => IsMine &&
+        _deliveryStatus is "Ошибка" or "Не отправлено" or "В очереди";
+
+    public bool ShowRetryButton => CanRetry;
+
     public string Caption => _caption;
 
     /// <summary>Подпись к медиа (фото, видео, файл, кружок и т.п.) под вложением.</summary>
@@ -1002,6 +1008,8 @@ public sealed class MessageVm : INotifyPropertyChanged
             if (Set(ref _deliveryStatus, value))
             {
                 Notify(nameof(DeliveryColor));
+                Notify(nameof(CanRetry));
+                Notify(nameof(ShowRetryButton));
             }
         }
     }
