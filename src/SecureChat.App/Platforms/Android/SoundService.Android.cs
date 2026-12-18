@@ -117,11 +117,78 @@ public sealed partial class SoundService
 
     private static MediaPlayer? _callPlayer;
 
+    private static bool TryStartCallAsset(string ringtoneId, bool loop)
+    {
+        var context = Android.App.Application.Context;
+        var resourceId = context.Resources?.GetIdentifier(
+            $"ringtone_{ringtoneId}", "raw", context.PackageName) ?? 0;
+        if (resourceId == 0)
+        {
+            return false;
+        }
+
+        MediaPlayer? player = null;
+        Android.Content.Res.AssetFileDescriptor? descriptor = null;
+        try
+        {
+            descriptor = context.Resources!.OpenRawResourceFd(resourceId);
+            if (descriptor is null)
+            {
+                return false;
+            }
+
+            player = new MediaPlayer();
+            player.SetAudioAttributes(new AudioAttributes.Builder()
+                .SetUsage((AudioUsageKind)6)
+                .SetContentType(AudioContentType.Sonification)
+                .Build()!);
+            player.SetDataSource(
+                descriptor.FileDescriptor!,
+                descriptor.StartOffset,
+                descriptor.Length);
+            descriptor.Close();
+            descriptor = null;
+            player.Looping = loop;
+            player.Prepare();
+            player.Start();
+            _callPlayer = player;
+            return true;
+        }
+        catch
+        {
+            try
+            {
+                descriptor?.Close();
+            }
+            catch
+            {
+                // ignore
+            }
+
+            try
+            {
+                player?.Release();
+            }
+            catch
+            {
+                // ignore
+            }
+
+            return false;
+        }
+    }
+
     private partial void StartCallRingtoneCore()
     {
         StopCallRingtoneCore();
         try
         {
+            // Сначала собственный рингтон SecureChat, выбранный в настройках.
+            if (TryStartCallAsset(CallRingtones.EffectiveId, loop: true))
+            {
+                return;
+            }
+
             var context = Android.App.Application.Context;
             var attributes = new AudioAttributes.Builder()
                 .SetUsage((AudioUsageKind)6)
@@ -145,36 +212,7 @@ public sealed partial class SoundService
                 }
                 catch
                 {
-                    // Попробуем встроенный рингтон приложения.
-                }
-            }
-
-            var resourceId = context.Resources?.GetIdentifier(
-                "ringtone_chime", "raw", context.PackageName) ?? 0;
-            if (resourceId != 0)
-            {
-                try
-                {
-                    var descriptor = context.Resources!.OpenRawResourceFd(resourceId);
-                    if (descriptor is not null)
-                    {
-                        var player = new MediaPlayer();
-                        player.SetAudioAttributes(attributes);
-                        player.SetDataSource(
-                            descriptor.FileDescriptor!,
-                            descriptor.StartOffset,
-                            descriptor.Length);
-                        descriptor.Close();
-                        player.Looping = true;
-                        player.Prepare();
-                        player.Start();
-                        _callPlayer = player;
-                        return;
-                    }
-                }
-                catch
-                {
-                    // Переходим к системному звуку.
+                    // Резервный системный рингтон.
                 }
             }
 
@@ -183,6 +221,22 @@ public sealed partial class SoundService
         catch
         {
             // Рингтон недоступен на устройстве.
+        }
+    }
+
+    private partial void PlayCallRingtonePreviewCore(string ringtoneId)
+    {
+        StopCallRingtoneCore();
+        try
+        {
+            if (!TryStartCallAsset(ringtoneId, loop: false))
+            {
+                PlaySystemRingtone();
+            }
+        }
+        catch
+        {
+            // Предпросмотр не критичен.
         }
     }
 

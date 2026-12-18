@@ -1421,5 +1421,10 @@
   "call_failed": "فشل الاتصال.",
   "call_no_connection": "لا يوجد اتصال بالخادم.",
   "call_permission_denied": "مطلوب الوصول إلى الميكروفون والكاميرا.",
-  "call_self_unavailable": "المكالمات متاحة فقط في الدردشات الخاصة."
+  "call_self_unavailable": "المكالمات متاحة فقط في الدردشات الخاصة.",
+  "call_ringtone_title": "نغمة المكالمة",
+  "call_ringtone_hint": "لحن مدمج للمكالمات الواردة",
+  "call_ringtone_classic": "كلاسيكي",
+  "call_ringtone_pulse": "نبض",
+  "call_ringtone_crystal": "كريستال"
 }

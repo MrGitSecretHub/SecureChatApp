@@ -365,6 +365,20 @@
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnVaultClicked" />
 
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="{DynamicResource call_ringtone_title}"
+                                   Style="{DynamicResource SectionTitle}"
+                                   Margin="0" />
+                            <Label Text="{DynamicResource call_ringtone_hint}"
+                                   Style="{DynamicResource Caption}" />
+                        </VerticalStackLayout>
+                        <Button x:Name="CallRingtoneButton"
+                                Text="{DynamicResource call_ringtone_classic}"
+                                Style="{DynamicResource SecondaryButton}"
+                                Clicked="OnCallRingtoneClicked" />
+                    </Grid>
+
                     <!-- Заблокированные пользователи -->
                     <VerticalStackLayout Spacing="8">
                         <Label Text="{DynamicResource s_set_039}" Style="{DynamicResource SectionTitle}" Margin="0" />

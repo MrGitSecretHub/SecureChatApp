@@ -1421,5 +1421,10 @@
   "call_failed": "Ошибка звонка.",
   "call_no_connection": "Нет соединения с сервером.",
   "call_permission_denied": "Нужен доступ к микрофону и камере.",
-  "call_self_unavailable": "Звонки доступны только в личных чатах."
+  "call_self_unavailable": "Звонки доступны только в личных чатах.",
+  "call_ringtone_title": "Рингтон звонка",
+  "call_ringtone_hint": "Встроенная мелодия для входящих звонков",
+  "call_ringtone_classic": "Классический",
+  "call_ringtone_pulse": "Импульс",
+  "call_ringtone_crystal": "Кристалл"
 }

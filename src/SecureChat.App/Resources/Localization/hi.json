@@ -1421,5 +1421,10 @@
   "call_failed": "कॉल में त्रुटि।",
   "call_no_connection": "सर्वर से कनेक्शन नहीं है।",
   "call_permission_denied": "माइक्रोफ़ोन और कैमरा की अनुमति आवश्यक है।",
-  "call_self_unavailable": "कॉल केवल निजी चैट में उपलब्ध हैं।"
+  "call_self_unavailable": "कॉल केवल निजी चैट में उपलब्ध हैं।",
+  "call_ringtone_title": "कॉल रिंगटोन",
+  "call_ringtone_hint": "आने वाली कॉल के लिए अंतर्निहित धुन",
+  "call_ringtone_classic": "क्लासिक",
+  "call_ringtone_pulse": "पल्स",
+  "call_ringtone_crystal": "क्रिस्टल"
 }

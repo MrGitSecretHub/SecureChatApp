@@ -8,6 +8,7 @@ public sealed partial class SoundService
 
     private const int SndAsync = 0x0001;
     private const int SndMemory = 0x0004;
+    private const int SndLoop = 0x0008;
 
     private static readonly object PlaySync = new();
     private static readonly Dictionary<string, byte[]?> Sounds = new(StringComparer.OrdinalIgnoreCase);
@@ -89,13 +90,31 @@ public sealed partial class SoundService
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PlaySound(byte[] pszSound, nint hmod, int fdwSound);
 
+    [DllImport("winmm.dll", EntryPoint = "PlaySound", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool PlaySoundNative(nint pszSound, nint hmod, int fdwSound);
+
     private static System.Threading.Timer? _callRingTimer;
 
     private partial void StartCallRingtoneCore()
     {
+        StopCallRingtoneCore();
         try
         {
-            StopCallRingtoneCore();
+            var custom = GetBuiltInSound(CallRingtones.EffectiveId);
+            if (custom is not null &&
+                PlaySound(custom, nint.Zero, SndAsync | SndMemory | SndLoop))
+            {
+                return;
+            }
+        }
+        catch
+        {
+            // Переходим к системному сигналу.
+        }
+
+        try
+        {
             MessageBeep(MbIconAsterisk);
             _callRingTimer = new System.Threading.Timer(
                 _ =>
@@ -119,8 +138,36 @@ public sealed partial class SoundService
         }
     }
 
+    private partial void PlayCallRingtonePreviewCore(string ringtoneId)
+    {
+        StopCallRingtoneCore();
+        try
+        {
+            var custom = GetBuiltInSound(ringtoneId);
+            if (custom is not null && PlaySound(custom, nint.Zero, SndAsync | SndMemory))
+            {
+                return;
+            }
+
+            MessageBeep(MbIconAsterisk);
+        }
+        catch
+        {
+            // Предпросмотр не критичен.
+        }
+    }
+
     private partial void StopCallRingtoneCore()
     {
+        try
+        {
+            PlaySoundNative(nint.Zero, nint.Zero, 0);
+        }
+        catch
+        {
+            // ignore
+        }
+
         try
         {
             _callRingTimer?.Dispose();

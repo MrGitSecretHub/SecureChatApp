@@ -77,6 +77,7 @@ public partial class SettingsPage : ContentPage
         UpdateGiphyStatus();
         _ = RefreshSyncStatusAsync();
         _ = RefreshPinStatusAsync();
+        CallRingtoneButton.Text = CallRingtones.NameOf(_session.CallRingtoneId);
         FingerprintLabel.Text = string.Format(Loc.T("set_fmt_001"), _session.Fingerprint);
         NicknameEntry.Text = _session.Nickname;
         BioEditor.Text = _session.Bio;
@@ -1686,6 +1687,46 @@ public partial class SettingsPage : ContentPage
 
     private Task SavePrivacyAsync() =>
         PrivacyStore.SaveAsync(_session, AppServices.Get<SecretStore>());
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        try
+        {
+            AppServices.Get<SoundService>().StopCallRingtone();
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private async void OnCallRingtoneClicked(object? sender, EventArgs e)
+    {
+        var options = CallRingtones.Ids.Select(CallRingtones.NameOf).ToArray();
+        var cancel = Loc.T("set_102", "Отмена");
+        var choice = await DisplayActionSheet(
+            Loc.T("call_ringtone_title", "Рингтон звонка"),
+            cancel,
+            null,
+            options);
+        if (string.IsNullOrEmpty(choice) || choice == cancel)
+        {
+            return;
+        }
+
+        var index = Array.IndexOf(options, choice);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var id = CallRingtones.Ids[index];
+        _session.CallRingtoneId = id;
+        await SavePrivacyAsync();
+        CallRingtoneButton.Text = CallRingtones.NameOf(id);
+        AppServices.Get<SoundService>().PlayCallRingtonePreview(id);
+    }
 
     private async void OnVaultClicked(object sender, EventArgs e) =>
         await Navigation.PushAsync(new VaultPage());

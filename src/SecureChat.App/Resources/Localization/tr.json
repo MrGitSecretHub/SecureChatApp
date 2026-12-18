@@ -1421,5 +1421,10 @@
   "call_failed": "Arama hatası.",
   "call_no_connection": "Sunucuya bağlantı yok.",
   "call_permission_denied": "Mikrofon ve kamera erişimi gerekli.",
-  "call_self_unavailable": "Aramalar yalnızca özel sohbetlerde kullanılabilir."
+  "call_self_unavailable": "Aramalar yalnızca özel sohbetlerde kullanılabilir.",
+  "call_ringtone_title": "Arama zili",
+  "call_ringtone_hint": "Gelen aramalar için yerleşik melodi",
+  "call_ringtone_classic": "Klasik",
+  "call_ringtone_pulse": "Nabız",
+  "call_ringtone_crystal": "Kristal"
 }

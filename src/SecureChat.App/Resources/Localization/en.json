@@ -1421,5 +1421,10 @@
   "call_failed": "Call failed.",
   "call_no_connection": "No connection to the server.",
   "call_permission_denied": "Microphone and camera access is required.",
-  "call_self_unavailable": "Calls are available only in private chats."
+  "call_self_unavailable": "Calls are available only in private chats.",
+  "call_ringtone_title": "Call ringtone",
+  "call_ringtone_hint": "Built-in melody for incoming calls",
+  "call_ringtone_classic": "Classic",
+  "call_ringtone_pulse": "Pulse",
+  "call_ringtone_crystal": "Crystal"
 }

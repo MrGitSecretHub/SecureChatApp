@@ -1421,5 +1421,10 @@
   "call_failed": "通话失败。",
   "call_no_connection": "无法连接服务器。",
   "call_permission_denied": "需要麦克风和摄像头权限。",
-  "call_self_unavailable": "通话仅在私聊中可用。"
+  "call_self_unavailable": "通话仅在私聊中可用。",
+  "call_ringtone_title": "来电铃声",
+  "call_ringtone_hint": "用于来电的内置旋律",
+  "call_ringtone_classic": "经典",
+  "call_ringtone_pulse": "脉冲",
+  "call_ringtone_crystal": "水晶"
 }

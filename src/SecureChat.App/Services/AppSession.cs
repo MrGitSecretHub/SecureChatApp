@@ -180,6 +180,9 @@ public sealed class AppSession
     /// одного из встроенных тонов (Ringtones.All).</summary>
     public string RingtoneId { get; set; } = Ringtones.DefaultId;
 
+    /// <summary>Встроенный рингтон входящего звонка (CallRingtones.Ids).</summary>
+    public string CallRingtoneId { get; set; } = CallRingtones.DefaultId;
+
     /// <summary>Принимать сообщения только от контактов.</summary>
     public bool AcceptOnlyFromContacts { get; set; } = false;
 

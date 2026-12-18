@@ -1421,5 +1421,10 @@
   "call_failed": "Échec de l'appel.",
   "call_no_connection": "Pas de connexion au serveur.",
   "call_permission_denied": "Accès au micro et à la caméra requis.",
-  "call_self_unavailable": "Les appels ne sont disponibles que dans les chats privés."
+  "call_self_unavailable": "Les appels ne sont disponibles que dans les chats privés.",
+  "call_ringtone_title": "Sonnerie d'appel",
+  "call_ringtone_hint": "Mélodie intégrée pour les appels entrants",
+  "call_ringtone_classic": "Classique",
+  "call_ringtone_pulse": "Pulsation",
+  "call_ringtone_crystal": "Cristal"
 }

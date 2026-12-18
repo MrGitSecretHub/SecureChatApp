@@ -27,6 +27,7 @@ public static class PrivacyStore
         session.ShowNotificationPreview = await ReadFlagAsync(secrets, "privacy.preview", true);
         session.SoundsEnabled = await ReadFlagAsync(secrets, "privacy.sounds", true);
         session.RingtoneId = Ringtones.Normalize(await secrets.GetAsync("privacy.ringtone"));
+        session.CallRingtoneId = CallRingtones.Normalize(await secrets.GetAsync("privacy.callRingtone"));
         session.AcceptOnlyFromContacts = await ReadFlagAsync(secrets, "privacy.contactsOnly", false);
 
         var blockedJson = await secrets.GetAsync(BlockedKey);
@@ -43,6 +44,7 @@ public static class PrivacyStore
         await WriteFlagAsync(secrets, "privacy.preview", session.ShowNotificationPreview);
         await WriteFlagAsync(secrets, "privacy.sounds", session.SoundsEnabled);
         await secrets.SetAsync("privacy.ringtone", session.RingtoneId);
+        await secrets.SetAsync("privacy.callRingtone", CallRingtones.Normalize(session.CallRingtoneId));
         await WriteFlagAsync(secrets, "privacy.contactsOnly", session.AcceptOnlyFromContacts);
         await secrets.SetAsync(BlockedKey, JsonSerializer.Serialize(session.BlockedUsernames));
     }

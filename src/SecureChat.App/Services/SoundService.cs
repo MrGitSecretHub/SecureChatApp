@@ -36,12 +36,17 @@ public sealed partial class SoundService
     public void Play(string ringtoneId) =>
         PlayCore(Ringtones.Normalize(ringtoneId));
 
-    /// <summary>Циклический рингтон входящего звонка.</summary>
+    /// <summary>Циклический рингтон входящего звонка (встроенная мелодия SecureChat).</summary>
     public void StartIncomingCallRingtone() => StartCallRingtoneCore();
+
+    /// <summary>Однократное прослушивание выбранного рингтона звонка.</summary>
+    public void PlayCallRingtonePreview(string ringtoneId) =>
+        PlayCallRingtonePreviewCore(CallRingtones.Normalize(ringtoneId));
 
     public void StopCallRingtone() => StopCallRingtoneCore();
 
     private partial void PlayCore(string ringtoneId);
     private partial void StartCallRingtoneCore();
+    private partial void PlayCallRingtonePreviewCore(string ringtoneId);
     private partial void StopCallRingtoneCore();
 }
