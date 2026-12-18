@@ -955,7 +955,7 @@ public partial class ChatView : ContentView
         return target;
     }
 
-    private readonly HashSet<string> _viewOnceTextScheduled = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _viewOnceTextOpening = new(StringComparer.Ordinal);
 
     private MessageVm CreateMessageVm(StoredMessage stored, string peer)
     {
@@ -964,22 +964,7 @@ public partial class ChatView : ContentView
         vm.HashtagTapped += OnMessageHashtagTapped;
         vm.LinkTapped += OnMessageLinkTapped;
         vm.PollVoteRequested += OnPollVoteRequested;
-
-        // Старые текстовые «одноразовые» сообщения не имели сценария просмотра:
-        // считаем просмотром отображение в ленте и удаляем их с задержкой.
-        if (stored.IsOnce && !stored.IsMine && stored.Kind == MessageKinds.Text &&
-            _viewOnceTextScheduled.Add(stored.Id))
-        {
-            _ = ConsumeViewOnceTextAsync(stored.Id);
-        }
-
         return vm;
-    }
-
-    private async Task ConsumeViewOnceTextAsync(string messageId)
-    {
-        await Task.Delay(TimeSpan.FromSeconds(8));
-        await _chatManager.ConsumeViewOnceAsync(messageId);
     }
 
     /// <summary>Тап по ссылке в тексте сообщения ЛС.</summary>
@@ -1316,7 +1301,7 @@ public partial class ChatView : ContentView
                 existing.ClearPreviews();
                 existing.Update(message, _session.Username, peer, _conversation?.AvatarBase64);
                 RefreshDerived();
-                if (_session.LinkPreviewEnabled && existing.HasUrls)
+                if (_session.LinkPreviewEnabled && existing.HasUrls && !existing.IsViewOnceTextHidden)
                 {
                     _ = EnsurePreviewAsync(existing);
                 }
@@ -1356,7 +1341,7 @@ public partial class ChatView : ContentView
             created.PlayAppearMotion = animateAppear;
 
             InsertSorted(created);
-            if (!created.IsMine && created.Kind == MessageKinds.Text)
+            if (!created.IsMine && created.Kind == MessageKinds.Text && !created.IsViewOnceTextHidden)
             {
                 _ = AutoTranslateAsync(created);
             }
@@ -1371,7 +1356,7 @@ public partial class ChatView : ContentView
                 UpdateScrollToBottomButton();
             }
             _ = LoadImagesAsync(new[] { created }, peer);
-            if (_session.LinkPreviewEnabled && created.HasUrls)
+            if (_session.LinkPreviewEnabled && created.HasUrls && !created.IsViewOnceTextHidden)
             {
                 _ = EnsurePreviewAsync(created);
             }
@@ -1936,14 +1921,6 @@ public partial class ChatView : ContentView
             return;
         }
 
-        if (_viewOnceNext)
-        {
-            ShowHint(
-                Loc.T("view_once_media_only", "Одноразовыми могут быть только фото, видео, аудио и файлы."),
-                isError: true);
-            return;
-        }
-
         _sending = true;
         var replyTarget = _replyingTo;
         var isEditing = _editingMessageId is not null;
@@ -1956,6 +1933,7 @@ public partial class ChatView : ContentView
                 await _chatManager.EditMessageAsync(user, _editingMessageId!, text);
                 _editingMessageId = null;
                 EditBar.IsVisible = false;
+                ResetViewOnce();
             }
             else
             {
@@ -3380,16 +3358,30 @@ public partial class ChatView : ContentView
 
     private void OnBubbleTapped(object? sender, TappedEventArgs e)
     {
-        if (GetMessage(sender) is { } message)
+        if (GetMessage(sender) is not { } message)
         {
-            SelectMessage(message);
+            return;
         }
+
+        if (message.IsViewOnceTextHidden)
+        {
+            _ = OpenViewOnceTextAsync(message);
+            return;
+        }
+
+        SelectMessage(message);
     }
 
     private void OnBubblePointerPressed(object? sender, PointerEventArgs e)
     {
         if (GetMessage(sender) is not { } message)
         {
+            return;
+        }
+
+        if (message.IsViewOnceTextHidden)
+        {
+            // Контекстное меню не должно раскрывать скрытый текст до просмотра.
             return;
         }
 
@@ -3536,6 +3528,11 @@ public partial class ChatView : ContentView
     {
         try
         {
+            if (vm.IsViewOnceTextHidden)
+            {
+                return;
+            }
+
             var settings = AppServices.Get<TranslationSettingsService>();
             if (!settings.AutoTranslate || string.IsNullOrWhiteSpace(vm.DisplayText)) return;
 
@@ -4073,6 +4070,46 @@ public partial class ChatView : ContentView
             _messages.Clear();
         HideScrollToBottom();
             RefreshDerived();
+        }
+    }
+
+    private async void OnOpenViewOnceTextClicked(object? sender, EventArgs e)
+    {
+        if (GetMessage(sender) is { } message)
+        {
+            await OpenViewOnceTextAsync(message);
+        }
+    }
+
+    private async Task OpenViewOnceTextAsync(MessageVm message)
+    {
+        var page = HostPage;
+        if (page is null || !message.IsViewOnceTextHidden)
+        {
+            return;
+        }
+
+        if (!_viewOnceTextOpening.Add(message.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            await page.Navigation.PushAsync(new TextViewerPage(message.DisplayText));
+            if (message.IsOnce && !message.IsMine)
+            {
+                await _chatManager.ConsumeViewOnceAsync(message.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            ShowHint(string.Format(Loc.T("rs_086"), ex.Message), isError: true);
+        }
+        finally
+        {
+            _viewOnceTextOpening.Remove(message.Id);
         }
     }
 
@@ -4630,6 +4667,11 @@ public partial class ChatView : ContentView
 
     private void ShowContextMenu(MessageVm message)
     {
+        if (message.IsViewOnceTextHidden)
+        {
+            return;
+        }
+
         if (!PrepareContextMenu())
         {
             return;
@@ -5019,6 +5061,11 @@ public partial class ChatView : ContentView
     /// чтобы не создавать шквал запросов.</summary>
     private async Task EnsurePreviewAsync(MessageVm message)
     {
+        if (message.IsViewOnceTextHidden)
+        {
+            return;
+        }
+
         foreach (var url in message.Urls.Take(MessageVm.MaxPreviews))
         {
             if (message.HasPreviewFor(url))
@@ -5037,7 +5084,7 @@ public partial class ChatView : ContentView
     /// <summary>Превью ссылок в уже открытой истории: начиная с последних сообщений.</summary>
     private async Task EnsurePreviewsForLoadedAsync()
     {
-        foreach (var vm in _messages.Where(m => m.ShowText && m.HasUrls).Reverse().Take(30).ToList())
+        foreach (var vm in _messages.Where(m => m.ShowText && m.HasUrls && !m.IsViewOnceTextHidden).Reverse().Take(30).ToList())
         {
             await EnsurePreviewAsync(vm);
         }

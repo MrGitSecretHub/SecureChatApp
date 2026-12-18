@@ -1331,5 +1331,7 @@
   "reply_origin_missing": "Ursprüngliche Nachricht nicht gefunden.",
   "s_security_log_view": "Sicherheitsprotokoll",
   "attach_caption_all": "Beschriftung auf alle Anhänge anwenden",
-  "view_once_media_only": "Nur Fotos, Videos, Audiodateien und Dateien können einmalig angezeigt werden."
+  "view_once_media_only": "Nur Fotos, Videos, Audiodateien und Dateien können einmalig angezeigt werden.",
+  "view_once_preview": "👁 Einmalige Nachricht",
+  "view_once_text_title": "Einmalige Nachricht"
 }

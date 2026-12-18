@@ -364,6 +364,11 @@ public sealed class LocalStore
             {
                 _state = new LocalState();
             }
+
+            if (_state is not null)
+            {
+                NormalizeOneTimePreviews(_state);
+            }
         }
         finally
         {
@@ -878,6 +883,7 @@ public sealed class LocalStore
                 .SelectMany(conversation => conversation.Messages
                     .Where(message =>
                         !message.IsDraft &&
+                        !message.IsOnce &&
                         ((!string.IsNullOrEmpty(message.Text) &&
                           message.Text.Contains(needle, StringComparison.OrdinalIgnoreCase)) ||
                          (!string.IsNullOrEmpty(message.Caption) &&
@@ -2890,6 +2896,7 @@ public sealed class LocalStore
                 throw new CryptographicException("Невозможно прочитать историю.");
             }
 
+            NormalizeOneTimePreviews(imported);
             _state = imported;
             await SaveAsync();
         }
@@ -3536,6 +3543,12 @@ public sealed class LocalStore
     /// <summary>Подпись сообщения в списке чатов: для опросов — читаемый текст, не JSON.</summary>
     private static string PreviewFor(StoredMessage message)
     {
+        // Одноразовое сообщение не должно раскрывать текст/подпись в списке чатов.
+        if (message.IsOnce)
+        {
+            return Loc.T("view_once_preview", "👁 Одноразовое сообщение");
+        }
+
         if (message.Kind != SecureChat.Core.Contracts.MessageKinds.Poll &&
             message.Kind != SecureChat.Core.Contracts.MessageKinds.PollVote)
         {
@@ -3557,6 +3570,30 @@ public sealed class LocalStore
         catch (System.Text.Json.JsonException)
         {
             return Loc.T("poll_preview", "📊 Опрос");
+        }
+    }
+
+    /// <summary>
+    /// Маскирует превью последнего сообщения в списке чатов, если это
+    /// одноразовое сообщение (в том числе сохранённое старой версией).
+    /// </summary>
+    private static void NormalizeOneTimePreviews(LocalState state)
+    {
+        foreach (var conversation in state.Conversations)
+        {
+            if (conversation.Messages is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            var last = conversation.Messages
+                .Where(m => !m.IsDraft)
+                .OrderByDescending(m => m.SentAtUnixMs)
+                .FirstOrDefault();
+            if (last is { IsOnce: true })
+            {
+                conversation.LastMessage = PreviewFor(last);
+            }
         }
     }
     /// <summary>Сохраняет расшифрованные сообщения пространства в локальный кэш.</summary>

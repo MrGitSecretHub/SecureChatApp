@@ -1331,5 +1331,7 @@
   "reply_origin_missing": "Messaggio originale non trovato.",
   "s_security_log_view": "Registro di sicurezza",
   "attach_caption_all": "Applica didascalia a tutti gli allegati",
-  "view_once_media_only": "Solo foto, video, audio e file possono essere visualizzati una volta."
+  "view_once_media_only": "Solo foto, video, audio e file possono essere visualizzati una volta.",
+  "view_once_preview": "👁 Messaggio monouso",
+  "view_once_text_title": "Messaggio monouso"
 }

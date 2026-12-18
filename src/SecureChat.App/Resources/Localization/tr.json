@@ -1331,5 +1331,7 @@
   "reply_origin_missing": "Orijinal mesaj bulunamadı.",
   "s_security_log_view": "Güvenlik günlüğü",
   "attach_caption_all": "Açıklamayı tüm eklere uygula",
-  "view_once_media_only": "Yalnızca fotoğraflar, videolar, sesler ve dosyalar tek kullanımlık olabilir."
+  "view_once_media_only": "Yalnızca fotoğraflar, videolar, sesler ve dosyalar tek kullanımlık olabilir.",
+  "view_once_preview": "👁 Tek seferlik mesaj",
+  "view_once_text_title": "Tek seferlik mesaj"
 }

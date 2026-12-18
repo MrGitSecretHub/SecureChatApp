@@ -552,6 +552,7 @@ public sealed class MessageVm : INotifyPropertyChanged
                 Notify(nameof(HasTranslation));
                 Notify(nameof(ShowTranslated));
                 Notify(nameof(ShowOriginalText));
+                Notify(nameof(ShowTranslationToggle));
             }
         }
     }
@@ -560,7 +561,8 @@ public sealed class MessageVm : INotifyPropertyChanged
         !string.IsNullOrWhiteSpace(_translatedText) &&
         !string.Equals(_translatedText, _text, StringComparison.Ordinal);
 
-    public bool ShowTranslated => HasTranslation && !_showOriginal;
+    public bool ShowTranslated => HasTranslation && !_showOriginal && !IsViewOnceTextHidden;
+    public bool ShowTranslationToggle => HasTranslation && !IsViewOnceTextHidden;
     public bool ShowOriginalText => HasTranslation && _showOriginal;
 
     public string TranslationToggleText => _showOriginal
@@ -593,10 +595,10 @@ public sealed class MessageVm : INotifyPropertyChanged
     public FormattedString? TextFormatted => _textFormatted;
 
     /// <summary>Показывать простой текст — когда стилизовать нечего.</summary>
-    public bool ShowPlainText => ShowText && _textFormatted is null && !ShowTranslated;
+    public bool ShowPlainText => ShowText && !IsViewOnceTextHidden && _textFormatted is null && !ShowTranslated;
 
     /// <summary>Показывать текст с подсветкой ссылок и упоминаний.</summary>
-    public bool ShowRichText => ShowText && _textFormatted is not null && !ShowTranslated;
+    public bool ShowRichText => ShowText && !IsViewOnceTextHidden && _textFormatted is not null && !ShowTranslated;
 
     /// <summary>
     /// Кликабельный текст личного чата: ссылки (URL, домены без схемы, e-mail,
@@ -845,6 +847,13 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     /// <summary>Полученное одноразовое вложение: содержимое скрыто до нажатия «Открыть».</summary>
     public bool IsViewOnceHidden => IsOnce && !IsMine;
+
+    /// <summary>Полученное одноразовое текстовое сообщение скрыто до открытия.</summary>
+    public bool IsViewOnceTextHidden => IsViewOnceHidden && Kind == MessageKinds.Text && Poll is null;
+
+    /// <summary>Верхняя метка «один раз» не дублируется у скрытого текста.</summary>
+    public bool ShowViewOnceBanner => IsOnce && !IsViewOnceTextHidden;
+
     public bool IsViewOnceImagePending => IsViewOnceHidden && IsImage;
 
 

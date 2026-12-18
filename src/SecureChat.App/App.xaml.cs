@@ -155,8 +155,11 @@ public partial class App : Application
 
             if (isAndroidBackground)
             {
+                var previewSource = message.IsOnce
+                    ? Loc.T("view_once_preview", "👁 Одноразовое сообщение")
+                    : message.Text;
                 var preview = session.ShowNotificationPreview
-                    ? MessagePreview.Build(message.Text)
+                    ? MessagePreview.Build(previewSource)
                     : "Новое сообщение";
 
                 var unread = 1;

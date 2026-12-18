@@ -419,11 +419,34 @@
                                                TextColor="{DynamicResource TextMuted}" />
 
                                         <!-- Одноразовое сообщение -->
-                                        <Label IsVisible="{Binding IsOnce}"
+                                        <Label IsVisible="{Binding ShowViewOnceBanner}"
                                                Text="{DynamicResource s_ui_195}"
                                                FontSize="11"
                                                FontAttributes="Bold"
                                                TextColor="{DynamicResource Warning}" />
+
+                                        <!-- Скрытое одноразовое текстовое сообщение -->
+                                        <Border IsVisible="{Binding IsViewOnceTextHidden}"
+                                                BackgroundColor="{DynamicResource SurfaceAlt}"
+                                                StrokeThickness="0"
+                                                Padding="12,10">
+                                            <Border.StrokeShape>
+                                                <RoundRectangle CornerRadius="10" />
+                                            </Border.StrokeShape>
+                                            <VerticalStackLayout Spacing="8">
+                                                <Label Text="{DynamicResource s_ui_195}"
+                                                       FontSize="12"
+                                                       TextColor="{DynamicResource TextMuted}" />
+                                                <Button Text="{DynamicResource s_ui_129}"
+                                                        Style="{DynamicResource GhostButton}"
+                                                        FontSize="12"
+                                                        Padding="12,4"
+                                                        HeightRequest="32"
+                                                        HorizontalOptions="Start"
+                                                        CommandParameter="{Binding .}"
+                                                        Clicked="OnOpenViewOnceTextClicked" />
+                                            </VerticalStackLayout>
+                                        </Border>
 
                                         <!-- Текст сообщения (или с подсветкой @упоминаний) -->
 
@@ -442,7 +465,7 @@
                                                LineBreakMode="WordWrap"
                                                IsVisible="{Binding ShowTranslated}" />
                                         <Button Text="{Binding TranslationToggleText}"
-                                                IsVisible="{Binding HasTranslation}"
+                                                IsVisible="{Binding ShowTranslationToggle}"
                                                 CommandParameter="{Binding .}"
                                                 Clicked="OnToggleTranslationClicked"
                                                 FontSize="11"

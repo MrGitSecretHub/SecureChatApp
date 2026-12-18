@@ -1331,5 +1331,7 @@
   "reply_origin_missing": "Mensagem original não encontrada.",
   "s_security_log_view": "Registro de segurança",
   "attach_caption_all": "Aplicar legenda a todos os anexos",
-  "view_once_media_only": "Apenas fotos, vídeos, áudios e arquivos podem ser vistos uma vez."
+  "view_once_media_only": "Apenas fotos, vídeos, áudios e arquivos podem ser vistos uma vez.",
+  "view_once_preview": "👁 Mensagem de visualização única",
+  "view_once_text_title": "Mensagem de visualização única"
 }
