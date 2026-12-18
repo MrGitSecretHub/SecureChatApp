@@ -1,4 +1,4 @@
-using Android.Webkit;
+﻿using Android.Webkit;
 using Java.Interop;
 
 namespace SecureChat.App.Pages;
@@ -11,7 +11,7 @@ public partial class CallPage
             Android.Webkit.WebView? webView = null;
             for (var i = 0; i < 40 && webView is null; i++)
             {
-                webView = CallWebView.Handler?.PlatformView as Android.Webkit.WebView;
+                webView = CallWebViewControl?.Handler?.PlatformView as Android.Webkit.WebView;
                 if (webView is null)
                 {
                     await Task.Delay(50);
@@ -39,7 +39,7 @@ public partial class CallPage
     private partial Task SendWebCommandRawAsync(string json) =>
         MainThread.InvokeOnMainThreadAsync(() =>
         {
-            if (CallWebView.Handler?.PlatformView is Android.Webkit.WebView webView)
+            if (CallWebViewControl?.Handler?.PlatformView is Android.Webkit.WebView webView)
             {
                 webView.EvaluateJavascript($"window.callBridge && window.callBridge({json});", null);
             }
@@ -49,7 +49,7 @@ public partial class CallPage
     {
         try
         {
-            if (CallWebView.Handler?.PlatformView is Android.Webkit.WebView webView)
+            if (CallWebViewControl?.Handler?.PlatformView is Android.Webkit.WebView webView)
             {
                 webView.StopLoading();
             }

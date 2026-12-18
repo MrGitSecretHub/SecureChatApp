@@ -22,6 +22,7 @@ public partial class CallPage : ContentPage
     private readonly Queue<CallSignalMessage> _pendingSignals = new();
 
     private CallPageServer? _server;
+    private WebView? _callWebView;
     private IDispatcherTimer? _timeoutTimer;
     private DateTimeOffset _openedAt;
     private bool _accepted;
@@ -31,6 +32,45 @@ public partial class CallPage : ContentPage
     private bool _webInitialized;
     private bool _webViewPrepared;
     private bool _appearedOnce;
+    private bool _ringing;
+
+    internal WebView? CallWebViewControl => _callWebView;
+
+    private void StartRinging()
+    {
+        if (!_isIncoming || _ringing)
+        {
+            return;
+        }
+
+        _ringing = true;
+        try
+        {
+            AppServices.Get<SoundService>().StartIncomingCallRingtone();
+        }
+        catch
+        {
+            // Звук не критичен для звонка.
+        }
+    }
+
+    private void StopRinging()
+    {
+        if (!_ringing)
+        {
+            return;
+        }
+
+        _ringing = false;
+        try
+        {
+            AppServices.Get<SoundService>().StopCallRingtone();
+        }
+        catch
+        {
+            // ignore
+        }
+    }
 
     public CallPage(CallSession session, bool isIncoming)
     {
@@ -67,7 +107,11 @@ public partial class CallPage : ContentPage
         _timeoutTimer.Tick += OnTimeoutTick;
         _timeoutTimer.Start();
 
-        if (!_isIncoming)
+        if (_isIncoming)
+        {
+            StartRinging();
+        }
+        else
         {
             _ = SendInviteAsync();
         }
@@ -76,6 +120,7 @@ public partial class CallPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        StopRinging();
         _callService.ActiveCallSignal -= OnActiveCallSignal;
         _timeoutTimer?.Stop();
         if (!_closed)
@@ -137,6 +182,7 @@ public partial class CallPage : ContentPage
 
         _accepted = true;
         _timeoutTimer?.Stop();
+        StopRinging();
         AnswerButton.IsEnabled = false;
         DeclineButton.IsEnabled = false;
         CallStatusLabel.Text = Loc.T("call_connecting", "Соединение…");
@@ -162,6 +208,7 @@ public partial class CallPage : ContentPage
 
         _ended = true;
         _timeoutTimer?.Stop();
+        StopRinging();
         var type = _isIncoming && !_accepted ? "decline" : noAnswer ? "end" : "end";
         await _callService.SendSignalAsync(_session.PeerUserId, new
         {
@@ -299,10 +346,25 @@ public partial class CallPage : ContentPage
             server.Start();
             _server = server;
 
+            // WebView создаётся только после старта звонка: экран входящего
+            // вызова и «Вызов…» открываются мгновенно и не зависят от WebView.
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                _callWebView = new WebView
+                {
+                    HorizontalOptions = LayoutOptions.Fill,
+                    VerticalOptions = LayoutOptions.Fill,
+                    IsVisible = true
+                };
+                RootGrid.Children.Insert(0, _callWebView);
+                PreCallPanel.IsVisible = false;
+            });
+
             await EnsureWebViewPreparedAsync();
-            CallWebView.Source = new UrlWebViewSource { Url = server.Url };
-            CallWebView.IsVisible = true;
-            PreCallPanel.IsVisible = false;
+            if (_callWebView is not null)
+            {
+                _callWebView.Source = new UrlWebViewSource { Url = server.Url };
+            }
 
             var ready = await Task.WhenAny(_webReady.Task, Task.Delay(TimeSpan.FromSeconds(15))) == _webReady.Task;
             if (!ready || _closed)
@@ -475,6 +537,7 @@ public partial class CallPage : ContentPage
 
         _ended = true;
         _timeoutTimer?.Stop();
+        StopRinging();
         if (notifyPeer)
         {
             await _callService.SendSignalAsync(_session.PeerUserId, new
@@ -488,7 +551,11 @@ public partial class CallPage : ContentPage
         PreCallPanel.IsVisible = true;
         IncomingActions.IsVisible = false;
         CancelButton.IsVisible = false;
-        CallWebView.IsVisible = false;
+        if (_callWebView is not null)
+        {
+            _callWebView.IsVisible = false;
+        }
+
         await Task.Delay(1300);
         await ClosePageAsync();
     }
@@ -502,6 +569,7 @@ public partial class CallPage : ContentPage
 
         _closed = true;
         _timeoutTimer?.Stop();
+        StopRinging();
         _callService.ActiveCallSignal -= OnActiveCallSignal;
         try
         {
@@ -545,22 +613,29 @@ public partial class CallPage : ContentPage
 
     private void CloseWebResources()
     {
-        try
-        {
-            CallWebView.Source = null;
-        }
-        catch
-        {
-            // ignore
-        }
-
-        _server?.Dispose();
-        _server = null;
         if (_webViewPrepared)
         {
             _webViewPrepared = false;
             CleanupWebViewPlatform();
         }
+
+        try
+        {
+            if (_callWebView is not null)
+            {
+                _callWebView.Source = null;
+                RootGrid.Children.Remove(_callWebView);
+                _callWebView.Handler?.DisconnectHandler();
+            }
+        }
+        catch
+        {
+            // WebView уже уничтожен.
+        }
+
+        _callWebView = null;
+        _server?.Dispose();
+        _server = null;
     }
 
     private async Task EnsureWebViewPreparedAsync()

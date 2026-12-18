@@ -36,5 +36,12 @@ public sealed partial class SoundService
     public void Play(string ringtoneId) =>
         PlayCore(Ringtones.Normalize(ringtoneId));
 
+    /// <summary>Циклический рингтон входящего звонка.</summary>
+    public void StartIncomingCallRingtone() => StartCallRingtoneCore();
+
+    public void StopCallRingtone() => StopCallRingtoneCore();
+
     private partial void PlayCore(string ringtoneId);
+    private partial void StartCallRingtoneCore();
+    private partial void StopCallRingtoneCore();
 }

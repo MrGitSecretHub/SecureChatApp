@@ -4,12 +4,7 @@
              x:Class="SecureChat.App.Pages.CallPage"
              NavigationPage.HasNavigationBar="False"
              BackgroundColor="#05080F">
-    <Grid>
-        <WebView x:Name="CallWebView"
-                 IsVisible="False"
-                 HorizontalOptions="Fill"
-                 VerticalOptions="Fill" />
-
+    <Grid x:Name="RootGrid">
         <VerticalStackLayout x:Name="PreCallPanel"
                              VerticalOptions="Center"
                              HorizontalOptions="Center"

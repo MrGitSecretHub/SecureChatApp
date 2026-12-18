@@ -88,4 +88,48 @@ public sealed partial class SoundService
     [DllImport("winmm.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool PlaySound(byte[] pszSound, nint hmod, int fdwSound);
+
+    private static System.Threading.Timer? _callRingTimer;
+
+    private partial void StartCallRingtoneCore()
+    {
+        try
+        {
+            StopCallRingtoneCore();
+            MessageBeep(MbIconAsterisk);
+            _callRingTimer = new System.Threading.Timer(
+                _ =>
+                {
+                    try
+                    {
+                        MessageBeep(MbIconAsterisk);
+                    }
+                    catch
+                    {
+                        // ignore
+                    }
+                },
+                null,
+                TimeSpan.FromSeconds(2),
+                TimeSpan.FromSeconds(2));
+        }
+        catch
+        {
+            // Рингтон недоступен.
+        }
+    }
+
+    private partial void StopCallRingtoneCore()
+    {
+        try
+        {
+            _callRingTimer?.Dispose();
+        }
+        catch
+        {
+            // ignore
+        }
+
+        _callRingTimer = null;
+    }
 }

@@ -1,4 +1,4 @@
-using Microsoft.Web.WebView2.Core;
+﻿using Microsoft.Web.WebView2.Core;
 
 namespace SecureChat.App.Pages;
 
@@ -11,7 +11,7 @@ public partial class CallPage
         Microsoft.UI.Xaml.Controls.WebView2? webView = null;
         for (var i = 0; i < 40 && webView is null; i++)
         {
-            webView = CallWebView.Handler?.PlatformView as Microsoft.UI.Xaml.Controls.WebView2;
+            webView = CallWebViewControl?.Handler?.PlatformView as Microsoft.UI.Xaml.Controls.WebView2;
             if (webView is null)
             {
                 await Task.Delay(50);

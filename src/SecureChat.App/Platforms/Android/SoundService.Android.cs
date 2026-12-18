@@ -114,4 +114,98 @@ public sealed partial class SoundService
         player.Release();
         _player = null;
     }
+
+    private static MediaPlayer? _callPlayer;
+
+    private partial void StartCallRingtoneCore()
+    {
+        StopCallRingtoneCore();
+        try
+        {
+            var context = Android.App.Application.Context;
+            var attributes = new AudioAttributes.Builder()
+                .SetUsage((AudioUsageKind)6)
+                .SetContentType(AudioContentType.Sonification)
+                .Build()!;
+
+            var uri = RingtoneManager.GetDefaultUri(RingtoneType.Ringtone)
+                ?? RingtoneManager.GetDefaultUri(RingtoneType.Notification);
+            if (uri is not null)
+            {
+                try
+                {
+                    var player = new MediaPlayer();
+                    player.SetAudioAttributes(attributes);
+                    player.SetDataSource(context, uri);
+                    player.Looping = true;
+                    player.Prepare();
+                    player.Start();
+                    _callPlayer = player;
+                    return;
+                }
+                catch
+                {
+                    // Попробуем встроенный рингтон приложения.
+                }
+            }
+
+            var resourceId = context.Resources?.GetIdentifier(
+                "ringtone_chime", "raw", context.PackageName) ?? 0;
+            if (resourceId != 0)
+            {
+                try
+                {
+                    var descriptor = context.Resources!.OpenRawResourceFd(resourceId);
+                    if (descriptor is not null)
+                    {
+                        var player = new MediaPlayer();
+                        player.SetAudioAttributes(attributes);
+                        player.SetDataSource(
+                            descriptor.FileDescriptor!,
+                            descriptor.StartOffset,
+                            descriptor.Length);
+                        descriptor.Close();
+                        player.Looping = true;
+                        player.Prepare();
+                        player.Start();
+                        _callPlayer = player;
+                        return;
+                    }
+                }
+                catch
+                {
+                    // Переходим к системному звуку.
+                }
+            }
+
+            PlaySystemRingtone();
+        }
+        catch
+        {
+            // Рингтон недоступен на устройстве.
+        }
+    }
+
+    private partial void StopCallRingtoneCore()
+    {
+        try
+        {
+            _callPlayer?.Stop();
+        }
+        catch
+        {
+            // ignore
+        }
+
+        try
+        {
+            _callPlayer?.Release();
+        }
+        catch
+        {
+            // ignore
+        }
+
+        _callPlayer = null;
+    }
 }

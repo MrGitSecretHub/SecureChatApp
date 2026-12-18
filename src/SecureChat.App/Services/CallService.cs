@@ -113,6 +113,12 @@ public sealed class CallService
             throw new InvalidOperationException("Окно приложения недоступно.");
         }
 
+        if (window.Page is Shell && Shell.Current is not null)
+        {
+            await Shell.Current.Navigation.PushModalAsync(page, animated: true);
+            return;
+        }
+
         await window.Page.Navigation.PushModalAsync(page, animated: true);
     }
 
@@ -135,6 +141,7 @@ public sealed class CallService
 
         if (string.Equals(signal.Type, "invite", StringComparison.OrdinalIgnoreCase))
         {
+            CrashLog.Step($"call invite received from={fromUsername} video={signal.Video}");
             if (_active is not null)
             {
                 _ = SendSignalAsync(fromUserId, new { type = "busy", callId = signal.CallId });
@@ -161,9 +168,11 @@ public sealed class CallService
                 try
                 {
                     await PushCallPageAsync(new CallPage(session, isIncoming: true));
+                    CrashLog.Step("call page pushed");
                 }
-                catch
+                catch (Exception ex)
                 {
+                    CrashLog.Write(ex);
                     EndSession(session.CallId);
                     _ = SendSignalAsync(fromUserId, new { type = "decline", callId = signal.CallId });
                 }
