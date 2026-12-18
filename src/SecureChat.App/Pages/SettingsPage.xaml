@@ -350,7 +350,8 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Spacing="2">
                             <Label Text="{DynamicResource s_set_062}" Style="{DynamicResource SectionTitle}" Margin="0" />
-                            <Label Text="{DynamicResource s_set_044}"
+                            <Label x:Name="PinStatusLabel"
+                                   Text="{DynamicResource s_set_044}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
                         <Button x:Name="ChangePasswordButton"

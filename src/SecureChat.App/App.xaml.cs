@@ -124,6 +124,9 @@ public partial class App : Application
         // независимо от того, какие страницы открыты.
         AppServices.Get<SpaceMentionNotifier>();
 
+        // Блокировка PIN-кодом при сворачивании/возврате в приложение.
+        AppLockService.Initialize();
+
         // Отложенные посты пространств: таймер проверяет очередь и отправляет
         // посты, чьё время пришло.
         AppServices.Get<SecureChat.App.Scheduling.ScheduledPostService>().Start();

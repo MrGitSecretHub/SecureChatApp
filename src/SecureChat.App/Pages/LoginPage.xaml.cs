@@ -90,10 +90,12 @@ public partial class LoginPage : ContentPage
                 await _chatManager.StartAsync();
                 if (await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
                 {
+                    AppLockService.MarkLocked();
                     App.SetRoot(new LockPage());
                     return;
                 }
 
+                AppLockService.MarkUnlocked();
                 App.SetRoot(App.CreateMainPage());
                 return;
             }
@@ -308,7 +310,17 @@ public partial class LoginPage : ContentPage
         PasswordEntry.Text = string.Empty;
         ConfirmEntry.Text = string.Empty;
         await _chatManager.StartAsync();
-        App.SetRoot(App.CreateMainPage());
+        if (await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            AppLockService.MarkLocked();
+            App.SetRoot(new LockPage());
+        }
+        else
+        {
+            AppLockService.MarkUnlocked();
+            App.SetRoot(App.CreateMainPage());
+        }
+
         AppServices.Get<NotificationService>().EnsurePermission();
     }
 

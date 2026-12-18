@@ -76,6 +76,7 @@ public partial class SettingsPage : ContentPage
         ServerLabel.Text = _session.ServerUrl;
         UpdateGiphyStatus();
         _ = RefreshSyncStatusAsync();
+        _ = RefreshPinStatusAsync();
         FingerprintLabel.Text = string.Format(Loc.T("set_fmt_001"), _session.Fingerprint);
         NicknameEntry.Text = _session.Nickname;
         BioEditor.Text = _session.Bio;
@@ -1690,81 +1691,103 @@ public partial class SettingsPage : ContentPage
     {
         var secrets = AppServices.Get<SecretStore>();
         var hasPasscode = await PrivacyStore.HasPasscodeAsync(secrets);
+        var changeLabel = Loc.T("pin_change", "Изменить PIN-код");
+        var disableLabel = Loc.T("pin_disable", "Выключить PIN-код");
+        var setupLabel = Loc.T("pin_setup", "Установить PIN-код");
+        var autoLockMinutes = await PrivacyStore.GetAutoLockMinutesAsync(secrets);
+        var autoLockLabel = Loc.T("pin_autolock", "Автоблокировка") + ": " + AutoLockLabel(autoLockMinutes);
+        var cancel = Loc.T("set_102", "Отмена");
+        var options = hasPasscode
+            ? new[] { changeLabel, disableLabel, autoLockLabel }
+            : new[] { setupLabel };
         var choice = await DisplayActionSheet(
             Loc.T("set_062", "Код-пароль приложения"),
-            Loc.T("set_102", "Отмена"),
+            cancel,
             null,
-            hasPasscode ? new[] { Loc.T("set_050", "Изменить код"), Loc.T("set_035", "Выключить код") } : new[] { Loc.T("set_172", "Установить код") });
+            options);
 
-        if (string.IsNullOrEmpty(choice) || choice == Loc.T("set_102", "Отмена"))
+        if (string.IsNullOrEmpty(choice) || choice == cancel)
         {
             return;
         }
 
-        if (hasPasscode)
+        if (!hasPasscode && choice == setupLabel)
         {
-            var current = await DisplayPromptAsync(
-                Loc.T("set_164", "Текущий код"),
-                Loc.T("set_024", "Введите текущий код-пароль:"),
-                Loc.T("set_037", "Далее"),
-                Loc.T("set_102", "Отмена"),
-                maxLength: 32,
-                keyboard: Keyboard.Text);
+            await Navigation.PushAsync(new PinPage(PinPageMode.Setup));
+            return;
+        }
 
-            if (current is null)
+        if (hasPasscode && choice == changeLabel)
+        {
+            await Navigation.PushAsync(new PinPage(PinPageMode.Change));
+            return;
+        }
+
+        if (hasPasscode && choice == disableLabel)
+        {
+            await Navigation.PushAsync(new PinPage(PinPageMode.Disable));
+            return;
+        }
+
+        if (hasPasscode && choice == autoLockLabel)
+        {
+            await ChooseAutoLockAsync(secrets);
+        }
+    }
+
+    private async Task ChooseAutoLockAsync(SecretStore secrets)
+    {
+        var options = PrivacyStore.AutoLockOptions.Select(AutoLockLabel).ToArray();
+        var cancel = Loc.T("set_102", "Отмена");
+        var choice = await DisplayActionSheet(
+            Loc.T("pin_autolock", "Автоблокировка"),
+            cancel,
+            null,
+            options);
+        if (string.IsNullOrEmpty(choice) || choice == cancel)
+        {
+            return;
+        }
+
+        var index = Array.IndexOf(options, choice);
+        if (index < 0)
+        {
+            return;
+        }
+
+        await PrivacyStore.SetAutoLockMinutesAsync(secrets, PrivacyStore.AutoLockOptions[index]);
+        await RefreshPinStatusAsync();
+    }
+
+    private static string AutoLockLabel(int minutes) => minutes switch
+    {
+        0 => Loc.T("pin_autolock_immediate", "Сразу при сворачивании"),
+        1 => Loc.T("pin_autolock_1", "Через 1 минуту"),
+        5 => Loc.T("pin_autolock_5", "Через 5 минут"),
+        15 => Loc.T("pin_autolock_15", "Через 15 минут"),
+        _ => Loc.T("pin_autolock_never", "Никогда")
+    };
+
+    private async Task RefreshPinStatusAsync()
+    {
+        try
+        {
+            var secrets = AppServices.Get<SecretStore>();
+            if (!await PrivacyStore.HasPasscodeAsync(secrets))
             {
+                PinStatusLabel.Text = Loc.T("pin_status_off", "PIN-код не установлен");
                 return;
             }
 
-            if (!await PrivacyStore.VerifyPasscodeAsync(secrets, current))
-            {
-                await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_087", "Неверный код-пароль."), "OK");
-                return;
-            }
+            var minutes = await PrivacyStore.GetAutoLockMinutesAsync(secrets);
+            PinStatusLabel.Text = string.Format(
+                Loc.T("pin_status_on", "PIN-код включён · автоблокировка: {0}"),
+                AutoLockLabel(minutes));
         }
-
-        if (choice == Loc.T("set_035", "Выключить код"))
+        catch
         {
-            await PrivacyStore.RemovePasscodeAsync(secrets);
-            await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_061", "Код-пароль выключен."), "OK");
-            return;
+            PinStatusLabel.Text = Loc.T("set_044", "Запрашивать код при запуске приложения");
         }
-
-        var newCode = await DisplayPromptAsync(
-            Loc.T("set_089", "Новый код-пароль"),
-            Loc.T("set_076", "Минимум 4 символа:"),
-            Loc.T("set_037", "Далее"),
-            Loc.T("set_102", "Отмена"),
-            maxLength: 32,
-            keyboard: Keyboard.Text);
-
-        if (string.IsNullOrEmpty(newCode))
-        {
-            return;
-        }
-
-        if (newCode.Length < 4)
-        {
-            await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_059", "Код должен содержать не менее 4 символов."), "OK");
-            return;
-        }
-
-        var repeat = await DisplayPromptAsync(
-            Loc.T("set_113", "Повторите код"),
-            Loc.T("set_020", "Введите новый код ещё раз:"),
-            "Сохранить",
-            Loc.T("set_102", "Отмена"),
-            maxLength: 32,
-            keyboard: Keyboard.Text);
-
-        if (!string.Equals(repeat, newCode, StringComparison.Ordinal))
-        {
-            await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_064", "Коды не совпадают."), "OK");
-            return;
-        }
-
-        await PrivacyStore.SetPasscodeAsync(secrets, newCode);
-        await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_063", "Код-пароль сохранён. Он будет запрашиваться при запуске."), "OK");
     }
 
 
