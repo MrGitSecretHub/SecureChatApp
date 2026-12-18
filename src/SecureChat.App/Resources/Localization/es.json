@@ -1426,5 +1426,11 @@
   "call_ringtone_hint": "Melodía integrada para llamadas entrantes",
   "call_ringtone_classic": "Clásico",
   "call_ringtone_pulse": "Pulso",
-  "call_ringtone_crystal": "Cristal"
+  "call_ringtone_crystal": "Cristal",
+  "call_reconnecting": "Reconectando…",
+  "call_lbl_mic": "Micrófono",
+  "call_lbl_speaker": "Altavoz",
+  "call_lbl_camera": "Cámara",
+  "call_lbl_flip": "Girar",
+  "call_lbl_end": "Finalizar"
 }

@@ -1426,5 +1426,11 @@
   "call_ringtone_hint": "用于来电的内置旋律",
   "call_ringtone_classic": "经典",
   "call_ringtone_pulse": "脉冲",
-  "call_ringtone_crystal": "水晶"
+  "call_ringtone_crystal": "水晶",
+  "call_reconnecting": "正在重新连接…",
+  "call_lbl_mic": "麦克风",
+  "call_lbl_speaker": "扬声器",
+  "call_lbl_camera": "摄像头",
+  "call_lbl_flip": "翻转",
+  "call_lbl_end": "挂断"
 }

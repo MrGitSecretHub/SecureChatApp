@@ -31,6 +31,7 @@ public partial class CallPage : ContentPage
     private bool _closed;
     private bool _webInitialized;
     private bool _webViewPrepared;
+    private bool _speakerEnabled = true;
     private bool _appearedOnce;
     private bool _ringing;
     private bool _offerReceived;
@@ -413,6 +414,9 @@ public partial class CallPage : ContentPage
             server.Start();
             _server = server;
 
+            _speakerEnabled = true;
+            ApplySpeakerphone(_speakerEnabled);
+
             // WebView создаётся только после старта звонка: экран входящего
             // вызова и «Вызов…» открываются мгновенно и не зависят от WebView.
             await MainThread.InvokeOnMainThreadAsync(() =>
@@ -448,12 +452,19 @@ public partial class CallPage : ContentPage
             {
                 connecting = Loc.T("call_connecting", "Соединение…"),
                 connected = Loc.T("call_connected", "Соединено"),
+                reconnecting = Loc.T("call_reconnecting", "Переподключение…"),
                 failed = Loc.T("call_failed", "Ошибка звонка."),
                 end = Loc.T("call_end", "Завершить"),
+                endShort = Loc.T("call_lbl_end", "Завершить"),
                 mute = Loc.T("call_mute", "Выключить микрофон"),
                 unmute = Loc.T("call_unmute", "Включить микрофон"),
                 cameraOff = Loc.T("call_camera_off", "Выключить камеру"),
-                cameraOn = Loc.T("call_camera_on", "Включить камеру")
+                cameraOn = Loc.T("call_camera_on", "Включить камеру"),
+                mic = Loc.T("call_lbl_mic", "Микрофон"),
+                speaker = Loc.T("call_lbl_speaker", "Динамик"),
+                camera = Loc.T("call_lbl_camera", "Камера"),
+                flip = Loc.T("call_lbl_flip", "Поворот"),
+                speakerTitle = Loc.T("call_lbl_speaker", "Динамик")
             };
 
             await SendWebCommandAsync(new
@@ -462,9 +473,12 @@ public partial class CallPage : ContentPage
                 video = _session.IsVideo,
                 isCaller,
                 peerName = _session.PeerUsername,
+                speakerAvailable = DeviceInfo.Platform == DevicePlatform.Android,
+                speaker = _speakerEnabled,
                 iceServers,
                 labels
             });
+            ApplySpeakerphone(_speakerEnabled);
 
             List<CallSignalMessage> queued;
             lock (_pendingLock)
@@ -539,6 +553,19 @@ public partial class CallPage : ContentPage
                             callId = _session.CallId,
                             candidate = candidate.Clone()
                         });
+                    }
+
+                    break;
+                }
+
+                case "speaker":
+                {
+                    if (root.TryGetProperty("enabled", out var enabledElement) &&
+                        (enabledElement.ValueKind == JsonValueKind.True ||
+                         enabledElement.ValueKind == JsonValueKind.False))
+                    {
+                        _speakerEnabled = enabledElement.GetBoolean();
+                        ApplySpeakerphone(_speakerEnabled);
                     }
 
                     break;
@@ -682,6 +709,7 @@ public partial class CallPage : ContentPage
 
     private void CloseWebResources()
     {
+        ResetCallAudioRouting();
         if (_webViewPrepared)
         {
             _webViewPrepared = false;
@@ -727,6 +755,8 @@ public partial class CallPage : ContentPage
     private partial Task PrepareWebViewPlatformAsync();
     private partial Task SendWebCommandRawAsync(string json);
     private partial void CleanupWebViewPlatform();
+    private partial void ApplySpeakerphone(bool enabled);
+    private partial void ResetCallAudioRouting();
 }
 
 public static class CallPermissions

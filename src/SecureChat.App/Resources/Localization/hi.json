@@ -1426,5 +1426,11 @@
   "call_ringtone_hint": "आने वाली कॉल के लिए अंतर्निहित धुन",
   "call_ringtone_classic": "क्लासिक",
   "call_ringtone_pulse": "पल्स",
-  "call_ringtone_crystal": "क्रिस्टल"
+  "call_ringtone_crystal": "क्रिस्टल",
+  "call_reconnecting": "पुनः कनेक्ट हो रहा है…",
+  "call_lbl_mic": "माइक्रोफ़ोन",
+  "call_lbl_speaker": "स्पीकर",
+  "call_lbl_camera": "कैमरा",
+  "call_lbl_flip": "पलटें",
+  "call_lbl_end": "समाप्त"
 }

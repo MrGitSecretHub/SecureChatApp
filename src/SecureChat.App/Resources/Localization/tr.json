@@ -1426,5 +1426,11 @@
   "call_ringtone_hint": "Gelen aramalar için yerleşik melodi",
   "call_ringtone_classic": "Klasik",
   "call_ringtone_pulse": "Nabız",
-  "call_ringtone_crystal": "Kristal"
+  "call_ringtone_crystal": "Kristal",
+  "call_reconnecting": "Yeniden bağlanıyor…",
+  "call_lbl_mic": "Mikrofon",
+  "call_lbl_speaker": "Hoparlör",
+  "call_lbl_camera": "Kamera",
+  "call_lbl_flip": "Çevir",
+  "call_lbl_end": "Bitir"
 }

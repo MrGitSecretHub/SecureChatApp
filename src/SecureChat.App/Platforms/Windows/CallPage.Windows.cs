@@ -81,4 +81,14 @@ public partial class CallPage
             _windowsCore = null;
         }
     }
+
+    private partial void ApplySpeakerphone(bool enabled)
+    {
+        // На Windows отдельного маршрута «динамик/телефон» нет.
+    }
+
+    private partial void ResetCallAudioRouting()
+    {
+        // На Windows отдельного маршрута «динамик/телефон» нет.
+    }
 }

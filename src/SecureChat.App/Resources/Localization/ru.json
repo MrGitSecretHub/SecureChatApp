@@ -1426,5 +1426,11 @@
   "call_ringtone_hint": "Встроенная мелодия для входящих звонков",
   "call_ringtone_classic": "Классический",
   "call_ringtone_pulse": "Импульс",
-  "call_ringtone_crystal": "Кристалл"
+  "call_ringtone_crystal": "Кристалл",
+  "call_reconnecting": "Переподключение…",
+  "call_lbl_mic": "Микрофон",
+  "call_lbl_speaker": "Динамик",
+  "call_lbl_camera": "Камера",
+  "call_lbl_flip": "Поворот",
+  "call_lbl_end": "Завершить"
 }

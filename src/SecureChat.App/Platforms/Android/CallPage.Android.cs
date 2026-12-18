@@ -60,6 +60,44 @@ public partial class CallPage
         }
     }
 
+    private partial void ApplySpeakerphone(bool enabled)
+    {
+        try
+        {
+            var context = Android.App.Application.Context;
+            if (context.GetSystemService(Android.Content.Context.AudioService) is not Android.Media.AudioManager audio)
+            {
+                return;
+            }
+
+            audio.Mode = Android.Media.Mode.InCommunication;
+            audio.SpeakerphoneOn = enabled;
+        }
+        catch
+        {
+            // Маршрутизация звука недоступна.
+        }
+    }
+
+    private partial void ResetCallAudioRouting()
+    {
+        try
+        {
+            var context = Android.App.Application.Context;
+            if (context.GetSystemService(Android.Content.Context.AudioService) is not Android.Media.AudioManager audio)
+            {
+                return;
+            }
+
+            audio.SpeakerphoneOn = false;
+            audio.Mode = Android.Media.Mode.Normal;
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
     private sealed class CallChromeClient : WebChromeClient
     {
         public override void OnPermissionRequest(PermissionRequest? request)

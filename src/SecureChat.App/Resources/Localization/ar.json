@@ -1426,5 +1426,11 @@
   "call_ringtone_hint": "لحن مدمج للمكالمات الواردة",
   "call_ringtone_classic": "كلاسيكي",
   "call_ringtone_pulse": "نبض",
-  "call_ringtone_crystal": "كريستال"
+  "call_ringtone_crystal": "كريستال",
+  "call_reconnecting": "إعادة الاتصال…",
+  "call_lbl_mic": "الميكروفون",
+  "call_lbl_speaker": "مكبر الصوت",
+  "call_lbl_camera": "الكاميرا",
+  "call_lbl_flip": "تدوير",
+  "call_lbl_end": "إنهاء"
 }
