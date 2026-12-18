@@ -1432,5 +1432,7 @@
   "call_lbl_speaker": "Динамик",
   "call_lbl_camera": "Камера",
   "call_lbl_flip": "Поворот",
-  "call_lbl_end": "Завершить"
+  "call_lbl_end": "Завершить",
+  "call_pip": "В окно",
+  "call_pip_restore": "Развернуть"
 }

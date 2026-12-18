@@ -12,6 +12,7 @@ namespace SecureChat.App;
     MainLauncher = true,
     LaunchMode = LaunchMode.SingleTop,
     Exported = true,
+    SupportsPictureInPicture = true,
     ConfigurationChanges =
         ConfigChanges.ScreenSize |
         ConfigChanges.Orientation |

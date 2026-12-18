@@ -1432,5 +1432,7 @@
   "call_lbl_speaker": "Speaker",
   "call_lbl_camera": "Camera",
   "call_lbl_flip": "Flip",
-  "call_lbl_end": "End"
+  "call_lbl_end": "End",
+  "call_pip": "Float",
+  "call_pip_restore": "Restore"
 }

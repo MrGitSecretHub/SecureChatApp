@@ -52,23 +52,23 @@ public static class CallHtml
   #pname { font-size: 22px; font-weight: 650; }
   #pstatus { font-size: 13px; opacity: .76; }
 
-  #controls { position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom));
+  #controls { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom));
     transform: translateX(-50%); z-index: 6; display: flex; align-items: flex-start; justify-content: center;
-    gap: 14px; padding: 12px 18px 10px; border-radius: 30px;
-    background: rgba(15, 23, 36, .72); border: 1px solid rgba(255,255,255,.10);
-    box-shadow: 0 14px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px); max-width: calc(100vw - 16px); }
-  .ctrl { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; padding: 0;
-    background: transparent; color: #fff; width: 64px; cursor: pointer; font-family: inherit; }
-  .ctrl .circle { width: 54px; height: 54px; border-radius: 50%; display: flex; align-items: center;
+    gap: 6px; padding: 10px 10px 8px; border-radius: 26px;
+    background: rgba(15, 23, 36, .74); border: 1px solid rgba(255,255,255,.10);
+    box-shadow: 0 14px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px); max-width: calc(100vw - 12px); }
+  .ctrl { display: flex; flex-direction: column; align-items: center; gap: 5px; border: 0; padding: 0;
+    background: transparent; color: #fff; width: 50px; cursor: pointer; font-family: inherit; }
+  .ctrl .circle { width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; background: rgba(255,255,255,.14); transition: background .15s ease, transform .1s ease;
     color: #fff; }
   .ctrl:active .circle { transform: scale(.94); }
-  .ctrl .lbl { font-size: 10.5px; line-height: 1.15; opacity: .82; max-width: 72px; text-align: center;
+  .ctrl .lbl { font-size: 9.5px; line-height: 1.12; opacity: .84; max-width: 56px; text-align: center;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ctrl svg { width: 25px; height: 25px; fill: currentColor; display: block; }
+  .ctrl svg { width: 22px; height: 22px; fill: currentColor; display: block; }
   .ctrl.off .circle { background: #d94646; }
   .ctrl.active .circle { background: #2f855a; }
-  .ctrl.end .circle { background: #e53e3e; width: 60px; height: 60px; }
+  .ctrl.end .circle { background: #e53e3e; width: 50px; height: 50px; }
   audio { display: none; }
 </style>
 </head>
@@ -111,6 +111,10 @@ public static class CallHtml
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M7 7h10l-3-3 1.4-1.4L20.8 8l-5.4 5.4L14 12l3-3H7V7zm10 10H7l3 3-1.4 1.4L3.2 16l5.4-5.4L10 12l-3 3h10v2z"/></svg></span>
     <span class="lbl" id="flipBtn_lbl"></span>
   </button>
+  <button class="ctrl" id="pipBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M19 11h-8v6h8v-6zm4 8V4c0-1.1-.9-2-2-2H3c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.02h18v14.99z"/></svg></span>
+    <span class="lbl" id="pipBtn_lbl"></span>
+  </button>
   <button class="ctrl end" id="endBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .8-.2 1L6.6 10.8z"/></svg></span>
     <span class="lbl" id="endBtn_lbl"></span>
@@ -131,6 +135,7 @@ public static class CallHtml
   let speakerOn = true;
   let speakerAvailable = false;
   let facing = 'user';
+  let pipActive = false;
   let connectedAt = 0;
   let timerHandle = null;
   const pending = [];
@@ -164,6 +169,7 @@ public static class CallHtml
     setLabel('speakerBtn', labels.speaker || 'Динамик');
     setLabel('camBtn', labels.camera || 'Камера');
     setLabel('flipBtn', labels.flip || 'Поворот');
+    setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
     setLabel('endBtn', labels.endShort || 'Завершить');
     updateControls();
   }
@@ -186,6 +192,10 @@ public static class CallHtml
     const flip = $('flipBtn');
     flip.style.display = videoCall ? '' : 'none';
     flip.title = labels.flip || 'Flip camera';
+
+    const pip = $('pipBtn');
+    pip.classList.toggle('active', pipActive);
+    pip.title = pipActive ? (labels.restore || 'Restore') : (labels.pip || 'Picture in picture');
 
     $('endBtn').title = labels.end || 'End';
     if (!videoCall) {
@@ -334,6 +344,7 @@ public static class CallHtml
       speakerAvailable = !!msg.speakerAvailable;
       speakerOn = !!msg.speaker;
       facing = 'user';
+      pipActive = false;
       connectedAt = 0;
       stopTimer();
       $('timer').textContent = '00:00';
@@ -379,6 +390,12 @@ public static class CallHtml
 
     if (msg.type === 'hangup') {
       closeMedia();
+      return;
+    }
+
+    if (msg.type === 'pipState') {
+      pipActive = !!msg.active;
+      applyLabels();
       return;
     }
 
@@ -447,6 +464,10 @@ public static class CallHtml
     } catch (e) {
       // Второй камеры может не быть.
     }
+  });
+
+  $('pipBtn').addEventListener('click', () => {
+    sendToApp({ type: 'pip', action: pipActive ? 'exit' : 'enter' });
   });
 
   $('endBtn').addEventListener('click', () => {

@@ -1,10 +1,14 @@
-﻿using Microsoft.Web.WebView2.Core;
+﻿using Microsoft.UI.Windowing;
+using Microsoft.Web.WebView2.Core;
+using Windows.Graphics;
 
 namespace SecureChat.App.Pages;
 
 public partial class CallPage
 {
     private CoreWebView2? _windowsCore;
+    private AppWindowPresenter? _previousPresenter;
+    private SizeInt32 _previousWindowSize;
 
     private partial async Task PrepareWebViewPlatformAsync()
     {
@@ -90,5 +94,76 @@ public partial class CallPage
     private partial void ResetCallAudioRouting()
     {
         // На Windows отдельного маршрута «динамик/телефон» нет.
+    }
+
+    private static AppWindow? CurrentAppWindow()
+    {
+        var window = Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault();
+        var nativeWindow = window?.Handler?.PlatformView as Microsoft.UI.Xaml.Window;
+        return nativeWindow?.AppWindow;
+    }
+
+    private partial bool EnterCallPip()
+    {
+        try
+        {
+            var appWindow = CurrentAppWindow();
+            if (appWindow is null)
+            {
+                return false;
+            }
+
+            _previousPresenter = appWindow.Presenter;
+            _previousWindowSize = appWindow.Size;
+            appWindow.SetPresenter(CompactOverlayPresenter.Create());
+            try
+            {
+                appWindow.Resize(new SizeInt32(340, 420));
+            }
+            catch
+            {
+                // Размер компактного окна задаёт система.
+            }
+
+            return true;
+        }
+        catch
+        {
+            // CompactOverlay недоступен в этой версии Windows.
+            return false;
+        }
+    }
+
+    private partial bool ExitCallPip()
+    {
+        try
+        {
+            var appWindow = CurrentAppWindow();
+            if (appWindow is null)
+            {
+                return false;
+            }
+
+            if (_previousPresenter is not null)
+            {
+                appWindow.SetPresenter(_previousPresenter);
+                _previousPresenter = null;
+            }
+            else
+            {
+                appWindow.SetPresenter(OverlappedPresenter.Create());
+            }
+
+            if (_previousWindowSize.Width > 0 && _previousWindowSize.Height > 0)
+            {
+                appWindow.Resize(_previousWindowSize);
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
 }

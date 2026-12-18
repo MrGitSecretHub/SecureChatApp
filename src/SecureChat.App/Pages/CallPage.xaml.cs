@@ -32,6 +32,7 @@ public partial class CallPage : ContentPage
     private bool _webInitialized;
     private bool _webViewPrepared;
     private bool _speakerEnabled = true;
+    private bool _pipActive;
     private bool _appearedOnce;
     private bool _ringing;
     private bool _offerReceived;
@@ -460,6 +461,8 @@ public partial class CallPage : ContentPage
                 unmute = Loc.T("call_unmute", "Включить микрофон"),
                 cameraOff = Loc.T("call_camera_off", "Выключить камеру"),
                 cameraOn = Loc.T("call_camera_on", "Включить камеру"),
+                pip = Loc.T("call_pip", "В окно"),
+                restore = Loc.T("call_pip_restore", "Развернуть"),
                 mic = Loc.T("call_lbl_mic", "Микрофон"),
                 speaker = Loc.T("call_lbl_speaker", "Динамик"),
                 camera = Loc.T("call_lbl_camera", "Камера"),
@@ -566,6 +569,20 @@ public partial class CallPage : ContentPage
                     {
                         _speakerEnabled = enabledElement.GetBoolean();
                         ApplySpeakerphone(_speakerEnabled);
+                    }
+
+                    break;
+                }
+
+                case "pip":
+                {
+                    var exit = root.TryGetProperty("action", out var actionElement) &&
+                               string.Equals(actionElement.GetString(), "exit", StringComparison.OrdinalIgnoreCase);
+                    var changed = exit ? ExitCallPip() : EnterCallPip();
+                    if (changed)
+                    {
+                        _pipActive = !exit;
+                        await SendWebCommandAsync(new { type = "pipState", active = _pipActive });
                     }
 
                     break;
@@ -709,6 +726,12 @@ public partial class CallPage : ContentPage
 
     private void CloseWebResources()
     {
+        if (_pipActive)
+        {
+            _pipActive = false;
+            ExitCallPip();
+        }
+
         ResetCallAudioRouting();
         if (_webViewPrepared)
         {
@@ -757,6 +780,8 @@ public partial class CallPage : ContentPage
     private partial void CleanupWebViewPlatform();
     private partial void ApplySpeakerphone(bool enabled);
     private partial void ResetCallAudioRouting();
+    private partial bool EnterCallPip();
+    private partial bool ExitCallPip();
 }
 
 public static class CallPermissions

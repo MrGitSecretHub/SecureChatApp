@@ -1432,5 +1432,7 @@
   "call_lbl_speaker": "扬声器",
   "call_lbl_camera": "摄像头",
   "call_lbl_flip": "翻转",
-  "call_lbl_end": "挂断"
+  "call_lbl_end": "挂断",
+  "call_pip": "小窗",
+  "call_pip_restore": "恢复"
 }

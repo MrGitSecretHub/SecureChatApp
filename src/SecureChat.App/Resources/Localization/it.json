@@ -1432,5 +1432,7 @@
   "call_lbl_speaker": "Altoparlante",
   "call_lbl_camera": "Fotocamera",
   "call_lbl_flip": "Ruota",
-  "call_lbl_end": "Termina"
+  "call_lbl_end": "Termina",
+  "call_pip": "In finestra",
+  "call_pip_restore": "Ripristina"
 }

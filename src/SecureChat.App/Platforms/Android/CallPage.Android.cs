@@ -98,6 +98,32 @@ public partial class CallPage
         }
     }
 
+    private partial bool EnterCallPip()
+    {
+        try
+        {
+            var activity = Microsoft.Maui.ApplicationModel.Platform.CurrentActivity;
+            if (activity is null || Android.OS.Build.VERSION.SdkInt < Android.OS.BuildVersionCodes.O)
+            {
+                return false;
+            }
+
+            var parameters = new Android.App.PictureInPictureParams.Builder()
+                .SetAspectRatio(new Android.Util.Rational(9, 16))
+                .Build();
+            activity.EnterPictureInPictureMode(parameters);
+        }
+        catch
+        {
+            // Picture-in-Picture недоступен на устройстве.
+        }
+
+        // Android сам управляет сворачиванием/разворачиванием PiP, состояние кнопки не переключаем.
+        return false;
+    }
+
+    private partial bool ExitCallPip() => false;
+
     private sealed class CallChromeClient : WebChromeClient
     {
         public override void OnPermissionRequest(PermissionRequest? request)

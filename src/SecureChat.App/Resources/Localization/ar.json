@@ -1432,5 +1432,7 @@
   "call_lbl_speaker": "مكبر الصوت",
   "call_lbl_camera": "الكاميرا",
   "call_lbl_flip": "تدوير",
-  "call_lbl_end": "إنهاء"
+  "call_lbl_end": "إنهاء",
+  "call_pip": "نافذة",
+  "call_pip_restore": "استعادة"
 }

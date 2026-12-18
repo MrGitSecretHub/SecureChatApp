@@ -1432,5 +1432,7 @@
   "call_lbl_speaker": "Hoparlör",
   "call_lbl_camera": "Kamera",
   "call_lbl_flip": "Çevir",
-  "call_lbl_end": "Bitir"
+  "call_lbl_end": "Bitir",
+  "call_pip": "Pencere",
+  "call_pip_restore": "Geri yükle"
 }
