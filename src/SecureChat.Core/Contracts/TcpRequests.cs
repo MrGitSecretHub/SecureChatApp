@@ -69,6 +69,13 @@ public sealed class TcpViewOnceRequest
     public string? MediaId { get; set; }
 }
 
+/// <summary>Сигналинг WebRTC-звонка другому пользователю.</summary>
+public sealed class TcpCallSignalRequest
+{
+    public required string TargetUserId { get; set; }
+    public required string Signal { get; set; }
+}
+
 /// <summary>Уведомление «печатает».</summary>
 public sealed class TcpTypingRequest
 {

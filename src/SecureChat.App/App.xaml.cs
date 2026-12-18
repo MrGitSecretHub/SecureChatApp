@@ -127,6 +127,9 @@ public partial class App : Application
         // Блокировка PIN-кодом при сворачивании/возврате в приложение.
         AppLockService.Initialize();
 
+        // Входящие WebRTC-звонки.
+        AppServices.Get<CallService>().Initialize();
+
         // Отложенные посты пространств: таймер проверяет очередь и отправляет
         // посты, чьё время пришло.
         AppServices.Get<SecureChat.App.Scheduling.ScheduledPostService>().Start();

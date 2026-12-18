@@ -34,6 +34,8 @@ public sealed class ChatService : IDisposable
             TypingReceived?.Invoke(username, activity);
         _tcp.PrivateMessageDeleted += messageId =>
             PrivateMessageDeleted?.Invoke(messageId);
+        _tcp.CallSignalReceived += (fromId, fromName, signal) =>
+            CallSignalReceived?.Invoke(fromId, fromName, signal);
         _tcp.ConnectionStateChanged += state =>
             ConnectionStateChanged?.Invoke(state);
         _tcp.Error += message =>
@@ -53,6 +55,9 @@ public sealed class ChatService : IDisposable
     public event Action<string>? PrivateConversationDeleted;
 
     public event Action<string>? PrivateConversationCleared;
+
+    /// <summary>Сигналинг WebRTC-звонка: fromUserId, fromUsername, JSON сигнала.</summary>
+    public event Action<string, string, string>? CallSignalReceived;
 
     public bool IsConnected => _usingTcp
         ? _tcp.IsConnected
@@ -245,6 +250,10 @@ public sealed class ChatService : IDisposable
         _connection.On<string>(
             "PrivateConversationCleared",
             userId => PrivateConversationCleared?.Invoke(userId));
+        _connection.On<string, string, string>(
+            "CallSignal",
+            (fromUserId, fromUsername, signal) =>
+                CallSignalReceived?.Invoke(fromUserId, fromUsername, signal));
         _connection.Reconnecting += _ =>
         {
             ConnectionStateChanged?.Invoke(false);
@@ -481,6 +490,40 @@ public sealed class ChatService : IDisposable
         {
             // Повторно получим событие при следующем подключении — удаление идемпотентно.
         }
+    }
+
+    /// <summary>Отправляет сигналинг WebRTC-звонка целевому пользователю.</summary>
+    public async Task<bool> SendCallSignalAsync(
+        string targetUserId,
+        string signalJson,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsConnected)
+        {
+            await ConnectAsync(cancellationToken);
+        }
+
+        if (_usingTcp)
+        {
+            if (!_tcp.IsConnected)
+            {
+                return false;
+            }
+
+            var response = await _tcp.RequestAsync(
+                TcpMethods.CallSignal,
+                new TcpCallSignalRequest { TargetUserId = targetUserId, Signal = signalJson },
+                cancellationToken);
+            return response?.ValueKind == JsonValueKind.True;
+        }
+
+        var connection = _connection
+            ?? throw new InvalidOperationException("Нет подключения к серверу.");
+        return await connection.InvokeAsync<bool>(
+            "SendCallSignal",
+            targetUserId,
+            signalJson,
+            cancellationToken);
     }
 
     public async Task<bool> DeletePrivateMessageAsync(string messageId, CancellationToken cancellationToken = default)

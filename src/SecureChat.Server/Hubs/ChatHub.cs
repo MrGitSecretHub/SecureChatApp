@@ -1323,6 +1323,47 @@ public sealed class ChatHub : Hub
         await _repository.RemovePendingMessageDeletionsAsync(userId, messageIds);
     }
 
+    /// <summary>
+    /// Релеит сигналинг WebRTC-звонка целевому пользователю по SignalR и TCP.
+    /// Содержимое SDP/ICE передаётся как есть; медиа защищено DTLS-SRTP.
+    /// </summary>
+    public async Task<bool> SendCallSignal(string targetUserId, string signal)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) ||
+            string.IsNullOrWhiteSpace(targetUserId) ||
+            string.IsNullOrEmpty(signal) ||
+            signal.Length > 64 * 1024 ||
+            string.Equals(userId, targetUserId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var sender = await _repository.GetUserByIdAsync(userId);
+        var target = await _repository.GetUserByIdAsync(targetUserId);
+        if (sender is null || target is null)
+        {
+            return false;
+        }
+
+        await Clients.User(targetUserId).SendAsync(
+            "CallSignal",
+            userId,
+            sender.Username,
+            signal);
+        await SendTcpAsync(targetUserId, new SecureChat.Server.Services.TcpFrame
+        {
+            Type = TcpEvents.CallSignal,
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                fromUserId = userId,
+                fromUsername = sender.Username,
+                signal
+            })
+        });
+        return true;
+    }
+
     /// <summary>Удаляет всю личную переписку с пользователем для обеих сторон.</summary>
     public async Task<bool> DeletePrivateConversation(string username)
     {

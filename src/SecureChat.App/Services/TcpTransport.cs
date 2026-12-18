@@ -36,6 +36,7 @@ public sealed class TcpTransport : IDisposable
     public event Action<string[]>? MessagesRead;
     public event Action<string, string>? TypingReceived;
     public event Action<string>? PrivateMessageDeleted;
+    public event Action<string, string, string>? CallSignalReceived;
     public event Action<bool>? ConnectionStateChanged;
     public event Action<string>? Error;
 
@@ -271,6 +272,14 @@ public sealed class TcpTransport : IDisposable
                         PrivateMessageDeleted?.Invoke(frame.Message!);
                         break;
 
+                    case TcpEvents.CallSignal when frame.Payload is { } callPayload:
+                        if (TryReadCallSignal(callPayload, out var callFromId, out var callFromName, out var callSignal))
+                        {
+                            CallSignalReceived?.Invoke(callFromId, callFromName, callSignal);
+                        }
+
+                        break;
+
                     case "joinRequest":
                     case "spaceAdded":
                     case "spaceMemberNeedKey":
@@ -351,6 +360,20 @@ public sealed class TcpTransport : IDisposable
         {
             _writeLock.Release();
         }
+    }
+
+    private static bool TryReadCallSignal(
+        JsonElement payload,
+        out string fromUserId,
+        out string fromUsername,
+        out string signal)
+    {
+        fromUserId = payload.TryGetProperty("fromUserId", out var id) ? id.GetString() ?? string.Empty : string.Empty;
+        fromUsername = payload.TryGetProperty("fromUsername", out var name) ? name.GetString() ?? string.Empty : string.Empty;
+        signal = payload.TryGetProperty("signal", out var body) ? body.GetString() ?? string.Empty : string.Empty;
+        return !string.IsNullOrEmpty(fromUserId) &&
+               !string.IsNullOrEmpty(fromUsername) &&
+               !string.IsNullOrEmpty(signal);
     }
 
     private static async Task<TcpFrame?> ReadFrameAsync(Stream stream, CancellationToken cancellationToken)

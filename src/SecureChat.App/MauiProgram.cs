@@ -59,6 +59,7 @@ public static class MauiProgram
         builder.Services.AddTransient<SettingsHubPage>();
         builder.Services.AddSingleton<UpdateService>();
         builder.Services.AddSingleton<VaultService>();
+        builder.Services.AddSingleton<CallService>();
         builder.Services.AddTransient<SpacesPage>();
         builder.Services.AddTransient<BrowserPage>();
 

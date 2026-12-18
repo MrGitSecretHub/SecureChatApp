@@ -86,7 +86,7 @@
             <!-- Шапка: собеседник и действия. -->
             <Grid x:Name="HeaderGrid"
                   Grid.Row="0"
-                  ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto"
+                  ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto"
                   ColumnSpacing="6"
                   Padding="14,10"
                   BackgroundColor="{DynamicResource Surface}">
@@ -138,12 +138,24 @@
                         Clicked="OnSearchInChatClicked"
                         ToolTipProperties.Text="{DynamicResource s_ui_119}" />
                 <Button Grid.Column="4"
+                        x:Name="AudioCallButton"
+                        Text="📞"
+                        Style="{DynamicResource IconButton}"
+                        Clicked="OnAudioCallClicked"
+                        ToolTipProperties.Text="{DynamicResource call_audio}" />
+                <Button Grid.Column="5"
+                        x:Name="VideoCallButton"
+                        Text="📹"
+                        Style="{DynamicResource IconButton}"
+                        Clicked="OnVideoCallClicked"
+                        ToolTipProperties.Text="{DynamicResource call_video}" />
+                <Button Grid.Column="6"
                         x:Name="ChatMenuButton"
                         Text="⋮"
                         Style="{DynamicResource IconButton}"
                         Clicked="OnChatMenuClicked"
                         ToolTipProperties.Text="{DynamicResource s_ui_065}" />
-                <Button Grid.Column="5"
+                <Button Grid.Column="7"
                         x:Name="CloseChatButton"
                         Text="✕"
                         Style="{DynamicResource IconButton}"

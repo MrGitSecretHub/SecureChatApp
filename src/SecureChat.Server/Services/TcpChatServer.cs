@@ -426,6 +426,59 @@ public sealed class TcpChatServer : BackgroundService
                 return;
             }
 
+            case TcpMethods.CallSignal:
+            {
+                var request = frame.Payload?.Deserialize<TcpCallSignalRequest>(FrameJsonOptions);
+                var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                var sent = false;
+                if (!string.IsNullOrEmpty(userId) &&
+                    request is not null &&
+                    !string.IsNullOrWhiteSpace(request.TargetUserId) &&
+                    !string.IsNullOrEmpty(request.Signal) &&
+                    request.Signal.Length <= 64 * 1024 &&
+                    !string.Equals(userId, request.TargetUserId, StringComparison.Ordinal))
+                {
+                    var sender = await _repository.GetUserByIdAsync(userId, cancellationToken);
+                    var target = await _repository.GetUserByIdAsync(request.TargetUserId, cancellationToken);
+                    if (sender is not null && target is not null)
+                    {
+                        var payload = JsonSerializer.SerializeToElement(new
+                        {
+                            fromUserId = userId,
+                            fromUsername = sender.Username,
+                            signal = request.Signal
+                        });
+                        await SendToUserAsync(request.TargetUserId, new TcpFrame
+                        {
+                            Type = TcpEvents.CallSignal,
+                            Payload = payload
+                        }, cancellationToken);
+                        try
+                        {
+                            await _hub.Clients.User(request.TargetUserId).SendAsync(
+                                "CallSignal",
+                                userId,
+                                sender.Username,
+                                request.Signal);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Не удалось доставить сигнал звонка по SignalR");
+                        }
+
+                        sent = true;
+                    }
+                }
+
+                await SendToCallerAsync(principal, new TcpFrame
+                {
+                    Type = "call.signal.result",
+                    Id = frame.Id,
+                    Payload = JsonSerializer.SerializeToElement(sent)
+                }, cancellationToken);
+                return;
+            }
+
             // ============================== ПРОСТРАНСТВА ==============================
 
             case "spaces.list":

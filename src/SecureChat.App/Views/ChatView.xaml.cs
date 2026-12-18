@@ -673,6 +673,10 @@ public partial class ChatView : ContentView
             // обновляем в фоне: открытие чата не должно ждать сеть.
             _conversation = stored;
             UpdateScreenshotProtection();
+            var canCall = !string.Equals(stored.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase) &&
+                          !string.IsNullOrWhiteSpace(stored.UserId);
+            AudioCallButton.IsVisible = canCall;
+            VideoCallButton.IsVisible = canCall;
             ContactLabel.Text = _conversation.Username;
             ContactAvatar.Source = AvatarSource(_conversation.AvatarBase64);
             RefreshMessageAvatars();
@@ -4146,6 +4150,45 @@ public partial class ChatView : ContentView
             _messages.Clear();
         HideScrollToBottom();
             RefreshDerived();
+        }
+    }
+
+    private async void OnAudioCallClicked(object? sender, EventArgs e) =>
+        await StartCallAsync(video: false);
+
+    private async void OnVideoCallClicked(object? sender, EventArgs e) =>
+        await StartCallAsync(video: true);
+
+    private async Task StartCallAsync(bool video)
+    {
+        var conversation = _conversation;
+        if (conversation is null ||
+            string.Equals(conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(conversation.UserId))
+        {
+            ShowHint(Loc.T("call_self_unavailable", "Звонки доступны только в личных чатах."), isError: true);
+            return;
+        }
+
+        if (!_chatManager.IsOnline)
+        {
+            ShowHint(Loc.T("call_no_connection", "Нет соединения с сервером."), isError: true);
+            return;
+        }
+
+        if (!await CallPermissions.EnsureAsync(video))
+        {
+            ShowHint(Loc.T("call_permission_denied", "Нужен доступ к микрофону и камере."), isError: true);
+            return;
+        }
+
+        var started = await AppServices.Get<CallService>().StartCallAsync(
+            conversation.Username,
+            conversation.UserId,
+            video);
+        if (!started)
+        {
+            ShowHint(Loc.T("call_no_connection", "Нет соединения с сервером."), isError: true);
         }
     }
 

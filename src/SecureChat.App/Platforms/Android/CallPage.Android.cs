@@ -1,0 +1,102 @@
+using Android.Webkit;
+using Java.Interop;
+
+namespace SecureChat.App.Pages;
+
+public partial class CallPage
+{
+    private partial Task PrepareWebViewPlatformAsync() =>
+        MainThread.InvokeOnMainThreadAsync(async () =>
+        {
+            Android.Webkit.WebView? webView = null;
+            for (var i = 0; i < 40 && webView is null; i++)
+            {
+                webView = CallWebView.Handler?.PlatformView as Android.Webkit.WebView;
+                if (webView is null)
+                {
+                    await Task.Delay(50);
+                }
+            }
+
+            if (webView is null)
+            {
+                throw new InvalidOperationException("WebView недоступен.");
+            }
+
+            var settings = webView.Settings;
+            if (settings is not null)
+            {
+                settings.JavaScriptEnabled = true;
+                settings.DomStorageEnabled = true;
+                settings.MediaPlaybackRequiresUserGesture = false;
+                settings.AllowFileAccess = true;
+            }
+
+            webView.SetWebChromeClient(new CallChromeClient());
+            webView.AddJavascriptInterface(new CallJsBridge(this), "SecureChatCall");
+        });
+
+    private partial Task SendWebCommandRawAsync(string json) =>
+        MainThread.InvokeOnMainThreadAsync(() =>
+        {
+            if (CallWebView.Handler?.PlatformView is Android.Webkit.WebView webView)
+            {
+                webView.EvaluateJavascript($"window.callBridge && window.callBridge({json});", null);
+            }
+        });
+
+    private partial void CleanupWebViewPlatform()
+    {
+        try
+        {
+            if (CallWebView.Handler?.PlatformView is Android.Webkit.WebView webView)
+            {
+                webView.StopLoading();
+            }
+        }
+        catch
+        {
+            // WebView уже уничтожен.
+        }
+    }
+
+    private sealed class CallChromeClient : WebChromeClient
+    {
+        public override void OnPermissionRequest(PermissionRequest? request)
+        {
+            try
+            {
+                request?.Grant(request.GetResources());
+            }
+            catch
+            {
+                // Пользователь уже закрыл звонок.
+            }
+        }
+    }
+}
+
+internal sealed class CallJsBridge : Java.Lang.Object
+{
+    private readonly WeakReference<CallPage> _page;
+
+    public CallJsBridge(CallPage page)
+    {
+        _page = new WeakReference<CallPage>(page);
+    }
+
+    [JavascriptInterface]
+    [Export("postMessage")]
+    public void PostMessage(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return;
+        }
+
+        if (_page.TryGetTarget(out var page))
+        {
+            MainThread.BeginInvokeOnMainThread(() => page.OnJsMessage(json));
+        }
+    }
+}
