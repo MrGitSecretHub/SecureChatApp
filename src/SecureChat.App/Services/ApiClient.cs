@@ -231,6 +231,27 @@ public sealed class ApiException : Exception
         return await ReadAsync<UserProfileDto>(response, cancellationToken);
     }
 
+    /// <summary>Временные credentials для собственного STUN/TURN сервера.</summary>
+    public async Task<TurnCredentialsDto?> GetTurnCredentialsAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, "api/turn/credentials"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+        {
+            return null;
+        }
+
+        return await ReadAsync<TurnCredentialsDto>(response, cancellationToken);
+    }
+
     public async Task<SpaceInviteDto?> GetSpaceInviteInfoAsync(
         string serverUrl,
         string inviteToken,
