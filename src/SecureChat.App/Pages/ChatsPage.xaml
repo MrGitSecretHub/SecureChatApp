@@ -118,6 +118,21 @@
                         CornerRadius="14" />
                 <!-- Пользовательские папки: чипы создаются кодом -->
                 <HorizontalStackLayout x:Name="UserFolderChips" Spacing="6" />
+                <Button x:Name="VaultButton"
+                        Text="{DynamicResource vault_open_button}"
+                        Clicked="OnVaultClicked"
+                        FontSize="11"
+                        MinimumHeightRequest="30"
+                        Padding="8,2"
+                        CornerRadius="14" />
+                <Button x:Name="HiddenChatsButton"
+                        Text="🔒 Скрытые"
+                        Clicked="OnHiddenChatsClicked"
+                        IsVisible="False"
+                        FontSize="11"
+                        MinimumHeightRequest="30"
+                        Padding="8,2"
+                        CornerRadius="14" />
                 <Button x:Name="FolderManageButton"
                         Text="⋯"
                         Clicked="OnFoldersManageClicked"

@@ -224,6 +224,7 @@ public partial class PinPage : ContentPage
         {
             if (_mode == PinPageMode.Disable)
             {
+                await AppServices.Get<ChatManager>().UnhideAllConversationsAsync();
                 await PrivacyStore.RemovePasscodeAsync(_secrets);
                 AppLockService.ResetAttempts();
                 await FinishAsync(Loc.T("pin_removed", "PIN-код выключен."));

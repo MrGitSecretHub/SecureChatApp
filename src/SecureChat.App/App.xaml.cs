@@ -140,8 +140,16 @@ public partial class App : Application
 
             if (!session.NotificationsEnabled) return;
 
+            var chatManager = AppServices.Get<ChatManager>();
+
+            // Скрытые чаты не должны себя выдавать уведомлениями и звуком.
+            if (chatManager.IsConversationHidden(username))
+            {
+                return;
+            }
+
             // В «беззвучном» чате не показываем ни звук, ни уведомление.
-            if (AppServices.Get<ChatManager>().IsConversationMuted(username))
+            if (chatManager.IsConversationMuted(username))
             {
                 return;
             }
@@ -160,7 +168,9 @@ public partial class App : Application
             {
                 var previewSource = message.IsOnce
                     ? Loc.T("view_once_preview", "👁 Одноразовое сообщение")
-                    : message.Text;
+                    : chatManager.IsConversationProtected(username)
+                        ? Loc.T("protected_chat_preview", "🔒 Защищённый чат")
+                        : message.Text;
                 var preview = session.ShowNotificationPreview
                     ? MessagePreview.Build(previewSource)
                     : "Новое сообщение";

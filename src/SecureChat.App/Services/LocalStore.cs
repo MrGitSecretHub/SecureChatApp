@@ -86,6 +86,12 @@ public sealed class StoredConversation
     public bool KeyVerified { get; set; }
     public bool IsArchived { get; set; }
 
+    /// <summary>Чат скрыт: виден только после ввода PIN-кода в разделе «Скрытые чаты».</summary>
+    public bool IsHidden { get; set; }
+
+    /// <summary>Защищённый чат: запрет скриншотов, копирования, пересылки и превью в уведомлениях.</summary>
+    public bool IsProtected { get; set; }
+
     /// <summary>TTL чата в минутах; 0 — сообщения не исчезают автоматически.</summary>
     public int TtlMinutes { get; set; }
 
@@ -383,7 +389,7 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             return _state!.Conversations
-                .Where(item => !item.IsArchived)
+                .Where(item => !item.IsArchived && !item.IsHidden)
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
                 .Select(CloneHeader)
@@ -402,11 +408,74 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             return _state!.Conversations
-                .Where(item => item.IsArchived)
+                .Where(item => item.IsArchived && !item.IsHidden)
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
                 .Select(CloneHeader)
                 .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<StoredConversation>> GetHiddenConversationsAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            return _state!.Conversations
+                .Where(item => item.IsHidden)
+                .OrderByDescending(item => item.LastMessageAtUnixMs)
+                .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
+                .Select(CloneHeader)
+                .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<bool> SetConversationHiddenAsync(string username, bool hidden)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            conversation.IsHidden = hidden;
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<bool> SetConversationProtectedAsync(string username, bool isProtected)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            conversation.IsProtected = isProtected;
+            await SaveAsync();
+            return true;
         }
         finally
         {
@@ -880,6 +949,7 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             return _state!.Conversations
+                .Where(conversation => !conversation.IsHidden)
                 .SelectMany(conversation => conversation.Messages
                     .Where(message =>
                         !message.IsDraft &&
@@ -3426,6 +3496,8 @@ public sealed class LocalStore
         KeysChanged = source.KeysChanged,
         KeyVerified = source.KeyVerified,
         IsArchived = source.IsArchived,
+        IsHidden = source.IsHidden,
+        IsProtected = source.IsProtected,
         IsMuted = source.IsMuted,
         TtlMinutes = source.TtlMinutes
     };

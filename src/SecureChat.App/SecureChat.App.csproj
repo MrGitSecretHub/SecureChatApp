@@ -13,8 +13,8 @@
 
     <ApplicationTitle>SecureChat</ApplicationTitle>
     <ApplicationId>com.securechat.app</ApplicationId>
-    <ApplicationDisplayVersion>3.4.7</ApplicationDisplayVersion>
-    <ApplicationVersion>124</ApplicationVersion>
+    <ApplicationDisplayVersion>3.5.0</ApplicationDisplayVersion>
+    <ApplicationVersion>125</ApplicationVersion>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
     <!-- Для обычной сборки — только arm64: APK меньше почти вдвое.

@@ -1687,6 +1687,9 @@ public partial class SettingsPage : ContentPage
     private Task SavePrivacyAsync() =>
         PrivacyStore.SaveAsync(_session, AppServices.Get<SecretStore>());
 
+    private async void OnVaultClicked(object sender, EventArgs e) =>
+        await Navigation.PushAsync(new VaultPage());
+
     private async void OnChangePasswordClicked(object sender, EventArgs e)
     {
         var secrets = AppServices.Get<SecretStore>();

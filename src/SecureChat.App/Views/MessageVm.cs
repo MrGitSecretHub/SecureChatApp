@@ -854,6 +854,9 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Верхняя метка «один раз» не дублируется у скрытого текста.</summary>
     public bool ShowViewOnceBanner => IsOnce && !IsViewOnceTextHidden;
 
+    /// <summary>В защищённом чате копирование и пересылка отключены.</summary>
+    public bool CanShare { get; set; } = true;
+
     public bool IsViewOnceImagePending => IsViewOnceHidden && IsImage;
 
 

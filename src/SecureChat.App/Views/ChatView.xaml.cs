@@ -68,6 +68,7 @@ public partial class ChatView : ContentView
 
     /// <summary>Следующее сообщение (или вложение) будет одноразовым.</summary>
     private bool _viewOnceNext;
+    private bool _screenshotProtection;
     private bool _suppressDraft;
     private MessageVm? _selected;
     private int _pinnedIndex;
@@ -252,6 +253,7 @@ public partial class ChatView : ContentView
     {
         _session.AppearanceChanged += OnAppearanceChanged;
         ApplyWallpaper();
+        UpdateScreenshotProtection();
 #if WINDOWS
         EnsureWindowHooks();
 #endif
@@ -259,6 +261,7 @@ public partial class ChatView : ContentView
 
     private void OnViewUnloaded(object? sender, EventArgs e)
     {
+        SetScreenshotProtection(false);
         _session.AppearanceChanged -= OnAppearanceChanged;
 #if WINDOWS
         // Чат закрыт — файлы, брошенные в окно, больше не должны уходить сюда.
@@ -669,6 +672,7 @@ public partial class ChatView : ContentView
             // Историю показываем сразу из локального состояния, профиль
             // обновляем в фоне: открытие чата не должно ждать сеть.
             _conversation = stored;
+            UpdateScreenshotProtection();
             ContactLabel.Text = _conversation.Username;
             ContactAvatar.Source = AvatarSource(_conversation.AvatarBase64);
             RefreshMessageAvatars();
@@ -731,6 +735,7 @@ public partial class ChatView : ContentView
                 }
 
                 _conversation = updated;
+                UpdateScreenshotProtection();
                 ContactLabel.Text = updated.Username;
                 ContactAvatar.Source = AvatarSource(updated.AvatarBase64);
                 RefreshMessageAvatars();
@@ -745,8 +750,44 @@ public partial class ChatView : ContentView
         }
     }
 
+    private bool IsProtectedChat => _conversation?.IsProtected == true;
+
+    private void SetScreenshotProtection(bool enabled)
+    {
+        if (_screenshotProtection == enabled)
+        {
+            return;
+        }
+
+        _screenshotProtection = enabled;
+        if (enabled)
+        {
+            ScreenshotProtection.Enable();
+        }
+        else
+        {
+            ScreenshotProtection.Disable();
+        }
+    }
+
+    private void UpdateScreenshotProtection() => SetScreenshotProtection(IsProtectedChat);
+
+    private bool EnsureSharingAllowed()
+    {
+        if (!IsProtectedChat)
+        {
+            return true;
+        }
+
+        ShowHint(
+            Loc.T("protected_chat_action_blocked", "В защищённом чате копирование и пересылка запрещены."),
+            isError: true);
+        return false;
+    }
+
     private void ResetChat()
     {
+        SetScreenshotProtection(false);
         HideChatLoading();
         StopVoicePlayback();
 
@@ -966,6 +1007,7 @@ public partial class ChatView : ContentView
     private MessageVm CreateMessageVm(StoredMessage stored, string peer)
     {
         var vm = new MessageVm(stored, _session.Username, peer, _conversation?.AvatarBase64);
+        vm.CanShare = !IsProtectedChat;
         vm.MentionTapped += OnMessageMentionTapped;
         vm.HashtagTapped += OnMessageHashtagTapped;
         vm.LinkTapped += OnMessageLinkTapped;
@@ -1307,7 +1349,7 @@ public partial class ChatView : ContentView
                 existing.ClearPreviews();
                 existing.Update(message, _session.Username, peer, _conversation?.AvatarBase64);
                 RefreshDerived();
-                if (_session.LinkPreviewEnabled && existing.HasUrls && !existing.IsViewOnceTextHidden)
+                if (_session.LinkPreviewEnabled && existing.HasUrls && !existing.IsViewOnceTextHidden && !IsProtectedChat)
                 {
                     _ = EnsurePreviewAsync(existing);
                 }
@@ -1362,7 +1404,7 @@ public partial class ChatView : ContentView
                 UpdateScrollToBottomButton();
             }
             _ = LoadImagesAsync(new[] { created }, peer);
-            if (_session.LinkPreviewEnabled && created.HasUrls && !created.IsViewOnceTextHidden)
+            if (_session.LinkPreviewEnabled && created.HasUrls && !created.IsViewOnceTextHidden && !IsProtectedChat)
             {
                 _ = EnsurePreviewAsync(created);
             }
@@ -3719,6 +3761,11 @@ public partial class ChatView : ContentView
 
     private async Task CopyUrlsAsync(MessageVm message)
     {
+        if (!EnsureSharingAllowed())
+        {
+            return;
+        }
+
         try
         {
             await Clipboard.Default.SetTextAsync(string.Join("\n", message.Urls));
@@ -3746,6 +3793,11 @@ public partial class ChatView : ContentView
 
     private async Task CopyMessageAsync(MessageVm message)
     {
+        if (!EnsureSharingAllowed())
+        {
+            return;
+        }
+
         try
         {
             await Clipboard.Default.SetTextAsync(
@@ -3866,6 +3918,11 @@ public partial class ChatView : ContentView
 
     private async Task ForwardAsync(MessageVm message)
     {
+        if (!EnsureSharingAllowed())
+        {
+            return;
+        }
+
         var page = HostPage;
         if (page is null || _username is null)
         {
@@ -4697,10 +4754,16 @@ public partial class ChatView : ContentView
         }
 
         ContextMenuItems.Children.Clear();
-        AddMenuItem(Loc.T("rs_201", "📋 Копировать"), () => CopyMessageAsync(message));
+        if (!IsProtectedChat)
+        {
+            AddMenuItem(Loc.T("rs_201", "📋 Копировать"), () => CopyMessageAsync(message));
+        }
         AddMenuItem(Loc.T("rs_185", "↩ Ответить"), () => { ReplyTo(message); return Task.CompletedTask; });
         AddMenuItem(Loc.T("rs_223", "😊 Реакция"), () => PickReactionAsync(message));
-        AddMenuItem(Loc.T("rs_210", "🔄 Переслать"), () => ForwardAsync(message));
+        if (!IsProtectedChat)
+        {
+            AddMenuItem(Loc.T("rs_210", "🔄 Переслать"), () => ForwardAsync(message));
+        }
         foreach (var item in BuildExtraMenuItems(message))
         {
             AddMenuItem(item.Label, item.Action, item.Danger);
@@ -4722,17 +4785,20 @@ public partial class ChatView : ContentView
                 () => RetryAsync(message), false));
         }
 
-        items.Add(("🌐 " + Loc.T("msg_translate", "Перевести"),
-                () => TranslateMessageAsync(message), false));
-
-        if (!string.IsNullOrWhiteSpace(message.DisplayText))
+        if (!IsProtectedChat)
         {
-            items.Add(("🧠 " + Loc.T("ai_action_summary", "Кратко о переписке"),
-                () => AiSummarizeAsync(), false));
-            items.Add(("💡 " + Loc.T("ai_action_explain", "Объяснить сообщение"),
-                () => AiExplainAsync(message), false));
-            items.Add(("✍️ " + Loc.T("ai_action_reply", "Ответить за меня"),
-                () => AiDraftReplyAsync(message), false));
+            items.Add(("🌐 " + Loc.T("msg_translate", "Перевести"),
+                    () => TranslateMessageAsync(message), false));
+
+            if (!string.IsNullOrWhiteSpace(message.DisplayText))
+            {
+                items.Add(("🧠 " + Loc.T("ai_action_summary", "Кратко о переписке"),
+                    () => AiSummarizeAsync(), false));
+                items.Add(("💡 " + Loc.T("ai_action_explain", "Объяснить сообщение"),
+                    () => AiExplainAsync(message), false));
+                items.Add(("✍️ " + Loc.T("ai_action_reply", "Ответить за меня"),
+                    () => AiDraftReplyAsync(message), false));
+            }
         }
 
         items.Add((message.IsPinned ? Loc.T("rs_204", "📌 Открепить") : Loc.T("rs_203", "📌 Закрепить"),
@@ -4766,11 +4832,14 @@ public partial class ChatView : ContentView
                 var u = url;
                 items.Add(($"🔗 {Shorten(u, 38)}", () => OpenUrlAsync(u), false));
             }
-            items.Add((Loc.T("rs_202", "📋 Копировать ссылку"), () => CopyUrlsAsync(message), false));
+            if (!IsProtectedChat)
+            {
+                items.Add((Loc.T("rs_202", "📋 Копировать ссылку"), () => CopyUrlsAsync(message), false));
+            }
         }
 
         items.Add((Loc.T("rs_218", "🔗 Ссылка на сообщение"), () => CopyMessageLinkAsync(message), false));
-        if (message.Kind is not MessageKinds.Text and not MessageKinds.Sticker)
+        if (!IsProtectedChat && message.Kind is not MessageKinds.Text and not MessageKinds.Sticker)
         {
             items.Add((Loc.T("rs_200", "💾 Сохранить на устройство"), () => SaveMessageMediaAsync(message), false));
         }
@@ -4875,6 +4944,11 @@ public partial class ChatView : ContentView
     /// <summary>Сохраняет вложение сообщения в галерею или в папку на устройстве.</summary>
     private async Task SaveMessageMediaAsync(MessageVm message)
     {
+        if (!EnsureSharingAllowed())
+        {
+            return;
+        }
+
         var username = _username;
         if (string.IsNullOrWhiteSpace(username))
         {
@@ -5080,7 +5154,7 @@ public partial class ChatView : ContentView
     /// чтобы не создавать шквал запросов.</summary>
     private async Task EnsurePreviewAsync(MessageVm message)
     {
-        if (message.IsViewOnceTextHidden)
+        if (message.IsViewOnceTextHidden || IsProtectedChat)
         {
             return;
         }
@@ -5103,7 +5177,7 @@ public partial class ChatView : ContentView
     /// <summary>Превью ссылок в уже открытой истории: начиная с последних сообщений.</summary>
     private async Task EnsurePreviewsForLoadedAsync()
     {
-        foreach (var vm in _messages.Where(m => m.ShowText && m.HasUrls && !m.IsViewOnceTextHidden).Reverse().Take(30).ToList())
+        foreach (var vm in _messages.Where(m => m.ShowText && m.HasUrls && !m.IsViewOnceTextHidden && !IsProtectedChat).Reverse().Take(30).ToList())
         {
             await EnsurePreviewAsync(vm);
         }

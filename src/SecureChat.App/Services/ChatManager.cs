@@ -22,6 +22,8 @@ public sealed class ChatManager
     private readonly ConcurrentDictionary<string, Task> _mediaDownloads = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _mediaDownloadCts = new();
     private readonly ConcurrentDictionary<string, bool> _mutedChats = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _hiddenChats = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _protectedChats = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _queueFlushGate = new(1, 1);
     private readonly object _reconnectSync = new();
     private string? _activeChat;
@@ -645,6 +647,83 @@ public sealed class ChatManager
     public bool IsConversationMuted(string username) =>
         _mutedChats.ContainsKey(username);
 
+    /// <summary>Чат скрыт под PIN-кодом.</summary>
+    public bool IsConversationHidden(string username) =>
+        _hiddenChats.ContainsKey(username);
+
+    /// <summary>Защищённый чат: запрет скриншотов, копирования, пересылки и превью в уведомлениях.</summary>
+    public bool IsConversationProtected(string username) =>
+        _protectedChats.ContainsKey(username);
+
+    public Task<IReadOnlyList<StoredConversation>> GetHiddenConversationsAsync() =>
+        _localStore.GetHiddenConversationsAsync();
+
+    public async Task<bool> SetConversationHiddenAsync(string username, bool hidden)
+    {
+        if (string.Equals(username, SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!await _localStore.SetConversationHiddenAsync(username, hidden))
+        {
+            return false;
+        }
+
+        if (hidden)
+        {
+            _hiddenChats[username] = true;
+        }
+        else
+        {
+            _hiddenChats.TryRemove(username, out _);
+        }
+
+        ConversationsChanged?.Invoke();
+        return true;
+    }
+
+    public async Task<bool> SetConversationProtectedAsync(string username, bool isProtected)
+    {
+        if (string.Equals(username, SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!await _localStore.SetConversationProtectedAsync(username, isProtected))
+        {
+            return false;
+        }
+
+        if (isProtected)
+        {
+            _protectedChats[username] = true;
+        }
+        else
+        {
+            _protectedChats.TryRemove(username, out _);
+        }
+
+        ConversationsChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Снять скрытие со всех чатов (например, при выключении PIN-кода).</summary>
+    public async Task UnhideAllConversationsAsync()
+    {
+        var hidden = await _localStore.GetHiddenConversationsAsync();
+        foreach (var conversation in hidden)
+        {
+            await _localStore.SetConversationHiddenAsync(conversation.Username, false);
+            _hiddenChats.TryRemove(conversation.Username, out _);
+        }
+
+        if (hidden.Count > 0)
+        {
+            ConversationsChanged?.Invoke();
+        }
+    }
+
     public async Task<bool> SetConversationMutedAsync(string username, bool muted)
     {
         if (string.Equals(username, SelfChatUsername, StringComparison.OrdinalIgnoreCase))
@@ -664,6 +743,8 @@ public sealed class ChatManager
         else
         {
             _mutedChats.TryRemove(username, out _);
+            _hiddenChats.TryRemove(username, out _);
+            _protectedChats.TryRemove(username, out _);
         }
 
         ConversationsChanged?.Invoke();
@@ -673,20 +754,29 @@ public sealed class ChatManager
     private async Task RefreshMuteCacheAsync()
     {
         _mutedChats.Clear();
+        _hiddenChats.Clear();
+        _protectedChats.Clear();
 
-        foreach (var conversation in await _localStore.GetConversationsAsync())
+        var conversations = new List<StoredConversation>();
+        conversations.AddRange(await _localStore.GetConversationsAsync());
+        conversations.AddRange(await _localStore.GetArchivedConversationsAsync());
+        conversations.AddRange(await _localStore.GetHiddenConversationsAsync());
+
+        foreach (var conversation in conversations)
         {
             if (conversation.IsMuted)
             {
                 _mutedChats[conversation.Username] = true;
             }
-        }
 
-        foreach (var conversation in await _localStore.GetArchivedConversationsAsync())
-        {
-            if (conversation.IsMuted)
+            if (conversation.IsHidden)
             {
-                _mutedChats[conversation.Username] = true;
+                _hiddenChats[conversation.Username] = true;
+            }
+
+            if (conversation.IsProtected)
+            {
+                _protectedChats[conversation.Username] = true;
             }
         }
     }
@@ -702,6 +792,8 @@ public sealed class ChatManager
         if (deleted)
         {
             _mutedChats.TryRemove(username, out _);
+            _hiddenChats.TryRemove(username, out _);
+            _protectedChats.TryRemove(username, out _);
         }
 
         return deleted;
@@ -1313,6 +1405,8 @@ public sealed class ChatManager
         if (removed)
         {
             _mutedChats.TryRemove(username, out _);
+            _hiddenChats.TryRemove(username, out _);
+            _protectedChats.TryRemove(username, out _);
             ConversationsChanged?.Invoke();
             ConversationDeleted?.Invoke(username);
         }

@@ -228,6 +228,16 @@
                                 CornerRadius="17" />
                         <!-- Пользовательские папки: чипы создаются кодом -->
                         <HorizontalStackLayout x:Name="UserFolderChips" Spacing="6" />
+                        <Button x:Name="HiddenChatsButton"
+                                Text="🔒 Скрытые"
+                                Clicked="OnHiddenChatsClicked"
+                                IsVisible="False"
+                                FontSize="12"
+                                HeightRequest="34"
+                                Padding="12,6"
+                                CornerRadius="17"
+                                BackgroundColor="{DynamicResource SurfaceAlt}"
+                                TextColor="{DynamicResource TextMuted}" />
                         <Button x:Name="FolderManageButton"
                                 Text="⋯"
                                 Clicked="OnFoldersManageClicked"
@@ -362,7 +372,7 @@
                   RowDefinitions="Auto"
                   RowSpacing="8">
                 <Grid Grid.Row="0"
-                      ColumnDefinitions="*,*,*,*,*,*"
+                      ColumnDefinitions="*,*,*,*,*,*,*"
                       ColumnSpacing="8">
                     <Button Grid.Column="0"
                             Text="➕"
@@ -413,6 +423,15 @@
                             BackgroundColor="{DynamicResource SurfaceAlt}"
                             Clicked="OnLockClicked"
                             ToolTipProperties.Text="{DynamicResource pin_lock_now}" />
+                    <Button Grid.Column="6"
+                            x:Name="VaultButton"
+                            Text="🔐"
+                            FontSize="16"
+                            HeightRequest="42"
+                            Style="{DynamicResource IconButton}"
+                            BackgroundColor="{DynamicResource SurfaceAlt}"
+                            Clicked="OnVaultClicked"
+                            ToolTipProperties.Text="{DynamicResource vault_title}" />
                 </Grid>
             </Grid>
         </Grid>

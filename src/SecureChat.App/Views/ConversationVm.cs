@@ -21,6 +21,7 @@ public sealed class ConversationVm : INotifyPropertyChanged
     private string _onlineStatusColor = string.Empty;
     private bool _isArchived;
     private bool _isMuted;
+    private bool _isProtected;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -122,6 +123,11 @@ public sealed class ConversationVm : INotifyPropertyChanged
         get => _isMuted;
         set => Set(ref _isMuted, value, nameof(IsMuted));
     }
+    public bool IsProtected
+    {
+        get => _isProtected;
+        set => Set(ref _isProtected, value, nameof(IsProtected));
+    }
 
     /// <summary>Имя жирное, если есть непрочитанные сообщения.</summary>
     public FontAttributes NameWeight => HasUnread
@@ -167,6 +173,7 @@ public sealed class ConversationVm : INotifyPropertyChanged
         KeysChanged = source.KeysChanged,
         IsArchived = source.IsArchived,
         IsMuted = source.IsMuted,
+        IsProtected = source.IsProtected,
         AvatarColor = ContactAvatar.ColorFor(source.Username),
         Initial = string.IsNullOrWhiteSpace(source.Username)
             ? "?"

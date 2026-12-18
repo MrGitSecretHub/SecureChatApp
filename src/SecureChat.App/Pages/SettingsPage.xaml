@@ -360,6 +360,11 @@
                                 Clicked="OnChangePasswordClicked" />
                     </Grid>
 
+                    <Button x:Name="VaultButton"
+                            Text="{DynamicResource vault_open_button}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnVaultClicked" />
+
                     <!-- Заблокированные пользователи -->
                     <VerticalStackLayout Spacing="8">
                         <Label Text="{DynamicResource s_set_039}" Style="{DynamicResource SectionTitle}" Margin="0" />

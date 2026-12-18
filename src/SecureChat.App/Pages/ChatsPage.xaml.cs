@@ -240,8 +240,12 @@ public partial class ChatsPage : ContentPage
         var priorityAction = rules.IsPriority(vm.Username)
             ? Loc.T("notif_priority_on", "⭐ Приоритетный: вкл")
             : Loc.T("notif_priority_off", "⭐ Приоритетный: выкл");
+        var protectAction = vm.IsProtected
+            ? Loc.T("chat_protect_off", "🔓 Снять защиту")
+            : Loc.T("chat_protect_on", "🛡 Сделать защищённым");
+        var hideAction = Loc.T("chat_hide", "🙈 Скрыть чат");
         var choice = await DisplayActionSheet(vm.Username, "Отмена", null,
-            archiveAction, muteAction, keywordsAction, priorityAction,
+            archiveAction, muteAction, protectAction, hideAction, keywordsAction, priorityAction,
             Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
 
         if (choice == archiveAction)
@@ -252,6 +256,15 @@ public partial class ChatsPage : ContentPage
         {
             await _chatManager.SetConversationMutedAsync(vm.Username, !vm.IsMuted);
             await RefreshAsync();
+        }
+        else if (choice == protectAction)
+        {
+            await _chatManager.SetConversationProtectedAsync(vm.Username, !vm.IsProtected);
+            await RefreshAsync();
+        }
+        else if (choice == hideAction)
+        {
+            await HideConversationAsync(vm.Username);
         }
         else if (choice == keywordsAction)
         {
@@ -274,6 +287,31 @@ public partial class ChatsPage : ContentPage
                 vm.Username,
                 clearHistory: choice == Loc.T("dg_098", "🧽 Очистить историю"));
         }
+    }
+
+    private async Task HideConversationAsync(string username)
+    {
+        if (!await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            await DisplayAlert(
+                Loc.T("pin_required_title", "Нужен PIN-код"),
+                Loc.T("pin_required_hidden", "Установите PIN-код в настройках, чтобы скрывать чаты."),
+                "OK");
+            return;
+        }
+
+        await _chatManager.SetConversationHiddenAsync(username, true);
+        await RefreshAsync();
+    }
+
+    private async void OnHiddenChatsClicked(object? sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new HiddenChatsPage());
+    }
+
+    private async void OnVaultClicked(object? sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new VaultPage());
     }
 
     /// <summary>
@@ -372,8 +410,9 @@ public partial class ChatsPage : ContentPage
                 var regularTask = _chatManager.GetConversationsAsync();
                 var selfTask = _chatManager.GetOrCreateSelfConversationAsync();
                 var archivedTask = _chatManager.GetArchivedConversationsAsync();
+                var hiddenTask = _chatManager.GetHiddenConversationsAsync();
                 var foldersTask = _chatManager.GetChatFoldersAsync();
-                await Task.WhenAll(regularTask, selfTask, archivedTask, foldersTask);
+                await Task.WhenAll(regularTask, selfTask, archivedTask, hiddenTask, foldersTask);
 
                 var regular = await regularTask;
                 var self = await selfTask;
@@ -382,7 +421,12 @@ public partial class ChatsPage : ContentPage
                     .Where(c => c.Username != ChatManager.SelfChatUsername))
                     .ToList();
                 _archived = await archivedTask;
+                var hiddenAll = await hiddenTask;
                 _folders = await foldersTask;
+                HiddenChatsButton.IsVisible = hiddenAll.Count > 0;
+                HiddenChatsButton.Text = hiddenAll.Count > 0
+                    ? $"🔒 {Loc.T("hidden_chats_title", "Скрытые чаты")} ({hiddenAll.Count})"
+                    : Loc.T("hidden_chats_title", "Скрытые чаты");
                 RebuildFolderChips();
 
                 var folder = _session.ChatFolder;

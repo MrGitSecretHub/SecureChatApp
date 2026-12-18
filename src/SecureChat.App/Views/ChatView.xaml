@@ -1154,6 +1154,7 @@
                                             <HorizontalStackLayout Spacing="2">
                                             <Button Style="{StaticResource BubbleActionButton}"
                                                     Text="📋"
+                                                    IsVisible="{Binding CanShare}"
                                                     CommandParameter="{Binding .}"
                                                     Clicked="OnActionCopyClicked"
                                                     ToolTipProperties.Text="{DynamicResource s_ui_060}" />
@@ -1175,6 +1176,7 @@
                                                     ToolTipProperties.Text="{DynamicResource s_ui_140}" />
                                             <Button Style="{StaticResource BubbleActionButton}"
                                                     Text="↪️"
+                                                    IsVisible="{Binding CanShare}"
                                                     CommandParameter="{Binding .}"
                                                     Clicked="OnActionForwardClicked"
                                                     ToolTipProperties.Text="{DynamicResource s_ui_113}" />

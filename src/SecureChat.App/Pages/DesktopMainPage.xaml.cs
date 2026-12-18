@@ -452,6 +452,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             var regularAll = new List<StoredConversation> { selfConversation };
             regularAll.AddRange(regular.Where(c => c.Username != ChatManager.SelfChatUsername));
             var archivedAll = await _chatManager.GetArchivedConversationsAsync();
+            var hiddenAll = await _chatManager.GetHiddenConversationsAsync();
             var foldersAll = await _chatManager.GetChatFoldersAsync();
 
             await MainThread.InvokeOnMainThreadAsync(() =>
@@ -459,6 +460,10 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 _regular = regularAll;
                 _archived = archivedAll;
                 _folders = foldersAll;
+                HiddenChatsButton.IsVisible = hiddenAll.Count > 0;
+                HiddenChatsButton.Text = hiddenAll.Count > 0
+                    ? $"🔒 {Loc.T("hidden_chats_title", "Скрытые чаты")} ({hiddenAll.Count})"
+                    : Loc.T("hidden_chats_title", "Скрытые чаты");
                 RebuildFolderChips();
                 ApplyFilter();
                 UpdateWindowTitle();
@@ -1001,8 +1006,13 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         var archiveAction = vm.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать");
         var muteAction = vm.IsMuted ? Loc.T("rs_217", "🔔 Включить звук") : Loc.T("rs_211", "🔇 Без звука");
+        var protectAction = vm.IsProtected
+            ? Loc.T("chat_protect_off", "🔓 Снять защиту")
+            : Loc.T("chat_protect_on", "🛡 Сделать защищённым");
+        var hideAction = Loc.T("chat_hide", "🙈 Скрыть чат");
         var choice = await DisplayActionSheet(vm.Username, "Отмена", null,
-            archiveAction, muteAction, Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
+            archiveAction, muteAction, protectAction, hideAction,
+            Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
 
         if (choice == archiveAction)
         {
@@ -1014,10 +1024,57 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             await _chatManager.SetConversationMutedAsync(vm.Username, !vm.IsMuted);
             await RefreshAsync();
         }
+        else if (choice == protectAction)
+        {
+            await _chatManager.SetConversationProtectedAsync(vm.Username, !vm.IsProtected);
+            if (string.Equals(_selectedUsername, vm.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                await OpenChatAsync(vm.Username);
+            }
+
+            await RefreshAsync();
+        }
+        else if (choice == hideAction)
+        {
+            await HideConversationAsync(vm.Username);
+        }
         else if (choice == Loc.T("dg_097", "🧹 Удалить чат") || choice == Loc.T("dg_098", "🧽 Очистить историю"))
         {
             await DeleteOrClearConversationAsync(vm.Username, clearHistory: choice == Loc.T("dg_098", "🧽 Очистить историю"));
         }
+    }
+
+    private async Task HideConversationAsync(string username)
+    {
+        if (!await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            await DisplayAlert(
+                Loc.T("pin_required_title", "Нужен PIN-код"),
+                Loc.T("pin_required_hidden", "Установите PIN-код в настройках, чтобы скрывать чаты."),
+                "OK");
+            return;
+        }
+
+        await _chatManager.SetConversationHiddenAsync(username, true);
+        if (string.Equals(_selectedUsername, username, StringComparison.OrdinalIgnoreCase))
+        {
+            CloseChat();
+        }
+
+        await RefreshAsync();
+    }
+
+    private async void OnHiddenChatsClicked(object? sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new HiddenChatsPage(async username =>
+        {
+            if (Navigation.NavigationStack.Count > 1)
+            {
+                await Navigation.PopAsync();
+            }
+
+            await OpenChatAsync(username);
+        }));
     }
 
     /// <summary>
@@ -1196,6 +1253,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         await Navigation.PushAsync(new PinPage(PinPageMode.Setup));
     }
 
+    private async void OnVaultClicked(object? sender, EventArgs e) =>
+        await Navigation.PushAsync(new VaultPage());
+
     private async void OnProfileTapped(object sender, EventArgs e) =>
         await Navigation.PushAsync(AppServices.Get<SettingsPage>());
 
@@ -1261,7 +1321,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
     private void OnMessageAdded(StoredMessage message, string username)
     {
-        if (_disposed || message.IsMine || _chatManager.IsConversationMuted(username))
+        if (_disposed || message.IsMine ||
+            _chatManager.IsConversationHidden(username) ||
+            _chatManager.IsConversationMuted(username))
         {
             return;
         }
@@ -1283,8 +1345,13 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 return;
             }
 
+            var previewSource = message.IsOnce
+                ? Loc.T("view_once_preview", "👁 Одноразовое сообщение")
+                : _chatManager.IsConversationProtected(username)
+                    ? Loc.T("protected_chat_preview", "🔒 Защищённый чат")
+                    : message.Text;
             var preview = _session.ShowNotificationPreview
-                ? MessagePreview.Build(message.Text)
+                ? MessagePreview.Build(previewSource)
                 : Loc.T("rs_110", "Новое сообщение");
             if (_session.NotificationsEnabled)
             {
