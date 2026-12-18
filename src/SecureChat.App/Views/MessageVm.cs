@@ -523,7 +523,7 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     /// <summary>Подпись к медиа (фото, видео, файл, кружок и т.п.) под вложением.</summary>
     public bool ShowMediaCaption =>
-        !ShowText && !IsSticker && !IsAlbumTail && !string.IsNullOrWhiteSpace(_caption);
+        !IsViewOnceHidden && !ShowText && !IsSticker && !IsAlbumTail && !string.IsNullOrWhiteSpace(_caption);
 
     public string Text
     {

@@ -107,6 +107,9 @@ public partial class ChatView : ContentView
         public byte[] Data { get; set; } = Array.Empty<byte>();
         public string? MessageKind { get; set; }
 
+        /// <summary>Одноразовое вложение: удалится после просмотра.</summary>
+        public bool IsOnce { get; set; }
+
         /// <summary>Подпись к вложению; для альбома хранится только у первого элемента.</summary>
         public string? Caption { get; set; }
 
@@ -509,8 +512,9 @@ public partial class ChatView : ContentView
                 replyToMessageId: replyTarget?.Id,
                 replyToText: replyTarget?.Text,
                 replyToFileName: replyTarget?.FileName,
-                kind: MessageKinds.Sticker,
-                replyToSender: replyTarget?.ReplyAuthorName);
+                replyToSender: replyTarget?.ReplyAuthorName,
+                kind: MessageKinds.Sticker);
+            ResetViewOnce();
 
             ScrollToBottom();
         }
@@ -551,7 +555,9 @@ public partial class ChatView : ContentView
                 replyToMessageId: reply?.Id,
                 replyToText: reply?.Text,
                 replyToFileName: reply?.FileName,
-                replyToSender: reply?.ReplyAuthorName);
+                replyToSender: reply?.ReplyAuthorName,
+                isOnce: _viewOnceNext);
+            ResetViewOnce();
             ScrollToBottom();
         }
         catch (Exception ex)
@@ -1884,6 +1890,7 @@ public partial class ChatView : ContentView
         {
             var caption = (MessageEntry.Text ?? string.Empty).Trim();
             var staged = _stagedMedia.ToList();
+            var sendOnceStaged = _viewOnceNext;
             _sending = true;
             MessageEntry.Text = string.Empty;
             ClearStagedMedia();
@@ -1892,7 +1899,8 @@ public partial class ChatView : ContentView
                 var items = staged
                     .Select(entry => (entry.FileName, entry.Data, entry.ContentType, entry.MessageKind))
                     .ToList();
-                await SendAttachmentsAsync(user, items, caption);
+                await SendAttachmentsAsync(user, items, caption, sendOnceStaged);
+                ResetViewOnce();
                 ScrollToBottom();
             }
             catch (Exception ex)
@@ -2215,8 +2223,15 @@ public partial class ChatView : ContentView
 
     /// <summary>Отправка одного вложения (записанные голосовое/кружок).</summary>
     private Task SendOneAttachmentAsync(
-        string user, string fileName, string contentType, byte[] data, string? messageKind) =>
-        SendAttachmentsAsync(user, new[] { (fileName, data, contentType, messageKind) });
+        string user, string fileName, string contentType, byte[] data, string? messageKind)
+    {
+        var isOnce = _viewOnceNext;
+        ResetViewOnce();
+        return SendAttachmentsAsync(
+            user,
+            new[] { (fileName, data, contentType, messageKind) },
+            isOnce: isOnce);
+    }
 
     /// <summary>
     /// Ставит вложения в очередь отправки: фото пережимаются, слишком большие
@@ -2226,7 +2241,8 @@ public partial class ChatView : ContentView
     private async Task SendAttachmentsAsync(
         string user,
         IReadOnlyList<(string FileName, byte[] Data, string ContentType, string? Kind)> items,
-        string? caption = null)
+        string? caption = null,
+        bool isOnce = false)
     {
         if (items.Count == 0 || !IsCurrent(user))
         {
@@ -2237,9 +2253,10 @@ public partial class ChatView : ContentView
         try
         {
             // Несколько фото отправляются альбомом: у них общий идентификатор
-            // и номер в альбоме (как в Telegram). Подпись относится к первому
-            // вложению альбома.
-            var albumId = items.Count > 1 ? Guid.NewGuid().ToString("N") : null;
+            // и номер в альбоме (как в Telegram). Одноразовые вложения не
+            // группируем в альбом, чтобы каждое открывалось и удалялось отдельно.
+            var isAlbum = !isOnce && items.Count > 1;
+            var albumId = isAlbum ? Guid.NewGuid().ToString("N") : null;
             var albumIndex = 0;
             var normalizedCaption = string.IsNullOrWhiteSpace(caption) ? null : caption.Trim();
 
@@ -2261,10 +2278,11 @@ public partial class ChatView : ContentView
                     Data = prepared.Data,
                     ContentType = prepared.ContentType,
                     MessageKind = kind,
+                    IsOnce = isOnce,
                     Caption = albumIndex == 0 || CaptionAllItems ? normalizedCaption : null,
-                    AlbumId = albumId,
-                    AlbumIndex = albumIndex,
-                    AlbumCount = items.Count,
+                    AlbumId = isAlbum ? albumId : null,
+                    AlbumIndex = isAlbum ? albumIndex : 0,
+                    AlbumCount = isAlbum ? items.Count : 1,
                     ReplyToMessageId = reply?.Id,
                     ReplyToText = reply?.Text,
                     ReplyToFileName = reply?.FileName,
@@ -2337,7 +2355,8 @@ public partial class ChatView : ContentView
                         replyToText: item.ReplyToText,
                         replyToFileName: item.ReplyToFileName,
                         replyToSender: item.ReplyToSender,
-                        caption: item.Caption);
+                        caption: item.Caption,
+                        isOnce: item.IsOnce);
 
                     item.Progress = 100;
                     item.Status = Loc.T("set_036", "Готово");
