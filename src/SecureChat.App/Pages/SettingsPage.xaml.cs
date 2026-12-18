@@ -1696,9 +1696,10 @@ public partial class SettingsPage : ContentPage
         var setupLabel = Loc.T("pin_setup", "Установить PIN-код");
         var autoLockMinutes = await PrivacyStore.GetAutoLockMinutesAsync(secrets);
         var autoLockLabel = Loc.T("pin_autolock", "Автоблокировка") + ": " + AutoLockLabel(autoLockMinutes);
+        var lockNowLabel = Loc.T("pin_lock_now", "Заблокировать");
         var cancel = Loc.T("set_102", "Отмена");
         var options = hasPasscode
-            ? new[] { changeLabel, disableLabel, autoLockLabel }
+            ? new[] { lockNowLabel, changeLabel, disableLabel, autoLockLabel }
             : new[] { setupLabel };
         var choice = await DisplayActionSheet(
             Loc.T("set_062", "Код-пароль приложения"),
@@ -1720,6 +1721,12 @@ public partial class SettingsPage : ContentPage
         if (hasPasscode && choice == changeLabel)
         {
             await Navigation.PushAsync(new PinPage(PinPageMode.Change));
+            return;
+        }
+
+        if (hasPasscode && choice == lockNowLabel)
+        {
+            AppLockService.LockNow();
             return;
         }
 

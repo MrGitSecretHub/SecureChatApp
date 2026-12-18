@@ -1363,5 +1363,6 @@
   "pin_autolock_15": "Após 15 minutos",
   "pin_autolock_never": "Nunca",
   "pin_status_off": "PIN não definido",
-  "pin_status_on": "PIN ativado · bloqueio automático: {0}"
+  "pin_status_on": "PIN ativado · bloqueio automático: {0}",
+  "pin_lock_now": "Bloquear"
 }

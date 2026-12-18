@@ -1363,5 +1363,6 @@
   "pin_autolock_15": "Через 15 минут",
   "pin_autolock_never": "Никогда",
   "pin_status_off": "PIN-код не установлен",
-  "pin_status_on": "PIN-код включён · автоблокировка: {0}"
+  "pin_status_on": "PIN-код включён · автоблокировка: {0}",
+  "pin_lock_now": "Заблокировать"
 }

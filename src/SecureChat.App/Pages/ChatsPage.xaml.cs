@@ -593,6 +593,17 @@ public partial class ChatsPage : ContentPage
         }
     }
 
+    private async void OnLockClicked(object? sender, EventArgs e)
+    {
+        if (await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            AppLockService.LockNow();
+            return;
+        }
+
+        await Navigation.PushAsync(new PinPage(PinPageMode.Setup));
+    }
+
     private async void OnAddContactClicked(object sender, EventArgs e)
     {
         await Shell.Current.GoToAsync("//contacts");

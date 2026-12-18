@@ -1185,6 +1185,17 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         await Navigation.PushAsync(AppServices.Get<SettingsPage>());
 
     /// <summary>Клик по карточке профиля в сайдбаре — открывает профиль и настройки.</summary>
+    private async void OnLockClicked(object? sender, EventArgs e)
+    {
+        if (await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            AppLockService.LockNow();
+            return;
+        }
+
+        await Navigation.PushAsync(new PinPage(PinPageMode.Setup));
+    }
+
     private async void OnProfileTapped(object sender, EventArgs e) =>
         await Navigation.PushAsync(AppServices.Get<SettingsPage>());
 

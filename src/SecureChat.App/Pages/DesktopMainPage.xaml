@@ -362,7 +362,7 @@
                   RowDefinitions="Auto"
                   RowSpacing="8">
                 <Grid Grid.Row="0"
-                      ColumnDefinitions="*,*,*,*,*"
+                      ColumnDefinitions="*,*,*,*,*,*"
                       ColumnSpacing="8">
                     <Button Grid.Column="0"
                             Text="➕"
@@ -404,6 +404,15 @@
                             BackgroundColor="{DynamicResource SurfaceAlt}"
                             Clicked="OnAiChatClicked"
                             ToolTipProperties.Text="{DynamicResource ai_title}" />
+                    <Button Grid.Column="5"
+                            x:Name="LockButton"
+                            Text="🔒"
+                            FontSize="16"
+                            HeightRequest="42"
+                            Style="{DynamicResource IconButton}"
+                            BackgroundColor="{DynamicResource SurfaceAlt}"
+                            Clicked="OnLockClicked"
+                            ToolTipProperties.Text="{DynamicResource pin_lock_now}" />
                 </Grid>
             </Grid>
         </Grid>

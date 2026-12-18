@@ -1363,5 +1363,6 @@
   "pin_autolock_15": "بعد 15 دقيقة",
   "pin_autolock_never": "أبدًا",
   "pin_status_off": "رمز PIN غير مُعيّن",
-  "pin_status_on": "رمز PIN مفعّل · القفل التلقائي: {0}"
+  "pin_status_on": "رمز PIN مفعّل · القفل التلقائي: {0}",
+  "pin_lock_now": "قفل"
 }

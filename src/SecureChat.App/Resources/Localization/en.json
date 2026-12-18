@@ -1363,5 +1363,6 @@
   "pin_autolock_15": "After 15 minutes",
   "pin_autolock_never": "Never",
   "pin_status_off": "PIN is not set",
-  "pin_status_on": "PIN enabled · auto-lock: {0}"
+  "pin_status_on": "PIN enabled · auto-lock: {0}",
+  "pin_lock_now": "Lock"
 }

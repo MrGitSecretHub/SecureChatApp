@@ -1363,5 +1363,6 @@
   "pin_autolock_15": "15 मिनट बाद",
   "pin_autolock_never": "कभी नहीं",
   "pin_status_off": "PIN सेट नहीं है",
-  "pin_status_on": "PIN चालू है · ऑटो-लॉक: {0}"
+  "pin_status_on": "PIN चालू है · ऑटो-लॉक: {0}",
+  "pin_lock_now": "लॉक करें"
 }

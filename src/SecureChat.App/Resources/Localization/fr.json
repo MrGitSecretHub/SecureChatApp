@@ -1363,5 +1363,6 @@
   "pin_autolock_15": "Après 15 minutes",
   "pin_autolock_never": "Jamais",
   "pin_status_off": "Code PIN non défini",
-  "pin_status_on": "Code PIN activé · verrouillage auto : {0}"
+  "pin_status_on": "Code PIN activé · verrouillage auto : {0}",
+  "pin_lock_now": "Verrouiller"
 }

@@ -1363,5 +1363,6 @@
   "pin_autolock_15": "15 dakika sonra",
   "pin_autolock_never": "Asla",
   "pin_status_off": "PIN belirlenmedi",
-  "pin_status_on": "PIN açık · otomatik kilitleme: {0}"
+  "pin_status_on": "PIN açık · otomatik kilitleme: {0}",
+  "pin_lock_now": "Kilitle"
 }
