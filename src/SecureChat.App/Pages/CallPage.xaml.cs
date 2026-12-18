@@ -33,6 +33,9 @@ public partial class CallPage : ContentPage
     private bool _webViewPrepared;
     private bool _appearedOnce;
     private bool _ringing;
+    private bool _offerReceived;
+    private int _acceptRetryCount;
+    private IDispatcherTimer? _acceptRetryTimer;
 
     internal WebView? CallWebViewControl => _callWebView;
 
@@ -89,6 +92,7 @@ public partial class CallPage : ContentPage
         IncomingActions.IsVisible = isIncoming;
         CancelButton.IsVisible = !isIncoming;
         _callService.ActiveCallSignal += OnActiveCallSignal;
+        Unloaded += OnPageUnloaded;
     }
 
     protected override void OnAppearing()
@@ -117,16 +121,29 @@ public partial class CallPage : ContentPage
         }
     }
 
-    protected override void OnDisappearing()
+    private void OnPageUnloaded(object? sender, EventArgs e)
     {
-        base.OnDisappearing();
-        StopRinging();
-        _callService.ActiveCallSignal -= OnActiveCallSignal;
-        _timeoutTimer?.Stop();
-        if (!_closed)
+        if (_closed)
         {
-            _ = CleanupAndCloseAsync(sendEndSignal: !_ended);
+            return;
         }
+
+        StopRinging();
+        StopAcceptRetry();
+        _timeoutTimer?.Stop();
+        _callService.ActiveCallSignal -= OnActiveCallSignal;
+        if (!_ended)
+        {
+            _ended = true;
+            _ = _callService.SendSignalAsync(_session.PeerUserId, new
+            {
+                type = "end",
+                callId = _session.CallId
+            });
+        }
+
+        CloseWebResources();
+        _callService.EndSession(_session.CallId);
     }
 
     protected override bool OnBackButtonPressed()
@@ -193,7 +210,50 @@ public partial class CallPage : ContentPage
             callId = _session.CallId,
             video = _session.IsVideo
         });
+        StartAcceptRetry();
         await StartWebRtcAsync(isCaller: false);
+    }
+
+    private void StartAcceptRetry()
+    {
+        StopAcceptRetry();
+        _offerReceived = false;
+        _acceptRetryCount = 0;
+        _acceptRetryTimer = Dispatcher.CreateTimer();
+        _acceptRetryTimer.Interval = TimeSpan.FromSeconds(2);
+        _acceptRetryTimer.Tick += OnAcceptRetryTick;
+        _acceptRetryTimer.Start();
+    }
+
+    private void OnAcceptRetryTick(object? sender, EventArgs e)
+    {
+        if (_ended || _closed || _offerReceived)
+        {
+            StopAcceptRetry();
+            return;
+        }
+
+        if (++_acceptRetryCount > 8)
+        {
+            StopAcceptRetry();
+            return;
+        }
+
+        _ = _callService.SendSignalAsync(_session.PeerUserId, new
+        {
+            type = "accept",
+            callId = _session.CallId,
+            video = _session.IsVideo
+        });
+    }
+
+    private void StopAcceptRetry()
+    {
+        if (_acceptRetryTimer is not null)
+        {
+            _acceptRetryTimer.Stop();
+            _acceptRetryTimer = null;
+        }
     }
 
     private async void OnDeclineClicked(object? sender, EventArgs e) =>
@@ -208,6 +268,7 @@ public partial class CallPage : ContentPage
 
         _ended = true;
         _timeoutTimer?.Stop();
+        StopAcceptRetry();
         StopRinging();
         var type = _isIncoming && !_accepted ? "decline" : noAnswer ? "end" : "end";
         await _callService.SendSignalAsync(_session.PeerUserId, new
@@ -263,6 +324,12 @@ public partial class CallPage : ContentPage
             case "offer":
             case "answer":
             case "ice":
+                if (signal.Type == "offer")
+                {
+                    _offerReceived = true;
+                    StopAcceptRetry();
+                }
+
                 await DeliverToWebAsync(signal);
                 break;
         }
@@ -537,6 +604,7 @@ public partial class CallPage : ContentPage
 
         _ended = true;
         _timeoutTimer?.Stop();
+        StopAcceptRetry();
         StopRinging();
         if (notifyPeer)
         {
@@ -569,6 +637,7 @@ public partial class CallPage : ContentPage
 
         _closed = true;
         _timeoutTimer?.Stop();
+        StopAcceptRetry();
         StopRinging();
         _callService.ActiveCallSignal -= OnActiveCallSignal;
         try

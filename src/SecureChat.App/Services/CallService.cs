@@ -180,6 +180,11 @@ public sealed class CallService
             return;
         }
 
+        if (!string.Equals(signal.Type, "ice", StringComparison.OrdinalIgnoreCase))
+        {
+            CrashLog.Step($"call signal received type={signal.Type} from={fromUsername} active={_active is not null}");
+        }
+
         if (_active is null ||
             !string.Equals(_active.CallId, signal.CallId, StringComparison.Ordinal) ||
             !string.Equals(_active.PeerUserId, fromUserId, StringComparison.Ordinal))
