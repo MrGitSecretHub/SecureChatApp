@@ -93,10 +93,19 @@ public sealed class ChatHub : Hub
             }
         }
 
+        // Удаления, не доставленные, пока пользователь был офлайн (в том числе
+        // просмотр одноразовых сообщений): отправляем и ждём подтверждения.
+        var pendingDeletions = await _repository.GetPendingMessageDeletionsAsync(userId);
+        foreach (var deletedId in pendingDeletions)
+        {
+            await Clients.Caller.SendAsync("PrivateMessageDeleted", deletedId);
+        }
+
         _logger.LogInformation(
-            "Пользователь {Username} подключён, недоставленных сообщений: {Count}",
+            "Пользователь {Username} подключён, недоставленных сообщений: {Count}, удалений: {Deletions}",
             user.Username,
-            pending.Count);
+            pending.Count,
+            pendingDeletions.Count);
 
         await base.OnConnectedAsync();
     }
@@ -126,6 +135,50 @@ public sealed class ChatHub : Hub
             {
                 // Сессия может закрыться — она будет удалена своим read-loop.
             }
+        }
+    }
+
+    /// <summary>
+    /// Сохраняет событие удаления для обоих адресатов и доставляет его сразу
+    /// по SignalR и TCP. Если пользователь офлайн, событие отправится при подключении.
+    /// </summary>
+    private async Task QueueAndNotifyPrivateMessageDeletedAsync(string messageId, params string[] userIds)
+    {
+        var targets = userIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (targets.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await _repository.QueuePendingMessageDeletionsAsync(targets, messageId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Не удалось сохранить отложенное удаление {MessageId}", messageId);
+        }
+
+        var frame = new SecureChat.Server.Services.TcpFrame
+        {
+            Type = TcpEvents.PrivateMessageDeleted,
+            Message = messageId
+        };
+        foreach (var userId in targets)
+        {
+            try
+            {
+                await Clients.User(userId).SendAsync("PrivateMessageDeleted", messageId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Не удалось отправить удаление {MessageId} пользователю {UserId}", messageId, userId);
+            }
+
+            await SendTcpAsync(userId, frame);
         }
     }
 
@@ -1190,16 +1243,25 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        await Clients.User(recipientId).SendAsync("PrivateMessageDeleted", messageId);
+        await QueueAndNotifyPrivateMessageDeletedAsync(messageId, recipientId);
         return true;
     }
 
     /// <summary>
-    /// Просмотрено один раз: получатель сообщает, что открыл одноразовое
-    /// сообщение. Сервер удаляет его и уведомляет обе стороны. Удалить может
-    /// только участник переписки (отправитель или получатель).
+    /// Совместимый метод для старых клиентов: событие удаления без удаления
+    /// медиафайла на сервере (клиент удаляет его отдельным HTTP-запросом).
     /// </summary>
-    public async Task<bool> ConsumeViewOnce(string messageId)
+    public Task<bool> ConsumeViewOnce(string messageId) =>
+        ConsumeViewOnceCore(messageId, null);
+
+    /// <summary>
+    /// Просмотрено один раз: получатель сообщает, что открыл одноразовое
+    /// сообщение. Сервер удаляет сообщение, медиафайл и уведомляет обе стороны.
+    /// </summary>
+    public Task<bool> ConsumeViewOnceWithMedia(string messageId, string? mediaId) =>
+        ConsumeViewOnceCore(messageId, mediaId);
+
+    private async Task<bool> ConsumeViewOnceCore(string messageId, string? mediaId)
     {
         var userId = Context.UserIdentifier;
         if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(messageId))
@@ -1225,9 +1287,40 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        await Clients.User(senderId).SendAsync("PrivateMessageDeleted", messageId);
-        await Clients.User(recipientId).SendAsync("PrivateMessageDeleted", messageId);
+        // Удаляем медиафайл на сервере, только если он принадлежит этой паре
+        // отправитель→получатель: нельзя подставить чужой mediaId.
+        if (!string.IsNullOrWhiteSpace(mediaId))
+        {
+            try
+            {
+                var media = await _repository.GetMediaAsync(mediaId);
+                if (media is not null &&
+                    string.Equals(media.SenderId, senderId, StringComparison.Ordinal) &&
+                    string.Equals(media.RecipientId, recipientId, StringComparison.Ordinal))
+                {
+                    await _repository.DeleteMediaWithFileAsync(mediaId);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Не удалось удалить медиа {MediaId} после просмотра один раз", mediaId);
+            }
+        }
+
+        await QueueAndNotifyPrivateMessageDeletedAsync(messageId, senderId, recipientId);
         return true;
+    }
+
+    /// <summary>Клиент подтвердил обработку событий удаления сообщений.</summary>
+    public async Task AcknowledgeMessageDeletions(string[]? messageIds)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || messageIds is null || messageIds.Length == 0)
+        {
+            return;
+        }
+
+        await _repository.RemovePendingMessageDeletionsAsync(userId, messageIds);
     }
 
     /// <summary>Удаляет всю личную переписку с пользователем для обеих сторон.</summary>

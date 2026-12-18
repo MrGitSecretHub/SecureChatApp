@@ -191,6 +191,20 @@ public sealed class TcpChatServer : BackgroundService
                 }
             }
 
+            // Удаления, не доставленные, пока клиент был офлайн.
+            var pendingDeletions = await _repository.GetPendingMessageDeletionsAsync(userId, stoppingToken);
+            foreach (var deletedId in pendingDeletions)
+            {
+                await WriteFrameAsync(
+                    stream,
+                    new TcpFrame
+                    {
+                        Type = TcpEvents.PrivateMessageDeleted,
+                        Message = deletedId
+                    },
+                    stoppingToken);
+            }
+
             while (!stoppingToken.IsCancellationRequested)
             {
                 var frame = await ReadFrameAsync(stream, stoppingToken);
@@ -342,13 +356,47 @@ public sealed class TcpChatServer : BackgroundService
 
                 if (deleted)
                 {
+                    if (!string.IsNullOrWhiteSpace(request.MediaId))
+                    {
+                        try
+                        {
+                            var media = await _repository.GetMediaAsync(request.MediaId, cancellationToken);
+                            if (media is not null &&
+                                string.Equals(media.SenderId, senderId, StringComparison.Ordinal) &&
+                                string.Equals(media.RecipientId, recipientId, StringComparison.Ordinal))
+                            {
+                                await _repository.DeleteMediaWithFileAsync(request.MediaId, cancellationToken);
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Не удалось удалить медиа {MediaId} после просмотра один раз", request.MediaId);
+                        }
+                    }
+
+                    var targets = new[] { senderId, recipientId }
+                        .Where(id => !string.IsNullOrWhiteSpace(id))
+                        .Distinct(StringComparer.Ordinal)
+                        .ToArray();
+                    await _repository.QueuePendingMessageDeletionsAsync(targets, request.MessageId, cancellationToken);
+
                     var deletedFrame = new TcpFrame
                     {
                         Type = TcpEvents.PrivateMessageDeleted,
                         Message = request.MessageId
                     };
-                    await SendToUserAsync(senderId, deletedFrame, cancellationToken);
-                    await SendToUserAsync(recipientId, deletedFrame, cancellationToken);
+                    foreach (var targetId in targets)
+                    {
+                        await SendToUserAsync(targetId, deletedFrame, cancellationToken);
+                        try
+                        {
+                            await _hub.Clients.User(targetId).SendAsync("PrivateMessageDeleted", request.MessageId);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Не удалось отправить удаление {MessageId} по SignalR", request.MessageId);
+                        }
+                    }
                 }
 
                 await SendToCallerAsync(principal, new TcpFrame
@@ -356,6 +404,24 @@ public sealed class TcpChatServer : BackgroundService
                     Type = "chat.viewOnce.result",
                     Id = frame.Id,
                     Payload = JsonSerializer.SerializeToElement(deleted)
+                }, cancellationToken);
+                return;
+            }
+
+            case TcpMethods.ChatAckDeleted:
+            {
+                var request = frame.Payload?.Deserialize<TcpMessageIdsRequest>(FrameJsonOptions);
+                var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+                if (request?.Ids is { Count: > 0 } ids && !string.IsNullOrEmpty(userId))
+                {
+                    await _repository.RemovePendingMessageDeletionsAsync(userId, ids, cancellationToken);
+                }
+
+                await SendToCallerAsync(principal, new TcpFrame
+                {
+                    Type = "chat.ackDeleted.result",
+                    Id = frame.Id,
+                    Payload = JsonSerializer.SerializeToElement(true)
                 }, cancellationToken);
                 return;
             }

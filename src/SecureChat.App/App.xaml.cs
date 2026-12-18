@@ -91,6 +91,10 @@ public partial class App : Application
     {
         InitializeComponent();
 
+        // Расшифрованные временные копии одноразовых вложений не должны
+        // переживать перезапуск приложения (например, если процесс убили).
+        SafeMediaPath.ClearViewOnceCache();
+
         // Падения на физическом устройстве без adb: стек пишется в файл,
         // который можно открыть или отправить из настроек.
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>

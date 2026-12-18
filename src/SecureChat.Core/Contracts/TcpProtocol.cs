@@ -45,6 +45,7 @@ public static class TcpMethods
     public const string ChatRead = "chat.read";
     public const string ChatTyping = "chat.typing";
     public const string ChatConsumeViewOnce = "chat.viewOnce";
+    public const string ChatAckDeleted = "chat.ackDeleted";
     public const string PresenceHidden = "presence.hidden";
 
     // Пространства

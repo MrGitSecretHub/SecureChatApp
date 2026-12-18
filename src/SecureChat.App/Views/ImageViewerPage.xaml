@@ -21,7 +21,7 @@
             </Image.GestureRecognizers>
         </Image>
 
-        <Button Text="💾"
+        <Button x:Name="SaveButton" Text="💾"
                 Style="{DynamicResource SecondaryButton}"
                 FontSize="18"
                 Padding="10"

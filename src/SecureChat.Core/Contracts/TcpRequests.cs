@@ -66,6 +66,7 @@ public sealed class TcpMessageIdsRequest
 public sealed class TcpViewOnceRequest
 {
     public required string MessageId { get; set; }
+    public string? MediaId { get; set; }
 }
 
 /// <summary>Уведомление «печатает».</summary>

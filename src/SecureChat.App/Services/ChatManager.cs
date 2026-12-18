@@ -1212,34 +1212,40 @@ public sealed class ChatManager
             }
         }
 
-        try
-        {
-            await _chatService.ConsumeViewOnceAsync(messageId);
-        }
-        catch
-        {
-            // Нет связи — удаляем хотя бы локально.
-        }
+        var mediaId = message?.MediaId;
 
-        if (!string.IsNullOrWhiteSpace(message?.MediaId))
-        {
-            // Иначе получатель сможет скачать файл по старому ID после просмотра.
-            try
-            {
-                await _apiClient.DeleteMediaAsync(
-                    _session.ServerUrl, _session.Token!, message.MediaId);
-            }
-            catch
-            {
-                // Нет сети — локальная копия всё равно удаляется ниже.
-            }
-        }
-
+        // Сначала убираем локальную копию: push-событие сервера может прийти
+        // раньше ответа RPC, и тогда обработчик удаления не должен трогать
+        // временный файл ещё открытого просмотрщика.
         var removed = await _localStore.DeleteMessageEverywhereAsync(messageId);
         if (removed)
         {
             MessageDeleted?.Invoke(messageId);
             ConversationsChanged?.Invoke();
+        }
+
+        try
+        {
+            await _chatService.ConsumeViewOnceAsync(messageId, mediaId);
+        }
+        catch
+        {
+            // Нет связи — локальная копия уже удалена.
+        }
+
+        if (!string.IsNullOrWhiteSpace(mediaId))
+        {
+            // Fallback для старого сервера: иначе получатель сможет скачать
+            // файл по старому ID после просмотра. Новый сервер удаляет файл сам.
+            try
+            {
+                await _apiClient.DeleteMediaAsync(
+                    _session.ServerUrl, _session.Token!, mediaId);
+            }
+            catch
+            {
+                // Файл уже удалён сервером или нет сети.
+            }
         }
     }
 
@@ -1356,9 +1362,13 @@ public sealed class ChatManager
         var removed = await _localStore.DeleteMessageEverywhereAsync(messageId);
         if (removed)
         {
+            // Одноразовое медиа не должно оставаться расшифрованной копией в кэше.
+            SafeMediaPath.DeleteViewOnceCopies(messageId);
             ConversationsChanged?.Invoke();
             MessageDeleted?.Invoke(messageId);
         }
+
+        await _chatService.AcknowledgeMessageDeletionsAsync(new[] { messageId });
     }
 
     private async Task OnPrivateConversationDeletedAsync(string userId)

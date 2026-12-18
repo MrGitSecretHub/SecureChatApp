@@ -99,6 +99,16 @@ public sealed class ChatRepository
             CREATE INDEX IF NOT EXISTS IX_Media_Recipient
                 ON Media (RecipientId, CreatedAt);
 
+            CREATE TABLE IF NOT EXISTS PendingMessageDeletions (
+                UserId    TEXT NOT NULL,
+                MessageId TEXT NOT NULL,
+                DeletedAt INTEGER NOT NULL,
+                PRIMARY KEY (UserId, MessageId)
+            );
+
+            CREATE INDEX IF NOT EXISTS IX_PendingMessageDeletions_DeletedAt
+                ON PendingMessageDeletions (DeletedAt);
+
             CREATE TABLE IF NOT EXISTS AvatarHistory (
                 Id         TEXT PRIMARY KEY,
                 UserId     TEXT NOT NULL,
@@ -1055,6 +1065,38 @@ public sealed class ChatRepository
         }
     }
 
+    /// <summary>Удаляет запись медиа и сам файл на диске (для одноразовых и удаления).</summary>
+    public async Task<bool> DeleteMediaWithFileAsync(
+        string mediaId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(mediaId) || !Guid.TryParse(mediaId, out _))
+        {
+            return false;
+        }
+
+        var deleted = await DeleteMediaAsync(mediaId, cancellationToken);
+        if (!deleted)
+        {
+            return false;
+        }
+
+        try
+        {
+            var path = GetMediaPath(mediaId);
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Файл мог быть уже удалён или занят — запись медиа всё равно удалена.
+        }
+
+        return true;
+    }
+
     public async Task<MediaRecord?> GetMediaAsync(
         string mediaId,
         CancellationToken cancellationToken = default)
@@ -1270,6 +1312,136 @@ public sealed class ChatRepository
 
             var result = await command.ExecuteNonQueryAsync(cancellationToken);
             return result > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Запоминает удалённые сообщения для участников: если пользователь офлайн,
+    /// он получит событие удаления при следующем подключении и не сохранит копию.
+    /// </summary>
+    public async Task QueuePendingMessageDeletionsAsync(
+        IEnumerable<string> userIds,
+        string messageId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(messageId) || userIds is null)
+        {
+            return;
+        }
+
+        var users = userIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (users.Count == 0)
+        {
+            return;
+        }
+
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var cutoff = now - (long)TimeSpan.FromDays(90).TotalMilliseconds;
+
+            await using (var prune = connection.CreateCommand())
+            {
+                prune.CommandText = "DELETE FROM PendingMessageDeletions WHERE DeletedAt < $cutoff;";
+                prune.Parameters.AddWithValue("$cutoff", cutoff);
+                await prune.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            foreach (var userId in users)
+            {
+                await using var insert = connection.CreateCommand();
+                insert.CommandText = """
+                    INSERT OR REPLACE INTO PendingMessageDeletions (UserId, MessageId, DeletedAt)
+                    VALUES ($userId, $messageId, $deletedAt);
+                    """;
+                insert.Parameters.AddWithValue("$userId", userId);
+                insert.Parameters.AddWithValue("$messageId", messageId);
+                insert.Parameters.AddWithValue("$deletedAt", now);
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    /// <summary>Не доставленные пользователю события удаления сообщений.</summary>
+    public async Task<IReadOnlyList<string>> GetPendingMessageDeletionsAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return Array.Empty<string>();
+        }
+
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT MessageId FROM PendingMessageDeletions
+            WHERE UserId = $userId
+            ORDER BY DeletedAt ASC;
+            """;
+        command.Parameters.AddWithValue("$userId", userId);
+
+        var result = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(reader.GetString(0));
+        }
+
+        return result;
+    }
+
+    /// <summary>Подтверждение клиента: события удаления обработаны.</summary>
+    public async Task RemovePendingMessageDeletionsAsync(
+        string userId,
+        IEnumerable<string> messageIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId) || messageIds is null)
+        {
+            return;
+        }
+
+        var ids = messageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            foreach (var messageId in ids)
+            {
+                await using var delete = connection.CreateCommand();
+                delete.CommandText = """
+                    DELETE FROM PendingMessageDeletions
+                    WHERE UserId = $userId AND MessageId = $messageId;
+                    """;
+                delete.Parameters.AddWithValue("$userId", userId);
+                delete.Parameters.AddWithValue("$messageId", messageId);
+                await delete.ExecuteNonQueryAsync(cancellationToken);
+            }
         }
         finally
         {

@@ -17,15 +17,28 @@ public partial class MediaPlayerPage : ContentPage
 {
     private readonly string _filePath;
     private readonly string? _contentType;
+    private readonly bool _sensitive;
+    private readonly Action? _onClosed;
+    private bool _screenshotProtection;
+    private bool _closedNotified;
     private bool _useExternalPlayer;
     private bool _externalOpened;
 
-    public MediaPlayerPage(string filePath, string? fileName, string? contentType, bool isVideoCircle = false)
+    public MediaPlayerPage(
+        string filePath,
+        string? fileName,
+        string? contentType,
+        bool isVideoCircle = false,
+        bool sensitive = false,
+        Action? onClosed = null)
     {
         InitializeComponent();
 
         _filePath = filePath;
         _contentType = contentType;
+        _sensitive = sensitive;
+        _onClosed = onClosed;
+        SaveButton.IsVisible = !sensitive;
 
         Title = string.IsNullOrWhiteSpace(fileName) ? "Медиа" : fileName;
         BindingContext = this;
@@ -73,6 +86,12 @@ public partial class MediaPlayerPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        if (_sensitive && !_screenshotProtection)
+        {
+            _screenshotProtection = true;
+            ScreenshotProtection.Enable();
+        }
+
         if (!_useExternalPlayer || _externalOpened)
         {
             return;
@@ -104,6 +123,29 @@ public partial class MediaPlayerPage : ContentPage
         catch
         {
             // Плеер уже закрыт пользователем.
+        }
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        if (_screenshotProtection)
+        {
+            _screenshotProtection = false;
+            ScreenshotProtection.Disable();
+        }
+
+        if (!_closedNotified)
+        {
+            _closedNotified = true;
+            try
+            {
+                _onClosed?.Invoke();
+            }
+            catch
+            {
+                // Очистка временного файла — best-effort.
+            }
         }
     }
 
@@ -612,6 +654,11 @@ public partial class MediaPlayerPage : ContentPage
     /// <summary>Сохранить видео или аудио на устройство.</summary>
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
+        if (_sensitive)
+        {
+            return;
+        }
+
         try
         {
             var fileName = string.IsNullOrWhiteSpace(Title) ? "media" : Title;

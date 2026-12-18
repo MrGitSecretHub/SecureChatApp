@@ -225,6 +225,7 @@ public partial class ChatView : ContentView
     private IVoicePlayer? _voicePlayer;
     private string? _voicePlayingMessageId;
     private string? _voiceProgressMessageId;
+    private string? _voiceOnceCleanupMessageId;
     private System.Timers.Timer? _voiceProgressTimer;
 #endif
 
@@ -4106,7 +4107,7 @@ public partial class ChatView : ContentView
             }
 
             await page.Navigation.PushAsync(
-                new ImageViewerPage(bytes, message.FileName));
+                new ImageViewerPage(bytes, message.FileName, message.IsOnce));
 
             // Одноразовое сообщение исчезает после закрытия просмотрщика.
             if (message.IsOnce && !message.IsMine)
@@ -4161,7 +4162,9 @@ public partial class ChatView : ContentView
                 await _chatManager.EnsureMediaAsync(user, message.Id, manual: true);
             }
 
-            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
+            var path = message.IsOnce
+                ? SafeMediaPath.ForViewOnce(message.Id, message.FileName)
+                : SafeMediaPath.ForMessage(message.Id, message.FileName);
             var exported = await _chatManager.ExportLocalMediaAsync(message.Id, path);
             if (!exported)
             {
@@ -4220,7 +4223,14 @@ public partial class ChatView : ContentView
             if (IsPlayableMedia(message.ContentType, message.FileName))
             {
                 await page.Navigation.PushModalAsync(
-                    new NavigationPage(new MediaPlayerPage(path, message.FileName, message.ContentType)));
+                    new NavigationPage(new MediaPlayerPage(
+                        path,
+                        message.FileName,
+                        message.ContentType,
+                        sensitive: message.IsOnce,
+                        onClosed: message.IsOnce
+                            ? () => SafeMediaPath.DeleteViewOnceCopies(message.Id)
+                            : null)));
                 if (message.IsOnce && !message.IsMine)
                 {
                     await _chatManager.ConsumeViewOnceAsync(message.Id);
@@ -4229,6 +4239,13 @@ public partial class ChatView : ContentView
             }
 
             await Launcher.Default.OpenAsync(new OpenFileRequest(message.FileName, new ReadOnlyFile(path)));
+
+            if (message.IsOnce)
+            {
+                // Внешнее приложение ещё может читать файл: удаляем отложенно,
+                // а при следующем запуске папка viewonce очищается целиком.
+                _ = DeleteViewOnceAfterDelayAsync(message.Id);
+            }
 
             if (message.IsOnce && !message.IsMine)
             {
@@ -4244,6 +4261,20 @@ public partial class ChatView : ContentView
         finally
         {
             _mediaActionInProgress.Remove(message.Id);
+        }
+    }
+
+    /// <summary>Отложенная очистка временной копии, открытой во внешнем приложении.</summary>
+    private static async Task DeleteViewOnceAfterDelayAsync(string messageId)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(5));
+            SafeMediaPath.DeleteViewOnceCopies(messageId);
+        }
+        catch
+        {
+            // Не критично.
         }
     }
 
@@ -4323,7 +4354,9 @@ public partial class ChatView : ContentView
                 return;
             }
 
-            var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
+            var path = message.IsOnce
+                ? SafeMediaPath.ForViewOnceWithExtension(message.Id, ".m4a")
+                : SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
             await File.WriteAllBytesAsync(path, bytes);
 
             var player = CreateVoicePlayer()
@@ -4338,6 +4371,11 @@ public partial class ChatView : ContentView
             _voicePlayer = player;
             _voicePlayingMessageId = message.Id;
             _voiceProgressMessageId = message.Id;
+            if (message.IsOnce)
+            {
+                _voiceOnceCleanupMessageId = message.Id;
+            }
+
             message.IsPlaying = true;
             player.Play();
             StartVoiceProgressTimer(message);
@@ -4460,11 +4498,21 @@ public partial class ChatView : ContentView
                 return;
             }
 
-            var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".mp4");
+            var path = message.IsOnce
+                ? SafeMediaPath.ForViewOnceWithExtension(message.Id, ".mp4")
+                : SafeMediaPath.ForMessageWithExtension(message.Id, ".mp4");
             await File.WriteAllBytesAsync(path, bytes);
 
             await page.Navigation.PushModalAsync(
-                new NavigationPage(new MediaPlayerPage(path, message.FileName, message.ContentType, isVideoCircle: true)));
+                new NavigationPage(new MediaPlayerPage(
+                    path,
+                    message.FileName,
+                    message.ContentType,
+                    isVideoCircle: true,
+                    sensitive: message.IsOnce,
+                    onClosed: message.IsOnce
+                        ? () => SafeMediaPath.DeleteViewOnceCopies(message.Id)
+                        : null)));
 
             if (message.IsOnce && !message.IsMine)
             {
@@ -4479,6 +4527,8 @@ public partial class ChatView : ContentView
 
     private void StopVoicePlayback()
     {
+        var onceCleanupId = _voiceOnceCleanupMessageId;
+        _voiceOnceCleanupMessageId = null;
 #if ANDROID || WINDOWS
         if (_voicePlayer != null)
         {
@@ -4505,6 +4555,10 @@ public partial class ChatView : ContentView
         _voiceProgressTimer?.Stop();
         _voiceProgressTimer = null;
 #endif
+        if (!string.IsNullOrEmpty(onceCleanupId))
+        {
+            SafeMediaPath.DeleteViewOnceCopies(onceCleanupId);
+        }
     }
 
     private static bool IsPlayableMedia(string contentType, string fileName)

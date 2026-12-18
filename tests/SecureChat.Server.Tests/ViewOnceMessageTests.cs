@@ -114,6 +114,51 @@ public sealed class ViewOnceMessageTests : IAsyncLifetime
         Assert.False(await _repository.DeletePrivateMessageByParticipantAsync(messageId, RecipientId));
     }
 
+    [Fact]
+    public async Task PendingDeletions_DeliveredPerUser_UntilAcknowledged()
+    {
+        var messageId = "m-" + Guid.NewGuid().ToString("N");
+
+        await _repository.QueuePendingMessageDeletionsAsync(
+            new[] { SenderId, RecipientId },
+            messageId);
+
+        Assert.Contains(messageId, await _repository.GetPendingMessageDeletionsAsync(SenderId));
+        Assert.Contains(messageId, await _repository.GetPendingMessageDeletionsAsync(RecipientId));
+
+        await _repository.RemovePendingMessageDeletionsAsync(SenderId, new[] { messageId });
+
+        Assert.Empty(await _repository.GetPendingMessageDeletionsAsync(SenderId));
+        Assert.Contains(messageId, await _repository.GetPendingMessageDeletionsAsync(RecipientId));
+    }
+
+    [Fact]
+    public async Task DeleteMediaWithFile_RemovesRecordAndFile()
+    {
+        var mediaId = Guid.NewGuid().ToString();
+        await using (var connection = new SqliteConnection(_connectionString))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO Media (Id, SenderId, RecipientId, Size, CreatedAt)
+                VALUES ($id, $sender, $recipient, 4, '2026-12-17T00:00:00Z');
+                """;
+            command.Parameters.AddWithValue("$id", mediaId);
+            command.Parameters.AddWithValue("$sender", SenderId);
+            command.Parameters.AddWithValue("$recipient", RecipientId);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        var path = _repository.GetMediaPath(mediaId);
+        await File.WriteAllBytesAsync(path, new byte[] { 1, 2, 3, 4 });
+        Assert.True(File.Exists(path));
+
+        Assert.True(await _repository.DeleteMediaWithFileAsync(mediaId));
+        Assert.Null(await _repository.GetMediaAsync(mediaId));
+        Assert.False(File.Exists(path));
+    }
+
     private async Task InsertMessageAsync(string messageId)
     {
         await using var connection = new SqliteConnection(_connectionString);

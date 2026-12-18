@@ -397,7 +397,10 @@ public sealed class ChatService : IDisposable
     }
 
     /// <summary>Сообщает серверу, что одноразовое сообщение просмотрено.</summary>
-    public async Task<bool> ConsumeViewOnceAsync(string messageId, CancellationToken cancellationToken = default)
+    public async Task<bool> ConsumeViewOnceAsync(
+        string messageId,
+        string? mediaId = null,
+        CancellationToken cancellationToken = default)
     {
         if (!IsConnected)
         {
@@ -413,7 +416,7 @@ public sealed class ChatService : IDisposable
 
             var response = await _tcp.RequestAsync(
                 TcpMethods.ChatConsumeViewOnce,
-                new TcpViewOnceRequest { MessageId = messageId },
+                new TcpViewOnceRequest { MessageId = messageId, MediaId = mediaId },
                 cancellationToken);
             return response?.ValueKind == JsonValueKind.True;
         }
@@ -421,10 +424,63 @@ public sealed class ChatService : IDisposable
         var connection = _connection
             ?? throw new InvalidOperationException("Нет подключения к серверу.");
 
-        return await connection.InvokeAsync<bool>(
-            "ConsumeViewOnce",
-            messageId,
-            cancellationToken);
+        try
+        {
+            return await connection.InvokeAsync<bool>(
+                "ConsumeViewOnceWithMedia",
+                messageId,
+                mediaId,
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Старый сервер без метода с mediaId — используем совместимый вызов;
+            // медиафайл тогда удалит клиент через HTTP DELETE.
+            return await connection.InvokeAsync<bool>(
+                "ConsumeViewOnce",
+                messageId,
+                cancellationToken);
+        }
+    }
+
+    /// <summary>Подтверждает серверу обработку событий удаления сообщений.</summary>
+    public async Task AcknowledgeMessageDeletionsAsync(
+        IEnumerable<string> messageIds,
+        CancellationToken cancellationToken = default)
+    {
+        var ids = messageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (ids.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            if (_usingTcp)
+            {
+                if (_tcp.IsConnected)
+                {
+                    await _tcp.RequestAsync(
+                        TcpMethods.ChatAckDeleted,
+                        new TcpMessageIdsRequest { Ids = ids.ToList() },
+                        cancellationToken);
+                }
+            }
+            else if (_connection?.State == HubConnectionState.Connected)
+            {
+                await _connection.InvokeAsync(
+                    "AcknowledgeMessageDeletions",
+                    ids,
+                    cancellationToken);
+            }
+        }
+        catch
+        {
+            // Повторно получим событие при следующем подключении — удаление идемпотентно.
+        }
     }
 
     public async Task<bool> DeletePrivateMessageAsync(string messageId, CancellationToken cancellationToken = default)
