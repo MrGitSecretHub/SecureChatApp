@@ -52,30 +52,30 @@ public static class CallHtml
   #pname { font-size: 22px; font-weight: 650; }
   #pstatus { font-size: 13px; opacity: .76; }
 
-  #controls { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
+  #controls { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
     transform: translateX(-50%); z-index: 6; display: flex; align-items: flex-start; justify-content: center;
-    gap: 4px; padding: 8px 8px 7px; border-radius: 24px;
-    background: rgba(15, 23, 36, .74); border: 1px solid rgba(255,255,255,.10);
+    gap: 3px; padding: 7px 6px 6px; border-radius: 22px;
+    background: rgba(15, 23, 36, .76); border: 1px solid rgba(255,255,255,.10);
     box-shadow: 0 14px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px); max-width: calc(100vw - 8px); }
-  .ctrl { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0; padding: 0;
-    background: transparent; color: #fff; width: 44px; cursor: pointer; font-family: inherit; }
-  .ctrl .circle { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center;
+  .ctrl { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; padding: 0;
+    background: transparent; color: #fff; width: 40px; cursor: pointer; font-family: inherit; }
+  .ctrl .circle { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; background: rgba(255,255,255,.14); transition: background .15s ease, transform .1s ease;
     color: #fff; }
   .ctrl:active .circle { transform: scale(.94); }
-  .ctrl .lbl { font-size: 9px; line-height: 1.1; opacity: .84; max-width: 48px; text-align: center;
+  .ctrl .lbl { font-size: 8.5px; line-height: 1.1; opacity: .84; max-width: 44px; text-align: center;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ctrl svg { width: 20px; height: 20px; fill: currentColor; display: block; }
+  .ctrl svg { width: 18px; height: 18px; fill: currentColor; display: block; }
   .ctrl.off .circle { background: #d94646; }
   .ctrl.active .circle { background: #2f855a; }
-  .ctrl.end .circle { background: #e53e3e; width: 44px; height: 44px; }
+  .ctrl.end .circle { background: #e53e3e; width: 40px; height: 40px; }
   @media (min-width: 600px) {
-    #controls { bottom: calc(24px + env(safe-area-inset-bottom)); gap: 10px; padding: 12px 16px 10px; border-radius: 28px; }
-    .ctrl { width: 58px; gap: 6px; }
-    .ctrl .circle { width: 50px; height: 50px; }
-    .ctrl .lbl { font-size: 10.5px; max-width: 64px; }
-    .ctrl svg { width: 24px; height: 24px; }
-    .ctrl.end .circle { width: 54px; height: 54px; }
+    #controls { bottom: calc(24px + env(safe-area-inset-bottom)); gap: 9px; padding: 11px 15px 9px; border-radius: 28px; }
+    .ctrl { width: 56px; gap: 5px; }
+    .ctrl .circle { width: 48px; height: 48px; }
+    .ctrl .lbl { font-size: 10px; max-width: 62px; }
+    .ctrl svg { width: 23px; height: 23px; }
+    .ctrl.end .circle { width: 50px; height: 50px; }
   }
   #reactionPanel { position: fixed; left: 50%; bottom: calc(102px + env(safe-area-inset-bottom));
     transform: translateX(-50%); z-index: 7; display: none; gap: 6px; padding: 8px 10px; border-radius: 24px;
@@ -146,6 +146,10 @@ public static class CallHtml
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M7 7h10l-3-3 1.4-1.4L20.8 8l-5.4 5.4L14 12l3-3H7V7zm10 10H7l3 3-1.4 1.4L3.2 16l5.4-5.4L10 12l-3 3h10v2z"/></svg></span>
     <span class="lbl" id="flipBtn_lbl"></span>
   </button>
+  <button class="ctrl" id="screenBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg></span>
+    <span class="lbl" id="screenBtn_lbl"></span>
+  </button>
   <button class="ctrl" id="reactionBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.03 0 3.76-1.24 4.5-3h-9c.74 1.76 2.47 3 4.5 3z"/></svg></span>
     <span class="lbl" id="reactionBtn_lbl"></span>
@@ -180,6 +184,10 @@ public static class CallHtml
   let timerHandle = null;
   const pending = [];
 
+  let screenStream = null;
+  let screenActive = false;
+  const canScreenShare = !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+
   const $ = (id) => document.getElementById(id);
 
   function sendToApp(obj) {
@@ -208,6 +216,7 @@ public static class CallHtml
     setLabel('muteBtn', labels.mic || 'Микрофон');
     setLabel('speakerBtn', labels.speaker || 'Динамик');
     setLabel('flipBtn', labels.flip || 'Поворот');
+    setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
     setLabel('reactionBtn', labels.reaction || 'Реакция');
     setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
     setLabel('endBtn', labels.endShort || 'Завершить');
@@ -225,7 +234,7 @@ public static class CallHtml
     speaker.title = labels.speakerTitle || 'Speaker';
 
     const cam = $('camBtn');
-    cam.style.display = '';
+    cam.style.display = screenActive ? 'none' : '';
     cam.classList.toggle('off', videoCall && camOff);
     setLabel('camBtn', videoCall ? (labels.camera || 'Камера') : (labels.video || 'Видео'));
     cam.title = !videoCall
@@ -233,8 +242,14 @@ public static class CallHtml
       : (camOff ? (labels.cameraOn || 'Camera on') : (labels.cameraOff || 'Camera off'));
 
     const flip = $('flipBtn');
-    flip.style.display = videoCall ? '' : 'none';
+    flip.style.display = videoCall && !screenActive ? '' : 'none';
     flip.title = labels.flip || 'Flip camera';
+
+    const screen = $('screenBtn');
+    screen.style.display = videoCall && canScreenShare ? '' : 'none';
+    screen.classList.toggle('active', screenActive);
+    screen.title = screenActive ? (labels.screenStop || 'Stop sharing') : (labels.screen || 'Share screen');
+    setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
 
     const reaction = $('reactionBtn');
     reaction.style.display = '';
@@ -245,7 +260,9 @@ public static class CallHtml
 
     $('endBtn').title = labels.end || 'End';
     const hasLocalVideo = !!localStream && localStream.getVideoTracks().length > 0 && !camOff;
-    $('local').style.display = videoCall && hasLocalVideo ? 'block' : 'none';
+    $('local').srcObject = screenActive && screenStream ? screenStream : localStream;
+    $('local').style.transform = screenActive ? 'none' : 'scaleX(-1)';
+    $('local').style.display = videoCall && (screenActive || hasLocalVideo) ? 'block' : 'none';
     $('placeholder').style.display = remoteHasVideo ? 'none' : 'flex';
     if (!remoteHasVideo) {
       $('remote').style.display = 'none';
@@ -394,6 +411,8 @@ public static class CallHtml
       speakerOn = !!msg.speaker;
       facing = 'user';
       pipActive = false;
+      screenActive = false;
+      screenStream = null;
       remoteHasVideo = false;
       connectedAt = 0;
       stopTimer();
@@ -495,8 +514,57 @@ public static class CallHtml
     setTimeout(() => { try { span.remove(); } catch (e) { } }, 2700);
   }
 
+  async function startScreenShare() {
+    if (!videoCall || screenActive || !canScreenShare || !pc) return;
+    try {
+      screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const screenTrack = screenStream.getVideoTracks()[0];
+      screenTrack.addEventListener('ended', () => { stopScreenShare(); });
+      const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video')
+        || pc.getSenders().find(s => s.track === null);
+      if (sender) {
+        await sender.replaceTrack(screenTrack);
+      } else {
+        pc.addTrack(screenTrack, screenStream);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendToApp({
+          type: 'localDescription',
+          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+        });
+      }
+      screenActive = true;
+      updateControls();
+    } catch (err) {
+      try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
+      screenStream = null;
+      screenActive = false;
+      updateControls();
+    }
+  }
+
+  async function stopScreenShare() {
+    if (!screenActive) return;
+    screenActive = false;
+    try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
+    screenStream = null;
+    const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
+    if (pc && cameraTrack) {
+      const sender = pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+      if (sender) {
+        try { await sender.replaceTrack(cameraTrack); } catch (e) { }
+      }
+    }
+    updateControls();
+  }
+
   function closeMedia() {
     stopTimer();
+    try {
+      if (screenStream) screenStream.getTracks().forEach(t => t.stop());
+    } catch (e) { }
+    screenStream = null;
+    screenActive = false;
     try {
       if (pc) {
         pc.ontrack = null;
@@ -538,7 +606,7 @@ public static class CallHtml
   });
 
   $('flipBtn').addEventListener('click', async () => {
-    if (!localStream || !videoCall || !pc) return;
+    if (!localStream || !videoCall || !pc || screenActive) return;
     const next = facing === 'user' ? 'environment' : 'user';
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: next }, audio: false });
@@ -558,6 +626,11 @@ public static class CallHtml
     } catch (e) {
       // Второй камеры может не быть.
     }
+  });
+
+  $('screenBtn').addEventListener('click', async () => {
+    if (screenActive) await stopScreenShare();
+    else await startScreenShare();
   });
 
   $('reactionBtn').addEventListener('click', () => {
@@ -588,6 +661,764 @@ public static class CallHtml
 
   $('endBtn').addEventListener('click', () => {
     closeMedia();
+    sendToApp({ type: 'hangup' });
+  });
+
+  window.callBridge = handleMessage;
+  window.addEventListener('load', () => {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.addEventListener('message', (event) => handleMessage(event.data));
+    }
+    applyLabels();
+    sendToApp({ type: 'ready' });
+  });
+})();
+</script>
+</body>
+</html>
+""";
+
+    public const string GroupPage = """
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>SecureChat Group Call</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; color: #fff;
+    font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    background: radial-gradient(circle at 50% 20%, #152a40 0%, #0a111c 48%, #04070c 100%); }
+  #topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: center;
+    gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 14px 8px;
+    background: linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,0)); }
+  #groupIcon { width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg,#2f7bf6,#1954c7);
+    display: flex; align-items: center; justify-content: center; font-size: 20px; flex: 0 0 auto; }
+  #title-box { min-width: 0; flex: 1 1 auto; }
+  #name { font-size: 17px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #status { font-size: 12px; opacity: .82; margin-top: 1px; }
+  #count { font-size: 12px; padding: 4px 9px; border-radius: 12px; background: rgba(0,0,0,.35);
+    border: 1px solid rgba(255,255,255,.12); }
+  #timer { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; display: none;
+    padding: 5px 10px; border-radius: 14px; background: rgba(0,0,0,.32);
+    border: 1px solid rgba(255,255,255,.14); }
+  #grid { position: fixed; top: calc(64px + env(safe-area-inset-top)); left: 0; right: 0;
+    bottom: calc(102px + env(safe-area-inset-bottom)); z-index: 2; padding: 8px; overflow-y: auto;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); grid-auto-rows: minmax(120px, 1fr);
+    gap: 8px; align-content: center; }
+  .tile { position: relative; min-height: 130px; border-radius: 16px; overflow: hidden;
+    background: linear-gradient(145deg, #17263d, #0c1421); border: 1px solid rgba(255,255,255,.10);
+    display: flex; align-items: center; justify-content: center; }
+  .tile.local { border-color: rgba(91,155,255,.45); }
+  .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #05080f; display: none; }
+  .tile .avatar { width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center;
+    justify-content: center; font-size: 30px; font-weight: 700; background: linear-gradient(135deg,#2f7bf6,#1749b8); }
+  .tile .tile-name { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px);
+    padding: 3px 8px; border-radius: 9px; background: rgba(0,0,0,.52); font-size: 11px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .tile-state { position: absolute; right: 8px; bottom: 8px; font-size: 11px; opacity: .8; }
+  #controls { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 6; display: flex; align-items: flex-start; justify-content: center;
+    gap: 3px; padding: 7px 6px 6px; border-radius: 22px; background: rgba(15,23,36,.78);
+    border: 1px solid rgba(255,255,255,.10); box-shadow: 0 14px 40px rgba(0,0,0,.5);
+    backdrop-filter: blur(16px); max-width: calc(100vw - 8px); }
+  .ctrl { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; padding: 0;
+    background: transparent; color: #fff; width: 40px; cursor: pointer; font-family: inherit; }
+  .ctrl .circle { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center;
+    justify-content: center; background: rgba(255,255,255,.14); color: #fff; transition: background .15s ease; }
+  .ctrl:active .circle { transform: scale(.94); }
+  .ctrl .lbl { font-size: 8.5px; line-height: 1.1; opacity: .84; max-width: 44px; text-align: center;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctrl svg { width: 18px; height: 18px; fill: currentColor; display: block; }
+  .ctrl.off .circle { background: #d94646; }
+  .ctrl.active .circle { background: #2f855a; }
+  .ctrl.end .circle { background: #e53e3e; }
+  @media (min-width: 600px) {
+    #controls { gap: 8px; padding: 10px 14px 9px; border-radius: 26px; }
+    .ctrl { width: 56px; gap: 5px; }
+    .ctrl .circle { width: 48px; height: 48px; }
+    .ctrl .lbl { font-size: 10px; max-width: 62px; }
+    .ctrl svg { width: 22px; height: 22px; }
+    #grid { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; padding: 12px; }
+  }
+  #reactionPanel { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 7; display: none; gap: 6px; padding: 8px 10px; border-radius: 24px;
+    background: rgba(15,23,36,.88); border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 12px 32px rgba(0,0,0,.5); backdrop-filter: blur(16px); }
+  #reactionPanel.open { display: flex; }
+  .react-btn { border: 0; background: transparent; font-size: 25px; padding: 4px 5px; cursor: pointer;
+    border-radius: 50%; line-height: 1; }
+  .react-btn:active { transform: scale(1.25); background: rgba(255,255,255,.12); }
+  #reactionsLayer { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
+  .float-reaction { position: absolute; bottom: 140px; font-size: 38px;
+    filter: drop-shadow(0 4px 8px rgba(0,0,0,.45)); animation: floatUp 2.6s ease-out forwards; }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translateY(24px) scale(.55); }
+    14% { opacity: 1; transform: translateY(0) scale(1.15); }
+    100% { opacity: 0; transform: translateY(-200px) scale(1.02); }
+  }
+</style>
+</head>
+<body>
+<div id="topbar">
+  <div id="groupIcon">👥</div>
+  <div id="title-box">
+    <div id="name"></div>
+    <div id="status"></div>
+  </div>
+  <div id="count">👥 1</div>
+  <div id="timer">00:00</div>
+</div>
+
+<div id="grid"></div>
+<div id="reactionsLayer"></div>
+<div id="reactionPanel">
+  <button class="react-btn" type="button" data-emoji="❤️">❤️</button>
+  <button class="react-btn" type="button" data-emoji="👍">👍</button>
+  <button class="react-btn" type="button" data-emoji="😂">😂</button>
+  <button class="react-btn" type="button" data-emoji="👏">👏</button>
+  <button class="react-btn" type="button" data-emoji="😮">😮</button>
+  <button class="react-btn" type="button" data-emoji="🎉">🎉</button>
+  <button class="react-btn" type="button" data-emoji="🙏">🙏</button>
+</div>
+
+<div id="controls">
+  <button class="ctrl" id="muteBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></span>
+    <span class="lbl" id="muteBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="speakerBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05A4.5 4.5 0 0 0 16.5 12zM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06a9 9 0 0 0 0-17.54z"/></svg></span>
+    <span class="lbl" id="speakerBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="camBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M17 10.5V7a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3.5l4 4v-11l-4 4z"/></svg></span>
+    <span class="lbl" id="camBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="flipBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M7 7h10l-3-3 1.4-1.4L20.8 8l-5.4 5.4L14 12l3-3H7V7zm10 10H7l3 3-1.4 1.4L3.2 16l5.4-5.4L10 12l-3 3h10v2z"/></svg></span>
+    <span class="lbl" id="flipBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="screenBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg></span>
+    <span class="lbl" id="screenBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="reactionBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.03 0 3.76-1.24 4.5-3h-9c.74 1.76 2.47 3 4.5 3z"/></svg></span>
+    <span class="lbl" id="reactionBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="pipBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M19 11h-8v6h8v-6zm4 8V4c0-1.1-.9-2-2-2H3c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.02h18v14.99z"/></svg></span>
+    <span class="lbl" id="pipBtn_lbl"></span>
+  </button>
+  <button class="ctrl end" id="endBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.6 21 3 13.4 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.2.2 2.4.6 3.6.1.4 0 .8-.2 1L6.6 10.8z"/></svg></span>
+    <span class="lbl" id="endBtn_lbl"></span>
+  </button>
+</div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const peerMap = new Map();
+  const pending = [];
+  let config = null;
+  let labels = {};
+  let selfId = '';
+  let selfName = '';
+  let localStream = null;
+  let localTile = null;
+  let localVideo = null;
+  let localAvatar = null;
+  let videoCall = false;
+  let muted = false;
+  let camOff = false;
+  let speakerOn = true;
+  let speakerAvailable = false;
+  let facing = 'user';
+  let pipActive = false;
+  let screenStream = null;
+  let screenActive = false;
+  let started = false;
+  let connectedAt = 0;
+  let timerHandle = null;
+
+  const canScreenShare = !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+
+  function sendToApp(obj) {
+    try {
+      const text = JSON.stringify(obj);
+      if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(text);
+      else if (window.SecureChatCall && window.SecureChatCall.postMessage) window.SecureChatCall.postMessage(text);
+    } catch (e) { }
+  }
+
+  function sendGroupSignal(to, payload) {
+    sendToApp(Object.assign({ type: 'groupSignal', to: to }, payload));
+  }
+
+  function setStatus(text) {
+    $('status').textContent = text || '';
+  }
+
+  function updateCount() {
+    $('count').textContent = '👥 ' + (peerMap.size + 1);
+  }
+
+  function setLabel(id, text) {
+    const el = $(id + '_lbl');
+    if (el) el.textContent = text || '';
+  }
+
+  function applyLabels() {
+    setLabel('muteBtn', labels.mic || 'Микрофон');
+    setLabel('speakerBtn', labels.speaker || 'Динамик');
+    setLabel('flipBtn', labels.flip || 'Поворот');
+    setLabel('reactionBtn', labels.reaction || 'Реакция');
+    setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
+    setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
+    setLabel('endBtn', labels.endShort || 'Завершить');
+    updateControls();
+  }
+
+  function updateControls() {
+    $('muteBtn').classList.toggle('off', muted);
+    $('muteBtn').title = muted ? (labels.unmute || 'Unmute') : (labels.mute || 'Mute');
+
+    const speaker = $('speakerBtn');
+    speaker.style.display = speakerAvailable ? '' : 'none';
+    speaker.classList.toggle('active', speakerOn);
+    speaker.title = labels.speaker || 'Speaker';
+
+    const cam = $('camBtn');
+    cam.style.display = screenActive ? 'none' : '';
+    cam.classList.toggle('off', videoCall && camOff);
+    setLabel('camBtn', videoCall ? (labels.camera || 'Камера') : (labels.video || 'Видео'));
+    cam.title = videoCall ? (camOff ? (labels.cameraOn || 'Camera on') : (labels.cameraOff || 'Camera off'))
+                          : (labels.video || 'Turn on video');
+
+    const flip = $('flipBtn');
+    flip.style.display = videoCall && !screenActive ? '' : 'none';
+    flip.title = labels.flip || 'Flip camera';
+
+    const screen = $('screenBtn');
+    screen.style.display = videoCall && canScreenShare ? '' : 'none';
+    screen.classList.toggle('active', screenActive);
+    screen.title = screenActive ? (labels.screenStop || 'Stop share') : (labels.screen || 'Share screen');
+    setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
+
+    const pip = $('pipBtn');
+    pip.classList.toggle('active', pipActive);
+    pip.title = pipActive ? (labels.restore || 'Restore') : (labels.pip || 'In window');
+    setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
+
+    $('endBtn').title = labels.end || 'End';
+    if (localTile && localVideo) {
+      const showVideo = (videoCall && !camOff) || screenActive;
+      localVideo.style.display = showVideo ? 'block' : 'none';
+      localAvatar.style.display = showVideo ? 'none' : 'flex';
+      localVideo.style.transform = screenActive || facing === 'environment' ? 'none' : 'scaleX(-1)';
+    }
+  }
+
+  function updateConnectionStatus() {
+    let anyConnected = false;
+    for (const peer of peerMap.values()) {
+      if (peer.pc && peer.pc.connectionState === 'connected') {
+        anyConnected = true;
+        break;
+      }
+    }
+    if (anyConnected) {
+      setStatus(labels.connected || 'Соединено');
+      startTimer();
+    } else if (peerMap.size > 0) {
+      setStatus(labels.connecting || 'Соединение…');
+    } else {
+      setStatus(labels.connecting || 'Соединение…');
+    }
+  }
+
+  function updateTimer() {
+    if (!connectedAt) return;
+    const total = Math.max(0, Math.floor((Date.now() - connectedAt) / 1000));
+    const mm = String(Math.floor(total / 60)).padStart(2, '0');
+    const ss = String(total % 60).padStart(2, '0');
+    $('timer').textContent = mm + ':' + ss;
+  }
+
+  function startTimer() {
+    if (timerHandle) return;
+    connectedAt = Date.now();
+    $('timer').style.display = '';
+    updateTimer();
+    timerHandle = setInterval(updateTimer, 1000);
+  }
+
+  function stopTimer() {
+    if (timerHandle) {
+      clearInterval(timerHandle);
+      timerHandle = null;
+    }
+  }
+
+  function tryPlay(element) {
+    try {
+      const p = element.play();
+      if (p && p.catch) {
+        p.catch(() => document.body.addEventListener('pointerdown', () => { element.play().catch(() => { }); }, { once: true }));
+      }
+    } catch (e) { }
+  }
+
+  function makeLocalTile() {
+    localTile = document.createElement('div');
+    localTile.className = 'tile local';
+    localVideo = document.createElement('video');
+    localVideo.autoplay = true;
+    localVideo.muted = true;
+    localVideo.setAttribute('playsinline', '');
+    localVideo.setAttribute('webkit-playsinline', '');
+    localAvatar = document.createElement('div');
+    localAvatar.className = 'avatar';
+    localAvatar.textContent = (selfName || '?').slice(0, 1).toUpperCase();
+    const nm = document.createElement('div');
+    nm.className = 'tile-name';
+    nm.textContent = selfName || 'Я';
+    localTile.appendChild(localVideo);
+    localTile.appendChild(localAvatar);
+    localTile.appendChild(nm);
+    $('grid').appendChild(localTile);
+    localVideo.srcObject = localStream;
+    localVideo.style.display = videoCall ? 'block' : 'none';
+    localAvatar.style.display = videoCall ? 'none' : 'flex';
+  }
+
+  function createPeer(member) {
+    if (!member || !member.userId || member.userId === selfId) return null;
+    if (peerMap.has(member.userId)) {
+      const existing = peerMap.get(member.userId);
+      if (member.username) {
+        existing.name = member.username;
+        existing.nameEl.textContent = member.username;
+        existing.avatarEl.textContent = member.username.slice(0, 1).toUpperCase();
+      }
+      return existing;
+    }
+
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    const avatar = document.createElement('div');
+    avatar.className = 'avatar';
+    avatar.textContent = (member.username || '?').slice(0, 1).toUpperCase();
+    const nameEl = document.createElement('div');
+    nameEl.className = 'tile-name';
+    nameEl.textContent = member.username || '';
+    tile.appendChild(video);
+    tile.appendChild(avatar);
+    tile.appendChild(nameEl);
+    $('grid').appendChild(tile);
+
+    const audio = document.createElement('audio');
+    audio.autoplay = true;
+    document.body.appendChild(audio);
+
+    const pc = new RTCPeerConnection({ iceServers: config.iceServers || [] });
+    const peer = {
+      id: member.userId,
+      name: member.username || '',
+      pc: pc,
+      tile: tile,
+      video: video,
+      audio: audio,
+      nameEl: nameEl,
+      avatarEl: avatar,
+      stream: new MediaStream(),
+      hasVideo: false,
+      connected: false,
+      pendingIce: []
+    };
+    peerMap.set(peer.id, peer);
+    updateCount();
+
+    if (localStream) {
+      const activeScreenTrack = screenActive && screenStream ? screenStream.getVideoTracks()[0] : null;
+      localStream.getTracks().forEach(t => {
+        if (activeScreenTrack && t.kind === 'video') {
+          pc.addTrack(activeScreenTrack, screenStream);
+        } else {
+          pc.addTrack(t, localStream);
+        }
+      });
+    }
+
+    pc.ontrack = (event) => {
+      if (event.track && event.track.kind === 'video') {
+        peer.hasVideo = true;
+        avatar.style.display = 'none';
+      }
+      if (event.streams && event.streams[0]) {
+        peer.stream = event.streams[0];
+      } else if (event.track) {
+        try { peer.stream.addTrack(event.track); } catch (e) { }
+      }
+      if (peer.hasVideo) {
+        audio.srcObject = null;
+        video.srcObject = peer.stream;
+        video.style.display = 'block';
+        tryPlay(video);
+      } else {
+        video.style.display = 'none';
+        avatar.style.display = 'flex';
+        audio.srcObject = peer.stream;
+        tryPlay(audio);
+      }
+    };
+    pc.onicecandidate = (event) => {
+      if (event.candidate) {
+        sendGroupSignal(peer.id, { kind: 'ice', candidate: event.candidate.toJSON() });
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      peer.connected = pc.connectionState === 'connected';
+      updateConnectionStatus();
+      if (pc.connectionState === 'failed') {
+        try { makeOffer(peer); } catch (e) { }
+      }
+    };
+
+    if (selfId && selfId.localeCompare(peer.id) < 0) {
+      setTimeout(() => makeOffer(peer), 30);
+    }
+    return peer;
+  }
+
+  async function makeOffer(peer) {
+    if (!peer || !peer.pc || peer.pc.signalingState !== 'stable' || !started) return;
+    try {
+      const offer = await peer.pc.createOffer();
+      await peer.pc.setLocalDescription(offer);
+      sendGroupSignal(peer.id, {
+        kind: 'offer',
+        sdp: { type: peer.pc.localDescription.type, sdp: peer.pc.localDescription.sdp }
+      });
+    } catch (e) { }
+  }
+
+  async function flushIce(peer) {
+    if (!peer || !peer.pc.remoteDescription) return;
+    const queued = peer.pendingIce.splice(0, peer.pendingIce.length);
+    for (const candidate of queued) {
+      try { await peer.pc.addIceCandidate(candidate); } catch (e) { }
+    }
+  }
+
+  function removePeer(id) {
+    const peer = peerMap.get(id);
+    if (!peer) return;
+    peerMap.delete(id);
+    try { peer.pc.ontrack = null; peer.pc.onicecandidate = null; peer.pc.onconnectionstatechange = null; peer.pc.close(); } catch (e) { }
+    try { peer.tile.remove(); } catch (e) { }
+    try { peer.audio.remove(); } catch (e) { }
+    updateCount();
+    updateConnectionStatus();
+  }
+
+  async function startLocalVideo() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
+      const track = stream.getVideoTracks()[0];
+      localStream.addTrack(track);
+      videoCall = true;
+      camOff = false;
+      if (localVideo) localVideo.srcObject = localStream;
+      for (const peer of peerMap.values()) {
+        peer.pc.addTrack(track, localStream);
+        await makeOffer(peer);
+      }
+      updateControls();
+    } catch (err) {
+      sendToApp({ type: 'error', message: String(err && err.message || err) });
+    }
+  }
+
+  async function startScreenShare() {
+    if (!videoCall || screenActive || !canScreenShare) return;
+    try {
+      screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const screenTrack = screenStream.getVideoTracks()[0];
+      screenTrack.addEventListener('ended', () => { stopScreenShare(); });
+      for (const peer of peerMap.values()) {
+        const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
+          || peer.pc.getSenders().find(s => s.track === null);
+        if (sender) await sender.replaceTrack(screenTrack);
+      }
+      screenActive = true;
+      if (localVideo) {
+        localVideo.srcObject = screenStream;
+        localVideo.style.transform = 'none';
+      }
+      applyLabels();
+    } catch (err) {
+      screenStream = null;
+      screenActive = false;
+      applyLabels();
+    }
+  }
+
+  async function stopScreenShare() {
+    if (!screenActive) return;
+    screenActive = false;
+    try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
+    screenStream = null;
+    const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
+    for (const peer of peerMap.values()) {
+      const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+      if (sender && cameraTrack) await sender.replaceTrack(cameraTrack);
+    }
+    if (localVideo) localVideo.srcObject = localStream;
+    applyLabels();
+  }
+
+  function showReaction(emoji) {
+    if (!emoji) return;
+    const layer = $('reactionsLayer');
+    const span = document.createElement('span');
+    span.className = 'float-reaction';
+    span.textContent = emoji;
+    span.style.left = (34 + Math.random() * 32) + '%';
+    layer.appendChild(span);
+    setTimeout(() => { try { span.remove(); } catch (e) { } }, 2700);
+  }
+
+  function closeAllMedia() {
+    stopTimer();
+    try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
+    for (const id of Array.from(peerMap.keys())) removePeer(id);
+    try { localStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
+    localStream = null;
+  }
+
+  async function handleMessage(message) {
+    let msg = message;
+    if (typeof msg === 'string') {
+      try { msg = JSON.parse(msg); } catch (e) { return; }
+    }
+    if (!msg || !msg.type) return;
+    if (msg.type === 'ping') return;
+
+    if (msg.type === 'initGroup') {
+      config = msg;
+      videoCall = !!msg.video;
+      labels = msg.labels || {};
+      selfId = msg.selfId || '';
+      selfName = msg.selfName || '';
+      speakerAvailable = !!msg.speakerAvailable;
+      speakerOn = !!msg.speaker;
+      facing = 'user';
+      pipActive = false;
+      screenActive = false;
+      $('name').textContent = msg.groupTitle || '';
+      $('timer').textContent = '00:00';
+      $('timer').style.display = 'none';
+      connectedAt = 0;
+      applyLabels();
+      setStatus(labels.connecting || '');
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: videoCall ? { facingMode: facing } : false });
+        localStream.getAudioTracks().forEach(t => { t.enabled = !muted; });
+        localStream.getVideoTracks().forEach(t => { t.enabled = !camOff; });
+        makeLocalTile();
+        started = true;
+        if (msg.members) {
+          for (const member of msg.members) {
+            if (member.userId !== selfId) createPeer(member);
+          }
+        }
+        updateConnectionStatus();
+        const queued = pending.splice(0, pending.length);
+        for (const item of queued) await handleMessage(item);
+      } catch (err) {
+        sendToApp({ type: 'error', message: String(err && err.message || err) });
+      }
+      return;
+    }
+
+    if (!config || !started) {
+      pending.push(msg);
+      return;
+    }
+
+    if (msg.type === 'groupRoster') {
+      const members = msg.members || [];
+      const valid = new Set(members.map(m => m.userId));
+      for (const id of Array.from(peerMap.keys())) {
+        if (!valid.has(id)) removePeer(id);
+      }
+      for (const member of members) {
+        if (!member.userId || member.userId === selfId) continue;
+        createPeer(member);
+      }
+      updateCount();
+      return;
+    }
+
+    if (msg.type === 'groupOffer') {
+      const from = msg.fromUserId;
+      let peer = peerMap.get(from) || createPeer({ userId: from, username: msg.fromUsername || from });
+      if (!peer || !msg.sdp) return;
+      try {
+        await peer.pc.setRemoteDescription(msg.sdp);
+        await flushIce(peer);
+        const answer = await peer.pc.createAnswer();
+        await peer.pc.setLocalDescription(answer);
+        sendGroupSignal(from, {
+          kind: 'answer',
+          sdp: { type: peer.pc.localDescription.type, sdp: peer.pc.localDescription.sdp }
+        });
+      } catch (err) {
+        sendToApp({ type: 'error', message: String(err && err.message || err) });
+      }
+      return;
+    }
+
+    if (msg.type === 'groupAnswer') {
+      const peer = peerMap.get(msg.fromUserId);
+      if (!peer || !msg.sdp) return;
+      try {
+        if (peer.pc.signalingState === 'have-local-offer') {
+          await peer.pc.setRemoteDescription(msg.sdp);
+          await flushIce(peer);
+        }
+      } catch (err) { }
+      return;
+    }
+
+    if (msg.type === 'groupIce') {
+      const peer = peerMap.get(msg.fromUserId);
+      if (!peer || !msg.candidate) return;
+      if (peer.pc.remoteDescription) {
+        try { await peer.pc.addIceCandidate(msg.candidate); } catch (e) { }
+      } else {
+        peer.pendingIce.push(msg.candidate);
+      }
+      return;
+    }
+
+    if (msg.type === 'groupLeave') {
+      removePeer(msg.fromUserId);
+      return;
+    }
+
+    if (msg.type === 'reaction') {
+      showReaction(msg.emoji);
+      return;
+    }
+
+    if (msg.type === 'pipState') {
+      pipActive = !!msg.active;
+      applyLabels();
+      return;
+    }
+
+    if (msg.type === 'hangup') {
+      closeAllMedia();
+      return;
+    }
+
+    if (msg.type === 'labels') {
+      labels = msg.labels || labels;
+      applyLabels();
+    }
+  }
+
+  $('muteBtn').addEventListener('click', () => {
+    if (!localStream) return;
+    muted = !muted;
+    localStream.getAudioTracks().forEach(t => { t.enabled = !muted; });
+    updateControls();
+  });
+
+  $('speakerBtn').addEventListener('click', () => {
+    speakerOn = !speakerOn;
+    updateControls();
+    sendToApp({ type: 'speaker', enabled: speakerOn });
+  });
+
+  $('camBtn').addEventListener('click', async () => {
+    if (!localStream) return;
+    if (!videoCall) {
+      await startLocalVideo();
+      return;
+    }
+
+    camOff = !camOff;
+    localStream.getVideoTracks().forEach(t => { t.enabled = !camOff; });
+    updateControls();
+  });
+
+  $('flipBtn').addEventListener('click', async () => {
+    if (!localStream || !videoCall || screenActive) return;
+    const next = facing === 'user' ? 'environment' : 'user';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: next }, audio: false });
+      const newTrack = stream.getVideoTracks()[0];
+      const oldTrack = localStream.getVideoTracks()[0];
+      localStream.removeTrack(oldTrack);
+      if (oldTrack) oldTrack.stop();
+      localStream.addTrack(newTrack);
+      newTrack.enabled = !camOff;
+      for (const peer of peerMap.values()) {
+        const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
+          || peer.pc.getSenders().find(s => s.track === null);
+        if (sender) await sender.replaceTrack(newTrack);
+      }
+      facing = next;
+      if (localVideo) {
+        localVideo.srcObject = localStream;
+        localVideo.style.transform = facing === 'environment' ? 'none' : 'scaleX(-1)';
+      }
+    } catch (e) { }
+  });
+
+  $('screenBtn').addEventListener('click', async () => {
+    if (screenActive) await stopScreenShare();
+    else await startScreenShare();
+  });
+
+  $('reactionBtn').addEventListener('click', () => {
+    $('reactionPanel').classList.toggle('open');
+  });
+
+  document.querySelectorAll('.react-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const emoji = btn.getAttribute('data-emoji') || '';
+      $('reactionPanel').classList.remove('open');
+      if (!emoji) return;
+      showReaction(emoji);
+      sendToApp({ type: 'reaction', emoji: emoji });
+    });
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (!target.closest('#reactionPanel') && !target.closest('#reactionBtn')) {
+      $('reactionPanel').classList.remove('open');
+    }
+  });
+
+  $('pipBtn').addEventListener('click', () => {
+    sendToApp({ type: 'pip', action: pipActive ? 'exit' : 'enter' });
+  });
+
+  $('endBtn').addEventListener('click', () => {
+    closeAllMedia();
     sendToApp({ type: 'hangup' });
   });
 

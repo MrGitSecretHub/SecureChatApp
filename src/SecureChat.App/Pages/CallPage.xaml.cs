@@ -24,6 +24,9 @@ public partial class CallPage : ContentPage
         new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly object _pendingLock = new();
     private readonly Queue<CallSignalMessage> _pendingSignals = new();
+    private readonly Queue<object> _pendingGroupWeb = new();
+    private readonly Dictionary<string, CallParticipant> _groupRoster = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _groupAccepted = new(StringComparer.Ordinal);
 
     private CallPageServer? _server;
     private WebView? _callWebView;
@@ -97,6 +100,20 @@ public partial class CallPage : ContentPage
             : Loc.T("call_outgoing", "Вызов…");
         IncomingActions.IsVisible = isIncoming;
         CancelButton.IsVisible = !isIncoming;
+        if (session.IsGroup)
+        {
+            CallKindLabel.Text = "👥";
+            var self = _appSession.User;
+            if (self is not null)
+            {
+                _groupRoster[self.Id] = new CallParticipant
+                {
+                    UserId = self.Id,
+                    Username = self.Username
+                };
+            }
+        }
+
         _callService.ActiveCallSignal += OnActiveCallSignal;
         Unloaded += OnPageUnloaded;
     }
@@ -123,7 +140,7 @@ public partial class CallPage : ContentPage
         }
         else
         {
-            _ = SendInviteAsync();
+            _ = _session.IsGroup ? SendGroupInvitesAsync() : SendInviteAsync();
         }
     }
 
@@ -141,11 +158,18 @@ public partial class CallPage : ContentPage
         if (!_ended)
         {
             _ended = true;
-            _ = _callService.SendSignalAsync(_session.PeerUserId, new
+            if (_session.IsGroup)
             {
-                type = "end",
-                callId = _session.CallId
-            });
+                _ = NotifyGroupLeftAsync();
+            }
+            else
+            {
+                _ = _callService.SendSignalAsync(_session.PeerUserId, new
+                {
+                    type = "end",
+                    callId = _session.CallId
+                });
+            }
         }
 
         CloseWebResources();
@@ -167,6 +191,33 @@ public partial class CallPage : ContentPage
             video = _session.IsVideo
         });
         if (!sent)
+        {
+            CallStatusLabel.Text = Loc.T("call_no_connection", "Нет соединения с сервером.");
+            await Task.Delay(1500);
+            _ended = true;
+            await ClosePageAsync();
+        }
+    }
+
+    private async Task SendGroupInvitesAsync()
+    {
+        var invited = 0;
+        foreach (var participant in _session.Invitees)
+        {
+            var sent = await _callService.SendSignalAsync(participant.UserId, new
+            {
+                type = "groupInvite",
+                callId = _session.CallId,
+                video = _session.IsVideo,
+                groupTitle = _session.GroupTitle
+            });
+            if (sent)
+            {
+                invited++;
+            }
+        }
+
+        if (invited == 0 && !_ended)
         {
             CallStatusLabel.Text = Loc.T("call_no_connection", "Нет соединения с сервером.");
             await Task.Delay(1500);
@@ -212,12 +263,25 @@ public partial class CallPage : ContentPage
 
         await _callService.SendSignalAsync(_session.PeerUserId, new
         {
-            type = "accept",
+            type = _session.IsGroup ? "groupAccept" : "accept",
             callId = _session.CallId,
             video = _session.IsVideo
         });
         StartAcceptRetry();
-        await StartWebRtcAsync(isCaller: false);
+        if (_session.IsGroup && _groupRoster.Count > 1)
+        {
+            _offerReceived = true;
+            StopAcceptRetry();
+        }
+
+        if (_session.IsGroup)
+        {
+            await StartGroupWebRtcAsync(isCaller: false);
+        }
+        else
+        {
+            await StartWebRtcAsync(isCaller: false);
+        }
     }
 
     private void StartAcceptRetry()
@@ -247,7 +311,7 @@ public partial class CallPage : ContentPage
 
         _ = _callService.SendSignalAsync(_session.PeerUserId, new
         {
-            type = "accept",
+            type = _session.IsGroup ? "groupAccept" : "accept",
             callId = _session.CallId,
             video = _session.IsVideo
         });
@@ -276,13 +340,120 @@ public partial class CallPage : ContentPage
         _timeoutTimer?.Stop();
         StopAcceptRetry();
         StopRinging();
-        var type = _isIncoming && !_accepted ? "decline" : noAnswer ? "end" : "end";
-        await _callService.SendSignalAsync(_session.PeerUserId, new
+        if (_session.IsGroup)
         {
-            type,
-            callId = _session.CallId
-        });
+            if (_isIncoming && !_accepted)
+            {
+                await _callService.SendSignalAsync(_session.PeerUserId, new
+                {
+                    type = "groupDecline",
+                    callId = _session.CallId
+                });
+            }
+            else if (_accepted || _started)
+            {
+                await NotifyGroupLeftAsync();
+            }
+            else
+            {
+                await NotifyGroupEndedAsync();
+            }
+        }
+        else
+        {
+            var type = _isIncoming && !_accepted ? "decline" : noAnswer ? "end" : "end";
+            await _callService.SendSignalAsync(_session.PeerUserId, new
+            {
+                type,
+                callId = _session.CallId
+            });
+        }
+
         await ClosePageAsync();
+    }
+
+    private IEnumerable<string> GetGroupSignalTargets()
+    {
+        var selfId = _appSession.User?.Id ?? string.Empty;
+        return _groupRoster.Keys
+            .Where(id => !string.IsNullOrWhiteSpace(id) &&
+                         !string.Equals(id, selfId, StringComparison.Ordinal))
+            .ToList();
+    }
+
+    private async Task NotifyGroupLeftAsync()
+    {
+        if (_session.IsCaller && !_accepted && _groupAccepted.Count == 0)
+        {
+            await NotifyGroupEndedAsync();
+            return;
+        }
+
+        var selfId = _appSession.User?.Id ?? string.Empty;
+        foreach (var target in _groupRoster.Keys
+                     .Where(id => !string.IsNullOrWhiteSpace(id) &&
+                                  !string.Equals(id, selfId, StringComparison.Ordinal))
+                     .ToList())
+        {
+            await _callService.SendSignalAsync(target, new
+            {
+                type = "groupLeave",
+                callId = _session.CallId
+            });
+        }
+
+        if (_session.IsCaller)
+        {
+            foreach (var invitee in _session.Invitees)
+            {
+                if (string.IsNullOrWhiteSpace(invitee.UserId) ||
+                    string.Equals(invitee.UserId, selfId, StringComparison.Ordinal) ||
+                    _groupRoster.ContainsKey(invitee.UserId))
+                {
+                    continue;
+                }
+
+                await _callService.SendSignalAsync(invitee.UserId, new
+                {
+                    type = "groupEnd",
+                    callId = _session.CallId
+                });
+            }
+        }
+    }
+
+    private async Task NotifyGroupEndedAsync()
+    {
+        var selfId = _appSession.User?.Id ?? string.Empty;
+        var targets = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrWhiteSpace(_session.PeerUserId))
+        {
+            targets.Add(_session.PeerUserId);
+        }
+
+        foreach (var invitee in _session.Invitees)
+        {
+            if (!string.IsNullOrWhiteSpace(invitee.UserId))
+            {
+                targets.Add(invitee.UserId);
+            }
+        }
+
+        foreach (var userId in _groupRoster.Keys)
+        {
+            targets.Add(userId);
+        }
+
+        targets.Remove(selfId);
+        targets.Remove(string.Empty);
+        foreach (var target in targets)
+        {
+            await _callService.SendSignalAsync(target, new
+            {
+                type = "groupEnd",
+                callId = _session.CallId
+            });
+        }
     }
 
     private void OnActiveCallSignal(CallSignalMessage signal)
@@ -299,6 +470,12 @@ public partial class CallPage : ContentPage
     {
         if (_closed)
         {
+            return;
+        }
+
+        if (_session.IsGroup)
+        {
+            await HandleGroupSignalAsync(signal);
             return;
         }
 
@@ -342,6 +519,163 @@ public partial class CallPage : ContentPage
 
                 await DeliverToWebAsync(signal);
                 break;
+        }
+    }
+
+    private async Task HandleGroupSignalAsync(CallSignalMessage signal)
+    {
+        switch (signal.Type)
+        {
+            case "groupAccept":
+                if (!_session.IsCaller || string.IsNullOrWhiteSpace(signal.FromUserId))
+                {
+                    return;
+                }
+
+                _groupAccepted.Add(signal.FromUserId);
+                _groupRoster[signal.FromUserId] = new CallParticipant
+                {
+                    UserId = signal.FromUserId,
+                    Username = signal.FromUsername
+                };
+                if (!_started)
+                {
+                    _accepted = true;
+                    _timeoutTimer?.Stop();
+                    CallStatusLabel.Text = Loc.T("call_connecting", "Соединение…");
+                    await StartGroupWebRtcAsync(isCaller: true);
+                }
+
+                await BroadcastGroupRosterAsync();
+                break;
+
+            case "groupRoster":
+                if (signal.Members is not null)
+                {
+                    foreach (var member in signal.Members)
+                    {
+                        if (!string.IsNullOrWhiteSpace(member.UserId) &&
+                            !string.IsNullOrWhiteSpace(member.Username))
+                        {
+                            _groupRoster[member.UserId] = member;
+                        }
+                    }
+                }
+
+                var self = _appSession.User;
+                if (self is not null)
+                {
+                    _groupRoster[self.Id] = new CallParticipant
+                    {
+                        UserId = self.Id,
+                        Username = self.Username
+                    };
+                }
+
+                StopAcceptRetry();
+                await SendGroupWebAsync(new
+                {
+                    type = "groupRoster",
+                    members = _groupRoster.Values.ToList()
+                });
+                break;
+
+            case "groupOffer":
+                if (!string.IsNullOrWhiteSpace(signal.FromUserId) && signal.Sdp is not null)
+                {
+                    StopAcceptRetry();
+                    _offerReceived = true;
+                    await SendGroupWebAsync(new
+                    {
+                        type = "groupOffer",
+                        fromUserId = signal.FromUserId,
+                        fromUsername = signal.FromUsername,
+                        sdp = signal.Sdp
+                    });
+                }
+
+                break;
+
+            case "groupAnswer":
+                if (!string.IsNullOrWhiteSpace(signal.FromUserId) && signal.Sdp is not null)
+                {
+                    _offerReceived = true;
+                    StopAcceptRetry();
+                    await SendGroupWebAsync(new
+                    {
+                        type = "groupAnswer",
+                        fromUserId = signal.FromUserId,
+                        fromUsername = signal.FromUsername,
+                        sdp = signal.Sdp
+                    });
+                }
+
+                break;
+
+            case "groupIce":
+                if (!string.IsNullOrWhiteSpace(signal.FromUserId) && signal.Candidate is not null)
+                {
+                    await SendGroupWebAsync(new
+                    {
+                        type = "groupIce",
+                        fromUserId = signal.FromUserId,
+                        candidate = signal.Candidate
+                    });
+                }
+
+                break;
+
+            case "groupLeave":
+                if (!string.IsNullOrWhiteSpace(signal.FromUserId))
+                {
+                    _groupRoster.Remove(signal.FromUserId);
+                    _groupAccepted.Remove(signal.FromUserId);
+                    await SendGroupWebAsync(new { type = "groupLeave", fromUserId = signal.FromUserId });
+                }
+
+                break;
+
+            case "groupEnd":
+                await ShowEndedAsync(Loc.T("call_ended", "Звонок завершён."));
+                break;
+
+            case "groupDecline":
+            case "groupBusy":
+                break;
+
+            case "reaction" when !string.IsNullOrEmpty(signal.Emoji) && AllowedReactions.Contains(signal.Emoji):
+                await SendGroupWebAsync(new { type = "reaction", emoji = signal.Emoji });
+                break;
+        }
+    }
+
+    private async Task SendGroupWebAsync(object payload)
+    {
+        lock (_pendingLock)
+        {
+            if (!_webInitialized)
+            {
+                _pendingGroupWeb.Enqueue(payload);
+                return;
+            }
+        }
+
+        await SendWebCommandAsync(payload);
+    }
+
+    private async Task BroadcastGroupRosterAsync()
+    {
+        var members = _groupRoster.Values.ToList();
+        await SendGroupWebAsync(new { type = "groupRoster", members });
+        var selfId = _appSession.User?.Id ?? string.Empty;
+        foreach (var userId in _groupAccepted.Where(id => !string.Equals(id, selfId, StringComparison.Ordinal)))
+        {
+            await _callService.SendSignalAsync(userId, new
+            {
+                type = "groupRoster",
+                callId = _session.CallId,
+                members
+            });
         }
     }
 
@@ -457,28 +791,7 @@ public partial class CallPage : ContentPage
                 return;
             }
 
-            var labels = new
-            {
-                connecting = Loc.T("call_connecting", "Соединение…"),
-                connected = Loc.T("call_connected", "Соединено"),
-                reconnecting = Loc.T("call_reconnecting", "Переподключение…"),
-                failed = Loc.T("call_failed", "Ошибка звонка."),
-                end = Loc.T("call_end", "Завершить"),
-                endShort = Loc.T("call_lbl_end", "Завершить"),
-                mute = Loc.T("call_mute", "Выключить микрофон"),
-                unmute = Loc.T("call_unmute", "Включить микрофон"),
-                cameraOff = Loc.T("call_camera_off", "Выключить камеру"),
-                cameraOn = Loc.T("call_camera_on", "Включить камеру"),
-                pip = Loc.T("call_pip", "В окно"),
-                restore = Loc.T("call_pip_restore", "Развернуть"),
-                mic = Loc.T("call_lbl_mic", "Микрофон"),
-                speaker = Loc.T("call_lbl_speaker", "Динамик"),
-                camera = Loc.T("call_lbl_camera", "Камера"),
-                video = Loc.T("call_lbl_video", "Видео"),
-                reaction = Loc.T("call_lbl_reaction", "Реакция"),
-                flip = Loc.T("call_lbl_flip", "Поворот"),
-                speakerTitle = Loc.T("call_lbl_speaker", "Динамик")
-            };
+            var labels = BuildCallLabels();
 
             await SendWebCommandAsync(new
             {
@@ -504,6 +817,145 @@ public partial class CallPage : ContentPage
             foreach (var signal in queued)
             {
                 await SendSignalToWebAsync(signal);
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true);
+        }
+    }
+
+    private object BuildCallLabels() => new
+    {
+        connecting = Loc.T("call_connecting", "Соединение…"),
+        connected = Loc.T("call_connected", "Соединено"),
+        reconnecting = Loc.T("call_reconnecting", "Переподключение…"),
+        failed = Loc.T("call_failed", "Ошибка звонка."),
+        end = Loc.T("call_end", "Завершить"),
+        endShort = Loc.T("call_lbl_end", "Завершить"),
+        mute = Loc.T("call_mute", "Выключить микрофон"),
+        unmute = Loc.T("call_unmute", "Включить микрофон"),
+        cameraOff = Loc.T("call_camera_off", "Выключить камеру"),
+        cameraOn = Loc.T("call_camera_on", "Включить камеру"),
+        pip = Loc.T("call_pip", "В окно"),
+        restore = Loc.T("call_pip_restore", "Развернуть"),
+        mic = Loc.T("call_lbl_mic", "Микрофон"),
+        speaker = Loc.T("call_lbl_speaker", "Динамик"),
+        camera = Loc.T("call_lbl_camera", "Камера"),
+        video = Loc.T("call_lbl_video", "Видео"),
+        reaction = Loc.T("call_lbl_reaction", "Реакция"),
+        flip = Loc.T("call_lbl_flip", "Поворот"),
+        speakerTitle = Loc.T("call_lbl_speaker", "Динамик"),
+        screen = Loc.T("call_lbl_screen", "Экран"),
+        screenStop = Loc.T("call_lbl_screen_stop", "Стоп")
+    };
+
+    private async Task StartGroupWebRtcAsync(bool isCaller)
+    {
+        if (_started || _closed)
+        {
+            return;
+        }
+
+        _started = true;
+        try
+        {
+            TurnCredentialsDto? credentials = null;
+            try
+            {
+                credentials = await _apiClient.GetTurnCredentialsAsync(
+                    _appSession.ServerUrl,
+                    _appSession.Token ?? string.Empty);
+            }
+            catch
+            {
+                // Ниже покажем ошибку соединения.
+            }
+
+            if (credentials is null || credentials.Urls.Length == 0)
+            {
+                await ShowEndedAsync(Loc.T("call_no_connection", "Нет соединения с сервером."), notifyPeer: true);
+                return;
+            }
+
+            var iceServers = new List<object>
+            {
+                new
+                {
+                    urls = credentials.Urls,
+                    username = credentials.Username,
+                    credential = credentials.Credential
+                }
+            };
+            if (credentials.StunUrls.Length > 0)
+            {
+                iceServers.Add(new { urls = credentials.StunUrls });
+            }
+
+            var server = new CallPageServer(CallHtml.GroupPage);
+            server.Start();
+            _server = server;
+
+            _speakerEnabled = true;
+            ApplySpeakerphone(_speakerEnabled);
+
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                _callWebView = new WebView
+                {
+                    HorizontalOptions = LayoutOptions.Fill,
+                    VerticalOptions = LayoutOptions.Fill,
+                    IsVisible = true
+                };
+                RootGrid.Children.Insert(0, _callWebView);
+                PreCallPanel.IsVisible = false;
+            });
+
+            await EnsureWebViewPreparedAsync();
+            if (_callWebView is not null)
+            {
+                _callWebView.Source = new UrlWebViewSource { Url = server.Url };
+            }
+
+            var ready = await Task.WhenAny(_webReady.Task, Task.Delay(TimeSpan.FromSeconds(15))) == _webReady.Task;
+            if (!ready || _closed)
+            {
+                if (!_closed)
+                {
+                    await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true);
+                }
+
+                return;
+            }
+
+            var self = _appSession.User;
+            await SendWebCommandAsync(new
+            {
+                type = "initGroup",
+                video = _session.IsVideo,
+                selfId = self?.Id ?? string.Empty,
+                selfName = self?.Username ?? _session.PeerUsername,
+                groupTitle = _session.GroupTitle,
+                speakerAvailable = DeviceInfo.Platform == DevicePlatform.Android,
+                speaker = _speakerEnabled,
+                iceServers,
+                labels = BuildCallLabels(),
+                members = _groupRoster.Values.ToList()
+            });
+            ApplySpeakerphone(_speakerEnabled);
+
+            List<object> queued;
+            lock (_pendingLock)
+            {
+                _webInitialized = true;
+                queued = _pendingGroupWeb.ToList();
+                _pendingGroupWeb.Clear();
+            }
+
+            foreach (var command in queued)
+            {
+                await SendWebCommandAsync(command);
             }
         }
         catch (Exception ex)
@@ -591,14 +1043,75 @@ public partial class CallPage : ContentPage
                         : null;
                     if (!string.IsNullOrEmpty(emoji) && AllowedReactions.Contains(emoji))
                     {
-                        await _callService.SendSignalAsync(_session.PeerUserId, new
+                        if (_session.IsGroup)
                         {
-                            type = "reaction",
-                            callId = _session.CallId,
-                            emoji
-                        });
+                            foreach (var target in GetGroupSignalTargets())
+                            {
+                                await _callService.SendSignalAsync(target, new
+                                {
+                                    type = "reaction",
+                                    callId = _session.CallId,
+                                    emoji
+                                });
+                            }
+                        }
+                        else
+                        {
+                            await _callService.SendSignalAsync(_session.PeerUserId, new
+                            {
+                                type = "reaction",
+                                callId = _session.CallId,
+                                emoji
+                            });
+                        }
                     }
 
+                    break;
+                }
+
+                case "groupSignal":
+                {
+                    if (!_session.IsGroup)
+                    {
+                        break;
+                    }
+
+                    var target = root.TryGetProperty("to", out var toElement)
+                        ? toElement.GetString()
+                        : null;
+                    var kind = root.TryGetProperty("kind", out var kindElement)
+                        ? kindElement.GetString()
+                        : null;
+                    var signalType = kind switch
+                    {
+                        "offer" => "groupOffer",
+                        "answer" => "groupAnswer",
+                        "ice" => "groupIce",
+                        _ => null
+                    };
+                    if (string.IsNullOrWhiteSpace(target) || signalType is null)
+                    {
+                        break;
+                    }
+
+                    var payload = new Dictionary<string, object?>
+                    {
+                        ["type"] = signalType,
+                        ["callId"] = _session.CallId
+                    };
+                    if (root.TryGetProperty("sdp", out var sdpElement) &&
+                        sdpElement.ValueKind == JsonValueKind.Object)
+                    {
+                        payload["sdp"] = sdpElement.Clone();
+                    }
+
+                    if (root.TryGetProperty("candidate", out var candidateElement) &&
+                        candidateElement.ValueKind == JsonValueKind.Object)
+                    {
+                        payload["candidate"] = candidateElement.Clone();
+                    }
+
+                    await _callService.SendSignalAsync(target, payload);
                     break;
                 }
 
@@ -659,11 +1172,20 @@ public partial class CallPage : ContentPage
 
         _ended = true;
         _timeoutTimer?.Stop();
-        await _callService.SendSignalAsync(_session.PeerUserId, new
+        StopAcceptRetry();
+        if (_session.IsGroup)
         {
-            type = "end",
-            callId = _session.CallId
-        });
+            await NotifyGroupLeftAsync();
+        }
+        else
+        {
+            await _callService.SendSignalAsync(_session.PeerUserId, new
+            {
+                type = "end",
+                callId = _session.CallId
+            });
+        }
+
         await ClosePageAsync();
     }
 
@@ -680,11 +1202,18 @@ public partial class CallPage : ContentPage
         StopRinging();
         if (notifyPeer)
         {
-            await _callService.SendSignalAsync(_session.PeerUserId, new
+            if (_session.IsGroup)
             {
-                type = "end",
-                callId = _session.CallId
-            });
+                await NotifyGroupEndedAsync();
+            }
+            else
+            {
+                await _callService.SendSignalAsync(_session.PeerUserId, new
+                {
+                    type = "end",
+                    callId = _session.CallId
+                });
+            }
         }
 
         CallStatusLabel.Text = text;
@@ -741,11 +1270,18 @@ public partial class CallPage : ContentPage
     {
         if (sendEndSignal)
         {
-            await _callService.SendSignalAsync(_session.PeerUserId, new
+            if (_session.IsGroup)
             {
-                type = "end",
-                callId = _session.CallId
-            });
+                await NotifyGroupLeftAsync();
+            }
+            else
+            {
+                await _callService.SendSignalAsync(_session.PeerUserId, new
+                {
+                    type = "end",
+                    callId = _session.CallId
+                });
+            }
         }
 
         CloseWebResources();

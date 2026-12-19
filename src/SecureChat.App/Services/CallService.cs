@@ -4,6 +4,12 @@ using SecureChat.App.Pages;
 
 namespace SecureChat.App.Services;
 
+public sealed class CallParticipant
+{
+    public string UserId { get; set; } = string.Empty;
+    public string Username { get; set; } = string.Empty;
+}
+
 public sealed class CallSession
 {
     public required string CallId { get; init; }
@@ -11,6 +17,9 @@ public sealed class CallSession
     public required string PeerUsername { get; init; }
     public bool IsVideo { get; init; }
     public bool IsCaller { get; init; }
+    public bool IsGroup { get; init; }
+    public string GroupTitle { get; init; } = string.Empty;
+    public List<CallParticipant> Invitees { get; init; } = new();
 }
 
 public sealed class CallSignalMessage
@@ -21,6 +30,11 @@ public sealed class CallSignalMessage
     public JsonElement? Sdp { get; set; }
     public JsonElement? Candidate { get; set; }
     public string Emoji { get; set; } = string.Empty;
+    public string GroupTitle { get; set; } = string.Empty;
+    public string ToUserId { get; set; } = string.Empty;
+    public List<CallParticipant>? Members { get; set; }
+    public string FromUserId { get; set; } = string.Empty;
+    public string FromUsername { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -73,6 +87,56 @@ public sealed class CallService
         };
         _active = session;
 
+        try
+        {
+            await MainThread.InvokeOnMainThreadAsync(() => PushCallPageAsync(new CallPage(session, isIncoming: false)));
+            return true;
+        }
+        catch
+        {
+            _active = null;
+            return false;
+        }
+    }
+
+    public async Task<bool> StartGroupCallAsync(
+        string groupTitle,
+        IReadOnlyList<CallParticipant> invitees,
+        bool video)
+    {
+        if (_active is not null ||
+            string.IsNullOrWhiteSpace(groupTitle) ||
+            invitees.Count == 0 ||
+            !_chatService.IsConnected)
+        {
+            return false;
+        }
+
+        var selfId = _session.User?.Id ?? string.Empty;
+        var targets = invitees
+            .Where(item => !string.IsNullOrWhiteSpace(item.UserId) &&
+                           !string.Equals(item.UserId, selfId, StringComparison.Ordinal))
+            .GroupBy(item => item.UserId, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .Take(7)
+            .ToList();
+        if (targets.Count == 0)
+        {
+            return false;
+        }
+
+        var session = new CallSession
+        {
+            CallId = Guid.NewGuid().ToString("N"),
+            PeerUserId = string.Empty,
+            PeerUsername = groupTitle,
+            IsVideo = video,
+            IsCaller = true,
+            IsGroup = true,
+            GroupTitle = groupTitle,
+            Invitees = targets
+        };
+        _active = session;
         try
         {
             await MainThread.InvokeOnMainThreadAsync(() => PushCallPageAsync(new CallPage(session, isIncoming: false)));
@@ -140,18 +204,30 @@ public sealed class CallService
             return;
         }
 
-        if (string.Equals(signal.Type, "invite", StringComparison.OrdinalIgnoreCase))
+        signal.FromUserId = fromUserId;
+        signal.FromUsername = fromUsername;
+
+        var isGroupInvite = string.Equals(signal.Type, "groupInvite", StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(signal.Type, "invite", StringComparison.OrdinalIgnoreCase) || isGroupInvite)
         {
-            CrashLog.Step($"call invite received from={fromUsername} video={signal.Video}");
+            CrashLog.Step($"{(isGroupInvite ? "group " : string.Empty)}call invite received from={fromUsername} video={signal.Video}");
             if (_active is not null)
             {
-                _ = SendSignalAsync(fromUserId, new { type = "busy", callId = signal.CallId });
+                _ = SendSignalAsync(fromUserId, new
+                {
+                    type = isGroupInvite ? "groupBusy" : "busy",
+                    callId = signal.CallId
+                });
                 return;
             }
 
             if (!_session.IsAuthenticated || AppLockService.IsLocked)
             {
-                _ = SendSignalAsync(fromUserId, new { type = "decline", callId = signal.CallId });
+                _ = SendSignalAsync(fromUserId, new
+                {
+                    type = isGroupInvite ? "groupDecline" : "decline",
+                    callId = signal.CallId
+                });
                 return;
             }
 
@@ -159,9 +235,13 @@ public sealed class CallService
             {
                 CallId = signal.CallId,
                 PeerUserId = fromUserId,
-                PeerUsername = fromUsername,
+                PeerUsername = isGroupInvite
+                    ? (string.IsNullOrWhiteSpace(signal.GroupTitle) ? fromUsername : signal.GroupTitle)
+                    : fromUsername,
                 IsVideo = signal.Video,
-                IsCaller = false
+                IsCaller = false,
+                IsGroup = isGroupInvite,
+                GroupTitle = isGroupInvite ? signal.GroupTitle : string.Empty
             };
             _active = session;
             MainThread.BeginInvokeOnMainThread(async () =>
@@ -175,20 +255,25 @@ public sealed class CallService
                 {
                     CrashLog.Write(ex);
                     EndSession(session.CallId);
-                    _ = SendSignalAsync(fromUserId, new { type = "decline", callId = signal.CallId });
+                    _ = SendSignalAsync(fromUserId, new
+                    {
+                        type = isGroupInvite ? "groupDecline" : "decline",
+                        callId = signal.CallId
+                    });
                 }
             });
             return;
         }
 
-        if (!string.Equals(signal.Type, "ice", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(signal.Type, "ice", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(signal.Type, "groupIce", StringComparison.OrdinalIgnoreCase))
         {
             CrashLog.Step($"call signal received type={signal.Type} from={fromUsername} active={_active is not null}");
         }
 
         if (_active is null ||
             !string.Equals(_active.CallId, signal.CallId, StringComparison.Ordinal) ||
-            !string.Equals(_active.PeerUserId, fromUserId, StringComparison.Ordinal))
+            (!_active.IsGroup && !string.Equals(_active.PeerUserId, fromUserId, StringComparison.Ordinal)))
         {
             return;
         }

@@ -38,9 +38,9 @@
 
         <!-- Шапка: тип, название, кнопки -->
         <Grid Grid.Row="0"
-              ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto"
-              ColumnSpacing="4"
-              Padding="8,8"
+              ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+              ColumnSpacing="2"
+              Padding="6,8"
               BackgroundColor="{DynamicResource Surface}">
             <Border Grid.Column="0"
                     WidthRequest="42"
@@ -60,7 +60,7 @@
             <VerticalStackLayout Grid.Column="1"
                                  Spacing="2"
                                  Margin="4,0,0,0"
-                                 MinimumWidthRequest="110"
+                                 MinimumWidthRequest="60"
                                  VerticalOptions="Center">
                 <VerticalStackLayout.GestureRecognizers>
                     <TapGestureRecognizer Tapped="OnHeaderTapped" />
@@ -118,6 +118,13 @@
                     Style="{DynamicResource IconButton}"
                     Clicked="OnSwitchSpaceClicked"
                     ToolTipProperties.Text="{DynamicResource s_forum_switch}" />
+            <Button Grid.Column="8"
+                    x:Name="CallSpaceButton"
+                    Text="📞"
+                    FontSize="16"
+                    Style="{DynamicResource IconButton}"
+                    Clicked="OnCallSpaceClicked"
+                    ToolTipProperties.Text="{DynamicResource call_group}" />
         </Grid>
 
         <!-- Список тем форума: левая панель на ПК, открывается кнопкой 🧵 -->

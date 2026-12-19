@@ -24,6 +24,7 @@ namespace SecureChat.App.Pages;
 public partial class SpaceChatPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
+    private readonly CallService _calls = AppServices.Get<CallService>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly ChatService _chatService = AppServices.Get<ChatService>();
     private readonly Dictionary<string, (PollVoteData Data, string Voter)> _spaceVotes = new();
@@ -1476,6 +1477,63 @@ KeyWaitBanner.IsVisible = false;
         catch (Exception ex)
         {
             await this.ShowErrorAsync(ex);
+        }
+    }
+
+    private async void OnCallSpaceClicked(object sender, EventArgs e)
+    {
+        var selfId = AppServices.Get<AppSession>().User?.Id ?? _myUserId ?? string.Empty;
+        var members = _members
+            .Where(member => !string.IsNullOrWhiteSpace(member.UserId) &&
+                             !string.Equals(member.UserId, selfId, StringComparison.Ordinal))
+            .GroupBy(member => member.UserId, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .ToList();
+        if (members.Count == 0)
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("call_no_members", "В пространстве пока нет других участников."),
+                Loc.T("common_ok", "ОК"));
+            return;
+        }
+
+        var audio = Loc.T("call_audio", "Аудиозвонок");
+        var video = Loc.T("call_video", "Видеозвонок");
+        var choice = await DisplayActionSheet(
+            Loc.T("call_group", "Групповой звонок"),
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            audio,
+            video);
+        if (string.IsNullOrWhiteSpace(choice) || choice == Loc.T("common_cancel", "Отмена"))
+        {
+            return;
+        }
+
+        var invitees = members
+            .Take(7)
+            .Select(member => new CallParticipant
+            {
+                UserId = member.UserId,
+                Username = member.Username
+            })
+            .ToList();
+        if (members.Count > 7)
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("call_group_limit", "В групповом звонке может участвовать до 8 человек. Приглашены первые 7 участников."),
+                Loc.T("common_ok", "ОК"));
+        }
+
+        var ok = await _calls.StartGroupCallAsync(_spaceName, invitees, video: choice == video);
+        if (!ok)
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("call_no_connection", "Нет соединения с сервером."),
+                Loc.T("common_ok", "ОК"));
         }
     }
 
