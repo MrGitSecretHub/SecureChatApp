@@ -1434,5 +1434,7 @@
   "call_lbl_flip": "पलटें",
   "call_lbl_end": "समाप्त",
   "call_pip": "विंडो",
-  "call_pip_restore": "पुनर्स्थापित करें"
+  "call_pip_restore": "पुनर्स्थापित करें",
+  "call_lbl_video": "वीडियो",
+  "call_lbl_reaction": "प्रतिक्रिया"
 }

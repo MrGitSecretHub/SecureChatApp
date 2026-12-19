@@ -9,6 +9,10 @@ namespace SecureChat.App.Pages;
 public partial class CallPage : ContentPage
 {
     private static readonly JsonSerializerOptions WebJsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly HashSet<string> AllowedReactions = new(StringComparer.Ordinal)
+    {
+        "❤️", "👍", "😂", "👏", "😮", "🎉", "🙏"
+    };
 
     private readonly CallSession _session;
     private readonly bool _isIncoming;
@@ -323,6 +327,10 @@ public partial class CallPage : ContentPage
                 await ShowEndedAsync(Loc.T("call_ended", "Звонок завершён."));
                 break;
 
+            case "reaction" when !string.IsNullOrEmpty(signal.Emoji) && AllowedReactions.Contains(signal.Emoji):
+                await SendWebCommandAsync(new { type = "reaction", emoji = signal.Emoji });
+                break;
+
             case "offer":
             case "answer":
             case "ice":
@@ -466,6 +474,8 @@ public partial class CallPage : ContentPage
                 mic = Loc.T("call_lbl_mic", "Микрофон"),
                 speaker = Loc.T("call_lbl_speaker", "Динамик"),
                 camera = Loc.T("call_lbl_camera", "Камера"),
+                video = Loc.T("call_lbl_video", "Видео"),
+                reaction = Loc.T("call_lbl_reaction", "Реакция"),
                 flip = Loc.T("call_lbl_flip", "Поворот"),
                 speakerTitle = Loc.T("call_lbl_speaker", "Динамик")
             };
@@ -569,6 +579,24 @@ public partial class CallPage : ContentPage
                     {
                         _speakerEnabled = enabledElement.GetBoolean();
                         ApplySpeakerphone(_speakerEnabled);
+                    }
+
+                    break;
+                }
+
+                case "reaction":
+                {
+                    var emoji = root.TryGetProperty("emoji", out var emojiElement)
+                        ? emojiElement.GetString()
+                        : null;
+                    if (!string.IsNullOrEmpty(emoji) && AllowedReactions.Contains(emoji))
+                    {
+                        await _callService.SendSignalAsync(_session.PeerUserId, new
+                        {
+                            type = "reaction",
+                            callId = _session.CallId,
+                            emoji
+                        });
                     }
 
                     break;

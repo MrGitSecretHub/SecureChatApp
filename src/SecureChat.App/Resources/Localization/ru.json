@@ -1434,5 +1434,7 @@
   "call_lbl_flip": "Поворот",
   "call_lbl_end": "Завершить",
   "call_pip": "В окно",
-  "call_pip_restore": "Развернуть"
+  "call_pip_restore": "Развернуть",
+  "call_lbl_video": "Видео",
+  "call_lbl_reaction": "Реакция"
 }

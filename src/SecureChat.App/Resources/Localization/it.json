@@ -1434,5 +1434,7 @@
   "call_lbl_flip": "Ruota",
   "call_lbl_end": "Termina",
   "call_pip": "In finestra",
-  "call_pip_restore": "Ripristina"
+  "call_pip_restore": "Ripristina",
+  "call_lbl_video": "Video",
+  "call_lbl_reaction": "Reazione"
 }

@@ -1434,5 +1434,7 @@
   "call_lbl_flip": "تدوير",
   "call_lbl_end": "إنهاء",
   "call_pip": "نافذة",
-  "call_pip_restore": "استعادة"
+  "call_pip_restore": "استعادة",
+  "call_lbl_video": "فيديو",
+  "call_lbl_reaction": "تفاعل"
 }

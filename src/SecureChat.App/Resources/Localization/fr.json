@@ -1434,5 +1434,7 @@
   "call_lbl_flip": "Pivoter",
   "call_lbl_end": "Raccrocher",
   "call_pip": "Fenêtre",
-  "call_pip_restore": "Agrandir"
+  "call_pip_restore": "Agrandir",
+  "call_lbl_video": "Vidéo",
+  "call_lbl_reaction": "Réaction"
 }

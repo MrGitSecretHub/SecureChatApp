@@ -1434,5 +1434,7 @@
   "call_lbl_flip": "Çevir",
   "call_lbl_end": "Bitir",
   "call_pip": "Pencere",
-  "call_pip_restore": "Geri yükle"
+  "call_pip_restore": "Geri yükle",
+  "call_lbl_video": "Video",
+  "call_lbl_reaction": "Tepki"
 }

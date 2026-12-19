@@ -20,6 +20,7 @@ public sealed class CallSignalMessage
     public bool Video { get; set; }
     public JsonElement? Sdp { get; set; }
     public JsonElement? Candidate { get; set; }
+    public string Emoji { get; set; } = string.Empty;
 }
 
 /// <summary>

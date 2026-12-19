@@ -1434,5 +1434,7 @@
   "call_lbl_flip": "Drehen",
   "call_lbl_end": "Beenden",
   "call_pip": "Schweben",
-  "call_pip_restore": "Wiederherstellen"
+  "call_pip_restore": "Wiederherstellen",
+  "call_lbl_video": "Video",
+  "call_lbl_reaction": "Reaktion"
 }

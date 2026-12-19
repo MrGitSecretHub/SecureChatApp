@@ -52,23 +52,47 @@ public static class CallHtml
   #pname { font-size: 22px; font-weight: 650; }
   #pstatus { font-size: 13px; opacity: .76; }
 
-  #controls { position: fixed; left: 50%; bottom: calc(22px + env(safe-area-inset-bottom));
+  #controls { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom));
     transform: translateX(-50%); z-index: 6; display: flex; align-items: flex-start; justify-content: center;
-    gap: 6px; padding: 10px 10px 8px; border-radius: 26px;
+    gap: 4px; padding: 8px 8px 7px; border-radius: 24px;
     background: rgba(15, 23, 36, .74); border: 1px solid rgba(255,255,255,.10);
-    box-shadow: 0 14px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px); max-width: calc(100vw - 12px); }
-  .ctrl { display: flex; flex-direction: column; align-items: center; gap: 5px; border: 0; padding: 0;
-    background: transparent; color: #fff; width: 50px; cursor: pointer; font-family: inherit; }
-  .ctrl .circle { width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center;
+    box-shadow: 0 14px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px); max-width: calc(100vw - 8px); }
+  .ctrl { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0; padding: 0;
+    background: transparent; color: #fff; width: 44px; cursor: pointer; font-family: inherit; }
+  .ctrl .circle { width: 42px; height: 42px; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; background: rgba(255,255,255,.14); transition: background .15s ease, transform .1s ease;
     color: #fff; }
   .ctrl:active .circle { transform: scale(.94); }
-  .ctrl .lbl { font-size: 9.5px; line-height: 1.12; opacity: .84; max-width: 56px; text-align: center;
+  .ctrl .lbl { font-size: 9px; line-height: 1.1; opacity: .84; max-width: 48px; text-align: center;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ctrl svg { width: 22px; height: 22px; fill: currentColor; display: block; }
+  .ctrl svg { width: 20px; height: 20px; fill: currentColor; display: block; }
   .ctrl.off .circle { background: #d94646; }
   .ctrl.active .circle { background: #2f855a; }
-  .ctrl.end .circle { background: #e53e3e; width: 50px; height: 50px; }
+  .ctrl.end .circle { background: #e53e3e; width: 44px; height: 44px; }
+  @media (min-width: 600px) {
+    #controls { bottom: calc(24px + env(safe-area-inset-bottom)); gap: 10px; padding: 12px 16px 10px; border-radius: 28px; }
+    .ctrl { width: 58px; gap: 6px; }
+    .ctrl .circle { width: 50px; height: 50px; }
+    .ctrl .lbl { font-size: 10.5px; max-width: 64px; }
+    .ctrl svg { width: 24px; height: 24px; }
+    .ctrl.end .circle { width: 54px; height: 54px; }
+  }
+  #reactionPanel { position: fixed; left: 50%; bottom: calc(102px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 7; display: none; gap: 6px; padding: 8px 10px; border-radius: 24px;
+    background: rgba(15, 23, 36, .88); border: 1px solid rgba(255,255,255,.12);
+    box-shadow: 0 12px 32px rgba(0,0,0,.5); backdrop-filter: blur(16px); max-width: calc(100vw - 16px); }
+  #reactionPanel.open { display: flex; }
+  .react-btn { border: 0; background: transparent; font-size: 25px; padding: 4px 5px; cursor: pointer;
+    border-radius: 50%; transition: transform .12s ease, background .12s ease; line-height: 1; }
+  .react-btn:active { transform: scale(1.25); background: rgba(255,255,255,.12); }
+  #reactionsLayer { position: fixed; inset: 0; pointer-events: none; z-index: 5; overflow: hidden; }
+  .float-reaction { position: absolute; bottom: 130px; font-size: 38px; filter: drop-shadow(0 4px 8px rgba(0,0,0,.45));
+    animation: floatUp 2.6s ease-out forwards; }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translateY(24px) scale(.55); }
+    14% { opacity: 1; transform: translateY(0) scale(1.15); }
+    100% { opacity: 0; transform: translateY(-200px) scale(1.02); }
+  }
   audio { display: none; }
 </style>
 </head>
@@ -94,6 +118,17 @@ public static class CallHtml
   <div id="pstatus"></div>
 </div>
 
+<div id="reactionsLayer"></div>
+<div id="reactionPanel">
+  <button class="react-btn" type="button" data-emoji="❤️">❤️</button>
+  <button class="react-btn" type="button" data-emoji="👍">👍</button>
+  <button class="react-btn" type="button" data-emoji="😂">😂</button>
+  <button class="react-btn" type="button" data-emoji="👏">👏</button>
+  <button class="react-btn" type="button" data-emoji="😮">😮</button>
+  <button class="react-btn" type="button" data-emoji="🎉">🎉</button>
+  <button class="react-btn" type="button" data-emoji="🙏">🙏</button>
+</div>
+
 <div id="controls">
   <button class="ctrl" id="muteBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></span>
@@ -110,6 +145,10 @@ public static class CallHtml
   <button class="ctrl" id="flipBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M7 7h10l-3-3 1.4-1.4L20.8 8l-5.4 5.4L14 12l3-3H7V7zm10 10H7l3 3-1.4 1.4L3.2 16l5.4-5.4L10 12l-3 3h10v2z"/></svg></span>
     <span class="lbl" id="flipBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="reactionBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.03 0 3.76-1.24 4.5-3h-9c.74 1.76 2.47 3 4.5 3z"/></svg></span>
+    <span class="lbl" id="reactionBtn_lbl"></span>
   </button>
   <button class="ctrl" id="pipBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M19 11h-8v6h8v-6zm4 8V4c0-1.1-.9-2-2-2H3c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.02h18v14.99z"/></svg></span>
@@ -136,6 +175,7 @@ public static class CallHtml
   let speakerAvailable = false;
   let facing = 'user';
   let pipActive = false;
+  let remoteHasVideo = false;
   let connectedAt = 0;
   let timerHandle = null;
   const pending = [];
@@ -167,8 +207,8 @@ public static class CallHtml
   function applyLabels() {
     setLabel('muteBtn', labels.mic || 'Микрофон');
     setLabel('speakerBtn', labels.speaker || 'Динамик');
-    setLabel('camBtn', labels.camera || 'Камера');
     setLabel('flipBtn', labels.flip || 'Поворот');
+    setLabel('reactionBtn', labels.reaction || 'Реакция');
     setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
     setLabel('endBtn', labels.endShort || 'Завершить');
     updateControls();
@@ -185,26 +225,30 @@ public static class CallHtml
     speaker.title = labels.speakerTitle || 'Speaker';
 
     const cam = $('camBtn');
-    cam.style.display = videoCall ? '' : 'none';
-    cam.classList.toggle('off', camOff);
-    cam.title = camOff ? (labels.cameraOn || 'Camera on') : (labels.cameraOff || 'Camera off');
+    cam.style.display = '';
+    cam.classList.toggle('off', videoCall && camOff);
+    setLabel('camBtn', videoCall ? (labels.camera || 'Камера') : (labels.video || 'Видео'));
+    cam.title = !videoCall
+      ? (labels.video || 'Turn on video')
+      : (camOff ? (labels.cameraOn || 'Camera on') : (labels.cameraOff || 'Camera off'));
 
     const flip = $('flipBtn');
     flip.style.display = videoCall ? '' : 'none';
     flip.title = labels.flip || 'Flip camera';
+
+    const reaction = $('reactionBtn');
+    reaction.style.display = '';
 
     const pip = $('pipBtn');
     pip.classList.toggle('active', pipActive);
     pip.title = pipActive ? (labels.restore || 'Restore') : (labels.pip || 'Picture in picture');
 
     $('endBtn').title = labels.end || 'End';
-    if (!videoCall) {
-      $('local').style.display = 'none';
-    }
-    if (videoCall) {
-      $('placeholder').style.display = remoteStream ? 'none' : 'flex';
-    } else {
-      $('placeholder').style.display = 'flex';
+    const hasLocalVideo = !!localStream && localStream.getVideoTracks().length > 0 && !camOff;
+    $('local').style.display = videoCall && hasLocalVideo ? 'block' : 'none';
+    $('placeholder').style.display = remoteHasVideo ? 'none' : 'flex';
+    if (!remoteHasVideo) {
+      $('remote').style.display = 'none';
     }
   }
 
@@ -244,20 +288,24 @@ public static class CallHtml
 
   function attachRemoteStream() {
     if (!remoteStream) return;
-    if (videoCall) {
+    if (remoteHasVideo) {
+      videoCall = true;
       const remote = $('remote');
       if (remote.srcObject !== remoteStream) {
         remote.srcObject = remoteStream;
         remote.style.display = 'block';
         tryPlay(remote);
       }
+      $('remoteAudio').srcObject = null;
       $('placeholder').style.display = 'none';
+      updateControls();
     } else {
       const audio = $('remoteAudio');
       if (audio.srcObject !== remoteStream) {
         audio.srcObject = remoteStream;
         tryPlay(audio);
       }
+      $('remote').style.display = 'none';
       $('placeholder').style.display = 'flex';
     }
   }
@@ -280,6 +328,7 @@ public static class CallHtml
 
       pc = new RTCPeerConnection({ iceServers: config.iceServers || [] });
       pc.ontrack = (event) => {
+        if (event.track && event.track.kind === 'video') remoteHasVideo = true;
         if (event.streams && event.streams[0]) {
           remoteStream = event.streams[0];
         } else if (event.track) {
@@ -345,6 +394,7 @@ public static class CallHtml
       speakerOn = !!msg.speaker;
       facing = 'user';
       pipActive = false;
+      remoteHasVideo = false;
       connectedAt = 0;
       stopTimer();
       $('timer').textContent = '00:00';
@@ -399,10 +449,50 @@ public static class CallHtml
       return;
     }
 
+    if (msg.type === 'reaction') {
+      showReaction(msg.emoji);
+      return;
+    }
+
     if (msg.type === 'labels') {
       labels = msg.labels || labels;
       applyLabels();
     }
+  }
+
+  async function startLocalVideo() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
+      const track = stream.getVideoTracks()[0];
+      localStream.addTrack(track);
+      $('local').srcObject = localStream;
+      $('local').style.transform = facing === 'environment' ? 'none' : 'scaleX(-1)';
+      videoCall = true;
+      camOff = false;
+      if (pc) {
+        pc.addTrack(track, localStream);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendToApp({
+          type: 'localDescription',
+          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+        });
+      }
+      updateControls();
+    } catch (err) {
+      sendToApp({ type: 'error', message: String(err && err.message || err) });
+    }
+  }
+
+  function showReaction(emoji) {
+    if (!emoji) return;
+    const layer = $('reactionsLayer');
+    const span = document.createElement('span');
+    span.className = 'float-reaction';
+    span.textContent = emoji;
+    span.style.left = (36 + Math.random() * 28) + '%';
+    layer.appendChild(span);
+    setTimeout(() => { try { span.remove(); } catch (e) { } }, 2700);
   }
 
   function closeMedia() {
@@ -435,11 +525,15 @@ public static class CallHtml
     sendToApp({ type: 'speaker', enabled: speakerOn });
   });
 
-  $('camBtn').addEventListener('click', () => {
-    if (!localStream || !videoCall) return;
+  $('camBtn').addEventListener('click', async () => {
+    if (!localStream) return;
+    if (!videoCall) {
+      await startLocalVideo();
+      return;
+    }
+
     camOff = !camOff;
     localStream.getVideoTracks().forEach(t => { t.enabled = !camOff; });
-    $('local').style.display = camOff ? 'none' : 'block';
     updateControls();
   });
 
@@ -463,6 +557,28 @@ public static class CallHtml
       $('local').style.transform = facing === 'environment' ? 'none' : 'scaleX(-1)';
     } catch (e) {
       // Второй камеры может не быть.
+    }
+  });
+
+  $('reactionBtn').addEventListener('click', () => {
+    $('reactionPanel').classList.toggle('open');
+  });
+
+  document.querySelectorAll('.react-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const emoji = btn.getAttribute('data-emoji') || '';
+      $('reactionPanel').classList.remove('open');
+      if (!emoji) return;
+      showReaction(emoji);
+      sendToApp({ type: 'reaction', emoji: emoji });
+    });
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    const target = e.target;
+    if (!(target instanceof Element)) return;
+    if (!target.closest('#reactionPanel') && !target.closest('#reactionBtn')) {
+      $('reactionPanel').classList.remove('open');
     }
   });
 

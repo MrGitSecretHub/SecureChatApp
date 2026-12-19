@@ -1434,5 +1434,7 @@
   "call_lbl_flip": "Girar",
   "call_lbl_end": "Finalizar",
   "call_pip": "Flotar",
-  "call_pip_restore": "Restaurar"
+  "call_pip_restore": "Restaurar",
+  "call_lbl_video": "Vídeo",
+  "call_lbl_reaction": "Reacción"
 }
