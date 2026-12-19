@@ -1576,6 +1576,75 @@ public sealed class LocalStore
         }
     }
 
+    /// <summary>Локальные записи о звонках из указанной переписки.</summary>
+    public async Task<IReadOnlyList<StoredMessage>> GetCallLogMessagesAsync(string username)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return Array.Empty<StoredMessage>();
+            }
+
+            return conversation.Messages
+                .Where(item => item.Kind == SecureChat.Core.Contracts.MessageKinds.Call)
+                .Select(CloneMessage)
+                .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Удаляет перенесённые записи о звонках и пересчитывает превью чата.</summary>
+    public async Task<bool> RemoveCallLogMessagesAsync(
+        string username,
+        IReadOnlyCollection<string> messageIds)
+    {
+        if (messageIds is null || messageIds.Count == 0)
+        {
+            return false;
+        }
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            var ids = new HashSet<string>(messageIds, StringComparer.Ordinal);
+            var removed = conversation.Messages.RemoveAll(item =>
+                item.Kind == SecureChat.Core.Contracts.MessageKinds.Call &&
+                ids.Contains(item.Id)) > 0;
+            if (!removed)
+            {
+                return false;
+            }
+
+            var latest = conversation.Messages
+                .Where(item => !item.IsDraft &&
+                               item.Kind != SecureChat.Core.Contracts.MessageKinds.PollVote)
+                .OrderByDescending(item => item.SentAtUnixMs)
+                .FirstOrDefault();
+            conversation.LastMessage = latest is null ? string.Empty : PreviewFor(latest);
+            conversation.LastMessageAtUnixMs = latest?.SentAtUnixMs ?? 0;
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     /// <summary>
     /// Обновляет текст локальной записи (используется для служебных
     /// сообщений о звонках: «идёт вызов» → «завершён»/«пропущен»).

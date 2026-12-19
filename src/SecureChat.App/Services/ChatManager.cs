@@ -150,6 +150,7 @@ public sealed class ChatManager
         // Не позволяем кэшу вложений расти бесконечно (лимит 500 МБ).
         _ = _localStore.TrimMediaCacheAsync(500L * 1024 * 1024);
         AppServices.Get<NtfyPushService>().Start();
+        _ = AppServices.Get<CallLogService>().MigrateLegacyGroupLogsAsync();
         await RefreshMuteCacheAsync();
 
         IsOffline = _session.RestoredOffline;
@@ -852,7 +853,8 @@ public sealed class ChatManager
     public async Task<(StoredMessage Message, string Username)?> UpsertCallLogAsync(
         string? peerUsername,
         string text,
-        string? existingMessageId = null)
+        string? existingMessageId = null,
+        string? peerUserId = null)
     {
         try
         {
@@ -870,6 +872,30 @@ public sealed class ChatManager
                             _session.Token!,
                             peerUsername);
                         conversation = await _localStore.AddOrUpdateContactAsync(profile);
+                    }
+                    catch
+                    {
+                        conversation = null;
+                    }
+                }
+
+                // Если профиль не получен (например, нет сети), всё равно
+                // заводим личный чат с вызывающим, чтобы история звонка не
+                // оказалась в «Избранном». Ключи подтянутся при открытии чата.
+                if (conversation is null &&
+                    !string.IsNullOrWhiteSpace(peerUserId))
+                {
+                    try
+                    {
+                        conversation = await _localStore.AddOrUpdateContactAsync(new UserProfileDto
+                        {
+                            Id = peerUserId!,
+                            Username = peerUsername,
+                            EncryptionPublicKey = string.Empty,
+                            SigningPublicKey = string.Empty,
+                            Fingerprint = string.Empty,
+                            CreatedAt = DateTimeOffset.UtcNow
+                        });
                     }
                     catch
                     {
@@ -925,6 +951,19 @@ public sealed class ChatManager
         }
 
         return null;
+    }
+
+    /// <summary>Локальные записи о звонках в переписке (для миграции старых записей).</summary>
+    public Task<IReadOnlyList<StoredMessage>> GetLocalCallLogsAsync(string username) =>
+        _localStore.GetCallLogMessagesAsync(username);
+
+    /// <summary>Удаляет перенесённые записи о звонках и уведомляет список чатов.</summary>
+    public async Task RemoveLocalCallLogsAsync(string username, IReadOnlyCollection<string> messageIds)
+    {
+        if (await _localStore.RemoveCallLogMessagesAsync(username, messageIds))
+        {
+            ConversationsChanged?.Invoke();
+        }
     }
 
     /// <summary>Сообщения в «Избранном» хранятся только на устройстве и на сервер не уходят.</summary>

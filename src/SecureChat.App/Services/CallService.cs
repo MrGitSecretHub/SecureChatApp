@@ -112,7 +112,11 @@ public sealed class CallService
 
         try
         {
-            await _callLogs.BeginOutgoingAsync(session.CallId, peerUsername, video);
+            await _callLogs.BeginOutgoingAsync(
+                session.CallId,
+                peerUsername,
+                video,
+                peerUserId: peerUserId);
             await MainThread.InvokeOnMainThreadAsync(() => PushCallPageAsync(new CallPage(session, isIncoming: false)));
             return true;
         }
@@ -467,7 +471,8 @@ public sealed class CallService
                     isGroupInvite,
                     signal.GroupTitle,
                     isGroupInvite ? signal.SpaceId : null,
-                    isGroupInvite ? signal.TopicId : null);
+                    isGroupInvite ? signal.TopicId : null,
+                    isGroupInvite ? null : fromUserId);
                 _ = SendSignalAsync(fromUserId, new
                 {
                     type = isGroupInvite ? "groupBusy" : "busy",
@@ -499,7 +504,8 @@ public sealed class CallService
                         isGroupInvite,
                         signal.GroupTitle,
                         isGroupInvite ? signal.SpaceId : null,
-                        isGroupInvite ? signal.TopicId : null);
+                        isGroupInvite ? signal.TopicId : null,
+                        isGroupInvite ? null : fromUserId);
                 }
 
                 _ = SendSignalAsync(fromUserId, new
@@ -532,7 +538,8 @@ public sealed class CallService
                 isGroupInvite,
                 signal.GroupTitle,
                 isGroupInvite ? signal.SpaceId : null,
-                isGroupInvite ? signal.TopicId : null);
+                isGroupInvite ? signal.TopicId : null,
+                isGroupInvite ? null : fromUserId);
             if (_active is null ||
                 !string.Equals(_active.CallId, session.CallId, StringComparison.Ordinal))
             {

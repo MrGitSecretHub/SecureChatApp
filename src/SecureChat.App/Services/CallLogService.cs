@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 
 namespace SecureChat.App.Services;
@@ -126,8 +127,9 @@ public sealed class CallLogService
     private sealed class CallState
     {
         public string? PeerUsername { get; init; }
+        public string? PeerUserId { get; init; }
         public string? StoredUsername { get; set; }
-        public string? SpaceId { get; init; }
+        public string? SpaceId { get; set; }
         public string? TopicId { get; init; }
         public string MessageId { get; set; } = string.Empty;
         public CallLogData Data { get; set; } = new();
@@ -139,6 +141,9 @@ public sealed class CallLogService
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, CallState> _calls = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _spaceTitleCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private int _migratingLegacy;
 
     /// <summary>Локальная запись о групповом звонке создана/обновлена в пространстве.</summary>
     public event Action<string, StoredSpaceCallLog>? SpaceCallLogChanged;
@@ -150,8 +155,9 @@ public sealed class CallLogService
         bool group = false,
         string groupTitle = "",
         string? spaceId = null,
-        string? topicId = null) =>
-        BeginAsync(callId, peerUsername, video, group, groupTitle, outgoing: true, spaceId, topicId);
+        string? topicId = null,
+        string? peerUserId = null) =>
+        BeginAsync(callId, peerUsername, video, group, groupTitle, outgoing: true, spaceId, topicId, peerUserId);
 
     public Task BeginIncomingAsync(
         string callId,
@@ -160,8 +166,9 @@ public sealed class CallLogService
         bool group = false,
         string groupTitle = "",
         string? spaceId = null,
-        string? topicId = null) =>
-        BeginAsync(callId, peerUsername, video, group, groupTitle, outgoing: false, spaceId, topicId);
+        string? topicId = null,
+        string? peerUserId = null) =>
+        BeginAsync(callId, peerUsername, video, group, groupTitle, outgoing: false, spaceId, topicId, peerUserId);
 
     private async Task BeginAsync(
         string callId,
@@ -171,7 +178,8 @@ public sealed class CallLogService
         string groupTitle,
         bool outgoing,
         string? spaceId,
-        string? topicId)
+        string? topicId,
+        string? peerUserId)
     {
         if (string.IsNullOrWhiteSpace(callId))
         {
@@ -189,6 +197,7 @@ public sealed class CallLogService
             var state = new CallState
             {
                 PeerUsername = group ? null : peerUsername,
+                PeerUserId = group ? null : peerUserId,
                 SpaceId = group && !string.IsNullOrWhiteSpace(spaceId) ? spaceId : null,
                 TopicId = group ? topicId : null,
                 Data = new CallLogData
@@ -218,7 +227,8 @@ public sealed class CallLogService
         bool group = false,
         string groupTitle = "",
         string? spaceId = null,
-        string? topicId = null)
+        string? topicId = null,
+        string? peerUserId = null)
     {
         await _gate.WaitAsync();
         try
@@ -233,6 +243,7 @@ public sealed class CallLogService
             var state = new CallState
             {
                 PeerUsername = group ? null : peerUsername,
+                PeerUserId = group ? null : peerUserId,
                 SpaceId = group && !string.IsNullOrWhiteSpace(spaceId) ? spaceId : null,
                 TopicId = group ? topicId : null,
                 Data = new CallLogData
@@ -335,6 +346,13 @@ public sealed class CallLogService
         try
         {
             var text = JsonSerializer.Serialize(state.Data, JsonOptions);
+            if (state.Data.Group &&
+                string.IsNullOrWhiteSpace(state.SpaceId) &&
+                !string.IsNullOrWhiteSpace(state.Data.GroupTitle))
+            {
+                state.SpaceId = await ResolveSpaceIdByTitleAsync(state.Data.GroupTitle);
+            }
+
             if (state.Data.Group && !string.IsNullOrWhiteSpace(state.SpaceId))
             {
                 if (string.IsNullOrWhiteSpace(state.MessageId))
@@ -355,7 +373,8 @@ public sealed class CallLogService
             var result = await _chatManager.UpsertCallLogAsync(
                 string.IsNullOrWhiteSpace(state.StoredUsername) ? state.PeerUsername : state.StoredUsername,
                 text,
-                string.IsNullOrWhiteSpace(state.MessageId) ? null : state.MessageId);
+                string.IsNullOrWhiteSpace(state.MessageId) ? null : state.MessageId,
+                state.PeerUserId);
             if (result is not null)
             {
                 state.MessageId = result.Value.Message.Id;
@@ -365,6 +384,118 @@ public sealed class CallLogService
         catch
         {
             // Запись звонка не должна ломать сам звонок.
+        }
+    }
+
+    /// <summary>
+    /// Находит пространство по названию (для приглашений от старых клиентов,
+    /// где ещё не передавался spaceId). Кэширует результат по названию.
+    /// </summary>
+    private async Task<string?> ResolveSpaceIdByTitleAsync(string groupTitle)
+    {
+        var title = groupTitle?.Trim() ?? string.Empty;
+        if (title.Length == 0)
+        {
+            return null;
+        }
+
+        if (_spaceTitleCache.TryGetValue(title, out var cached))
+        {
+            return cached;
+        }
+
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var spaces = await AppServices.Get<SpaceService>().ListAsync(cts.Token);
+            var match = spaces.FirstOrDefault(space =>
+                            string.Equals(space.Name?.Trim(), title, StringComparison.OrdinalIgnoreCase))
+                        ?? spaces.FirstOrDefault(space =>
+                            !string.IsNullOrWhiteSpace(space.Name) &&
+                            (space.Name.Contains(title, StringComparison.OrdinalIgnoreCase) ||
+                             title.Contains(space.Name.Trim(), StringComparison.OrdinalIgnoreCase)));
+            if (match is not null && !string.IsNullOrWhiteSpace(match.Id))
+            {
+                _spaceTitleCache[title] = match.Id;
+                return match.Id;
+            }
+        }
+        catch
+        {
+            // Нет сети/хаба — попробуем определить пространство позже.
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Переносит старые групповые записи из «Избранного» в пространства,
+    /// определённые по названию (записи 3.8.0/3.8.1 без spaceId).
+    /// </summary>
+    public async Task MigrateLegacyGroupLogsAsync()
+    {
+        if (Interlocked.Exchange(ref _migratingLegacy, 1) == 1)
+        {
+            return;
+        }
+
+        try
+        {
+            var self = await _chatManager.GetOrCreateSelfConversationAsync();
+            var messages = await _chatManager.GetLocalCallLogsAsync(self.Username);
+            if (messages.Count == 0)
+            {
+                return;
+            }
+
+            var movedIds = new List<string>();
+            foreach (var message in messages)
+            {
+                CallLogData? data;
+                try
+                {
+                    data = JsonSerializer.Deserialize<CallLogData>(message.Text, JsonOptions);
+                }
+                catch (JsonException)
+                {
+                    continue;
+                }
+
+                if (data is null ||
+                    !data.Group ||
+                    string.IsNullOrWhiteSpace(data.GroupTitle))
+                {
+                    continue;
+                }
+
+                var spaceId = await ResolveSpaceIdByTitleAsync(data.GroupTitle);
+                if (string.IsNullOrWhiteSpace(spaceId))
+                {
+                    continue;
+                }
+
+                var stored = await _localStore.UpsertSpaceCallLogAsync(
+                    spaceId,
+                    null,
+                    message.Id,
+                    message.SentAtUnixMs,
+                    message.Text);
+                SpaceCallLogChanged?.Invoke(spaceId, stored);
+                movedIds.Add(message.Id);
+            }
+
+            if (movedIds.Count > 0)
+            {
+                await _chatManager.RemoveLocalCallLogsAsync(self.Username, movedIds);
+            }
+        }
+        catch
+        {
+            // Миграция истории звонков не должна мешать работе приложения.
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _migratingLegacy, 0);
         }
     }
 }

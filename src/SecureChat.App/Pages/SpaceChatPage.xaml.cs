@@ -214,6 +214,7 @@ public partial class SpaceChatPage : ContentPage
 
         AppServices.Get<AppSession>().AppearanceChanged += OnAppearanceChanged;
         _chat.ConnectionStateChanged += OnConnectionStateChanged;
+        _ = _callLogs.MigrateLegacyGroupLogsAsync();
         RefreshSenderNameColors();
         ApplySpaceWallpaper();
         if (_skipNextLoad)
