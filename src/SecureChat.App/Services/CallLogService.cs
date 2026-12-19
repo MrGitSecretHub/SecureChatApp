@@ -127,6 +127,8 @@ public sealed class CallLogService
     {
         public string? PeerUsername { get; init; }
         public string? StoredUsername { get; set; }
+        public string? SpaceId { get; init; }
+        public string? TopicId { get; init; }
         public string MessageId { get; set; } = string.Empty;
         public CallLogData Data { get; set; } = new();
         public long ConnectedAtMs { get; set; }
@@ -134,24 +136,32 @@ public sealed class CallLogService
     }
 
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
+    private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<string, CallState> _calls = new(StringComparer.Ordinal);
+
+    /// <summary>Локальная запись о групповом звонке создана/обновлена в пространстве.</summary>
+    public event Action<string, StoredSpaceCallLog>? SpaceCallLogChanged;
 
     public Task BeginOutgoingAsync(
         string callId,
         string? peerUsername,
         bool video,
         bool group = false,
-        string groupTitle = "") =>
-        BeginAsync(callId, peerUsername, video, group, groupTitle, outgoing: true);
+        string groupTitle = "",
+        string? spaceId = null,
+        string? topicId = null) =>
+        BeginAsync(callId, peerUsername, video, group, groupTitle, outgoing: true, spaceId, topicId);
 
     public Task BeginIncomingAsync(
         string callId,
         string? peerUsername,
         bool video,
         bool group = false,
-        string groupTitle = "") =>
-        BeginAsync(callId, peerUsername, video, group, groupTitle, outgoing: false);
+        string groupTitle = "",
+        string? spaceId = null,
+        string? topicId = null) =>
+        BeginAsync(callId, peerUsername, video, group, groupTitle, outgoing: false, spaceId, topicId);
 
     private async Task BeginAsync(
         string callId,
@@ -159,7 +169,9 @@ public sealed class CallLogService
         bool video,
         bool group,
         string groupTitle,
-        bool outgoing)
+        bool outgoing,
+        string? spaceId,
+        string? topicId)
     {
         if (string.IsNullOrWhiteSpace(callId))
         {
@@ -177,6 +189,8 @@ public sealed class CallLogService
             var state = new CallState
             {
                 PeerUsername = group ? null : peerUsername,
+                SpaceId = group && !string.IsNullOrWhiteSpace(spaceId) ? spaceId : null,
+                TopicId = group ? topicId : null,
                 Data = new CallLogData
                 {
                     Outcome = outgoing ? "outgoing_ringing" : "incoming_ringing",
@@ -202,7 +216,9 @@ public sealed class CallLogService
         string? peerUsername,
         bool video,
         bool group = false,
-        string groupTitle = "")
+        string groupTitle = "",
+        string? spaceId = null,
+        string? topicId = null)
     {
         await _gate.WaitAsync();
         try
@@ -217,6 +233,8 @@ public sealed class CallLogService
             var state = new CallState
             {
                 PeerUsername = group ? null : peerUsername,
+                SpaceId = group && !string.IsNullOrWhiteSpace(spaceId) ? spaceId : null,
+                TopicId = group ? topicId : null,
                 Data = new CallLogData
                 {
                     Outcome = "missed",
@@ -317,6 +335,23 @@ public sealed class CallLogService
         try
         {
             var text = JsonSerializer.Serialize(state.Data, JsonOptions);
+            if (state.Data.Group && !string.IsNullOrWhiteSpace(state.SpaceId))
+            {
+                if (string.IsNullOrWhiteSpace(state.MessageId))
+                {
+                    state.MessageId = "call-" + Guid.NewGuid().ToString("N");
+                }
+
+                var stored = await _localStore.UpsertSpaceCallLogAsync(
+                    state.SpaceId!,
+                    state.TopicId,
+                    state.MessageId,
+                    state.Data.StartedAtUnixMs,
+                    text);
+                SpaceCallLogChanged?.Invoke(state.SpaceId!, stored);
+                return;
+            }
+
             var result = await _chatManager.UpsertCallLogAsync(
                 string.IsNullOrWhiteSpace(state.StoredUsername) ? state.PeerUsername : state.StoredUsername,
                 text,

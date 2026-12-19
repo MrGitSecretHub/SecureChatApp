@@ -245,7 +245,9 @@ public partial class CallPage : ContentPage
                 type = "groupInvite",
                 callId = _session.CallId,
                 video = _session.IsVideo,
-                groupTitle = _session.GroupTitle
+                groupTitle = _session.GroupTitle,
+                spaceId = _session.SpaceId,
+                topicId = _session.TopicId
             });
             if (sent)
             {

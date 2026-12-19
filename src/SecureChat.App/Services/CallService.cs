@@ -20,6 +20,8 @@ public sealed class CallSession
     public bool IsCaller { get; init; }
     public bool IsGroup { get; init; }
     public string GroupTitle { get; init; } = string.Empty;
+    public string SpaceId { get; init; } = string.Empty;
+    public string? TopicId { get; init; }
     public List<CallParticipant> Invitees { get; init; } = new();
 }
 
@@ -32,6 +34,8 @@ public sealed class CallSignalMessage
     public JsonElement? Candidate { get; set; }
     public string Emoji { get; set; } = string.Empty;
     public string GroupTitle { get; set; } = string.Empty;
+    public string SpaceId { get; set; } = string.Empty;
+    public string? TopicId { get; set; }
     public string ToUserId { get; set; } = string.Empty;
     public List<CallParticipant>? Members { get; set; }
     public string FromUserId { get; set; } = string.Empty;
@@ -125,7 +129,9 @@ public sealed class CallService
     public async Task<bool> StartGroupCallAsync(
         string groupTitle,
         IReadOnlyList<CallParticipant> invitees,
-        bool video)
+        bool video,
+        string spaceId = "",
+        string? topicId = null)
     {
         if (_active is not null ||
             string.IsNullOrWhiteSpace(groupTitle) ||
@@ -157,12 +163,21 @@ public sealed class CallService
             IsCaller = true,
             IsGroup = true,
             GroupTitle = groupTitle,
+            SpaceId = spaceId,
+            TopicId = topicId,
             Invitees = targets
         };
         _active = session;
         try
         {
-            await _callLogs.BeginOutgoingAsync(session.CallId, null, video, group: true, groupTitle: groupTitle);
+            await _callLogs.BeginOutgoingAsync(
+                session.CallId,
+                null,
+                video,
+                group: true,
+                groupTitle: groupTitle,
+                spaceId: spaceId,
+                topicId: topicId);
             await MainThread.InvokeOnMainThreadAsync(() => PushCallPageAsync(new CallPage(session, isIncoming: false)));
             return true;
         }
@@ -450,7 +465,9 @@ public sealed class CallService
                     isGroupInvite ? null : fromUsername,
                     signal.Video,
                     isGroupInvite,
-                    signal.GroupTitle);
+                    signal.GroupTitle,
+                    isGroupInvite ? signal.SpaceId : null,
+                    isGroupInvite ? signal.TopicId : null);
                 _ = SendSignalAsync(fromUserId, new
                 {
                     type = isGroupInvite ? "groupBusy" : "busy",
@@ -480,7 +497,9 @@ public sealed class CallService
                         isGroupInvite ? null : fromUsername,
                         signal.Video,
                         isGroupInvite,
-                        signal.GroupTitle);
+                        signal.GroupTitle,
+                        isGroupInvite ? signal.SpaceId : null,
+                        isGroupInvite ? signal.TopicId : null);
                 }
 
                 _ = SendSignalAsync(fromUserId, new
@@ -501,7 +520,9 @@ public sealed class CallService
                 IsVideo = signal.Video,
                 IsCaller = false,
                 IsGroup = isGroupInvite,
-                GroupTitle = isGroupInvite ? signal.GroupTitle : string.Empty
+                GroupTitle = isGroupInvite ? signal.GroupTitle : string.Empty,
+                SpaceId = isGroupInvite ? signal.SpaceId : string.Empty,
+                TopicId = isGroupInvite ? signal.TopicId : null
             };
             _active = session;
             await _callLogs.BeginIncomingAsync(
@@ -509,7 +530,9 @@ public sealed class CallService
                 isGroupInvite ? null : fromUsername,
                 signal.Video,
                 isGroupInvite,
-                signal.GroupTitle);
+                signal.GroupTitle,
+                isGroupInvite ? signal.SpaceId : null,
+                isGroupInvite ? signal.TopicId : null);
             if (_active is null ||
                 !string.Equals(_active.CallId, session.CallId, StringComparison.Ordinal))
             {

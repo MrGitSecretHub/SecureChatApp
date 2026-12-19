@@ -542,6 +542,37 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         }
     }
 
+    public bool IsCallLog => Kind == SecureChat.Core.Contracts.MessageKinds.Call;
+    public bool ShowMessageRow => !IsCallLog;
+    public string CallIcon { get; private set; } = "📞";
+    public string CallTitle { get; private set; } = string.Empty;
+    public string CallSubtitle { get; private set; } = string.Empty;
+
+    private void ApplyCallLog(string raw)
+    {
+        CallLogData? data = null;
+        try
+        {
+            data = JsonSerializer.Deserialize<CallLogData>(
+                raw,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (JsonException)
+        {
+            // Повреждённая запись — нейтральная плашка.
+        }
+
+        var display = CallLogText.Describe(data);
+        CallIcon = display.Icon;
+        CallTitle = display.Title;
+        CallSubtitle = display.Subtitle;
+        OnPropertyChanged(nameof(CallIcon));
+        OnPropertyChanged(nameof(CallTitle));
+        OnPropertyChanged(nameof(CallSubtitle));
+    }
+
+    public void UpdateCallLog(string raw) => ApplyCallLog(raw);
+
     /// <summary>Показывать ли кнопку «Комментарии» — посты каналов (не сами комментарии).</summary>
     public bool ShowComments => _isChannel && !IsComment;
 
@@ -586,9 +617,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public string SenderInitial => string.IsNullOrEmpty(Sender) ? "?" : Sender[..1].ToUpperInvariant();
     public string FileName => Media?.FileName ?? string.Empty;
     public string FileSizeText => Media is null ? string.Empty : FormatSize(Media.Size);
-    public bool CanEdit => IsMine && Kind == "text";
-    public bool CanDelete => IsMine || CanModerate;
-    public bool CanPin => CanModerate;
+    public bool CanEdit => !IsCallLog && IsMine && Kind == "text";
+    public bool CanDelete => !IsCallLog && (IsMine || CanModerate);
+    public bool CanPin => !IsCallLog && CanModerate;
 
     public bool IsPlaying
     {
@@ -703,6 +734,38 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         }
         try { return JsonSerializer.Deserialize<PollData>(text); }
         catch (JsonException) { return null; }
+    }
+
+    /// <summary>Создаёт VM локальной записи о групповом звонке в пространстве.</summary>
+    public static SpaceMessageVm FromCallLog(
+        StoredSpaceCallLog log,
+        string myUserId,
+        string? myUsername = null)
+    {
+        var resources = Application.Current?.Resources;
+        var bubbleStyle = resources?["MessageBubbleThem"] as Style ?? new Style(typeof(Border));
+        var textStyle = resources?["MessageTextThem"] as Style ?? new Style(typeof(Label));
+        var vm = new SpaceMessageVm(isChannel: false)
+        {
+            Id = log.Id,
+            SpaceId = log.SpaceId,
+            TopicId = log.TopicId,
+            SenderId = myUserId,
+            Sender = myUsername ?? string.Empty,
+            IsMine = false,
+            Kind = SecureChat.Core.Contracts.MessageKinds.Call,
+            SentAtUnixMs = log.SentAtUnixMs,
+            TimeText = DateTimeOffset.FromUnixTimeMilliseconds(log.SentAtUnixMs)
+                .ToLocalTime()
+                .ToString("HH:mm"),
+            AuthorText = string.Empty,
+            ShowAuthor = false,
+            BubbleStyle = bubbleStyle,
+            TextStyle = textStyle,
+            MetaColor = Color.FromArgb("#94A3B8")
+        };
+        vm.ApplyCallLog(log.Text);
+        return vm;
     }
 
     public static SpaceMessageVm From(

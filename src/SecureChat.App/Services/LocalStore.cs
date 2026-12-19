@@ -173,6 +173,16 @@ public sealed class StoredSpaceMessage
     public string PayloadJson { get; set; } = string.Empty;
 }
 
+/// <summary>Локальная запись о групповом звонке в пространстве (не уходит на сервер).</summary>
+public sealed class StoredSpaceCallLog
+{
+    public string Id { get; set; } = string.Empty;
+    public string SpaceId { get; set; } = string.Empty;
+    public string? TopicId { get; set; }
+    public long SentAtUnixMs { get; set; }
+    public string Text { get; set; } = string.Empty;
+}
+
 public sealed class LocalState
 {
     public List<StoredConversation> Conversations { get; set; } = new();
@@ -198,6 +208,9 @@ public sealed class LocalState
 
     /// <summary>Кэш расшифрованных сообщений пространств.</summary>
     public List<StoredSpaceMessage> SpaceMessages { get; set; } = new();
+
+    /// <summary>Локальная история звонков в пространствах (только на устройстве).</summary>
+    public List<StoredSpaceCallLog> SpaceCallLogs { get; set; } = new();
 
     /// <summary>TOFU-ключи подписи участников пространств: spaceId|userId → signing public key.</summary>
     public Dictionary<string, string> SpaceMemberSigningKeys { get; set; } =
@@ -3775,6 +3788,86 @@ public sealed class LocalStore
                 _state.SpaceMessages.Remove(old);
 
             await SaveAsync();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Создаёт или обновляет локальную запись о звонке в пространстве.</summary>
+    public async Task<StoredSpaceCallLog> UpsertSpaceCallLogAsync(
+        string spaceId,
+        string? topicId,
+        string id,
+        long sentAtUnixMs,
+        string text)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            _state!.SpaceCallLogs ??= new List<StoredSpaceCallLog>();
+            var existing = _state.SpaceCallLogs.FirstOrDefault(item =>
+                string.Equals(item.Id, id, StringComparison.Ordinal) &&
+                string.Equals(item.SpaceId, spaceId, StringComparison.Ordinal));
+            if (existing is null)
+            {
+                existing = new StoredSpaceCallLog
+                {
+                    Id = id,
+                    SpaceId = spaceId,
+                    TopicId = topicId,
+                    SentAtUnixMs = sentAtUnixMs,
+                    Text = text
+                };
+                _state.SpaceCallLogs.Add(existing);
+            }
+            else
+            {
+                existing.TopicId = topicId;
+                existing.SentAtUnixMs = sentAtUnixMs;
+                existing.Text = text;
+            }
+
+            await SaveAsync();
+            return new StoredSpaceCallLog
+            {
+                Id = existing.Id,
+                SpaceId = existing.SpaceId,
+                TopicId = existing.TopicId,
+                SentAtUnixMs = existing.SentAtUnixMs,
+                Text = existing.Text
+            };
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Локальные записи о звонках пространства/темы (по времени).</summary>
+    public async Task<IReadOnlyList<StoredSpaceCallLog>> GetSpaceCallLogsAsync(
+        string spaceId,
+        string? topicId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            return (_state!.SpaceCallLogs ?? new List<StoredSpaceCallLog>())
+                .Where(item => string.Equals(item.SpaceId, spaceId, StringComparison.Ordinal) &&
+                               string.Equals(item.TopicId, topicId, StringComparison.Ordinal))
+                .OrderBy(item => item.SentAtUnixMs)
+                .Select(item => new StoredSpaceCallLog
+                {
+                    Id = item.Id,
+                    SpaceId = item.SpaceId,
+                    TopicId = item.TopicId,
+                    SentAtUnixMs = item.SentAtUnixMs,
+                    Text = item.Text
+                })
+                .ToList();
         }
         finally
         {

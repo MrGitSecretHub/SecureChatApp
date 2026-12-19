@@ -546,9 +546,45 @@
                                    TextColor="{DynamicResource TextMuted}" />
                         </Border>
 
+                        <!-- Локальная запись о звонке в пространстве -->
+                        <Border IsVisible="{Binding IsCallLog}"
+                                BackgroundColor="{DynamicResource SurfaceAlt}"
+                                Stroke="{DynamicResource BorderColor}"
+                                StrokeThickness="1"
+                                Padding="12,7"
+                                Margin="0,3"
+                                MaximumWidthRequest="460"
+                                HorizontalOptions="Center">
+                            <Border.StrokeShape>
+                                <RoundRectangle CornerRadius="14" />
+                            </Border.StrokeShape>
+                            <HorizontalStackLayout Spacing="9" VerticalOptions="Center">
+                                <Label Text="{Binding CallIcon}"
+                                       FontSize="19"
+                                       VerticalOptions="Center" />
+                                <VerticalStackLayout Spacing="1" VerticalOptions="Center">
+                                    <Label Text="{Binding CallTitle}"
+                                           FontSize="13"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           LineBreakMode="TailTruncation" />
+                                    <Label Text="{Binding CallSubtitle}"
+                                           FontSize="11"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           LineBreakMode="TailTruncation" />
+                                </VerticalStackLayout>
+                                <Label Text="{Binding TimeText}"
+                                       FontSize="10"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="End"
+                                       Margin="4,0,0,1" />
+                            </HorizontalStackLayout>
+                        </Border>
+
                         <Grid ColumnDefinitions="36,*"
                               ColumnSpacing="6"
-                              Padding="12,2">
+                              Padding="12,2"
+                              IsVisible="{Binding ShowMessageRow}">
 
                         <Border Grid.Column="0"
                                 WidthRequest="30"

@@ -25,6 +25,7 @@ public partial class SpaceChatPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
     private readonly CallService _calls = AppServices.Get<CallService>();
+    private readonly CallLogService _callLogs = AppServices.Get<CallLogService>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly ChatService _chatService = AppServices.Get<ChatService>();
     private readonly Dictionary<string, (PollVoteData Data, string Voter)> _spaceVotes = new();
@@ -202,6 +203,7 @@ public partial class SpaceChatPage : ContentPage
         _spaces.SpaceActivityReceived += OnSpaceActivityReceived;
         _spaces.SpaceKeyRotated += OnSpaceKeyRotated;
         _spaces.SpaceMessagesViewed += OnSpaceMessagesViewed;
+        _callLogs.SpaceCallLogChanged += OnSpaceCallLogChanged;
 
         // TCP-транспорт: события пространств приходят не через SignalR.
         _chatService.Tcp.SpaceEventReceived += OnTcpSpaceEvent;
@@ -272,6 +274,7 @@ public partial class SpaceChatPage : ContentPage
         _spaces.SpaceActivityReceived -= OnSpaceActivityReceived;
         _spaces.SpaceKeyRotated -= OnSpaceKeyRotated;
         _spaces.SpaceMessagesViewed -= OnSpaceMessagesViewed;
+        _callLogs.SpaceCallLogChanged -= OnSpaceCallLogChanged;
         _scheduledPosts.PostSent -= OnScheduledPostSent;
         _chatService.Tcp.SpaceEventReceived -= OnTcpSpaceEvent;
         AppServices.Get<AppSession>().AppearanceChanged -= OnAppearanceChanged;
@@ -499,6 +502,7 @@ public partial class SpaceChatPage : ContentPage
                     // показывает «Приложение не отвечает» на длинной ленте.
                     if (++cachedIndex % 40 == 0) await Task.Yield();
                 }
+                await MergeSpaceCallLogsAsync(cachedFeed);
                 if (cachedFeed.Count > 0)
                 {
                     _messages.Clear();
@@ -650,6 +654,8 @@ KeyWaitBanner.IsVisible = false;
                     }));
                 if (++feedIndex % 40 == 0) await Task.Yield();
             }
+
+            await MergeSpaceCallLogsAsync(feed);
 
             // Сервер иногда отдаёт пустой список — не стираем показанные сообщения.
             if (source.Count == 0 && _messages.Count > 0 &&
@@ -828,6 +834,77 @@ KeyWaitBanner.IsVisible = false;
             _spaceVotes[message.Id] = (payload.PollVote, vm.Sender);
         }
         return vm;
+    }
+
+    /// <summary>Добавляет в ленту локальные записи о звонках этого пространства/темы.</summary>
+    private async Task MergeSpaceCallLogsAsync(List<SpaceMessageVm> feed)
+    {
+        try
+        {
+            var logs = await _localStore.GetSpaceCallLogsAsync(_spaceId, _topicId);
+            if (logs.Count == 0)
+            {
+                return;
+            }
+
+            var ids = new HashSet<string>(feed.Select(item => item.Id), StringComparer.Ordinal);
+            var added = false;
+            var myName = AppServices.Get<AppSession>().User?.Username;
+            foreach (var log in logs)
+            {
+                if (ids.Add(log.Id))
+                {
+                    feed.Add(SpaceMessageVm.FromCallLog(log, _myUserId ?? string.Empty, myName));
+                    added = true;
+                }
+            }
+
+            if (added)
+            {
+                feed.Sort((a, b) => a.SentAtUnixMs.CompareTo(b.SentAtUnixMs));
+            }
+        }
+        catch
+        {
+            // История звонков пространства не должна ломать загрузку ленты.
+        }
+    }
+
+    private void OnSpaceCallLogChanged(string spaceId, StoredSpaceCallLog log)
+    {
+        if (!string.Equals(spaceId, _spaceId, StringComparison.Ordinal) ||
+            !string.Equals(log.TopicId, _topicId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            var existing = _messages.FirstOrDefault(item =>
+                string.Equals(item.Id, log.Id, StringComparison.Ordinal));
+            if (existing is not null)
+            {
+                existing.UpdateCallLog(log.Text);
+                return;
+            }
+
+            var vm = SpaceMessageVm.FromCallLog(
+                log,
+                _myUserId ?? string.Empty,
+                AppServices.Get<AppSession>().User?.Username);
+            var index = _messages.Count;
+            while (index > 0 && _messages[index - 1].SentAtUnixMs > vm.SentAtUnixMs)
+            {
+                index--;
+            }
+
+            _messages.Insert(index, vm);
+            RefreshDateLabels();
+            if (index >= _messages.Count - 1)
+            {
+                ScrollSpaceToBottomDeferred();
+            }
+        });
     }
 
     /// <summary>Тап по ссылке в тексте сообщения пространства.</summary>
@@ -1527,7 +1604,7 @@ KeyWaitBanner.IsVisible = false;
                 Loc.T("common_ok", "ОК"));
         }
 
-        var ok = await _calls.StartGroupCallAsync(_spaceName, invitees, video: choice == video);
+        var ok = await _calls.StartGroupCallAsync(_spaceName, invitees, choice == video, _spaceId, _topicId);
         if (!ok)
         {
             await DisplayAlert(
