@@ -954,6 +954,7 @@ public sealed class LocalStore
                     .Where(message =>
                         !message.IsDraft &&
                         !message.IsOnce &&
+                        message.Kind != SecureChat.Core.Contracts.MessageKinds.Call &&
                         ((!string.IsNullOrEmpty(message.Text) &&
                           message.Text.Contains(needle, StringComparison.OrdinalIgnoreCase)) ||
                          (!string.IsNullOrEmpty(message.Caption) &&
@@ -1551,6 +1552,47 @@ public sealed class LocalStore
             if (!message.IsMine && incrementUnread)
             {
                 conversation.UnreadCount++;
+            }
+
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Обновляет текст локальной записи (используется для служебных
+    /// сообщений о звонках: «идёт вызов» → «завершён»/«пропущен»).
+    /// </summary>
+    public async Task<bool> UpdateMessageTextAsync(
+        string username,
+        string messageId,
+        string text)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            var message = conversation?.Messages.FirstOrDefault(item => item.Id == messageId);
+            if (conversation is null || message is null)
+            {
+                return false;
+            }
+
+            message.Text = text;
+            var latest = conversation.Messages
+                .Where(item => !item.IsDraft &&
+                               item.Kind != SecureChat.Core.Contracts.MessageKinds.PollVote)
+                .OrderByDescending(item => item.SentAtUnixMs)
+                .FirstOrDefault();
+            if (latest is not null)
+            {
+                conversation.LastMessage = PreviewFor(latest);
+                conversation.LastMessageAtUnixMs = latest.SentAtUnixMs;
             }
 
             await SaveAsync();
@@ -3619,6 +3661,21 @@ public sealed class LocalStore
         if (message.IsOnce)
         {
             return Loc.T("view_once_preview", "👁 Одноразовое сообщение");
+        }
+
+        if (message.Kind == SecureChat.Core.Contracts.MessageKinds.Call)
+        {
+            try
+            {
+                var call = System.Text.Json.JsonSerializer.Deserialize<CallLogData>(
+                    message.Text,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                return CallLogText.Describe(call).Preview;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return Loc.T("call_log_title", "📞 Звонок");
+            }
         }
 
         if (message.Kind != SecureChat.Core.Contracts.MessageKinds.Poll &&

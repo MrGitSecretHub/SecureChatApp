@@ -25,6 +25,24 @@ public sealed partial class NotificationService
 
     public partial void ActivateWindow();
 
+    /// <summary>Системное уведомление о входящем звонке (фон/свёрнутое приложение).</summary>
+    public partial void ShowIncomingCallNotification(
+        string callId,
+        string title,
+        string body,
+        string username,
+        bool video,
+        bool group);
+
+    /// <summary>Убирает уведомление входящего звонка после ответа/отклонения/завершения.</summary>
+    public partial void CancelIncomingCallNotification(string callId);
+
+    /// <summary>Уведомление о пропущенном звонке.</summary>
+    public partial void ShowMissedCallNotification(
+        string title,
+        string body,
+        string username);
+
     /// <summary>Уведомление нажато: запоминаем чат и сообщаем подписчикам.</summary>
     public void ActivateFromNotification(string username) => RaiseActivated(username);
 

@@ -94,6 +94,12 @@ public static class MessageKinds
     /// <summary>Голос в опросе: текст сообщения — JSON с PollVoteData.</summary>
     public const string PollVote = "pollvote";
 
+    /// <summary>
+    /// Локальная запись о звонке (не отправляется на сервер): текст — JSON
+    /// CallLogData, отображается отдельной плашкой в переписке.
+    /// </summary>
+    public const string Call = "call";
+
 }
 
 /// <summary>

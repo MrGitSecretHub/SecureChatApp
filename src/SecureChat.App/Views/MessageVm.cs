@@ -320,6 +320,39 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Продолжение альбома — скрыто, фото показано в первом вложении.</summary>
     public bool IsAlbumTail => IsAlbum && AlbumIndex > 0;
 
+    /// <summary>Локальная служебная запись о звонке (Kind = call).</summary>
+    public bool IsCall => Kind == MessageKinds.Call;
+
+    /// <summary>Обычный пузырь сообщения (скрыт для записей о звонках).</summary>
+    public bool ShowMessageRow => !IsCall && !IsAlbumTail;
+
+    public string CallIcon { get; private set; } = "📞";
+    public string CallTitle { get; private set; } = string.Empty;
+    public string CallSubtitle { get; private set; } = string.Empty;
+
+    private void ApplyCallLog(string raw)
+    {
+        CallLogData? data = null;
+        try
+        {
+            data = JsonSerializer.Deserialize<CallLogData>(
+                raw,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (JsonException)
+        {
+            // Повреждённая запись — покажем нейтральную плашку.
+        }
+
+        var display = CallLogText.Describe(data);
+        CallIcon = display.Icon;
+        CallTitle = display.Title;
+        CallSubtitle = display.Subtitle;
+        Notify(nameof(CallIcon));
+        Notify(nameof(CallTitle));
+        Notify(nameof(CallSubtitle));
+    }
+
     /// <summary>Превью фото альбома (до четырёх).</summary>
     public ObservableCollection<ImageSource> AlbumImages { get; } = new();
 
@@ -1322,7 +1355,16 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public void Update(StoredMessage message, string ownName, string peerName, string? peerAvatar = null)
     {
-        Text = message.Text;
+        if (IsCall)
+        {
+            ApplyCallLog(message.Text);
+            Text = string.Empty;
+        }
+        else
+        {
+            Text = message.Text;
+        }
+
         var caption = message.Caption ?? string.Empty;
         if (!string.Equals(_caption, caption, StringComparison.Ordinal))
         {

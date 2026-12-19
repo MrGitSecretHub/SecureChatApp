@@ -31,6 +31,7 @@ public class MainActivity : MauiAppCompatActivity
         base.OnCreate(savedInstanceState);
         HandleDeepLink(Intent?.DataString);
         HandleNotificationIntent(Intent);
+        HandleCallIntent(Intent);
     }
 
     protected override void OnNewIntent(Intent? intent)
@@ -38,6 +39,7 @@ public class MainActivity : MauiAppCompatActivity
         base.OnNewIntent(intent);
         HandleDeepLink(intent?.DataString);
         HandleNotificationIntent(intent);
+        HandleCallIntent(intent);
     }
 
     private static void HandleDeepLink(string? raw)
@@ -85,6 +87,25 @@ public class MainActivity : MauiAppCompatActivity
         catch
         {
             // Приложение ещё инициализируется — уведомление откроется после входа.
+        }
+    }
+
+    private static void HandleCallIntent(Intent? intent)
+    {
+        var callId = intent?.GetStringExtra("securechat_call_open");
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return;
+        }
+
+        intent!.RemoveExtra("securechat_call_open");
+        try
+        {
+            AppServices.Get<CallService>().OnCallNotificationOpened(callId);
+        }
+        catch
+        {
+            // Приложение ещё инициализируется — звонок обработается при следующем сигнале.
         }
     }
 }

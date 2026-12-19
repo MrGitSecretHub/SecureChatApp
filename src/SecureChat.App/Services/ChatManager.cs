@@ -844,6 +844,89 @@ public sealed class ChatManager
         }
     }
 
+    /// <summary>
+    /// Создаёт или обновляет локальную запись о звонке в переписке с
+    /// собеседником. Для групповых звонков (peerUsername = null) запись
+    /// сохраняется в «Избранном». На сервер ничего не отправляется.
+    /// </summary>
+    public async Task<(StoredMessage Message, string Username)?> UpsertCallLogAsync(
+        string? peerUsername,
+        string text,
+        string? existingMessageId = null)
+    {
+        try
+        {
+            var user = RequireUser();
+            string? username = null;
+            if (!string.IsNullOrWhiteSpace(peerUsername))
+            {
+                var conversation = await _localStore.GetConversationAsync(peerUsername);
+                if (conversation is null)
+                {
+                    try
+                    {
+                        var profile = await _apiClient.GetUserAsync(
+                            _session.ServerUrl,
+                            _session.Token!,
+                            peerUsername);
+                        conversation = await _localStore.AddOrUpdateContactAsync(profile);
+                    }
+                    catch
+                    {
+                        conversation = null;
+                    }
+                }
+
+                username = conversation?.Username;
+            }
+
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                var self = await GetOrCreateSelfConversationAsync();
+                username = self.Username;
+            }
+
+            if (!string.IsNullOrWhiteSpace(existingMessageId))
+            {
+                var existing = await _localStore.GetMessageAsync(username, existingMessageId);
+                if (existing is not null)
+                {
+                    await _localStore.UpdateMessageTextAsync(username, existingMessageId, text);
+                    var updated = await _localStore.GetMessageAsync(username, existingMessageId) ?? existing;
+                    MessageAdded?.Invoke(updated, username);
+                    ConversationsChanged?.Invoke();
+                    return (updated, username);
+                }
+            }
+
+            var message = new StoredMessage
+            {
+                Id = string.IsNullOrWhiteSpace(existingMessageId)
+                    ? Guid.NewGuid().ToString("N")
+                    : existingMessageId,
+                Text = text,
+                SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                IsMine = true,
+                Kind = MessageKinds.Call,
+                Status = string.Empty,
+                DeliveryStatus = string.Empty,
+                SenderUsername = user.Username
+            };
+            if (await _localStore.AddMessageAsync(username, message, incrementUnread: false))
+            {
+                MessageAdded?.Invoke(message, username);
+                ConversationsChanged?.Invoke();
+                return (message, username);
+            }
+        }
+        catch
+        {
+            // История звонков не должна влиять на работу звонка.
+        }
+
+        return null;
+    }
+
     /// <summary>Сообщения в «Избранном» хранятся только на устройстве и на сервер не уходят.</summary>
     private async Task SaveSelfMessageAsync(
         string text,

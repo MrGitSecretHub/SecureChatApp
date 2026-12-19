@@ -19,6 +19,27 @@ public partial class CallPage : ContentPage
     private readonly CallService _callService = AppServices.Get<CallService>();
     private readonly AppSession _appSession = AppServices.Get<AppSession>();
     private readonly ApiClient _apiClient = AppServices.Get<ApiClient>();
+    private readonly CallLogService _callLogs = AppServices.Get<CallLogService>();
+    private readonly NotificationService _notifications = AppServices.Get<NotificationService>();
+
+    internal string CallId => _session.CallId;
+
+    public Task DeclineFromNotificationAsync()
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        MainThread.BeginInvokeOnMainThread(async () =>
+        {
+            try
+            {
+                await DeclineOrCancelAsync();
+            }
+            finally
+            {
+                tcs.TrySetResult(true);
+            }
+        });
+        return tcs.Task;
+    }
 
     private readonly TaskCompletionSource<bool> _webReady =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -32,6 +53,8 @@ public partial class CallPage : ContentPage
     private WebView? _callWebView;
     private IDispatcherTimer? _timeoutTimer;
     private DateTimeOffset _openedAt;
+    private DateTimeOffset _lastInviteSentAt;
+    private bool _inviteSending;
     private bool _accepted;
     private bool _started;
     private bool _ended;
@@ -68,11 +91,6 @@ public partial class CallPage : ContentPage
 
     private void StopRinging()
     {
-        if (!_ringing)
-        {
-            return;
-        }
-
         _ringing = false;
         try
         {
@@ -152,12 +170,17 @@ public partial class CallPage : ContentPage
         }
 
         StopRinging();
+        _notifications.CancelIncomingCallNotification(_session.CallId);
         StopAcceptRetry();
         _timeoutTimer?.Stop();
         _callService.ActiveCallSignal -= OnActiveCallSignal;
         if (!_ended)
         {
             _ended = true;
+            var outcome = (_accepted || _started)
+                ? "completed"
+                : _isIncoming ? "missed" : "cancelled";
+            _ = _callLogs.EndAsync(_session.CallId, outcome);
             if (_session.IsGroup)
             {
                 _ = NotifyGroupLeftAsync();
@@ -182,25 +205,38 @@ public partial class CallPage : ContentPage
         return true;
     }
 
-    private async Task SendInviteAsync()
+    private async Task SendInviteAsync(bool isRetry = false)
     {
+        if (_ended)
+        {
+            return;
+        }
+
+        _lastInviteSentAt = DateTimeOffset.UtcNow;
         var sent = await _callService.SendSignalAsync(_session.PeerUserId, new
         {
             type = "invite",
             callId = _session.CallId,
             video = _session.IsVideo
         });
-        if (!sent)
+        if (!sent && !isRetry)
         {
             CallStatusLabel.Text = Loc.T("call_no_connection", "Нет соединения с сервером.");
             await Task.Delay(1500);
             _ended = true;
+            await _callLogs.EndAsync(_session.CallId, "failed");
             await ClosePageAsync();
         }
     }
 
-    private async Task SendGroupInvitesAsync()
+    private async Task SendGroupInvitesAsync(bool isRetry = false)
     {
+        if (_ended)
+        {
+            return;
+        }
+
+        _lastInviteSentAt = DateTimeOffset.UtcNow;
         var invited = 0;
         foreach (var participant in _session.Invitees)
         {
@@ -217,12 +253,38 @@ public partial class CallPage : ContentPage
             }
         }
 
-        if (invited == 0 && !_ended)
+        if (invited == 0 && !_ended && !isRetry)
         {
             CallStatusLabel.Text = Loc.T("call_no_connection", "Нет соединения с сервером.");
             await Task.Delay(1500);
             _ended = true;
+            await _callLogs.EndAsync(_session.CallId, "failed");
             await ClosePageAsync();
+        }
+    }
+
+    private async Task ResendInvitesIfNeededAsync()
+    {
+        if (_isIncoming || _ended || _accepted || _started)
+        {
+            _inviteSending = false;
+            return;
+        }
+
+        try
+        {
+            if (_session.IsGroup)
+            {
+                await SendGroupInvitesAsync(isRetry: true);
+            }
+            else
+            {
+                await SendInviteAsync(isRetry: true);
+            }
+        }
+        finally
+        {
+            _inviteSending = false;
         }
     }
 
@@ -238,6 +300,15 @@ public partial class CallPage : ContentPage
         {
             _timeoutTimer?.Stop();
             _ = DeclineOrCancelAsync(noAnswer: true);
+            return;
+        }
+
+        if (!_isIncoming &&
+            !_inviteSending &&
+            DateTimeOffset.UtcNow - _lastInviteSentAt >= TimeSpan.FromSeconds(3))
+        {
+            _inviteSending = true;
+            _ = ResendInvitesIfNeededAsync();
         }
     }
 
@@ -257,10 +328,12 @@ public partial class CallPage : ContentPage
         _accepted = true;
         _timeoutTimer?.Stop();
         StopRinging();
+        _notifications.CancelIncomingCallNotification(_session.CallId);
         AnswerButton.IsEnabled = false;
         DeclineButton.IsEnabled = false;
         CallStatusLabel.Text = Loc.T("call_connecting", "Соединение…");
 
+        await _callLogs.MarkStartedAsync(_session.CallId);
         await _callService.SendSignalAsync(_session.PeerUserId, new
         {
             type = _session.IsGroup ? "groupAccept" : "accept",
@@ -340,6 +413,18 @@ public partial class CallPage : ContentPage
         _timeoutTimer?.Stop();
         StopAcceptRetry();
         StopRinging();
+        _notifications.CancelIncomingCallNotification(_session.CallId);
+        var logOutcome = _isIncoming && !_accepted
+            ? (noAnswer ? "missed" : "declined")
+            : noAnswer && !_accepted && !_started
+                ? "no_answer"
+                : (_accepted || _started ? "completed" : "cancelled");
+        await _callLogs.EndAsync(_session.CallId, logOutcome);
+        if (logOutcome == "missed")
+        {
+            MaybeShowMissedNotification();
+        }
+
         if (_session.IsGroup)
         {
             if (_isIncoming && !_accepted)
@@ -370,6 +455,35 @@ public partial class CallPage : ContentPage
         }
 
         await ClosePageAsync();
+    }
+
+    private void MaybeShowMissedNotification()
+    {
+        if (AppLifecycle.IsForeground)
+        {
+            return;
+        }
+
+        try
+        {
+            var group = _session.IsGroup;
+            var kind = group
+                ? Loc.T("call_log_kind_group", "Групповой звонок") +
+                  (string.IsNullOrWhiteSpace(_session.GroupTitle) ? string.Empty : " · " + _session.GroupTitle)
+                : (_session.IsVideo
+                    ? Loc.T("call_log_kind_in_video", "Входящий видеозвонок")
+                    : Loc.T("call_log_kind_in_audio", "Входящий аудиозвонок"));
+            _notifications.ShowMissedCallNotification(
+                Loc.T("call_log_missed", "Пропущенный звонок"),
+                (_isIncoming && !string.IsNullOrWhiteSpace(_session.PeerUsername)
+                    ? _session.PeerUsername + " · "
+                    : string.Empty) + kind,
+                group ? string.Empty : _session.PeerUsername);
+        }
+        catch
+        {
+            // Уведомление не критично.
+        }
     }
 
     private IEnumerable<string> GetGroupSignalTargets()
@@ -487,17 +601,18 @@ public partial class CallPage : ContentPage
                     _accepted = true;
                     _timeoutTimer?.Stop();
                     CallStatusLabel.Text = Loc.T("call_connecting", "Соединение…");
+                    await _callLogs.MarkStartedAsync(_session.CallId);
                     await StartWebRtcAsync(isCaller: true);
                 }
 
                 break;
 
             case "decline":
-                await ShowEndedAsync(Loc.T("call_declined", "Звонок отклонён."));
+                await ShowEndedAsync(Loc.T("call_declined", "Звонок отклонён."), logOutcome: "declined");
                 break;
 
             case "busy":
-                await ShowEndedAsync(Loc.T("call_busy", "Собеседник занят."));
+                await ShowEndedAsync(Loc.T("call_busy", "Собеседник занят."), logOutcome: "busy");
                 break;
 
             case "end":
@@ -543,6 +658,7 @@ public partial class CallPage : ContentPage
                     _accepted = true;
                     _timeoutTimer?.Stop();
                     CallStatusLabel.Text = Loc.T("call_connecting", "Соединение…");
+                    await _callLogs.MarkStartedAsync(_session.CallId);
                     await StartGroupWebRtcAsync(isCaller: true);
                 }
 
@@ -733,7 +849,7 @@ public partial class CallPage : ContentPage
 
             if (credentials is null || credentials.Urls.Length == 0)
             {
-                await ShowEndedAsync(Loc.T("call_no_connection", "Нет соединения с сервером."), notifyPeer: true);
+                await ShowEndedAsync(Loc.T("call_no_connection", "Нет соединения с сервером."), notifyPeer: true, logOutcome: "failed");
                 return;
             }
 
@@ -785,7 +901,7 @@ public partial class CallPage : ContentPage
             {
                 if (!_closed)
                 {
-                    await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true);
+                    await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true, logOutcome: "failed");
                 }
 
                 return;
@@ -822,7 +938,7 @@ public partial class CallPage : ContentPage
         catch (Exception ex)
         {
             CrashLog.Write(ex);
-            await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true);
+            await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true, logOutcome: "failed");
         }
     }
 
@@ -875,7 +991,7 @@ public partial class CallPage : ContentPage
 
             if (credentials is null || credentials.Urls.Length == 0)
             {
-                await ShowEndedAsync(Loc.T("call_no_connection", "Нет соединения с сервером."), notifyPeer: true);
+                await ShowEndedAsync(Loc.T("call_no_connection", "Нет соединения с сервером."), notifyPeer: true, logOutcome: "failed");
                 return;
             }
 
@@ -923,7 +1039,7 @@ public partial class CallPage : ContentPage
             {
                 if (!_closed)
                 {
-                    await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true);
+                    await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true, logOutcome: "failed");
                 }
 
                 return;
@@ -961,7 +1077,7 @@ public partial class CallPage : ContentPage
         catch (Exception ex)
         {
             CrashLog.Write(ex);
-            await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true);
+            await ShowEndedAsync(Loc.T("call_failed", "Не удалось запустить звонок."), notifyPeer: true, logOutcome: "failed");
         }
     }
 
@@ -1140,7 +1256,7 @@ public partial class CallPage : ContentPage
                         : null;
                     if (string.Equals(state, "failed", StringComparison.OrdinalIgnoreCase))
                     {
-                        _ = ShowEndedAsync(Loc.T("call_failed", "Ошибка звонка."), notifyPeer: true);
+                        _ = ShowEndedAsync(Loc.T("call_failed", "Ошибка звонка."), notifyPeer: true, logOutcome: "failed");
                     }
 
                     break;
@@ -1152,7 +1268,7 @@ public partial class CallPage : ContentPage
                         ? messageEl.GetString()
                         : null;
                     CrashLog.Step($"webrtc error: {message}");
-                    _ = ShowEndedAsync(Loc.T("call_failed", "Ошибка звонка."), notifyPeer: true);
+                    _ = ShowEndedAsync(Loc.T("call_failed", "Ошибка звонка."), notifyPeer: true, logOutcome: "failed");
                     break;
                 }
             }
@@ -1173,6 +1289,12 @@ public partial class CallPage : ContentPage
         _ended = true;
         _timeoutTimer?.Stop();
         StopAcceptRetry();
+        StopRinging();
+        _notifications.CancelIncomingCallNotification(_session.CallId);
+        var logOutcome = (_accepted || _started)
+            ? "completed"
+            : _isIncoming ? "missed" : "cancelled";
+        await _callLogs.EndAsync(_session.CallId, logOutcome);
         if (_session.IsGroup)
         {
             await NotifyGroupLeftAsync();
@@ -1189,7 +1311,7 @@ public partial class CallPage : ContentPage
         await ClosePageAsync();
     }
 
-    private async Task ShowEndedAsync(string text, bool notifyPeer = false)
+    private async Task ShowEndedAsync(string text, bool notifyPeer = false, string logOutcome = "")
     {
         if (_ended || _closed)
         {
@@ -1200,6 +1322,16 @@ public partial class CallPage : ContentPage
         _timeoutTimer?.Stop();
         StopAcceptRetry();
         StopRinging();
+        _notifications.CancelIncomingCallNotification(_session.CallId);
+        var outcome = !string.IsNullOrWhiteSpace(logOutcome)
+            ? logOutcome
+            : (_accepted || _started ? "completed" : (_isIncoming ? "missed" : "cancelled"));
+        await _callLogs.EndAsync(_session.CallId, outcome);
+        if (outcome == "missed")
+        {
+            MaybeShowMissedNotification();
+        }
+
         if (notifyPeer)
         {
             if (_session.IsGroup)
@@ -1240,6 +1372,7 @@ public partial class CallPage : ContentPage
         _timeoutTimer?.Stop();
         StopAcceptRetry();
         StopRinging();
+        _notifications.CancelIncomingCallNotification(_session.CallId);
         _callService.ActiveCallSignal -= OnActiveCallSignal;
         try
         {

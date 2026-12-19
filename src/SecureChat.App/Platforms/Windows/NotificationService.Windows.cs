@@ -75,6 +75,40 @@ public sealed partial class NotificationService
         }
     }
 
+    public partial void ShowIncomingCallNotification(
+        string callId,
+        string title,
+        string body,
+        string username,
+        bool video,
+        bool group)
+    {
+        _ = ShowNotification(
+            title,
+            body,
+            string.IsNullOrWhiteSpace(username) ? "SecureChat" : username,
+            1,
+            silent: false);
+    }
+
+    public partial void CancelIncomingCallNotification(string callId)
+    {
+        // Windows App SDK сам убирает toast после взаимодействия.
+    }
+
+    public partial void ShowMissedCallNotification(
+        string title,
+        string body,
+        string username)
+    {
+        _ = ShowNotification(
+            title,
+            body,
+            string.IsNullOrWhiteSpace(username) ? "SecureChat" : username,
+            1,
+            silent: true);
+    }
+
     public partial void ActivateWindow()
     {
         if (Application.Current?.Windows.FirstOrDefault()?.Handler?.PlatformView

@@ -236,6 +236,180 @@ public sealed partial class NotificationService
         }
     }
 
+    private const string CallChannelId = "securechat.calls";
+    private const int CallNotificationIdBase = 20000;
+
+    private static void EnsureCallChannel()
+    {
+        if ((int)Build.VERSION.SdkInt < 26) return;
+        try
+        {
+            var context = Android.App.Application.Context;
+            var manager = (NotificationManager?)context.GetSystemService(Context.NotificationService);
+            if (manager is null) return;
+            if (manager.GetNotificationChannel(CallChannelId) is not null) return;
+            var channel = new NotificationChannel(
+                CallChannelId,
+                "Звонки SecureChat",
+                NotificationImportance.High)
+            {
+                Description = "Входящие звонки"
+            };
+            // Звук и вибрацию звонка ведёт SoundService/само уведомление,
+            // канал оставляем без звука, чтобы не было двойного рингтона.
+            channel.SetSound(null, null);
+            channel.EnableVibration(true);
+            channel.EnableLights(true);
+            manager.CreateNotificationChannel(channel);
+        }
+        catch
+        {
+            // Канал не критичен.
+        }
+    }
+
+    private static int CallNotificationIdFor(string callId)
+    {
+        uint hash = 2166136261;
+        foreach (var ch in (callId ?? string.Empty).ToLowerInvariant())
+        {
+            hash = (hash ^ ch) * 16777619;
+        }
+
+        return CallNotificationIdBase + (int)(hash % 10000);
+    }
+
+    public partial void ShowIncomingCallNotification(
+        string callId,
+        string title,
+        string body,
+        string username,
+        bool video,
+        bool group)
+    {
+        try
+        {
+            EnsureCallChannel();
+            var context = Android.App.Application.Context;
+            var compat = NotificationManagerCompat.From(context);
+            if (!compat.AreNotificationsEnabled())
+            {
+                return;
+            }
+
+            var notificationId = CallNotificationIdFor(callId);
+            var openIntent = new Intent(context, typeof(MainActivity));
+            openIntent.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop | ActivityFlags.NewTask);
+            openIntent.PutExtra("securechat_call_open", callId);
+            if (!string.IsNullOrWhiteSpace(username))
+            {
+                openIntent.PutExtra("securechat_call_peer", username);
+            }
+
+            var openPending = PendingIntent.GetActivity(
+                context,
+                notificationId,
+                openIntent,
+                PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+
+            var declineIntent = new Intent(context, typeof(CallNotificationActionReceiver));
+            declineIntent.SetAction(CallNotificationActionReceiver.ActionDecline);
+            declineIntent.PutExtra(CallNotificationActionReceiver.ExtraCallId, callId);
+            var declinePending = PendingIntent.GetBroadcast(
+                context,
+                notificationId + 1,
+                declineIntent,
+                PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+
+            var builder = new NotificationCompat.Builder(context, CallChannelId)
+                .SetContentTitle(title)
+                .SetContentText(body)
+                .SetSmallIcon(Resource.Drawable.ic_notification)
+                .SetColor(AndroidColor.ParseColor("#0088CC"))
+                .SetCategory(NotificationCompat.CategoryCall)
+                .SetPriority((int)NotificationPriority.High)
+                .SetOngoing(true)
+                .SetAutoCancel(false)
+                .SetVisibility((int)NotificationVisibility.Public)
+                .SetShowWhen(true)
+                .SetWhen(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+                .SetContentIntent(openPending)
+                .SetFullScreenIntent(openPending, true)
+                .AddAction(
+                    Resource.Drawable.ic_notification,
+                    Loc.T("call_notif_decline", "Отклонить"),
+                    declinePending);
+
+            compat.Notify(notificationId, builder.Build());
+        }
+        catch
+        {
+            // Уведомление не критично для самого сигналинга.
+        }
+    }
+
+    public partial void CancelIncomingCallNotification(string callId)
+    {
+        try
+        {
+            var context = Android.App.Application.Context;
+            NotificationManagerCompat.From(context).Cancel(CallNotificationIdFor(callId));
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    public partial void ShowMissedCallNotification(
+        string title,
+        string body,
+        string username)
+    {
+        try
+        {
+            EnsureCallChannel();
+            var context = Android.App.Application.Context;
+            var compat = NotificationManagerCompat.From(context);
+            if (!compat.AreNotificationsEnabled())
+            {
+                return;
+            }
+
+            var notificationId = NotificationIdFor(
+                "missed:" + (username ?? string.Empty) + ":" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            var intent = new Intent(context, typeof(MainActivity));
+            intent.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop | ActivityFlags.NewTask);
+            if (!string.IsNullOrWhiteSpace(username))
+            {
+                intent.PutExtra("open_chat", username);
+            }
+
+            var pendingIntent = PendingIntent.GetActivity(
+                context,
+                notificationId,
+                intent,
+                PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+
+            var builder = new NotificationCompat.Builder(context, CallChannelId)
+                .SetContentTitle(title)
+                .SetContentText(body)
+                .SetSmallIcon(Resource.Drawable.ic_notification)
+                .SetColor(AndroidColor.ParseColor("#ED4245"))
+                .SetCategory(NotificationCompat.CategoryCall)
+                .SetPriority((int)NotificationPriority.High)
+                .SetAutoCancel(true)
+                .SetContentIntent(pendingIntent)
+                .SetShowWhen(true)
+                .SetWhen(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            compat.Notify(notificationId, builder.Build());
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
     private static int NotificationIdFor(string username)
     {
         // FNV-1a: стабильный ID в пределах процесса для каждого чата.
@@ -251,6 +425,37 @@ public sealed partial class NotificationService
     public partial void ActivateWindow()
     {
         // На Android активация окна обрабатывается через PendingIntent в уведомлении.
+    }
+}
+
+/// <summary>Кнопка «Отклонить» в системном уведомлении о входящем звонке.</summary>
+[BroadcastReceiver(Enabled = true, Exported = false)]
+public sealed class CallNotificationActionReceiver : BroadcastReceiver
+{
+    public const string ActionDecline = "com.securechat.app.action.CALL_DECLINE";
+    public const string ExtraCallId = "call_id";
+
+    public override void OnReceive(Context? context, Intent? intent)
+    {
+        if (!string.Equals(intent?.Action, ActionDecline, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var callId = intent?.GetStringExtra(ExtraCallId);
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return;
+        }
+
+        try
+        {
+            AppServices.Get<CallService>().HandleBackgroundDecline(callId);
+        }
+        catch
+        {
+            // Если процесс уже завершился — отклонять нечего.
+        }
     }
 }
 #endif

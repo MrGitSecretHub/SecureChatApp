@@ -1011,7 +1011,7 @@ public partial class ChatView : ContentView
     private MessageVm CreateMessageVm(StoredMessage stored, string peer)
     {
         var vm = new MessageVm(stored, _session.Username, peer, _conversation?.AvatarBase64);
-        vm.CanShare = !IsProtectedChat;
+        vm.CanShare = !IsProtectedChat && stored.Kind != MessageKinds.Call;
         vm.MentionTapped += OnMessageMentionTapped;
         vm.HashtagTapped += OnMessageHashtagTapped;
         vm.LinkTapped += OnMessageLinkTapped;
