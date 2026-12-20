@@ -57,6 +57,20 @@ public partial class SettingsHubPage : ContentPage
         }
     }
 
+    private async void OnBackClicked(object? sender, EventArgs e)
+    {
+        if (Navigation.NavigationStack.Count > 1)
+        {
+            await Navigation.PopAsync();
+            return;
+        }
+
+        if (Shell.Current is not null)
+        {
+            await Shell.Current.GoToAsync("//chats");
+        }
+    }
+
     private async void OnUpdateClicked(object sender, EventArgs e)
     {
         await AppServices.Get<UpdateService>().CheckManuallyAsync(this);

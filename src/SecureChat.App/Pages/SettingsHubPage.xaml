@@ -6,9 +6,22 @@
              Title="{DynamicResource s_common_settings}">
     <ScrollView>
         <VerticalStackLayout Padding="{OnPlatform Android='16,28,16,28', WinUI='16,14,16,28'}" Spacing="14" MaximumWidthRequest="760">
-            <VerticalStackLayout Spacing="4" Margin="4,2,4,6">
-                <Label Text="{DynamicResource s_settings_title}" Style="{DynamicResource H1}" />
-            </VerticalStackLayout>
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4" Margin="0,0,0,6">
+                <Button x:Name="BackButton"
+                        ImageSource="icon_back_light.png"
+                        Style="{DynamicResource IconButton}"
+                        WidthRequest="40"
+                        HeightRequest="40"
+                        Padding="8"
+                        VerticalOptions="Center"
+                        Clicked="OnBackClicked"
+                        ToolTipProperties.Text="{DynamicResource ui_071}"
+                        SemanticProperties.Description="{DynamicResource ui_071}" />
+                <Label Grid.Column="1"
+                       Text="{DynamicResource s_settings_title}"
+                       Style="{DynamicResource H1}"
+                       VerticalOptions="Center" />
+            </Grid>
 
             <!-- Профиль: карточка как в настройках мессенджера -->
             <Border Style="{DynamicResource Card}" Padding="12">

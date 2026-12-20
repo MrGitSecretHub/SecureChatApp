@@ -73,7 +73,8 @@
                     Padding="0"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnBackClicked"
-                    SemanticProperties.Description="Назад" />
+                    SemanticProperties.Description="{DynamicResource ui_071}"
+                    ToolTipProperties.Text="{DynamicResource ui_071}" />
 
             <Button x:Name="TopForwardButton"
                     Grid.Column="1"

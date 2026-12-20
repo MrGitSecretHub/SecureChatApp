@@ -362,10 +362,15 @@ public partial class BrowserPage : ContentPage
             return;
         }
 
-        if (DeviceInfo.Platform == DevicePlatform.Android &&
-            Navigation.NavigationStack.Count > 1)
+        if (Navigation.NavigationStack.Count > 1)
         {
             await Navigation.PopAsync();
+            return;
+        }
+
+        if (Shell.Current is not null)
+        {
+            await Shell.Current.GoToAsync("..");
         }
     }
 
@@ -743,10 +748,11 @@ public partial class BrowserPage : ContentPage
     {
         var canBack = _tabs.Count > 0 && ActiveView.CanGoBack;
         var canForward = _tabs.Count > 0 && ActiveView.CanGoForward;
-        foreach (var button in new[] { TopBackButton, BottomBackButton })
-        {
-            button.IsEnabled = canBack;
-        }
+
+        // Верхняя стрелка — выход из браузера/шаг назад по истории и должна
+        // быть доступна всегда; нижняя — только навигация внутри веб-страницы.
+        TopBackButton.IsEnabled = true;
+        BottomBackButton.IsEnabled = canBack;
         foreach (var button in new[] { TopForwardButton, BottomForwardButton })
         {
             button.IsEnabled = canForward;
