@@ -462,7 +462,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 _folders = foldersAll;
                 HiddenChatsButton.IsVisible = hiddenAll.Count > 0;
                 HiddenChatsButton.Text = hiddenAll.Count > 0
-                    ? $"🔒 {Loc.T("hidden_chats_title", "Скрытые чаты")} ({hiddenAll.Count})"
+                    ? $"{Loc.T("hidden_chats_title", "Скрытые чаты")} ({hiddenAll.Count})"
                     : Loc.T("hidden_chats_title", "Скрытые чаты");
                 RebuildFolderChips();
                 ApplyFilter();

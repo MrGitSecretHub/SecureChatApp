@@ -64,6 +64,8 @@ public sealed class ConversationVm : INotifyPropertyChanged
             {
                 Notify(nameof(NameWeight));
                 Notify(nameof(PreviewColor));
+                Notify(nameof(UnreadBadgeColor));
+                Notify(nameof(UnreadTextColor));
             }
         }
     }
@@ -121,7 +123,16 @@ public sealed class ConversationVm : INotifyPropertyChanged
     public bool IsMuted
     {
         get => _isMuted;
-        set => Set(ref _isMuted, value, nameof(IsMuted));
+        set
+        {
+            var changed = _isMuted != value;
+            Set(ref _isMuted, value, nameof(IsMuted));
+            if (changed)
+            {
+                Notify(nameof(UnreadBadgeColor));
+                Notify(nameof(UnreadTextColor));
+            }
+        }
     }
     public bool IsProtected
     {
@@ -138,6 +149,11 @@ public sealed class ConversationVm : INotifyPropertyChanged
     public Color PreviewColor => HasUnread
         ? Res("TextPrimary")
         : Res("TextMuted");
+
+    /// <summary>Счётчик непрочитанных: у приглушённых чатов — нейтральный серый.</summary>
+    public Color UnreadBadgeColor => IsMuted ? Res("SurfaceHover") : Res("Accent");
+
+    public Color UnreadTextColor => IsMuted ? Res("TextSecondary") : Res("AccentText");
 
     /// <summary>Отсутствие данных о присутствии — серый, а не зелёный.</summary>
     public Color PresenceColor
@@ -207,14 +223,14 @@ public sealed class ConversationVm : INotifyPropertyChanged
         Set(ref _lastMessage, lastMessage, nameof(LastMessage));
         Set(ref _timeText, time, nameof(TimeText));
         Set(ref _unreadText, unread, nameof(UnreadText));
-        Set(ref _hasUnread, source.UnreadCount > 0, nameof(HasUnread));
+        HasUnread = source.UnreadCount > 0;
         Set(ref _keysChanged, source.KeysChanged, nameof(KeysChanged));
         Set(ref _avatarSource, avatarSource, nameof(AvatarSource));
         Set(ref _avatarBase64, source.AvatarBase64, nameof(AvatarBase64));
         Set(ref _onlineStatus, online, nameof(OnlineStatus));
         Set(ref _onlineStatusColor, onlineColor, nameof(OnlineStatusColor));
         Set(ref _isArchived, source.IsArchived, nameof(IsArchived));
-        Set(ref _isMuted, source.IsMuted, nameof(IsMuted));
+        IsMuted = source.IsMuted;
     }
 
     private void Set<T>(ref T field, T value, string property)

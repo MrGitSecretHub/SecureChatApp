@@ -3,63 +3,155 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="SecureChat.App.Pages.ContactsPage"
              Title="{DynamicResource s_ui_059}">
-    <Grid Padding="16" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+    <ContentPage.Resources>
+        <ResourceDictionary>
+            <Style x:Key="ContactActionTile" TargetType="Border">
+                <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+                <Setter Property="Stroke" Value="{DynamicResource BorderColor}" />
+                <Setter Property="StrokeThickness" Value="1" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 14" />
+                <Setter Property="Padding" Value="9,8" />
+            </Style>
+        </ResourceDictionary>
+    </ContentPage.Resources>
+
+    <Grid Padding="12,10,12,8"
+          RowDefinitions="Auto,Auto,Auto,Auto,*"
+          RowSpacing="10">
 
         <!-- Шапка -->
-        <VerticalStackLayout Spacing="2">
+        <VerticalStackLayout Spacing="2" Padding="4,0">
             <Label Text="{DynamicResource s_ui_059}" Style="{DynamicResource H1}" />
             <Label Text="{DynamicResource s_ui_145}"
                    Style="{DynamicResource Caption}" />
         </VerticalStackLayout>
 
         <!-- Поиск/добавление -->
-        <Border Grid.Row="1" Style="{DynamicResource Card}" Padding="12">
-            <VerticalStackLayout Spacing="8">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <Entry x:Name="UsernameEntry"
-                           Placeholder="{DynamicResource s_ui_051}"
-                           IsSpellCheckEnabled="False"
-                           Completed="OnAddClicked" />
-                    <Button Grid.Column="1"
-                            x:Name="AddButton"
-                            Text="{DynamicResource s_ui_031}"
-                            Clicked="OnAddClicked" />
-                </Grid>
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                    <Button Grid.Column="0"
-                            Text="{DynamicResource qr_my_code}"
-                            Style="{DynamicResource SecondaryButton}"
-                            Clicked="OnMyQrClicked" />
-                    <Button Grid.Column="1"
-                            Text="{DynamicResource qr_scan}"
-                            Style="{DynamicResource SecondaryButton}"
-                            Clicked="OnScanQrClicked" />
-                </Grid>
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                    <Button Grid.Column="0"
-                            Text="{DynamicResource invite_my_chat}"
-                            Style="{DynamicResource SecondaryButton}"
-                            Clicked="OnMyLinkClicked" />
-                    <Button Grid.Column="1"
-                            Text="{DynamicResource invite_app}"
-                            Style="{DynamicResource SecondaryButton}"
-                            Clicked="OnInviteAppClicked" />
-                </Grid>
-                <Button Text="{DynamicResource invite_open_link}"
-                        Style="{DynamicResource GhostButton}"
-                        Clicked="OnOpenInviteLinkClicked" />
-            </VerticalStackLayout>
+        <Border Grid.Row="1" Style="{DynamicResource Card}" Padding="10">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                <Image Grid.Column="0"
+                       Source="icon_search_light.png"
+                       WidthRequest="20"
+                       HeightRequest="20"
+                       Opacity="0.7"
+                       VerticalOptions="Center" />
+                <Entry Grid.Column="1"
+                       x:Name="UsernameEntry"
+                       Placeholder="{DynamicResource s_ui_051}"
+                       BackgroundColor="Transparent"
+                       IsSpellCheckEnabled="False"
+                       ReturnType="Done"
+                       Completed="OnAddClicked" />
+                <Button Grid.Column="2"
+                        x:Name="AddButton"
+                        Text="{DynamicResource s_ui_031}"
+                        Style="{DynamicResource PrimaryButton}"
+                        Padding="14,8"
+                        MinimumHeightRequest="38"
+                        HeightRequest="38"
+                        CornerRadius="12"
+                        Clicked="OnAddClicked" />
+            </Grid>
         </Border>
 
-        <!-- Список -->
+        <!-- Быстрые действия: как плитки в профиле мессенджера -->
+        <Grid Grid.Row="2"
+              ColumnDefinitions="*,*"
+              RowDefinitions="Auto,Auto"
+              ColumnSpacing="8"
+              RowSpacing="8">
+            <Border Grid.Row="0" Grid.Column="0" Style="{StaticResource ContactActionTile}">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnMyQrClicked" />
+                </Border.GestureRecognizers>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <Border Grid.Column="0" Style="{DynamicResource IconTile}" WidthRequest="34" HeightRequest="34" Padding="6">
+                        <Image Source="icon_qr_accent.png" Aspect="AspectFit" />
+                    </Border>
+                    <Label Grid.Column="1"
+                           Text="{DynamicResource qr_my_code}"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextPrimary}"
+                           VerticalOptions="Center"
+                           LineBreakMode="TailTruncation"
+                           MaxLines="2" />
+                </Grid>
+            </Border>
+            <Border Grid.Row="0" Grid.Column="1" Style="{StaticResource ContactActionTile}">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnScanQrClicked" />
+                </Border.GestureRecognizers>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <Border Grid.Column="0" Style="{DynamicResource IconTile}" WidthRequest="34" HeightRequest="34" Padding="6">
+                        <Image Source="icon_scan_accent.png" Aspect="AspectFit" />
+                    </Border>
+                    <Label Grid.Column="1"
+                           Text="{DynamicResource qr_scan}"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextPrimary}"
+                           VerticalOptions="Center"
+                           LineBreakMode="TailTruncation"
+                           MaxLines="2" />
+                </Grid>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource ContactActionTile}">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnMyLinkClicked" />
+                </Border.GestureRecognizers>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <Border Grid.Column="0" Style="{DynamicResource IconTile}" WidthRequest="34" HeightRequest="34" Padding="6">
+                        <Image Source="icon_link_accent.png" Aspect="AspectFit" />
+                    </Border>
+                    <Label Grid.Column="1"
+                           Text="{DynamicResource invite_my_chat}"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextPrimary}"
+                           VerticalOptions="Center"
+                           LineBreakMode="TailTruncation"
+                           MaxLines="2" />
+                </Grid>
+            </Border>
+            <Border Grid.Row="1" Grid.Column="1" Style="{StaticResource ContactActionTile}">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnInviteAppClicked" />
+                </Border.GestureRecognizers>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                    <Border Grid.Column="0" Style="{DynamicResource IconTile}" WidthRequest="34" HeightRequest="34" Padding="6">
+                        <Image Source="icon_user_plus_accent.png" Aspect="AspectFit" />
+                    </Border>
+                    <Label Grid.Column="1"
+                           Text="{DynamicResource invite_app}"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextPrimary}"
+                           VerticalOptions="Center"
+                           LineBreakMode="TailTruncation"
+                           MaxLines="2" />
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Button Grid.Row="3"
+                Text="{DynamicResource invite_open_link}"
+                Style="{DynamicResource GhostButton}"
+                FontSize="12"
+                Padding="10,4"
+                MinimumHeightRequest="34"
+                HorizontalOptions="Start"
+                Clicked="OnOpenInviteLinkClicked" />
+
+        <!-- Контакты: плоский список как в Telegram -->
         <CollectionView x:Name="ContactsView"
-                        Grid.Row="2"
+                        Grid.Row="4"
                         SelectionMode="Single"
-                        SelectionChanged="OnContactSelected">
+                        SelectionChanged="OnContactSelected"
+                        VerticalScrollBarVisibility="Never">
             <CollectionView.EmptyView>
                 <VerticalStackLayout Style="{DynamicResource EmptyStateCard}">
-                    <Label Text="👥"
-                           Style="{DynamicResource EmptyStateIcon}" />
+                    <Image Source="icon_contacts_accent.png"
+                           WidthRequest="48"
+                           HeightRequest="48"
+                           HorizontalOptions="Center"
+                           Opacity="0.9" />
                     <Label Text="{DynamicResource s_ui_158}"
                            Style="{DynamicResource EmptyStateTitle}" />
                     <Label Text="{DynamicResource s_ui_035}"
@@ -69,34 +161,40 @@
 
             <CollectionView.ItemTemplate>
                 <DataTemplate>
-                    <Border Style="{DynamicResource Card}" Margin="0,4" Padding="12">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-
-                            <!-- Аватар -->
-                            <Border WidthRequest="42"
-                                    HeightRequest="42"
+                    <VerticalStackLayout Spacing="0">
+                        <Grid Padding="8,8"
+                              ColumnDefinitions="48,*,Auto"
+                              ColumnSpacing="12"
+                              MinimumHeightRequest="64">
+                            <Border Grid.Column="0"
+                                    WidthRequest="48"
+                                    HeightRequest="48"
                                     StrokeThickness="0"
-                                    BackgroundColor="{Binding AvatarColor}">
+                                    BackgroundColor="{Binding AvatarColor}"
+                                    VerticalOptions="Center">
                                 <Border.StrokeShape>
-                                    <RoundRectangle CornerRadius="21" />
+                                    <Ellipse />
                                 </Border.StrokeShape>
                                 <Label Text="{Binding Initial}"
                                        FontAttributes="Bold"
-                                       FontSize="16"
-                                       TextColor="{DynamicResource Accent}"
+                                       FontSize="18"
+                                       TextColor="{DynamicResource AccentText}"
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                             </Border>
 
-                            <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
                                 <Label Text="{Binding Username}"
-                                       FontSize="16"
+                                       FontSize="15"
                                        FontAttributes="Bold"
-                                       TextColor="{DynamicResource TextPrimary}" />
-                                <Label Text="{Binding Fingerprint}"
-                                       Style="{DynamicResource Caption}"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       LineBreakMode="TailTruncation" />
+                                <Label Text="{Binding FingerprintShort}"
+                                       FontSize="11"
+                                       TextColor="{DynamicResource TextMuted}"
                                        FontFamily="{DynamicResource FontFamilyMono}"
-                                       LineBreakMode="CharacterWrap" />
+                                       LineBreakMode="TailTruncation"
+                                       MaxLines="1" />
                                 <Label Text="{DynamicResource s_ui_186}"
                                        FontSize="11"
                                        TextColor="{DynamicResource Danger}"
@@ -104,13 +202,23 @@
                             </VerticalStackLayout>
 
                             <Button Grid.Column="2"
-                                    Text="→"
+                                    ImageSource="icon_chevron_right.png"
                                     Style="{DynamicResource IconButton}"
+                                    WidthRequest="32"
+                                    HeightRequest="32"
+                                    MinimumWidthRequest="32"
+                                    MinimumHeightRequest="32"
+                                    Padding="6"
+                                    Opacity="0.65"
                                     VerticalOptions="Center"
                                     CommandParameter="{Binding .}"
-                                    Clicked="OnOpenChatClicked" />
+                                    Clicked="OnOpenChatClicked"
+                                    ToolTipProperties.Text="{DynamicResource s_ui_119}" />
                         </Grid>
-                    </Border>
+                        <BoxView HeightRequest="1"
+                                 Color="{DynamicResource BorderColor}"
+                                 Margin="68,0,8,0" />
+                    </VerticalStackLayout>
                 </DataTemplate>
             </CollectionView.ItemTemplate>
         </CollectionView>

@@ -287,4 +287,21 @@ public sealed class ContactVm
     public string Initial => string.IsNullOrWhiteSpace(Username)
         ? "?"
         : Username[..1].ToUpperInvariant();
+
+    /// <summary>Короткий отпечаток для компактной строки списка; полный — в чате/профиле.</summary>
+    public string FingerprintShort
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Fingerprint))
+            {
+                return "—";
+            }
+
+            var groups = Enumerable.Range(0, (Fingerprint.Length + 3) / 4)
+                .Select(i => Fingerprint.Substring(i * 4, Math.Min(4, Fingerprint.Length - i * 4)));
+            var formatted = string.Join(" ", groups);
+            return formatted.Length <= 27 ? formatted : formatted[..24] + "…";
+        }
+    }
 }

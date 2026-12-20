@@ -112,15 +112,21 @@ public partial class CallPage : ContentPage
         PeerInitialLabel.Text = string.IsNullOrWhiteSpace(session.PeerUsername)
             ? "?"
             : session.PeerUsername[..1].ToUpperInvariant();
-        CallKindLabel.Text = session.IsVideo ? "📹" : "📞";
+        CallKindIcon.Source = session.IsGroup
+            ? "icon_group_accent.png"
+            : session.IsVideo ? "icon_video_accent.png" : "icon_phone_accent.png";
+        CallKindLabel.Text = session.IsGroup
+            ? Loc.T("call_group", "Групповой звонок")
+            : session.IsVideo
+                ? Loc.T("call_video", "Видеозвонок")
+                : Loc.T("call_audio", "Аудиозвонок");
         CallStatusLabel.Text = isIncoming
             ? Loc.T("call_incoming", "Входящий звонок")
             : Loc.T("call_outgoing", "Вызов…");
         IncomingActions.IsVisible = isIncoming;
-        CancelButton.IsVisible = !isIncoming;
+        CancelButtonContainer.IsVisible = !isIncoming;
         if (session.IsGroup)
         {
-            CallKindLabel.Text = "👥";
             var self = _appSession.User;
             if (self is not null)
             {
@@ -1353,7 +1359,7 @@ public partial class CallPage : ContentPage
         CallStatusLabel.Text = text;
         PreCallPanel.IsVisible = true;
         IncomingActions.IsVisible = false;
-        CancelButton.IsVisible = false;
+        CancelButtonContainer.IsVisible = false;
         if (_callWebView is not null)
         {
             _callWebView.IsVisible = false;

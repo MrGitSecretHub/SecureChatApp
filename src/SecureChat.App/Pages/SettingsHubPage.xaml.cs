@@ -8,9 +8,52 @@ namespace SecureChat.App.Pages;
 /// </summary>
 public partial class SettingsHubPage : ContentPage
 {
+    private readonly AppSession _session = AppServices.Get<AppSession>();
+
     public SettingsHubPage()
     {
         InitializeComponent();
+    }
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        var username = _session.Username ?? string.Empty;
+        var nickname = string.IsNullOrWhiteSpace(_session.Nickname) ? username : _session.Nickname;
+        HubNicknameLabel.Text = string.IsNullOrWhiteSpace(nickname)
+            ? Loc.T("s_settings_profile", "Профиль")
+            : nickname;
+        HubUsernameLabel.Text = string.IsNullOrWhiteSpace(username) ? string.Empty : "@" + username;
+        HubAvatarInitial.Text = string.IsNullOrWhiteSpace(username)
+            ? "?"
+            : username[..1].ToUpperInvariant();
+
+        var avatar = _session.AvatarBase64 ?? _session.User?.AvatarBase64;
+        ImageSource? image = null;
+        if (!string.IsNullOrWhiteSpace(avatar))
+        {
+            try
+            {
+                image = SafeImageSource.FromBytes(Convert.FromBase64String(avatar));
+            }
+            catch (FormatException)
+            {
+                image = null;
+            }
+        }
+
+        if (image is not null)
+        {
+            HubAvatarImage.Source = image;
+            HubAvatarImage.IsVisible = true;
+            HubAvatarInitial.IsVisible = false;
+        }
+        else
+        {
+            HubAvatarImage.Source = null;
+            HubAvatarImage.IsVisible = false;
+            HubAvatarInitial.IsVisible = true;
+        }
     }
 
     private async void OnUpdateClicked(object sender, EventArgs e)

@@ -214,10 +214,9 @@ public partial class ChatsPage : ContentPage
                 ? ChatFolders.FolderTabText(custom, _regular)
                 : ChatFolders.TabText(folder, _regular, _archived.Count);
             var selected = string.Equals(folder, active, StringComparison.Ordinal);
-            button.BackgroundColor = selected ? Res("AccentSoft") : Res("SurfaceAlt");
-            button.TextColor = selected ? Res("Accent") : Res("TextSecondary");
-            button.BorderColor = selected ? Res("Accent") : Res("BorderColor");
-            button.BorderWidth = selected ? 1 : 0;
+            button.BackgroundColor = selected ? Res("Accent") : Res("SurfaceAlt");
+            button.TextColor = selected ? Res("AccentText") : Res("TextSecondary");
+            button.BorderWidth = 0;
         }
     }
 
@@ -435,7 +434,7 @@ public partial class ChatsPage : ContentPage
                 _folders = await foldersTask;
                 HiddenChatsButton.IsVisible = hiddenAll.Count > 0;
                 HiddenChatsButton.Text = hiddenAll.Count > 0
-                    ? $"🔒 {Loc.T("hidden_chats_title", "Скрытые чаты")} ({hiddenAll.Count})"
+                    ? $"{Loc.T("hidden_chats_title", "Скрытые чаты")} ({hiddenAll.Count})"
                     : Loc.T("hidden_chats_title", "Скрытые чаты");
                 RebuildFolderChips();
 
@@ -567,6 +566,9 @@ public partial class ChatsPage : ContentPage
         _lastFoldersSignature = signature;
 
         UserFolderChips.Children.Clear();
+        var chipStyle = Application.Current?.Resources.TryGetValue("ChipButton", out var styleValue) == true
+            ? styleValue as Style
+            : null;
         foreach (var folder in _folders)
         {
             var chip = new Button
@@ -579,6 +581,13 @@ public partial class ChatsPage : ContentPage
                 CornerRadius = 17,
                 BorderWidth = 0,
             };
+            if (chipStyle is not null)
+            {
+                chip.Style = chipStyle;
+                chip.HeightRequest = 34;
+                chip.Padding = new Thickness(14, 4);
+                chip.CornerRadius = 17;
+            }
             chip.Clicked += OnFolderClicked;
             UserFolderChips.Children.Add(chip);
         }
@@ -787,13 +796,15 @@ public partial class ChatsPage : ContentPage
                 var unseen = list.Any(s => !s.ViewedByMe);
                 var btn = new Button
                 {
-                    WidthRequest = 46,
-                    HeightRequest = 46,
-                    CornerRadius = 23,
+                    WidthRequest = 48,
+                    HeightRequest = 48,
+                    MinimumWidthRequest = 48,
+                    MinimumHeightRequest = 48,
+                    CornerRadius = 24,
                     Padding = 0,
                     Text = string.IsNullOrEmpty(first.Text) ? "◉" : first.Text[..1].ToUpperInvariant(),
                     TextColor = Colors.White,
-                    FontSize = 12,
+                    FontSize = 13,
                     BackgroundColor = ContactAvatar.ColorFor(first.OwnerUsername)
                 };
                 if (!string.IsNullOrEmpty(first.AvatarBase64))
@@ -808,16 +819,35 @@ public partial class ChatsPage : ContentPage
                 }
                 btn.Clicked += async (_, _) =>
                     await Navigation.PushAsync(new StoryViewerPage(list, 0));
+
+                Brush ringBrush;
+                if (unseen)
+                {
+                    var gradient = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 1),
+                        GradientStops = new GradientStopCollection
+                        {
+                            new GradientStop((Color)Application.Current!.Resources["Accent"], 0f),
+                            new GradientStop(Color.FromArgb("#A855F7"), 1f)
+                        }
+                    };
+                    ringBrush = gradient;
+                }
+                else
+                {
+                    ringBrush = new SolidColorBrush((Color)Application.Current!.Resources["BorderColor"]);
+                }
+
                 var ring = new Border
                 {
-                    WidthRequest = 54,
-                    HeightRequest = 54,
+                    WidthRequest = 56,
+                    HeightRequest = 56,
                     Padding = 3,
-                    StrokeThickness = unseen ? 3 : 1,
-                    Stroke = unseen
-                        ? (Color)Application.Current!.Resources["Accent"]
-                        : (Color)Application.Current!.Resources["BorderColor"],
-                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 27 },
+                    StrokeThickness = unseen ? 2.5 : 1,
+                    Stroke = ringBrush,
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 28 },
                     Content = btn
                 };
                 ChatsStoriesStrip.Add(ring);

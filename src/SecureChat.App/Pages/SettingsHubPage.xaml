@@ -10,6 +10,56 @@
                 <Label Text="{DynamicResource s_settings_title}" Style="{DynamicResource H1}" />
             </VerticalStackLayout>
 
+            <!-- Профиль: карточка как в настройках мессенджера -->
+            <Border Style="{DynamicResource Card}" Padding="12">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="profile" />
+                </Border.GestureRecognizers>
+                <Grid ColumnDefinitions="56,*,Auto" ColumnSpacing="12">
+                    <Border Grid.Column="0"
+                            WidthRequest="56"
+                            HeightRequest="56"
+                            BackgroundColor="{DynamicResource Accent}"
+                            StrokeThickness="0"
+                            VerticalOptions="Center">
+                        <Border.StrokeShape>
+                            <Ellipse />
+                        </Border.StrokeShape>
+                        <Grid>
+                            <Label x:Name="HubAvatarInitial"
+                                   Text="?"
+                                   FontSize="21"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentText}"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center" />
+                            <Image x:Name="HubAvatarImage"
+                                   WidthRequest="56"
+                                   HeightRequest="56"
+                                   Aspect="AspectFill"
+                                   IsVisible="False" />
+                        </Grid>
+                    </Border>
+                    <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                        <Label x:Name="HubNicknameLabel"
+                               FontSize="17"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               LineBreakMode="TailTruncation" />
+                        <Label x:Name="HubUsernameLabel"
+                               FontSize="13"
+                               TextColor="{DynamicResource TextSecondary}"
+                               LineBreakMode="TailTruncation" />
+                    </VerticalStackLayout>
+                    <Image Grid.Column="2"
+                           Source="icon_chevron_right.png"
+                           WidthRequest="18"
+                           HeightRequest="18"
+                           Opacity="0.7"
+                           VerticalOptions="Center" />
+                </Grid>
+            </Border>
+
             <Border Style="{DynamicResource Card}" Padding="6">
                 <VerticalStackLayout Spacing="0">
                     <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">

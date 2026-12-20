@@ -16,7 +16,9 @@ public sealed class SearchUserVm
     public required DateTimeOffset CreatedAt { get; init; }
     public string DisplayName { get; init; } = string.Empty;
     public string Nickname { get; init; } = string.Empty;
-    public string OnlineDot { get; init; } = string.Empty;
+    public bool IsOnline { get; init; }
+
+    public Color AvatarColor => ContactAvatar.ColorFor(Username);
 
     public string Initial =>
         string.IsNullOrWhiteSpace(Username)
@@ -48,7 +50,7 @@ public sealed class SearchUserVm
         CreatedAt.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
 
     public string DisplayNameText =>
-        string.IsNullOrWhiteSpace(DisplayName) ? "@" + Username : DisplayName;
+        string.IsNullOrWhiteSpace(DisplayName) ? Username : DisplayName;
 
     public string UsernameText => "@" + Username;
 
@@ -164,7 +166,7 @@ public partial class SearchUsersPage : ContentPage
         }
         else
         {
-            EmptyTitleLabel.Text = "🔍 Найдено";
+            EmptyTitleLabel.Text = "Найдено";
             EmptyCaptionLabel.Text = $"Результаты по запросу @{query}";
         }
     }
@@ -189,7 +191,7 @@ public partial class SearchUsersPage : ContentPage
         CreatedAt = profile.CreatedAt,
         DisplayName = profile.Nickname ?? string.Empty,
         Nickname = profile.Nickname ?? string.Empty,
-        OnlineDot = profile.OnlineStatus == "Онлайн" ? "🟢" : "⚪"
+        IsOnline = profile.OnlineStatus == "Онлайн"
     };
 
     private void ShowRecent()

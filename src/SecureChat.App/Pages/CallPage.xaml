@@ -6,13 +6,21 @@
              NavigationPage.HasNavigationBar="False"
              BackgroundColor="{DynamicResource PageBackground}">
     <Grid x:Name="RootGrid">
+        <Grid.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="{DynamicResource PageBackground}" Offset="0" />
+                <GradientStop Color="{DynamicResource Surface}" Offset="1" />
+            </LinearGradientBrush>
+        </Grid.Background>
+
         <VerticalStackLayout x:Name="PreCallPanel"
                              VerticalOptions="Center"
                              HorizontalOptions="Center"
-                             Spacing="14"
-                             WidthRequest="320">
-            <Border WidthRequest="96"
-                    HeightRequest="96"
+                             Spacing="0"
+                             Padding="24,24,24,32"
+                             MaximumWidthRequest="380">
+            <Border WidthRequest="118"
+                    HeightRequest="118"
                     HorizontalOptions="Center"
                     BackgroundColor="{DynamicResource Accent}"
                     StrokeThickness="0">
@@ -20,57 +28,111 @@
                     <Ellipse />
                 </Border.StrokeShape>
                 <Label x:Name="PeerInitialLabel"
-                       FontSize="38"
+                       FontSize="44"
                        FontAttributes="Bold"
                        TextColor="{DynamicResource AccentText}"
                        HorizontalTextAlignment="Center"
                        VerticalTextAlignment="Center" />
             </Border>
-            <Label x:Name="CallKindLabel"
-                   FontSize="26"
-                   HorizontalTextAlignment="Center" />
+
+            <Border HorizontalOptions="Center"
+                    Margin="0,18,0,0"
+                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                    StrokeThickness="0"
+                    Padding="12,6">
+                <Border.StrokeShape>
+                    <RoundRectangle CornerRadius="14" />
+                </Border.StrokeShape>
+                <HorizontalStackLayout Spacing="7" VerticalOptions="Center">
+                    <Image x:Name="CallKindIcon"
+                           Source="icon_phone_accent.png"
+                           WidthRequest="20"
+                           HeightRequest="20"
+                           VerticalOptions="Center" />
+                    <Label x:Name="CallKindLabel"
+                           FontSize="12"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource TextSecondary}"
+                           VerticalOptions="Center" />
+                </HorizontalStackLayout>
+            </Border>
+
             <Label x:Name="PeerNameLabel"
-                   FontSize="22"
+                   FontSize="24"
                    FontAttributes="Bold"
                    TextColor="{DynamicResource TextPrimary}"
-                   HorizontalTextAlignment="Center" />
+                   HorizontalTextAlignment="Center"
+                   LineBreakMode="TailTruncation"
+                   MaxLines="2"
+                   Margin="0,16,0,0" />
             <Label x:Name="CallStatusLabel"
                    FontSize="14"
                    TextColor="{DynamicResource TextSecondary}"
-                   HorizontalTextAlignment="Center" />
+                   HorizontalTextAlignment="Center"
+                   Margin="0,6,0,0" />
 
             <HorizontalStackLayout x:Name="IncomingActions"
-                                   Spacing="16"
+                                   Spacing="48"
                                    HorizontalOptions="Center"
-                                   Margin="0,12,0,0"
+                                   Margin="0,36,0,0"
                                    IsVisible="False">
-                <Button x:Name="DeclineButton"
-                        Text="{DynamicResource call_decline}"
-                        BackgroundColor="{DynamicResource Danger}"
-                        TextColor="{DynamicResource TextOnDanger}"
-                        FontAttributes="Bold"
-                        CornerRadius="24"
-                        HeightRequest="48"
-                        Padding="18,8"
-                        Clicked="OnDeclineClicked" />
-                <Button x:Name="AnswerButton"
-                        Text="{DynamicResource call_answer}"
-                        BackgroundColor="{DynamicResource Success}"
-                        TextColor="{DynamicResource TextOnDanger}"
-                        FontAttributes="Bold"
-                        CornerRadius="24"
-                        HeightRequest="48"
-                        Padding="18,8"
-                        Clicked="OnAnswerClicked" />
+                <VerticalStackLayout Spacing="8" HorizontalOptions="Center">
+                    <Button x:Name="DeclineButton"
+                            ImageSource="icon_call_end_white.png"
+                            Style="{DynamicResource IconButton}"
+                            BackgroundColor="{DynamicResource Danger}"
+                            WidthRequest="64"
+                            HeightRequest="64"
+                            MinimumWidthRequest="64"
+                            MinimumHeightRequest="64"
+                            CornerRadius="32"
+                            Padding="19"
+                            Clicked="OnDeclineClicked" />
+                    <Label Text="{DynamicResource call_decline}"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextSecondary}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
+                <VerticalStackLayout Spacing="8" HorizontalOptions="Center">
+                    <Button x:Name="AnswerButton"
+                            ImageSource="icon_call_answer_white.png"
+                            Style="{DynamicResource IconButton}"
+                            BackgroundColor="{DynamicResource Success}"
+                            WidthRequest="64"
+                            HeightRequest="64"
+                            MinimumWidthRequest="64"
+                            MinimumHeightRequest="64"
+                            CornerRadius="32"
+                            Padding="19"
+                            Clicked="OnAnswerClicked" />
+                    <Label Text="{DynamicResource call_answer}"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextSecondary}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
             </HorizontalStackLayout>
 
-            <Button x:Name="CancelButton"
-                    Text="{DynamicResource call_cancel}"
-                    Style="{DynamicResource SecondaryButton}"
-                    HorizontalOptions="Center"
-                    Margin="0,12,0,0"
-                    IsVisible="False"
-                    Clicked="OnDeclineClicked" />
+            <VerticalStackLayout x:Name="CancelButtonContainer"
+                                 Spacing="8"
+                                 HorizontalOptions="Center"
+                                 Margin="0,36,0,0"
+                                 IsVisible="False">
+                <Button x:Name="CancelButton"
+                        ImageSource="icon_call_end_white.png"
+                        Style="{DynamicResource IconButton}"
+                        BackgroundColor="{DynamicResource Danger}"
+                        WidthRequest="64"
+                        HeightRequest="64"
+                        MinimumWidthRequest="64"
+                        MinimumHeightRequest="64"
+                        CornerRadius="32"
+                        Padding="19"
+                        Clicked="OnDeclineClicked" />
+                <Label Text="{DynamicResource call_cancel}"
+                       FontSize="12"
+                       TextColor="{DynamicResource TextSecondary}"
+                       HorizontalTextAlignment="Center" />
+            </VerticalStackLayout>
         </VerticalStackLayout>
     </Grid>
 </ContentPage>
