@@ -93,6 +93,14 @@ public static class CallHtml
     14% { opacity: 1; transform: translateY(0) scale(1.15); }
     100% { opacity: 0; transform: translateY(-200px) scale(1.02); }
   }
+  #remoteSpeakFrame { position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: 0;
+    border: 4px solid #22C55E; box-shadow: inset 0 0 28px rgba(34,197,94,.28);
+    transition: opacity .14s ease; }
+  #remoteSpeakFrame.active { opacity: 1; }
+  #local.speaking { border-color: #22C55E; box-shadow: 0 0 0 2px #22C55E, 0 8px 24px rgba(34,197,94,.45); }
+  #avatarSmall.speaking { box-shadow: 0 0 0 3px #22C55E, 0 0 16px rgba(34,197,94,.6); }
+  #placeholder.speaking #avatar { box-shadow: 0 0 0 4px #22C55E, 0 0 34px rgba(34,197,94,.5); }
+  #muteBtn.speaking .circle { box-shadow: 0 0 0 2px #22C55E, 0 0 12px rgba(34,197,94,.6); }
   audio { display: none; }
 </style>
 </head>
@@ -100,6 +108,7 @@ public static class CallHtml
 <video id="remote" autoplay playsinline></video>
 <video id="local" autoplay playsinline muted></video>
 <audio id="remoteAudio" autoplay></audio>
+<div id="remoteSpeakFrame"></div>
 <div id="shade-top"></div>
 <div id="shade-bottom"></div>
 
@@ -183,6 +192,21 @@ public static class CallHtml
   let connectedAt = 0;
   let timerHandle = null;
   const pending = [];
+  let audioCtx = null;
+  let localAudioSlot = null;
+  let remoteAudioSlot = null;
+  let remoteAudioStream = null;
+  let speechTimer = null;
+  let localLevel = 0;
+  let remoteLevel = 0;
+  let localSpeaking = false;
+  let remoteSpeaking = false;
+  let localLastLoud = 0;
+  let remoteLastLoud = 0;
+  const SPEAK_ON = 0.018;
+  const SPEAK_OFF = 0.008;
+  const SPEAK_HOLD_MS = 500;
+  let speechBuf = null;
 
   let screenStream = null;
   let screenActive = false;
@@ -267,6 +291,7 @@ public static class CallHtml
     if (!remoteHasVideo) {
       $('remote').style.display = 'none';
     }
+    applySpeakingUi();
   }
 
   function updateTimer() {
@@ -301,6 +326,124 @@ public static class CallHtml
         });
       }
     } catch (e) { }
+  }
+
+  function ensureAudioContext() {
+    try {
+      if (!audioCtx) {
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        audioCtx = new Ctor();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+
+  function makeAnalyser(stream) {
+    const ctx = ensureAudioContext();
+    if (!ctx || !stream || typeof stream.getAudioTracks !== 'function' ||
+        stream.getAudioTracks().length === 0) {
+      return null;
+    }
+    try {
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.25;
+      source.connect(analyser);
+      return { source: source, analyser: analyser };
+    } catch (e) { return null; }
+  }
+
+  function dropAudioSlot(slot) {
+    if (!slot) return null;
+    try { slot.source.disconnect(); } catch (e) { }
+    try { slot.analyser.disconnect(); } catch (e) { }
+    return null;
+  }
+
+  function readAnalyserLevel(slot) {
+    if (!slot) return 0;
+    const analyser = slot.analyser;
+    if (!speechBuf || speechBuf.length !== analyser.fftSize) {
+      speechBuf = new Uint8Array(analyser.fftSize);
+    }
+    analyser.getByteTimeDomainData(speechBuf);
+    let sum = 0;
+    for (let i = 0; i < speechBuf.length; i++) {
+      const v = (speechBuf[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.sqrt(sum / speechBuf.length);
+  }
+
+  function attachLocalAnalyser() {
+    localAudioSlot = dropAudioSlot(localAudioSlot);
+    if (!localStream) return;
+    localAudioSlot = makeAnalyser(localStream);
+  }
+
+  function attachRemoteAnalyser() {
+    if (remoteAudioSlot && remoteAudioStream === remoteStream) return;
+    remoteAudioSlot = dropAudioSlot(remoteAudioSlot);
+    remoteAudioStream = null;
+    if (!remoteStream) return;
+    const built = makeAnalyser(remoteStream);
+    if (built) {
+      remoteAudioSlot = built;
+      remoteAudioStream = remoteStream;
+    }
+  }
+
+  function applySpeakingUi() {
+    const frame = $('remoteSpeakFrame');
+    if (frame) frame.classList.toggle('active', remoteSpeaking && remoteHasVideo);
+    $('placeholder').classList.toggle('speaking', remoteSpeaking);
+    $('avatarSmall').classList.toggle('speaking', remoteSpeaking);
+    $('local').classList.toggle('speaking', localSpeaking && !muted);
+    $('muteBtn').classList.toggle('speaking', localSpeaking && !muted);
+  }
+
+  function updateSpeaking() {
+    const now = Date.now();
+    const localRaw = muted ? 0 : readAnalyserLevel(localAudioSlot);
+    const remoteRaw = readAnalyserLevel(remoteAudioSlot);
+    localLevel = localLevel * 0.65 + localRaw * 0.35;
+    remoteLevel = remoteLevel * 0.65 + remoteRaw * 0.35;
+    if (localLevel >= SPEAK_ON) localLastLoud = now;
+    if (remoteLevel >= SPEAK_ON) remoteLastLoud = now;
+    const nextLocal = !muted && (localLevel >= SPEAK_ON ||
+      (now - localLastLoud <= SPEAK_HOLD_MS && localLevel >= SPEAK_OFF));
+    const nextRemote = remoteLevel >= SPEAK_ON ||
+      (now - remoteLastLoud <= SPEAK_HOLD_MS && remoteLevel >= SPEAK_OFF);
+    if (nextLocal !== localSpeaking || nextRemote !== remoteSpeaking) {
+      localSpeaking = nextLocal;
+      remoteSpeaking = nextRemote;
+      applySpeakingUi();
+    }
+  }
+
+  function startSpeakingLoop() {
+    ensureAudioContext();
+    if (!speechTimer) speechTimer = setInterval(updateSpeaking, 100);
+  }
+
+  function stopSpeakingLoop() {
+    if (speechTimer) {
+      clearInterval(speechTimer);
+      speechTimer = null;
+    }
+    localSpeaking = false;
+    remoteSpeaking = false;
+    localLevel = 0;
+    remoteLevel = 0;
+    localLastLoud = 0;
+    remoteLastLoud = 0;
+    localAudioSlot = dropAudioSlot(localAudioSlot);
+    remoteAudioSlot = dropAudioSlot(remoteAudioSlot);
+    remoteAudioStream = null;
+    applySpeakingUi();
   }
 
   function attachRemoteStream() {
@@ -338,6 +481,8 @@ public static class CallHtml
 
       const constraints = { audio: true, video: videoCall ? { facingMode: facing } : false };
       localStream = await navigator.mediaDevices.getUserMedia(constraints);
+      attachLocalAnalyser();
+      startSpeakingLoop();
       if (videoCall) {
         $('local').srcObject = localStream;
         $('local').style.display = 'block';
@@ -353,6 +498,7 @@ public static class CallHtml
           try { remoteStream.addTrack(event.track); } catch (e) { }
         }
         attachRemoteStream();
+        attachRemoteAnalyser();
       };
       pc.onicecandidate = (event) => {
         if (event.candidate) sendToApp({ type: 'ice', candidate: event.candidate.toJSON() });
@@ -415,6 +561,7 @@ public static class CallHtml
       screenStream = null;
       remoteHasVideo = false;
       connectedAt = 0;
+      stopSpeakingLoop();
       stopTimer();
       $('timer').textContent = '00:00';
       $('timer').style.display = 'none';
@@ -560,6 +707,8 @@ public static class CallHtml
 
   function closeMedia() {
     stopTimer();
+    stopSpeakingLoop();
+    remoteStream = null;
     try {
       if (screenStream) screenStream.getTracks().forEach(t => t.stop());
     } catch (e) { }
@@ -664,6 +813,10 @@ public static class CallHtml
     sendToApp({ type: 'hangup' });
   });
 
+  document.addEventListener('pointerdown', () => {
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
+  }, true);
+
   window.callBridge = handleMessage;
   window.addEventListener('load', () => {
     if (window.chrome && window.chrome.webview) {
@@ -709,8 +862,12 @@ public static class CallHtml
     gap: 8px; align-content: center; }
   .tile { position: relative; min-height: 130px; border-radius: 16px; overflow: hidden;
     background: linear-gradient(145deg, #17263d, #0c1421); border: 1px solid rgba(255,255,255,.10);
-    display: flex; align-items: center; justify-content: center; }
+    display: flex; align-items: center; justify-content: center;
+    transition: border-color .14s ease, box-shadow .14s ease; }
   .tile.local { border-color: rgba(91,155,255,.45); }
+  .tile.speaking, .tile.local.speaking { border-color: #22C55E;
+    box-shadow: 0 0 0 2px rgba(34,197,94,.5), 0 0 24px rgba(34,197,94,.45); }
+  .tile.speaking .tile-name { background: rgba(22,163,74,.88); }
   .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #05080f; display: none; }
   .tile .avatar { width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; font-size: 30px; font-weight: 700; background: linear-gradient(135deg,#4C9AFF,#2563EB); }
@@ -843,6 +1000,16 @@ public static class CallHtml
   let started = false;
   let connectedAt = 0;
   let timerHandle = null;
+  let audioCtx = null;
+  let localAudioSlot = null;
+  let speechTimer = null;
+  let localLevel = 0;
+  let localSpeaking = false;
+  let localLastLoud = 0;
+  let speechBuf = null;
+  const SPEAK_ON = 0.018;
+  const SPEAK_OFF = 0.008;
+  const SPEAK_HOLD_MS = 500;
 
   const canScreenShare = !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
 
@@ -920,6 +1087,7 @@ public static class CallHtml
       localAvatar.style.display = showVideo ? 'none' : 'flex';
       localVideo.style.transform = screenActive || facing === 'environment' ? 'none' : 'scaleX(-1)';
     }
+    if (localTile) localTile.classList.toggle('speaking', localSpeaking && !muted);
   }
 
   function updateConnectionStatus() {
@@ -970,6 +1138,133 @@ public static class CallHtml
         p.catch(() => document.body.addEventListener('pointerdown', () => { element.play().catch(() => { }); }, { once: true }));
       }
     } catch (e) { }
+  }
+
+  function ensureAudioContext() {
+    try {
+      if (!audioCtx) {
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        audioCtx = new Ctor();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
+      return audioCtx;
+    } catch (e) { return null; }
+  }
+
+  function makeAnalyser(stream) {
+    const ctx = ensureAudioContext();
+    if (!ctx || !stream || typeof stream.getAudioTracks !== 'function' ||
+        stream.getAudioTracks().length === 0) {
+      return null;
+    }
+    try {
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.25;
+      source.connect(analyser);
+      return { source: source, analyser: analyser };
+    } catch (e) { return null; }
+  }
+
+  function dropAudioSlot(slot) {
+    if (!slot) return null;
+    try { slot.source.disconnect(); } catch (e) { }
+    try { slot.analyser.disconnect(); } catch (e) { }
+    return null;
+  }
+
+  function readAnalyserLevel(slot) {
+    if (!slot) return 0;
+    const analyser = slot.analyser;
+    if (!speechBuf || speechBuf.length !== analyser.fftSize) {
+      speechBuf = new Uint8Array(analyser.fftSize);
+    }
+    analyser.getByteTimeDomainData(speechBuf);
+    let sum = 0;
+    for (let i = 0; i < speechBuf.length; i++) {
+      const v = (speechBuf[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.sqrt(sum / speechBuf.length);
+  }
+
+  function attachLocalAnalyser() {
+    localAudioSlot = dropAudioSlot(localAudioSlot);
+    if (!localStream) return;
+    localAudioSlot = makeAnalyser(localStream);
+  }
+
+  function attachPeerAnalyser(peer) {
+    if (!peer) return;
+    if (peer.analyserSlot && peer.analyserStream === peer.stream) return;
+    peer.analyserSlot = dropAudioSlot(peer.analyserSlot);
+    peer.analyserStream = null;
+    if (!peer.stream || typeof peer.stream.getAudioTracks !== 'function' ||
+        peer.stream.getAudioTracks().length === 0) {
+      return;
+    }
+    const built = makeAnalyser(peer.stream);
+    if (built) {
+      peer.analyserSlot = built;
+      peer.analyserStream = peer.stream;
+    }
+  }
+
+  function updateGroupSpeaking() {
+    const now = Date.now();
+    if (localAudioSlot && !muted) {
+      const raw = readAnalyserLevel(localAudioSlot);
+      localLevel = localLevel * 0.65 + raw * 0.35;
+      if (localLevel >= SPEAK_ON) localLastLoud = now;
+      const next = localLevel >= SPEAK_ON ||
+        (now - localLastLoud <= SPEAK_HOLD_MS && localLevel >= SPEAK_OFF);
+      if (next !== localSpeaking) {
+        localSpeaking = next;
+        if (localTile) localTile.classList.toggle('speaking', localSpeaking);
+      }
+    } else if (localSpeaking) {
+      localSpeaking = false;
+      if (localTile) localTile.classList.remove('speaking');
+    }
+    for (const peer of peerMap.values()) {
+      let raw = 0;
+      if (peer.analyserSlot) raw = readAnalyserLevel(peer.analyserSlot);
+      peer.level = (peer.level || 0) * 0.65 + raw * 0.35;
+      if (peer.level >= SPEAK_ON) peer.lastLoud = now;
+      const next = peer.level >= SPEAK_ON ||
+        (now - (peer.lastLoud || 0) <= SPEAK_HOLD_MS && peer.level >= SPEAK_OFF);
+      if (!!next !== !!peer.speaking) {
+        peer.speaking = next;
+        if (peer.tile) peer.tile.classList.toggle('speaking', peer.speaking);
+      }
+    }
+  }
+
+  function startSpeakingLoop() {
+    ensureAudioContext();
+    if (!speechTimer) speechTimer = setInterval(updateGroupSpeaking, 100);
+  }
+
+  function stopSpeakingLoop() {
+    if (speechTimer) {
+      clearInterval(speechTimer);
+      speechTimer = null;
+    }
+    localAudioSlot = dropAudioSlot(localAudioSlot);
+    localLevel = 0;
+    localSpeaking = false;
+    localLastLoud = 0;
+    if (localTile) localTile.classList.remove('speaking');
+    for (const peer of peerMap.values()) {
+      peer.analyserSlot = dropAudioSlot(peer.analyserSlot);
+      peer.analyserStream = null;
+      peer.level = 0;
+      peer.speaking = false;
+      peer.lastLoud = 0;
+      if (peer.tile) peer.tile.classList.remove('speaking');
+    }
   }
 
   function makeLocalTile() {
@@ -1041,7 +1336,12 @@ public static class CallHtml
       stream: new MediaStream(),
       hasVideo: false,
       connected: false,
-      pendingIce: []
+      pendingIce: [],
+      analyserSlot: null,
+      analyserStream: null,
+      level: 0,
+      speaking: false,
+      lastLoud: 0
     };
     peerMap.set(peer.id, peer);
     updateCount();
@@ -1067,6 +1367,7 @@ public static class CallHtml
       } else if (event.track) {
         try { peer.stream.addTrack(event.track); } catch (e) { }
       }
+      attachPeerAnalyser(peer);
       if (peer.hasVideo) {
         audio.srcObject = null;
         video.srcObject = peer.stream;
@@ -1122,6 +1423,7 @@ public static class CallHtml
     const peer = peerMap.get(id);
     if (!peer) return;
     peerMap.delete(id);
+    peer.analyserSlot = dropAudioSlot(peer.analyserSlot);
     try { peer.pc.ontrack = null; peer.pc.onicecandidate = null; peer.pc.onconnectionstatechange = null; peer.pc.close(); } catch (e) { }
     try { peer.tile.remove(); } catch (e) { }
     try { peer.audio.remove(); } catch (e) { }
@@ -1198,6 +1500,7 @@ public static class CallHtml
 
   function closeAllMedia() {
     stopTimer();
+    stopSpeakingLoop();
     try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
     for (const id of Array.from(peerMap.keys())) removePeer(id);
     try { localStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
@@ -1234,6 +1537,8 @@ public static class CallHtml
         localStream.getAudioTracks().forEach(t => { t.enabled = !muted; });
         localStream.getVideoTracks().forEach(t => { t.enabled = !camOff; });
         makeLocalTile();
+        attachLocalAnalyser();
+        startSpeakingLoop();
         started = true;
         if (msg.members) {
           for (const member of msg.members) {
@@ -1421,6 +1726,10 @@ public static class CallHtml
     closeAllMedia();
     sendToApp({ type: 'hangup' });
   });
+
+  document.addEventListener('pointerdown', () => {
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
+  }, true);
 
   window.callBridge = handleMessage;
   window.addEventListener('load', () => {
