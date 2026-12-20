@@ -62,6 +62,7 @@ public partial class SettingsPage : ContentPage
             ["appearance"] = SectionAppearance,
             ["wallpaper"] = SectionWallpaper,
             ["media"] = SectionMedia,
+            ["translator"] = SectionTranslator,
         };
 
         foreach (var card in cards.Values) card.IsVisible = false;

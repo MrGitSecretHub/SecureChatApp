@@ -87,8 +87,8 @@
             <Grid x:Name="HeaderGrid"
                   Grid.Row="0"
                   ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto"
-                  ColumnSpacing="6"
-                  Padding="14,10"
+                  ColumnSpacing="2"
+                  Padding="10,8"
                   BackgroundColor="{DynamicResource Surface}">
 
                 <Border Grid.Column="0"
@@ -133,32 +133,37 @@
                         ToolTipProperties.Text="{DynamicResource s_verify_hint}"
                         IsVisible="False" />
                 <Button Grid.Column="3"
-                        Text="🔍"
+                        ImageSource="icon_search_light.png"
                         Style="{DynamicResource IconButton}"
+                        Padding="0"
                         Clicked="OnSearchInChatClicked"
                         ToolTipProperties.Text="{DynamicResource s_ui_119}" />
                 <Button Grid.Column="4"
                         x:Name="AudioCallButton"
-                        Text="📞"
+                        ImageSource="icon_phone_light.png"
                         Style="{DynamicResource IconButton}"
+                        Padding="0"
                         Clicked="OnAudioCallClicked"
                         ToolTipProperties.Text="{DynamicResource call_audio}" />
                 <Button Grid.Column="5"
                         x:Name="VideoCallButton"
-                        Text="📹"
+                        ImageSource="icon_video_light.png"
                         Style="{DynamicResource IconButton}"
+                        Padding="0"
                         Clicked="OnVideoCallClicked"
                         ToolTipProperties.Text="{DynamicResource call_video}" />
                 <Button Grid.Column="6"
                         x:Name="ChatMenuButton"
-                        Text="⋮"
+                        ImageSource="icon_more_light.png"
                         Style="{DynamicResource IconButton}"
+                        Padding="0"
                         Clicked="OnChatMenuClicked"
                         ToolTipProperties.Text="{DynamicResource s_ui_065}" />
                 <Button Grid.Column="7"
                         x:Name="CloseChatButton"
-                        Text="✕"
+                        ImageSource="icon_close_light.png"
                         Style="{DynamicResource IconButton}"
+                        Padding="0"
                         Clicked="OnCloseClicked"
                         ToolTipProperties.Text="{DynamicResource s_ui_044}" />
             </Grid>
@@ -380,7 +385,7 @@
 
                             <Grid ColumnDefinitions="36,*"
                                   ColumnSpacing="6"
-                                  Padding="14,2"
+                                  Padding="{DynamicResource MessageRowPadding}"
                                   IsVisible="{Binding ShowMessageRow}">
 
                                 <!-- Аватар собеседника (у первого сообщения в серии) -->

@@ -2,8 +2,9 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="SecureChat.App.Pages.CallPage"
+             Shell.NavBarIsVisible="False"
              NavigationPage.HasNavigationBar="False"
-             BackgroundColor="#05080F">
+             BackgroundColor="{DynamicResource PageBackground}">
     <Grid x:Name="RootGrid">
         <VerticalStackLayout x:Name="PreCallPanel"
                              VerticalOptions="Center"
@@ -21,7 +22,7 @@
                 <Label x:Name="PeerInitialLabel"
                        FontSize="38"
                        FontAttributes="Bold"
-                       TextColor="White"
+                       TextColor="{DynamicResource AccentText}"
                        HorizontalTextAlignment="Center"
                        VerticalTextAlignment="Center" />
             </Border>
@@ -31,11 +32,11 @@
             <Label x:Name="PeerNameLabel"
                    FontSize="22"
                    FontAttributes="Bold"
-                   TextColor="White"
+                   TextColor="{DynamicResource TextPrimary}"
                    HorizontalTextAlignment="Center" />
             <Label x:Name="CallStatusLabel"
                    FontSize="14"
-                   TextColor="#B8C2D6"
+                   TextColor="{DynamicResource TextSecondary}"
                    HorizontalTextAlignment="Center" />
 
             <HorizontalStackLayout x:Name="IncomingActions"
@@ -45,8 +46,8 @@
                                    IsVisible="False">
                 <Button x:Name="DeclineButton"
                         Text="{DynamicResource call_decline}"
-                        BackgroundColor="#E53E3E"
-                        TextColor="White"
+                        BackgroundColor="{DynamicResource Danger}"
+                        TextColor="{DynamicResource TextOnDanger}"
                         FontAttributes="Bold"
                         CornerRadius="24"
                         HeightRequest="48"
@@ -54,8 +55,8 @@
                         Clicked="OnDeclineClicked" />
                 <Button x:Name="AnswerButton"
                         Text="{DynamicResource call_answer}"
-                        BackgroundColor="#2F855A"
-                        TextColor="White"
+                        BackgroundColor="{DynamicResource Success}"
+                        TextColor="{DynamicResource TextOnDanger}"
                         FontAttributes="Bold"
                         CornerRadius="24"
                         HeightRequest="48"

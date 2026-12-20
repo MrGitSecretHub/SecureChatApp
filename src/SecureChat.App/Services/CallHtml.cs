@@ -28,7 +28,7 @@ public static class CallHtml
     gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 18px 10px; }
   #avatarSmall { width: 42px; height: 42px; border-radius: 50%; flex: 0 0 auto; display: flex;
     align-items: center; justify-content: center; font-weight: 700; font-size: 18px;
-    background: linear-gradient(135deg, #2f7bf6, #1954c7); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
+    background: linear-gradient(135deg, #4C9AFF, #2563EB); box-shadow: 0 2px 10px rgba(0,0,0,.35); }
   #title-box { min-width: 0; flex: 1 1 auto; }
   #name { font-size: 18px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     text-shadow: 0 1px 4px rgba(0,0,0,.55); }
@@ -55,7 +55,7 @@ public static class CallHtml
   #controls { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
     transform: translateX(-50%); z-index: 6; display: flex; align-items: flex-start; justify-content: center;
     gap: 3px; padding: 7px 6px 6px; border-radius: 22px;
-    background: rgba(15, 23, 36, .76); border: 1px solid rgba(255,255,255,.10);
+    background: rgba(23, 33, 43, .86); border: 1px solid rgba(255,255,255,.10);
     box-shadow: 0 14px 40px rgba(0,0,0,.5); backdrop-filter: blur(16px); max-width: calc(100vw - 8px); }
   .ctrl { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; padding: 0;
     background: transparent; color: #fff; width: 40px; cursor: pointer; font-family: inherit; }
@@ -63,12 +63,12 @@ public static class CallHtml
     justify-content: center; background: rgba(255,255,255,.14); transition: background .15s ease, transform .1s ease;
     color: #fff; }
   .ctrl:active .circle { transform: scale(.94); }
-  .ctrl .lbl { font-size: 8.5px; line-height: 1.1; opacity: .84; max-width: 44px; text-align: center;
+  .ctrl .lbl { font-size: 9.5px; line-height: 1.1; opacity: .84; max-width: 44px; text-align: center;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ctrl svg { width: 18px; height: 18px; fill: currentColor; display: block; }
-  .ctrl.off .circle { background: #d94646; }
-  .ctrl.active .circle { background: #2f855a; }
-  .ctrl.end .circle { background: #e53e3e; width: 40px; height: 40px; }
+  .ctrl.off .circle { background: #EF4444; }
+  .ctrl.active .circle { background: #16A34A; }
+  .ctrl.end .circle { background: #EF4444; width: 40px; height: 40px; }
   @media (min-width: 600px) {
     #controls { bottom: calc(24px + env(safe-area-inset-bottom)); gap: 9px; padding: 11px 15px 9px; border-radius: 28px; }
     .ctrl { width: 56px; gap: 5px; }
@@ -689,11 +689,11 @@ public static class CallHtml
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; color: #fff;
     font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-    background: radial-gradient(circle at 50% 20%, #152a40 0%, #0a111c 48%, #04070c 100%); }
+    background: radial-gradient(circle at 50% 0%, #17212B 0%, #0E1621 52%, #070C13 100%); }
   #topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: center;
     gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 14px 8px;
     background: linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,0)); }
-  #groupIcon { width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg,#2f7bf6,#1954c7);
+  #groupIcon { width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg,#4C9AFF,#2563EB);
     display: flex; align-items: center; justify-content: center; font-size: 20px; flex: 0 0 auto; }
   #title-box { min-width: 0; flex: 1 1 auto; }
   #name { font-size: 17px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -713,14 +713,14 @@ public static class CallHtml
   .tile.local { border-color: rgba(91,155,255,.45); }
   .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #05080f; display: none; }
   .tile .avatar { width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center;
-    justify-content: center; font-size: 30px; font-weight: 700; background: linear-gradient(135deg,#2f7bf6,#1749b8); }
+    justify-content: center; font-size: 30px; font-weight: 700; background: linear-gradient(135deg,#4C9AFF,#2563EB); }
   .tile .tile-name { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px);
     padding: 3px 8px; border-radius: 9px; background: rgba(0,0,0,.52); font-size: 11px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile .tile-state { position: absolute; right: 8px; bottom: 8px; font-size: 11px; opacity: .8; }
   #controls { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
     transform: translateX(-50%); z-index: 6; display: flex; align-items: flex-start; justify-content: center;
-    gap: 3px; padding: 7px 6px 6px; border-radius: 22px; background: rgba(15,23,36,.78);
+    gap: 3px; padding: 7px 6px 6px; border-radius: 22px; background: rgba(23,33,43,.86);
     border: 1px solid rgba(255,255,255,.10); box-shadow: 0 14px 40px rgba(0,0,0,.5);
     backdrop-filter: blur(16px); max-width: calc(100vw - 8px); }
   .ctrl { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; padding: 0;
@@ -728,12 +728,12 @@ public static class CallHtml
   .ctrl .circle { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; background: rgba(255,255,255,.14); color: #fff; transition: background .15s ease; }
   .ctrl:active .circle { transform: scale(.94); }
-  .ctrl .lbl { font-size: 8.5px; line-height: 1.1; opacity: .84; max-width: 44px; text-align: center;
+  .ctrl .lbl { font-size: 9.5px; line-height: 1.1; opacity: .84; max-width: 44px; text-align: center;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ctrl svg { width: 18px; height: 18px; fill: currentColor; display: block; }
-  .ctrl.off .circle { background: #d94646; }
-  .ctrl.active .circle { background: #2f855a; }
-  .ctrl.end .circle { background: #e53e3e; }
+  .ctrl.off .circle { background: #EF4444; }
+  .ctrl.active .circle { background: #16A34A; }
+  .ctrl.end .circle { background: #EF4444; }
   @media (min-width: 600px) {
     #controls { gap: 8px; padding: 10px 14px 9px; border-radius: 26px; }
     .ctrl { width: 56px; gap: 5px; }
@@ -744,7 +744,7 @@ public static class CallHtml
   }
   #reactionPanel { position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom));
     transform: translateX(-50%); z-index: 7; display: none; gap: 6px; padding: 8px 10px; border-radius: 24px;
-    background: rgba(15,23,36,.88); border: 1px solid rgba(255,255,255,.12);
+    background: rgba(23,33,43,.94); border: 1px solid rgba(255,255,255,.12);
     box-shadow: 0 12px 32px rgba(0,0,0,.5); backdrop-filter: blur(16px); }
   #reactionPanel.open { display: flex; }
   .react-btn { border: 0; background: transparent; font-size: 25px; padding: 4px 5px; cursor: pointer;

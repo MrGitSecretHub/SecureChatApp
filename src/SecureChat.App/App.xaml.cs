@@ -289,9 +289,26 @@ public partial class App : Application
         ApplyAccent(res, session.Accent, palette);
         ApplyCustomTheme(res, session);
         ApplyColorOverrides(res, extraOverrides);
+        ApplyDerivedTokens(res, palette);
         ApplyFontScale(res, session.FontScale);
         ApplyDensity(res, session.Density);
         ApplyBubbleShape(res, session.BubbleShape);
+
+        try
+        {
+            if (Shell.Current is { } shell)
+            {
+                Shell.SetBackgroundColor(shell, (Color)res["Surface"]);
+                Shell.SetForegroundColor(shell, (Color)res["TextPrimary"]);
+                Shell.SetTitleColor(shell, (Color)res["TextPrimary"]);
+                Shell.SetDisabledColor(shell, (Color)res["TextDisabled"]);
+                Shell.SetUnselectedColor(shell, (Color)res["TextMuted"]);
+            }
+        }
+        catch
+        {
+            // Цвета оболочки — best-effort до создания Shell.
+        }
 
         res["ShowAvatars"] = session.ShowAvatarsInChat;
         res["ShowTimestamps"] = session.ShowTimestamps;
@@ -499,14 +516,42 @@ public partial class App : Application
             : ParseColor(accent, palette.Accent);
 
         res["Accent"] = color;
+        res["AccentHover"] = accent == UseThemeAccent || string.IsNullOrWhiteSpace(accent)
+            ? palette.AccentHoverColor
+            : Shift(color, 0.08);
         res["AccentText"] = TextOn(color);
         res["AccentSoft"] = color.WithAlpha(0x22);
         res["SelectionOverlay"] = color.WithAlpha(0x33);
+        res["FocusRing"] = color.WithAlpha(0x66);
 
         // Свой пузырь берёт цвет из палитры (как в превью темы), а не из акцента.
         var messageMe = palette.MessageMeColor;
         res["MessageMe"] = messageMe;
         res["MessageMeText"] = TextOn(messageMe);
+    }
+
+    /// <summary>Производные токены из итоговой палитры (включая кастомную тему).</summary>
+    private static void ApplyDerivedTokens(ResourceDictionary res, ThemePalette palette)
+    {
+        try
+        {
+            var surface = (Color)res["Surface"];
+            var accent = (Color)res["Accent"];
+            var warning = (Color)res["Warning"];
+            res["SurfaceElevated"] = palette.IsDark ? Shift(surface, 0.04) : surface;
+            res["SurfacePressed"] = Shift(surface, palette.IsDark ? 0.10 : -0.06);
+            res["Scrim"] = palette.IsDark ? Color.FromArgb("#99000000") : Color.FromArgb("#660F172A");
+            res["WarningSoft"] = warning.WithAlpha(0x22);
+            res["FocusRing"] = accent.WithAlpha(0x66);
+            if (!res.ContainsKey("TextOnDanger"))
+            {
+                res["TextOnDanger"] = Colors.White;
+            }
+        }
+        catch
+        {
+            // Производные токены не должны ломать применение темы.
+        }
     }
 
     /// <summary>Выбирает белый или тёмный текст с максимальным контрастом на фоне.</summary>
@@ -648,17 +693,18 @@ public partial class App : Application
 
     private static void ApplyFontScale(ResourceDictionary res, string scale)
     {
-        (double body, double caption, double message, double title, double heading) = scale switch
+        (double body, double caption, double message, double title, double h2, double heading) = scale switch
         {
-            "small" or "Маленький" => (13, 11, 14, 15, 18),
-            "large" or "Крупный" => (16, 13, 17, 18, 22),
-            _ => (14, 12, 15, 16, 20)
+            "small" or "Маленький" => (13, 11, 14, 15, 16, 19),
+            "large" or "Крупный" => (16, 13, 17, 18, 20, 25),
+            _ => (14, 12, 15, 16, 18, 22)
         };
 
         res["FontSizeBody"] = body;
         res["FontSizeCaption"] = caption;
         res["FontSizeMessage"] = message;
         res["FontSizeTitle"] = title;
+        res["FontSizeH2"] = h2;
         res["FontSizeHeading"] = heading;
     }
 

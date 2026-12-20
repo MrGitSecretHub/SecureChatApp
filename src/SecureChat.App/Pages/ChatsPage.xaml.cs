@@ -178,6 +178,14 @@ public partial class ChatsPage : ContentPage
     }
 
     /// <summary>Переключение вкладки списка чатов («Все», «Непрочитанные», …).</summary>
+    private void OnMenuClicked(object? sender, EventArgs e)
+    {
+        if (Shell.Current is not null)
+        {
+            Shell.Current.FlyoutIsPresented = true;
+        }
+    }
+
     private void OnFolderClicked(object sender, EventArgs e)
     {
         if (sender is not Button { CommandParameter: string folder })
@@ -206,8 +214,10 @@ public partial class ChatsPage : ContentPage
                 ? ChatFolders.FolderTabText(custom, _regular)
                 : ChatFolders.TabText(folder, _regular, _archived.Count);
             var selected = string.Equals(folder, active, StringComparison.Ordinal);
-            button.BackgroundColor = selected ? Res("Accent") : Res("SurfaceAlt");
-            button.TextColor = selected ? Res("AccentText") : Res("TextMuted");
+            button.BackgroundColor = selected ? Res("AccentSoft") : Res("SurfaceAlt");
+            button.TextColor = selected ? Res("Accent") : Res("TextSecondary");
+            button.BorderColor = selected ? Res("Accent") : Res("BorderColor");
+            button.BorderWidth = selected ? 1 : 0;
         }
     }
 
@@ -563,10 +573,11 @@ public partial class ChatsPage : ContentPage
             {
                 Text = folder.Name,
                 CommandParameter = folder.Name,
-                FontSize = 11,
-                HeightRequest = 30,
-                Padding = new Thickness(8, 2),
-                CornerRadius = 14,
+                FontSize = 13,
+                HeightRequest = 34,
+                Padding = new Thickness(14, 4),
+                CornerRadius = 17,
+                BorderWidth = 0,
             };
             chip.Clicked += OnFolderClicked;
             UserFolderChips.Children.Add(chip);

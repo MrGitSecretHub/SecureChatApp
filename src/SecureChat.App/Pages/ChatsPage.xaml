@@ -2,60 +2,65 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="SecureChat.App.Pages.ChatsPage"
+             Shell.NavBarIsVisible="False"
              Title="{DynamicResource s_chats_title}">
-    <Grid Padding="6" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="4">
+    <Grid Padding="10,6,10,0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
 
-        <!-- Шапка -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-            <VerticalStackLayout Spacing="2">
-                <Label Text="{DynamicResource s_ui_030}"
-                       Style="{DynamicResource Caption}" />
-                <Label Text="{DynamicResource s_ui_148}"
-                       Style="{DynamicResource Caption}" />
+        <!-- Современная шапка -->
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4" Padding="0,0,0,4">
+            <Button Grid.Column="0"
+                    ImageSource="icon_menu.png"
+                    Style="{DynamicResource IconButton}"
+                    WidthRequest="40"
+                    HeightRequest="40"
+                    Padding="0"
+                    Clicked="OnMenuClicked"
+                    ToolTipProperties.Text="{DynamicResource s_common_settings}" />
+            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center" Margin="4,0,4,0">
+                <Label Text="{DynamicResource s_chats_title}"
+                       FontSize="24"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource TextPrimary}"
+                       LineBreakMode="TailTruncation" />
+                <HorizontalStackLayout Spacing="5" VerticalOptions="Center">
+                    <Border WidthRequest="6"
+                            HeightRequest="6"
+                            BackgroundColor="{DynamicResource Success}"
+                            StrokeThickness="0"
+                            VerticalOptions="Center">
+                        <Border.StrokeShape>
+                            <Ellipse />
+                        </Border.StrokeShape>
+                    </Border>
+                    <Label Text="{DynamicResource s_ui_148}"
+                           Style="{DynamicResource Caption}"
+                           LineBreakMode="TailTruncation" />
+                </HorizontalStackLayout>
             </VerticalStackLayout>
-            <Button Grid.Column="1"
-                    Text="+"
-                    Style="{DynamicResource IconButtonActive}"
-                    TextColor="{DynamicResource TextPrimary}"
-                    WidthRequest="36"
-                    MinimumHeightRequest="36"
+            <Button Grid.Column="2"
+                    ImageSource="icon_plus.png"
+                    Style="{DynamicResource IconButton}"
+                    WidthRequest="40"
+                    HeightRequest="40"
                     Padding="0"
                     VerticalOptions="Center"
                     Clicked="OnAddContactClicked"
                     ToolTipProperties.Text="{DynamicResource s_ui_032}" />
-            <Button Grid.Column="2"
-                    Text="🔍"
-                    Style="{DynamicResource IconButtonActive}"
-                    WidthRequest="36"
-                    MinimumHeightRequest="36"
-                    Padding="0"
-                    VerticalOptions="Center"
-                    Clicked="OnDiscoverClicked"
-                    ToolTipProperties.Text="{DynamicResource discover_title}" />
             <Button Grid.Column="3"
-                    Text="👥"
-                    Style="{DynamicResource IconButtonActive}"
-                    WidthRequest="36"
-                    MinimumHeightRequest="36"
-                    Padding="0"
-                    VerticalOptions="Center"
-                    Clicked="OnGroupsClicked"
-                    ToolTipProperties.Text="{DynamicResource group_title}" />
-            <Button Grid.Column="4"
-                    Text="🤖"
-                    Style="{DynamicResource IconButtonActive}"
-                    WidthRequest="36"
-                    MinimumHeightRequest="36"
+                    ImageSource="icon_bot.png"
+                    Style="{DynamicResource IconButton}"
+                    WidthRequest="40"
+                    HeightRequest="40"
                     Padding="0"
                     VerticalOptions="Center"
                     Clicked="OnAiChatClicked"
                     ToolTipProperties.Text="{DynamicResource ai_title}" />
-            <Button Grid.Column="5"
+            <Button Grid.Column="4"
                     x:Name="LockButton"
-                    Text="🔒"
-                    Style="{DynamicResource IconButtonActive}"
-                    WidthRequest="36"
-                    MinimumHeightRequest="36"
+                    ImageSource="icon_lock.png"
+                    Style="{DynamicResource IconButton}"
+                    WidthRequest="40"
+                    HeightRequest="40"
                     Padding="0"
                     VerticalOptions="Center"
                     Clicked="OnLockClicked"
@@ -88,51 +93,57 @@
                         Text="{DynamicResource s_chats_all}"
                         CommandParameter="Все"
                         Clicked="OnFolderClicked"
-                        FontSize="11"
-                        MinimumHeightRequest="30"
-                        Padding="8,2"
-                        CornerRadius="14" />
+                        FontSize="13"
+                        MinimumHeightRequest="34"
+                        HeightRequest="34"
+                        Padding="14,4"
+                        CornerRadius="17" />
                 <Button x:Name="FolderUnreadButton"
                         Text="{DynamicResource s_chats_unread}"
                         CommandParameter="Непрочитанные"
                         Clicked="OnFolderClicked"
-                        FontSize="11"
-                        MinimumHeightRequest="30"
-                        Padding="8,2"
-                        CornerRadius="14" />
+                        FontSize="13"
+                        MinimumHeightRequest="34"
+                        HeightRequest="34"
+                        Padding="14,4"
+                        CornerRadius="17" />
                 <Button x:Name="FolderMutedButton"
                         Text="{DynamicResource s_chats_muted}"
                         CommandParameter="Без звука"
                         Clicked="OnFolderClicked"
-                        FontSize="11"
-                        MinimumHeightRequest="30"
-                        Padding="8,2"
-                        CornerRadius="14" />
+                        FontSize="13"
+                        MinimumHeightRequest="34"
+                        HeightRequest="34"
+                        Padding="14,4"
+                        CornerRadius="17" />
                 <Button x:Name="FolderArchiveButton"
                         Text="{DynamicResource s_chats_archive}"
                         CommandParameter="Архив"
                         Clicked="OnFolderClicked"
-                        FontSize="11"
-                        MinimumHeightRequest="30"
-                        Padding="8,2"
-                        CornerRadius="14" />
+                        FontSize="13"
+                        MinimumHeightRequest="34"
+                        HeightRequest="34"
+                        Padding="14,4"
+                        CornerRadius="17" />
                 <!-- Пользовательские папки: чипы создаются кодом -->
                 <HorizontalStackLayout x:Name="UserFolderChips" Spacing="6" />
                 <Button x:Name="VaultButton"
                         Text="{DynamicResource vault_open_button}"
                         Clicked="OnVaultClicked"
-                        FontSize="11"
-                        MinimumHeightRequest="30"
-                        Padding="8,2"
-                        CornerRadius="14" />
+                        FontSize="13"
+                        MinimumHeightRequest="34"
+                        HeightRequest="34"
+                        Padding="14,4"
+                        CornerRadius="17" />
                 <Button x:Name="HiddenChatsButton"
                         Text="🔒 Скрытые"
                         Clicked="OnHiddenChatsClicked"
                         IsVisible="False"
-                        FontSize="11"
-                        MinimumHeightRequest="30"
-                        Padding="8,2"
-                        CornerRadius="14" />
+                        FontSize="13"
+                        MinimumHeightRequest="34"
+                        HeightRequest="34"
+                        Padding="14,4"
+                        CornerRadius="17" />
                 <Button x:Name="FolderManageButton"
                         Text="⋯"
                         Clicked="OnFoldersManageClicked"
@@ -182,53 +193,53 @@
 
             <CollectionView.ItemTemplate>
                 <DataTemplate>
-                    <Grid Padding="12,8" ColumnDefinitions="44,*,Auto,Auto" ColumnSpacing="10">
-                        <Grid WidthRequest="44" MinimumHeightRequest="44">
+                    <Grid Padding="10,9" ColumnDefinitions="46,*,Auto,Auto" ColumnSpacing="10">
+                        <Grid WidthRequest="46" MinimumHeightRequest="46">
                             <Border StrokeThickness="0" BackgroundColor="{Binding AvatarColor}">
                                 <Border.StrokeShape>
                                     <RoundRectangle CornerRadius="{Binding AvatarCornerRadius}" />
                                 </Border.StrokeShape>
                                 <Label Text="{Binding Initial}"
                                        FontAttributes="Bold"
-                                       FontSize="16"
+                                       FontSize="17"
                                        TextColor="{Binding InitialColor}"
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                             </Border>
                             <Image Source="{Binding AvatarSource}"
                                    Aspect="AspectFill"
-                                   WidthRequest="44"
-                                   MinimumHeightRequest="44" />
+                                   WidthRequest="46"
+                                   MinimumHeightRequest="46" />
                         </Grid>
 
                         <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
                             <Label Text="{Binding Username}"
                                    FontAttributes="{Binding NameWeight}"
-                                   FontSize="14"
+                                   FontSize="15"
                                    TextColor="{DynamicResource TextPrimary}"
                                    LineBreakMode="TailTruncation" />
                             <Label Text="{Binding LastMessage}"
-                                   FontSize="12"
+                                   FontSize="13"
                                    TextColor="{Binding PreviewColor}"
                                    MaxLines="1"
                                    LineBreakMode="TailTruncation" />
                         </VerticalStackLayout>
 
-                        <VerticalStackLayout Grid.Column="2" Spacing="3"
+                        <VerticalStackLayout Grid.Column="2" Spacing="4"
                                              HorizontalOptions="End" VerticalOptions="Center">
-                            <Label Text="🔇" FontSize="10" HorizontalOptions="End"
+                            <Label Text="🔇" FontSize="11" HorizontalOptions="End"
                                    IsVisible="{Binding IsMuted}" />
-                            <Label Text="{Binding TimeText}" FontSize="11"
+                            <Label Text="{Binding TimeText}" FontSize="12"
                                    TextColor="{DynamicResource TextMuted}" HorizontalOptions="End" />
                             <Border IsVisible="{Binding HasUnread}"
                                     BackgroundColor="{DynamicResource Accent}"
                                     StrokeThickness="0"
-                                    Padding="6,1"
+                                    Padding="7,2"
                                     HorizontalOptions="End">
                                 <Border.StrokeShape>
-                                    <RoundRectangle CornerRadius="9" />
+                                    <RoundRectangle CornerRadius="10" />
                                 </Border.StrokeShape>
-                                <Label Text="{Binding UnreadText}" FontSize="10"
+                                <Label Text="{Binding UnreadText}" FontSize="11"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource AccentText}" />
                             </Border>
@@ -237,9 +248,9 @@
                         <Button Grid.Column="3"
                                 Text="⋮"
                                 FontSize="18"
-                                Padding="4"
-                                MinimumWidthRequest="32"
-                                MinimumHeightRequest="36"
+                                Padding="0"
+                                WidthRequest="36"
+                                HeightRequest="36"
                                 Style="{DynamicResource IconButton}"
                                 VerticalOptions="Center"
                                 Clicked="OnConversationMenuClicked"
@@ -249,71 +260,76 @@
                                  HeightRequest="1"
                                  Color="{DynamicResource BorderColor}"
                                  VerticalOptions="End"
-                                 Margin="54,0,12,0" />
+                                 Margin="56,0,10,0" />
                     </Grid>
                 </DataTemplate>
             </CollectionView.ItemTemplate>
         </CollectionView>
 
-        <!-- Нижняя панель: быстрые действия и выход -->
+        <!-- Современная нижняя панель -->
         <Grid Grid.Row="6"
-              Padding="8,4,8,8"
-              RowDefinitions="Auto,Auto,Auto"
-              RowSpacing="6">
-            <Grid Grid.Row="0"
-                  ColumnDefinitions="*,*,*,*,*"
-                  ColumnSpacing="0">
-                <VerticalStackLayout Grid.Column="0" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="💬" FontSize="20" WidthRequest="48" HeightRequest="44"
-                            BackgroundColor="Transparent" TextColor="{DynamicResource Accent}"
-                            SemanticProperties.Description="{DynamicResource chats_title}"
-                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
-                            Clicked="OnChatsTabClicked" />
-                    <Label Text="{DynamicResource chats_title}" FontSize="10" TextColor="{DynamicResource Accent}"
-                           HorizontalTextAlignment="Center" />
-                </VerticalStackLayout>
-                <VerticalStackLayout Grid.Column="1" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="👥" FontSize="20" WidthRequest="48" HeightRequest="44"
-                            BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
-                            SemanticProperties.Description="{DynamicResource spaces_groups}"
-                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
-                            Clicked="OnGroupsClicked" />
-                    <Label Text="{DynamicResource spaces_groups}" FontSize="10" TextColor="{DynamicResource TextMuted}"
-                           HorizontalTextAlignment="Center" />
-                </VerticalStackLayout>
-                <VerticalStackLayout Grid.Column="2" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="🔍" FontSize="20" WidthRequest="48" HeightRequest="44"
-                            BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
-                            SemanticProperties.Description="{DynamicResource discover_title}"
-                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
-                            Clicked="OnDiscoverClicked" />
-                    <Label Text="{DynamicResource discover_title}" FontSize="10" TextColor="{DynamicResource TextMuted}"
-                           HorizontalTextAlignment="Center" />
-                </VerticalStackLayout>
-                <VerticalStackLayout Grid.Column="3" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="🌐" FontSize="20" WidthRequest="48" HeightRequest="44"
-                            BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
-                            SemanticProperties.Description="{DynamicResource s_ui_003}"
-                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
-                            Clicked="OnBrowserClicked" />
-                    <Label Text="{DynamicResource s_ui_003}" FontSize="10" TextColor="{DynamicResource TextMuted}"
-                           HorizontalTextAlignment="Center" />
-                </VerticalStackLayout>
-                <VerticalStackLayout Grid.Column="4" Spacing="0" HorizontalOptions="Center">
-                    <Button Text="⚙" FontSize="20" WidthRequest="48" HeightRequest="44"
-                            BackgroundColor="Transparent" TextColor="{DynamicResource TextMuted}"
-                            SemanticProperties.Description="{DynamicResource settings_title}"
-                            Padding="0" Pressed="OnNavPressed" Released="OnNavReleased"
-                            Clicked="OnMyProfileClicked" />
-                    <Label Text="{DynamicResource settings_title}" FontSize="10" TextColor="{DynamicResource TextMuted}"
-                           HorizontalTextAlignment="Center" />
-                </VerticalStackLayout>
-            
-        
-</Grid>
+              Padding="0,4,0,6"
+              RowDefinitions="Auto,Auto"
+              RowSpacing="4">
+            <Border Grid.Row="0"
+                    BackgroundColor="{DynamicResource Surface}"
+                    Stroke="{DynamicResource BorderColor}"
+                    StrokeThickness="1"
+                    Padding="6,5"
+                    Margin="0,0,0,2">
+                <Border.StrokeShape>
+                    <RoundRectangle CornerRadius="22" />
+                </Border.StrokeShape>
+                <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="2">
+                    <VerticalStackLayout Grid.Column="0" Spacing="1" HorizontalOptions="Center">
+                        <Button ImageSource="nav_chat_active.png" Style="{DynamicResource IconButton}"
+                                WidthRequest="46" HeightRequest="40" Padding="0"
+                                SemanticProperties.Description="{DynamicResource chats_title}"
+                                Pressed="OnNavPressed" Released="OnNavReleased"
+                                Clicked="OnChatsTabClicked" />
+                        <Label Text="{DynamicResource chats_title}" FontSize="11" FontAttributes="Bold"
+                               TextColor="{DynamicResource Accent}" HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                    <VerticalStackLayout Grid.Column="1" Spacing="1" HorizontalOptions="Center">
+                        <Button ImageSource="nav_groups.png" Style="{DynamicResource IconButton}"
+                                WidthRequest="46" HeightRequest="40" Padding="0"
+                                SemanticProperties.Description="{DynamicResource spaces_groups}"
+                                Pressed="OnNavPressed" Released="OnNavReleased"
+                                Clicked="OnGroupsClicked" />
+                        <Label Text="{DynamicResource spaces_groups}" FontSize="11"
+                               TextColor="{DynamicResource TextMuted}" HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                    <VerticalStackLayout Grid.Column="2" Spacing="1" HorizontalOptions="Center">
+                        <Button ImageSource="nav_search.png" Style="{DynamicResource IconButton}"
+                                WidthRequest="46" HeightRequest="40" Padding="0"
+                                SemanticProperties.Description="{DynamicResource discover_title}"
+                                Pressed="OnNavPressed" Released="OnNavReleased"
+                                Clicked="OnDiscoverClicked" />
+                        <Label Text="{DynamicResource discover_title}" FontSize="11"
+                               TextColor="{DynamicResource TextMuted}" HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                    <VerticalStackLayout Grid.Column="3" Spacing="1" HorizontalOptions="Center">
+                        <Button ImageSource="nav_globe.png" Style="{DynamicResource IconButton}"
+                                WidthRequest="46" HeightRequest="40" Padding="0"
+                                SemanticProperties.Description="{DynamicResource s_ui_003}"
+                                Pressed="OnNavPressed" Released="OnNavReleased"
+                                Clicked="OnBrowserClicked" />
+                        <Label Text="{DynamicResource s_ui_003}" FontSize="11"
+                               TextColor="{DynamicResource TextMuted}" HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                    <VerticalStackLayout Grid.Column="4" Spacing="1" HorizontalOptions="Center">
+                        <Button ImageSource="nav_settings.png" Style="{DynamicResource IconButton}"
+                                WidthRequest="46" HeightRequest="40" Padding="0"
+                                SemanticProperties.Description="{DynamicResource settings_title}"
+                                Pressed="OnNavPressed" Released="OnNavReleased"
+                                Clicked="OnMyProfileClicked" />
+                        <Label Text="{DynamicResource settings_title}" FontSize="11"
+                               TextColor="{DynamicResource TextMuted}" HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
+                </Grid>
+            </Border>
             <Label x:Name="HintLabel"
-                   Grid.Row="2"
-                   Grid.ColumnSpan="4"
+                   Grid.Row="1"
                    Style="{DynamicResource Caption}"
                    TextColor="{DynamicResource TextMuted}"
                    IsVisible="False"

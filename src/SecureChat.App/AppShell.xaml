@@ -17,21 +17,38 @@
         </DataTemplate>
     </Shell.ItemTemplate>
     <Shell.FlyoutHeader>
-        <Grid Padding="20,32,20,20" RowDefinitions="Auto,Auto,Auto" RowSpacing="6"
+        <Grid Padding="20,30,20,18" ColumnDefinitions="Auto,*" ColumnSpacing="12"
               BackgroundColor="{DynamicResource Surface}">
-            <Label Text="SecureChat"
-                   FontSize="26"
-                   FontAttributes="Bold"
-                   TextColor="{DynamicResource Accent}" />
-            <Label x:Name="UserLabel"
-                   Grid.Row="1"
-                   FontSize="15"
-                   FontAttributes="Bold" />
-            <Label x:Name="FingerprintLabel"
-                   Grid.Row="2"
-                   FontSize="10"
-                   TextColor="{DynamicResource Muted}"
-                   LineBreakMode="CharacterWrap" />
+            <Border Grid.Column="0"
+                    WidthRequest="46"
+                    HeightRequest="46"
+                    BackgroundColor="{DynamicResource Accent}"
+                    StrokeThickness="0"
+                    VerticalOptions="Center">
+                <Border.StrokeShape>
+                    <RoundRectangle CornerRadius="14" />
+                </Border.StrokeShape>
+                <Label Text="SC"
+                       FontSize="16"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource AccentText}"
+                       HorizontalOptions="Center"
+                       VerticalOptions="Center" />
+            </Border>
+            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                <Label Text="SecureChat"
+                       FontSize="21"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource TextPrimary}" />
+                <Label x:Name="UserLabel"
+                       FontSize="14"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource TextSecondary}" />
+                <Label x:Name="FingerprintLabel"
+                       FontSize="11"
+                       TextColor="{DynamicResource TextMuted}"
+                       LineBreakMode="CharacterWrap" />
+            </VerticalStackLayout>
         </Grid>
     </Shell.FlyoutHeader>
 
