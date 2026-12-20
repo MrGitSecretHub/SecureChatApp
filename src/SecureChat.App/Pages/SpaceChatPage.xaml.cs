@@ -1615,6 +1615,33 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
+    private async void OnMoreSpaceClicked(object? sender, EventArgs e)
+    {
+        var items = new List<(string Label, Action Run)>();
+        if (TopicsButton.IsVisible)
+        {
+            items.Add((Loc.T("ui_162", "Темы форума"), () => OnTopicsClicked(this, EventArgs.Empty)));
+        }
+
+        if (MentionsButton.IsVisible)
+        {
+            items.Add((Loc.T("ui_112", "Упоминания"), () => OnMentionsClicked(this, EventArgs.Empty)));
+        }
+
+        items.Add((Loc.T("ui_064", "Медиа"), () => OnMediaClicked(this, EventArgs.Empty)));
+        items.Add((Loc.T("ui_046", "Уведомления"), () => OnToggleMuteClicked(this, EventArgs.Empty)));
+        items.Add((Loc.T("forum_switch", "Сменить пространство"), () => OnSwitchSpaceClicked(this, EventArgs.Empty)));
+        var labels = items.Select(item => item.Label).ToArray();
+        var choice = await DisplayActionSheet(
+            _spaceName,
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            labels);
+        var selected = items.FirstOrDefault(item =>
+            string.Equals(item.Label, choice, StringComparison.Ordinal));
+        selected.Run?.Invoke();
+    }
+
     private async void OnSettingsClicked(object sender, EventArgs e)
     {
         try

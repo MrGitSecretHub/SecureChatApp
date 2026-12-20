@@ -1461,5 +1461,9 @@
   "call_pip": "小窗",
   "call_pip_restore": "恢复",
   "call_lbl_video": "视频",
-  "call_lbl_reaction": "表情"
+  "call_lbl_reaction": "表情",
+  "login_recover_code": "Recover by code",
+  "login_restore_keys": "Restore keys",
+  "login_backup_placeholder": "Backup key (base64)",
+  "login_import_keys": "Import keys"
 }

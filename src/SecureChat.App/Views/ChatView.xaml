@@ -1705,8 +1705,9 @@
                                    TextColor="{DynamicResource TextPrimary}"
                                    VerticalOptions="Center" />
                             <Button x:Name="CancelEditButton"
-                                    Text="✕"
+                                    ImageSource="icon_close_light.png"
                                     Style="{DynamicResource IconButton}"
+                                    Padding="0"
                                     Clicked="OnCancelEditClicked"
                                     ToolTipProperties.Text="{DynamicResource s_ui_106}"
                                     WidthRequest="34"
@@ -1720,30 +1721,34 @@
                                                Spacing="{OnPlatform Android=2, WinUI=8}"
                                                VerticalOptions="End">
                             <Button x:Name="AttachButton"
-                                    Text="📎"
+                                    ImageSource="icon_attach_light.png"
                                     Style="{DynamicResource IconButton}"
+                                    Padding="0"
                                     VerticalOptions="End"
                                     Clicked="OnAttachClicked"
-                                    ToolTipProperties.Text="{DynamicResource s_ui_133}"  WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
+                                    ToolTipProperties.Text="{DynamicResource s_ui_133}" WidthRequest="{OnPlatform Android=40, WinUI=40}"/>
                             <Button x:Name="ActionsButton"
-                                    Text="⚡"
+                                    ImageSource="icon_more_light.png"
                                     Style="{DynamicResource IconButton}"
+                                    Padding="0"
                                     VerticalOptions="End"
                                     IsVisible="{OnPlatform Android=False, WinUI=True}"
                                     Clicked="OnActionsClicked"
-                                    ToolTipProperties.Text="{DynamicResource s_ui_065}"  WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
+                                    ToolTipProperties.Text="{DynamicResource s_ui_065}" WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
                             <Button x:Name="EmojiButton"
-                                    Text="😊"
+                                    ImageSource="icon_emoji_light.png"
                                     Style="{DynamicResource IconButton}"
+                                    Padding="0"
                                     VerticalOptions="End"
                                     Clicked="OnEmojiButtonClicked"
-                                    ToolTipProperties.Text="{DynamicResource s_ui_175}"  WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
+                                    ToolTipProperties.Text="{DynamicResource s_ui_175}" WidthRequest="{OnPlatform Android=40, WinUI=40}"/>
                             <Button x:Name="ViewOnceButton"
-                                    Text="👁"
+                                    ImageSource="icon_eye_light.png"
                                     Style="{DynamicResource IconButton}"
+                                    Padding="0"
                                     VerticalOptions="End"
                                     Clicked="OnViewOnceToggled"
-                                    ToolTipProperties.Text="{DynamicResource s_ui_093}"  WidthRequest="{OnPlatform Android=34, WinUI=40}"/>
+                                    ToolTipProperties.Text="{DynamicResource s_ui_093}" WidthRequest="{OnPlatform Android=40, WinUI=40}"/>
                         </HorizontalStackLayout>
 
                         <views:MentionEntryView Grid.Column="1"
@@ -1756,7 +1761,7 @@
 
                         <Button x:Name="SendButton"
                                 Grid.Column="2"
-                                Text="➤"
+                                ImageSource="icon_send_white.png"
                                 Style="{DynamicResource PrimaryButton}"
                                 Clicked="OnSendClicked"
                                 WidthRequest="44"
@@ -1769,19 +1774,38 @@
                 </VerticalStackLayout>
             </Border>
 
-            <!-- Анимация загрузки переписки: «скелетон» из пузырей и спиннер -->
+            <!-- Скелетон загрузки переписки -->
             <Grid Grid.Row="0"
                   Grid.RowSpan="8"
                   x:Name="ChatLoadingOverlay"
                   IsVisible="False"
-                  Padding="24,90,24,24"
+                  Padding="16,84,16,24"
                   BackgroundColor="{DynamicResource PageBackground}">
-                <VerticalStackLayout Spacing="14"
-                                     MaximumWidthRequest="420"
-                                     HorizontalOptions="Center">
+                <VerticalStackLayout Spacing="10" MaximumWidthRequest="620">
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0"
+                            HeightRequest="46" WidthRequest="190" HorizontalOptions="Start" Opacity="0.7">
+                        <Border.StrokeShape><RoundRectangle CornerRadius="16" /></Border.StrokeShape>
+                    </Border>
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0"
+                            HeightRequest="64" WidthRequest="280" HorizontalOptions="End" Opacity="0.7">
+                        <Border.StrokeShape><RoundRectangle CornerRadius="16" /></Border.StrokeShape>
+                    </Border>
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0"
+                            HeightRequest="48" WidthRequest="230" HorizontalOptions="Start" Opacity="0.7">
+                        <Border.StrokeShape><RoundRectangle CornerRadius="16" /></Border.StrokeShape>
+                    </Border>
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0"
+                            HeightRequest="76" WidthRequest="300" HorizontalOptions="End" Opacity="0.7">
+                        <Border.StrokeShape><RoundRectangle CornerRadius="16" /></Border.StrokeShape>
+                    </Border>
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0"
+                            HeightRequest="54" WidthRequest="250" HorizontalOptions="Start" Opacity="0.7">
+                        <Border.StrokeShape><RoundRectangle CornerRadius="16" /></Border.StrokeShape>
+                    </Border>
                     <ActivityIndicator x:Name="ChatLoadingSpinner"
                                        IsRunning="False"
                                        Color="{DynamicResource Accent}"
+                                       Margin="0,18,0,0"
                                        HorizontalOptions="Center" />
                     <Label Text="{DynamicResource common_loading}"
                            Style="{DynamicResource Caption}"

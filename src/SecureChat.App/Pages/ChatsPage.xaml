@@ -338,19 +338,61 @@
                    VerticalOptions="Center" />
         </Grid>
 
-        <!-- Первичная загрузка списка чатов -->
+        <!-- Скелетон первичной загрузки списка чатов -->
         <Grid x:Name="ChatsLoadingOverlay"
               Grid.RowSpan="7"
+              Padding="14,86,14,24"
               IsVisible="False"
               BackgroundColor="{DynamicResource PageBackground}">
-            <VerticalStackLayout Spacing="12" HorizontalOptions="Center" VerticalOptions="Center">
-                <ActivityIndicator x:Name="ChatsLoadingSpinner"
-                                   IsRunning="False"
-                                   Color="{DynamicResource Accent}"
-                                   WidthRequest="42" HeightRequest="42" />
-                <Label Text="{DynamicResource common_loading}"
-                       Style="{DynamicResource Caption}"
-                       HorizontalTextAlignment="Center" />
+            <VerticalStackLayout Spacing="12">
+                <Grid ColumnDefinitions="46,*" ColumnSpacing="12" Opacity="0.75">
+                    <Border WidthRequest="46" HeightRequest="46" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                        <Border.StrokeShape><Ellipse /></Border.StrokeShape>
+                    </Border>
+                    <VerticalStackLayout Grid.Column="1" Spacing="7" VerticalOptions="Center">
+                        <Border HeightRequest="12" WidthRequest="150" HorizontalOptions="Start" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                            <Border.StrokeShape><RoundRectangle CornerRadius="6" /></Border.StrokeShape>
+                        </Border>
+                        <Border HeightRequest="10" WidthRequest="230" HorizontalOptions="Start" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                            <Border.StrokeShape><RoundRectangle CornerRadius="5" /></Border.StrokeShape>
+                        </Border>
+                    </VerticalStackLayout>
+                </Grid>
+                <Grid ColumnDefinitions="46,*" ColumnSpacing="12" Opacity="0.6">
+                    <Border WidthRequest="46" HeightRequest="46" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                        <Border.StrokeShape><Ellipse /></Border.StrokeShape>
+                    </Border>
+                    <VerticalStackLayout Grid.Column="1" Spacing="7" VerticalOptions="Center">
+                        <Border HeightRequest="12" WidthRequest="120" HorizontalOptions="Start" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                            <Border.StrokeShape><RoundRectangle CornerRadius="6" /></Border.StrokeShape>
+                        </Border>
+                        <Border HeightRequest="10" WidthRequest="210" HorizontalOptions="Start" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                            <Border.StrokeShape><RoundRectangle CornerRadius="5" /></Border.StrokeShape>
+                        </Border>
+                    </VerticalStackLayout>
+                </Grid>
+                <Grid ColumnDefinitions="46,*" ColumnSpacing="12" Opacity="0.45">
+                    <Border WidthRequest="46" HeightRequest="46" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                        <Border.StrokeShape><Ellipse /></Border.StrokeShape>
+                    </Border>
+                    <VerticalStackLayout Grid.Column="1" Spacing="7" VerticalOptions="Center">
+                        <Border HeightRequest="12" WidthRequest="170" HorizontalOptions="Start" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                            <Border.StrokeShape><RoundRectangle CornerRadius="6" /></Border.StrokeShape>
+                        </Border>
+                        <Border HeightRequest="10" WidthRequest="190" HorizontalOptions="Start" BackgroundColor="{DynamicResource SurfaceAlt}" StrokeThickness="0">
+                            <Border.StrokeShape><RoundRectangle CornerRadius="5" /></Border.StrokeShape>
+                        </Border>
+                    </VerticalStackLayout>
+                </Grid>
+                <VerticalStackLayout Spacing="10" Margin="0,18,0,0" HorizontalOptions="Center">
+                    <ActivityIndicator x:Name="ChatsLoadingSpinner"
+                                       IsRunning="False"
+                                       Color="{DynamicResource Accent}"
+                                       WidthRequest="34" HeightRequest="34" />
+                    <Label Text="{DynamicResource common_loading}"
+                           Style="{DynamicResource Caption}"
+                           HorizontalTextAlignment="Center" />
+                </VerticalStackLayout>
             </VerticalStackLayout>
         </Grid>
     </Grid>

@@ -1461,5 +1461,9 @@
   "call_pip": "In finestra",
   "call_pip_restore": "Ripristina",
   "call_lbl_video": "Video",
-  "call_lbl_reaction": "Reazione"
+  "call_lbl_reaction": "Reazione",
+  "login_recover_code": "Recover by code",
+  "login_restore_keys": "Restore keys",
+  "login_backup_placeholder": "Backup key (base64)",
+  "login_import_keys": "Import keys"
 }

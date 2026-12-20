@@ -762,7 +762,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             ShowAuthor = false,
             BubbleStyle = bubbleStyle,
             TextStyle = textStyle,
-            MetaColor = Color.FromArgb("#94A3B8")
+            MetaColor = (Application.Current?.Resources["TextMuted"] as Color) ?? Color.FromArgb("#94A3B8")
         };
         vm.ApplyCallLog(log.Text);
         return vm;
@@ -803,7 +803,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             ShowAuthor = isChannel || !mine,
             BubbleStyle = (Style)Application.Current!.Resources[mine ? "MessageBubbleMe" : "MessageBubbleThem"],
             TextStyle = (Style)Application.Current!.Resources[mine ? "MessageTextMe" : "MessageTextThem"],
-            MetaColor = mine ? Color.FromArgb("#BFDBFE") : Color.FromArgb("#94A3B8")
+            MetaColor = ResolveMetaColor(mine)
         };
 
         if (payload.Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
@@ -901,7 +901,36 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             // Нет стиля — берём нейтральную подложку ниже.
         }
 
-        return mine ? "#2B5278" : "#182533";
+        if (Application.Current?.Resources is { } resources)
+        {
+            if (mine && resources["MessageMe"] is Color me)
+            {
+                return ToHtmlHex(me);
+            }
+
+            if (!mine && resources["MessageThem"] is Color them)
+            {
+                return ToHtmlHex(them);
+            }
+        }
+
+        return mine ? "#2563EB" : "#202B38";
+    }
+
+    /// <summary>Цвет метаданных пузыря берётся из токенов текста пузыря.</summary>
+    private static Color ResolveMetaColor(bool mine)
+    {
+        var resources = Application.Current?.Resources;
+        if (resources is not null)
+        {
+            var key = mine ? "MessageMeText" : "MessageThemText";
+            if (resources[key] is Color color)
+            {
+                return color.WithAlpha(mine ? 0.82f : 0.66f);
+            }
+        }
+
+        return mine ? Colors.White : Colors.LightGray;
     }
 
     private static string ToHtmlHex(Color color) =>

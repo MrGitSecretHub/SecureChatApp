@@ -1461,5 +1461,9 @@
   "call_pip": "В окно",
   "call_pip_restore": "Развернуть",
   "call_lbl_video": "Видео",
-  "call_lbl_reaction": "Реакция"
+  "call_lbl_reaction": "Реакция",
+  "login_recover_code": "Восстановить по коду",
+  "login_restore_keys": "Восстановить ключи",
+  "login_backup_placeholder": "Резервный ключ (base64)",
+  "login_import_keys": "Импортировать ключи"
 }

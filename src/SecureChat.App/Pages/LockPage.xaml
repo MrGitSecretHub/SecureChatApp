@@ -21,8 +21,10 @@
                     <Border.StrokeShape>
                         <RoundRectangle CornerRadius="16" />
                     </Border.StrokeShape>
-                    <Label Text="🔒"
-                           FontSize="30"
+                    <Label Text="SC"
+                           FontSize="22"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource AccentText}"
                            HorizontalTextAlignment="Center"
                            VerticalTextAlignment="Center" />
                 </Border>

@@ -37,37 +37,37 @@
                  x:Name="SpaceWallpaperShade"
                  InputTransparent="True" />
 
-        <!-- Шапка: тип, название, кнопки -->
+        <!-- Современная адаптивная шапка с overflow-меню -->
         <Grid Grid.Row="0"
-              ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
-              ColumnSpacing="2"
-              Padding="6,8"
+              ColumnDefinitions="Auto,*,Auto,Auto,Auto"
+              ColumnSpacing="4"
+              Padding="8,8"
               BackgroundColor="{DynamicResource Surface}">
             <Border Grid.Column="0"
-                    WidthRequest="42"
-                    HeightRequest="42"
+                    WidthRequest="40"
+                    HeightRequest="40"
                     BackgroundColor="{DynamicResource Accent}"
                     StrokeThickness="0"
                     VerticalOptions="Center">
                 <Border.StrokeShape>
                     <Ellipse />
                 </Border.StrokeShape>
-                <Label x:Name="SpaceIconLabel"
-                       Text="💬"
-                       FontSize="15"
+                <Image Source="nav_groups.png"
+                       WidthRequest="22"
+                       HeightRequest="22"
                        HorizontalOptions="Center"
                        VerticalOptions="Center" />
             </Border>
             <VerticalStackLayout Grid.Column="1"
-                                 Spacing="2"
+                                 Spacing="1"
                                  Margin="4,0,0,0"
-                                 MinimumWidthRequest="60"
+                                 MinimumWidthRequest="0"
                                  VerticalOptions="Center">
                 <VerticalStackLayout.GestureRecognizers>
                     <TapGestureRecognizer Tapped="OnHeaderTapped" />
                 </VerticalStackLayout.GestureRecognizers>
                 <Label x:Name="SpaceTitleLabel"
-                       FontSize="16"
+                       FontSize="17"
                        FontAttributes="Bold"
                        TextColor="{DynamicResource TextPrimary}"
                        LineBreakMode="TailTruncation" />
@@ -77,55 +77,53 @@
                        LineBreakMode="TailTruncation" />
             </VerticalStackLayout>
             <Button Grid.Column="2"
-                    x:Name="TopicsButton"
-                    Text="🧵"
-                    FontSize="17"
-                    Style="{DynamicResource IconButton}"
-                    Clicked="OnTopicsClicked"
-                    IsVisible="False"
-                    ToolTipProperties.Text="{DynamicResource s_ui_162}" />
-            <Button Grid.Column="3"
-                    x:Name="MentionsButton"
-                    Text="🎯"
-                    FontSize="14"
-                    Style="{DynamicResource IconButton}"
-                    Clicked="OnMentionsClicked"
-                    IsVisible="False"
-                    ToolTipProperties.Text="{DynamicResource s_ui_112}" />
-            <Button Grid.Column="4"
-                    x:Name="MediaButton"
-                    Text="🖼"
-                    FontSize="16"
-                    Style="{DynamicResource IconButton}"
-                    Clicked="OnMediaClicked"
-                    ToolTipProperties.Text="{DynamicResource s_ui_064}" />
-            <Button Grid.Column="5"
-                    Text="⚙️"
-                    FontSize="16"
-                    Style="{DynamicResource IconButton}"
-                    Clicked="OnSettingsClicked"
-                    ToolTipProperties.Text="{DynamicResource s_ui_079}" />
-            <Button Grid.Column="6"
-                    x:Name="MuteButton"
-                    Text="🔔"
-                    FontSize="16"
-                    Style="{DynamicResource IconButton}"
-                    Clicked="OnToggleMuteClicked"
-                    ToolTipProperties.Text="{DynamicResource s_ui_046}" />
-            <Button Grid.Column="7"
-                    x:Name="SwitchSpaceButton"
-                    Text="⇄"
-                    FontSize="17"
-                    Style="{DynamicResource IconButton}"
-                    Clicked="OnSwitchSpaceClicked"
-                    ToolTipProperties.Text="{DynamicResource s_forum_switch}" />
-            <Button Grid.Column="8"
                     x:Name="CallSpaceButton"
-                    Text="📞"
-                    FontSize="16"
+                    ImageSource="icon_phone_accent.png"
                     Style="{DynamicResource IconButton}"
+                    Padding="0"
+                    WidthRequest="40"
+                    HeightRequest="40"
                     Clicked="OnCallSpaceClicked"
                     ToolTipProperties.Text="{DynamicResource call_group}" />
+            <Button Grid.Column="3"
+                    ImageSource="icon_settings_dark.png"
+                    Style="{DynamicResource IconButton}"
+                    Padding="0"
+                    WidthRequest="40"
+                    HeightRequest="40"
+                    Clicked="OnSettingsClicked"
+                    ToolTipProperties.Text="{DynamicResource s_ui_079}" />
+            <Button Grid.Column="4"
+                    x:Name="MoreButton"
+                    ImageSource="icon_more_light.png"
+                    Style="{DynamicResource IconButton}"
+                    Padding="0"
+                    WidthRequest="40"
+                    HeightRequest="40"
+                    Clicked="OnMoreSpaceClicked"
+                    ToolTipProperties.Text="{DynamicResource s_ui_065}" />
+
+            <!-- Скрытые вторичные действия: вызываются из overflow-меню -->
+            <HorizontalStackLayout Grid.ColumnSpan="5"
+                                   IsVisible="False">
+                <Button x:Name="TopicsButton"
+                        Text="🧵"
+                        Clicked="OnTopicsClicked"
+                        IsVisible="False" />
+                <Button x:Name="MentionsButton"
+                        Text="🎯"
+                        Clicked="OnMentionsClicked"
+                        IsVisible="False" />
+                <Button x:Name="MediaButton"
+                        Text="🖼"
+                        Clicked="OnMediaClicked" />
+                <Button x:Name="MuteButton"
+                        Text="🔔"
+                        Clicked="OnToggleMuteClicked" />
+                <Button x:Name="SwitchSpaceButton"
+                        Text="⇄"
+                        Clicked="OnSwitchSpaceClicked" />
+            </HorizontalStackLayout>
         </Grid>
 
         <!-- Список тем форума: левая панель на ПК, открывается кнопкой 🧵 -->
@@ -1156,9 +1154,14 @@
         <!-- Поле ввода -->
         <Border Grid.Row="5"
                 x:Name="Composer"
-                BackgroundColor="{DynamicResource Surface}"
-                StrokeThickness="0"
-                Padding="8,6">
+                BackgroundColor="{DynamicResource SurfaceAlt}"
+                Stroke="{DynamicResource BorderColor}"
+                StrokeThickness="1"
+                Padding="8,6"
+                Margin="8,4,8,6">
+            <Border.StrokeShape>
+                <RoundRectangle CornerRadius="22" />
+            </Border.StrokeShape>
             <VerticalStackLayout Spacing="4">
                 <!-- Общие закладки эмодзи / мои пакеты -->
                 <Grid x:Name="PickerTabs"
@@ -1324,45 +1327,45 @@
                                            Spacing="2"
                                            VerticalOptions="End">
                         <Button x:Name="AttachButton"
-                                Text="📎"
+                                ImageSource="icon_attach_light.png"
                                 Style="{DynamicResource IconButton}"
-                                WidthRequest="34" HeightRequest="34"
-                                Padding="0" FontSize="16"
+                                WidthRequest="40" HeightRequest="40"
+                                Padding="0"
                                 VerticalOptions="End"
                                 Clicked="OnAttachClicked"
                                 ToolTipProperties.Text="{DynamicResource s_ui_133}" />
 
                         <Button x:Name="PollButton"
                                 IsVisible="False"
-                                Text="📊"
+                                ImageSource="icon_poll_light.png"
                                 Style="{DynamicResource IconButton}"
-                                WidthRequest="34" HeightRequest="34"
-                                Padding="0" FontSize="16"
+                                WidthRequest="40" HeightRequest="40"
+                                Padding="0"
                                 VerticalOptions="End"
                                 Clicked="OnCreatePollClicked"
                                 ToolTipProperties.Text="Опрос" />
                         <Button x:Name="EmojiButton"
                                  IsVisible="False"
-                                Text="😊"
+                                ImageSource="icon_emoji_light.png"
                                 Style="{DynamicResource IconButton}"
-                                WidthRequest="34" HeightRequest="34"
-                                Padding="0" FontSize="16"
+                                WidthRequest="40" HeightRequest="40"
+                                Padding="0"
                                 VerticalOptions="End"
                                 Clicked="OnEmojiButtonClicked"
                                 ToolTipProperties.Text="{DynamicResource s_ui_175}" />
                         <Button x:Name="CustomPackButton"
-                                Text="🎨"
+                                ImageSource="set_palette.png"
                                 Style="{DynamicResource IconButton}"
-                                WidthRequest="34" HeightRequest="34"
-                                Padding="0" FontSize="16"
+                                WidthRequest="40" HeightRequest="40"
+                                Padding="0"
                                 VerticalOptions="End"
                                 Clicked="OnCustomPackButtonClicked"
                                 ToolTipProperties.Text="{DynamicResource s_ui_146}" />
                         <Button x:Name="SilentButton"
-                                Text="🔕"
+                                ImageSource="icon_mute_light.png"
                                 Style="{DynamicResource IconButton}"
-                                WidthRequest="34" HeightRequest="34"
-                                Padding="0" FontSize="16"
+                                WidthRequest="40" HeightRequest="40"
+                                Padding="0"
                                 VerticalOptions="End"
                                 IsVisible="False"
                                 BackgroundColor="Transparent"
@@ -1377,22 +1380,22 @@
                                             Completed="OnSendClicked" />
                     <Button x:Name="ScheduleButton"
                                 Grid.Column="2"
-                                Text="⏰"
+                                ImageSource="icon_clock_light.png"
                                 Style="{DynamicResource IconButton}"
-                                WidthRequest="34" HeightRequest="34"
-                                Padding="0" FontSize="16"
+                                WidthRequest="40" HeightRequest="40"
+                                Padding="0"
                                 VerticalOptions="End"
                                 IsVisible="False"
                                 Clicked="OnScheduleClicked"
                                 ToolTipProperties.Text="{DynamicResource s_ui_103}" />
                     <Button x:Name="SendButton"
                             Grid.Column="3"
-                            Text="➤"
+                            ImageSource="icon_send_white.png"
                             Style="{DynamicResource PrimaryButton}"
                             Clicked="OnSendClicked"
-                            WidthRequest="38"
-                            HeightRequest="38"
-                            CornerRadius="19"
+                            WidthRequest="44"
+                            HeightRequest="44"
+                            CornerRadius="22"
                             Padding="0"
                             VerticalOptions="End" />
                     

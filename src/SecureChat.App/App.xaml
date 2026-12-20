@@ -125,10 +125,10 @@
             </Style>
 
             <Style x:Key="SectionTitle" TargetType="Label">
-                <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
                 <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
                 <Setter Property="FontAttributes" Value="Bold" />
-                <Setter Property="TextColor" Value="{DynamicResource TextSecondary}" />
+                <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="Margin" Value="0,0,0,8" />
             </Style>
 

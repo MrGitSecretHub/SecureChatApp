@@ -1461,5 +1461,9 @@
   "call_pip": "نافذة",
   "call_pip_restore": "استعادة",
   "call_lbl_video": "فيديو",
-  "call_lbl_reaction": "تفاعل"
+  "call_lbl_reaction": "تفاعل",
+  "login_recover_code": "Recover by code",
+  "login_restore_keys": "Restore keys",
+  "login_backup_placeholder": "Backup key (base64)",
+  "login_import_keys": "Import keys"
 }
