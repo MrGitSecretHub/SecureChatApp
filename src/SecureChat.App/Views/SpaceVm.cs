@@ -15,6 +15,13 @@ public sealed class SpaceVm
     public string MembersText { get; init; } = string.Empty;
     public string TimeText { get; init; } = string.Empty;
 
+    /// <summary>Буква-аватар для современного списка.</summary>
+    public string Initial => string.IsNullOrWhiteSpace(Name)
+        ? "?"
+        : Name.Trim()[..1].ToUpperInvariant();
+
+    public Color AvatarColor => SpaceAvatar.ColorFor(Id);
+
     /// <summary>Последнее сообщение (расшифровать нельзя — сервер хранит только текст заголовков).</summary>
     public string LastMessage { get; init; } = string.Empty;
 

@@ -21,7 +21,11 @@
                                  VerticalOptions="Center"
                                  HorizontalOptions="Center"
                                  MaximumWidthRequest="420">
-                <Label Text="🌐" Style="{DynamicResource EmptyStateIcon}" />
+                <Image Source="nav_globe.png"
+                       WidthRequest="56"
+                       HeightRequest="56"
+                       HorizontalOptions="Center"
+                       Opacity="0.85" />
                 <Label x:Name="StartTitle" Style="{DynamicResource EmptyStateTitle}" />
                 <Label x:Name="StartCaption"
                        Style="{DynamicResource EmptyStateCaption}"
@@ -37,7 +41,10 @@
                                  VerticalOptions="Center"
                                  HorizontalOptions="Center"
                                  MaximumWidthRequest="420">
-                <Label Text="⚠️" Style="{DynamicResource EmptyStateIcon}" />
+                <Image Source="icon_warning_light.png"
+                       WidthRequest="54"
+                       HeightRequest="54"
+                       HorizontalOptions="Center" />
                 <Label x:Name="ErrorTitle" Style="{DynamicResource EmptyStateTitle}" />
                 <Label x:Name="ErrorCaption"
                        Style="{DynamicResource EmptyStateCaption}"
@@ -51,27 +58,27 @@
             </VerticalStackLayout>
         </Grid>
 
-        <!-- Верхняя панель: ← → ⟳ ⌂ | адрес | ⧉ | ⋮ -->
+        <!-- Верхняя панель -->
         <Grid Grid.Row="0"
               Grid.ZIndex="10"
-              HeightRequest="56"
+              HeightRequest="60"
               ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto"
-              ColumnSpacing="4"
-              Padding="10,8"
+              ColumnSpacing="2"
+              Padding="8,8"
               BackgroundColor="{DynamicResource Surface}">
 
             <Button x:Name="TopBackButton"
                     Grid.Column="0"
-                    Text="←"
-                    FontSize="18"
+                    ImageSource="icon_back_light.png"
+                    Padding="0"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnBackClicked"
                     SemanticProperties.Description="Назад" />
 
             <Button x:Name="TopForwardButton"
                     Grid.Column="1"
-                    Text="→"
-                    FontSize="18"
+                    ImageSource="icon_forward_light.png"
+                    Padding="0"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnForwardClicked"
                     SemanticProperties.Description="Вперёд"
@@ -79,30 +86,30 @@
 
             <Button x:Name="TopReloadButton"
                     Grid.Column="2"
-                    Text="⟳"
-                    FontSize="18"
+                    ImageSource="icon_reload_light.png"
+                    Padding="0"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnReloadClicked"
                     SemanticProperties.Description="Обновить"
                     IsVisible="{OnPlatform WinUI=True, Android=False}" />
 
             <Button Grid.Column="3"
-                    Text="⌂"
-                    FontSize="18"
+                    ImageSource="icon_home_light.png"
+                    Padding="0"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnHomeClicked"
                     SemanticProperties.Description="Домой"
                     IsVisible="{OnPlatform WinUI=True, Android=False}" />
 
             <Border Grid.Column="4"
-                    HeightRequest="40"
-                    Padding="10,0"
+                    HeightRequest="42"
+                    Padding="12,0"
                     BackgroundColor="{DynamicResource SurfaceAlt}"
                     Stroke="{DynamicResource BorderColor}"
                     StrokeThickness="1"
                     VerticalOptions="Center">
                 <Border.StrokeShape>
-                    <RoundRectangle CornerRadius="20" />
+                    <RoundRectangle CornerRadius="21" />
                 </Border.StrokeShape>
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                     <Label x:Name="SecurityIcon"
@@ -119,7 +126,7 @@
                            ClearButtonVisibility="WhileEditing"
                            IsSpellCheckEnabled="False"
                            IsTextPredictionEnabled="False"
-                           FontSize="13"
+                           FontSize="14"
                            VerticalOptions="Center"
                            Completed="OnNavigate" />
                     <ActivityIndicator x:Name="AddressSpinner"
@@ -134,8 +141,8 @@
 
             <Button x:Name="OpenExternalButton"
                     Grid.Column="5"
-                    Text="⧉"
-                    FontSize="18"
+                    ImageSource="icon_external_light.png"
+                    Padding="0"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnOpenExternalClicked"
                     SemanticProperties.Description="{DynamicResource browser_external}"
@@ -143,8 +150,8 @@
 
             <Button x:Name="MenuButton"
                     Grid.Column="6"
-                    Text="⋯"
-                    FontSize="20"
+                    ImageSource="icon_more_light.png"
+                    Padding="0"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnMenuClicked"
                     SemanticProperties.Description="{DynamicResource browser_menu}"
@@ -160,8 +167,8 @@
               ColumnSpacing="4"
               Padding="10,8"
               BackgroundColor="{DynamicResource Surface}">
-            <Button Text="←"
-                    FontSize="18"
+            <Button ImageSource="icon_back_light.png"
+                    Padding="0"
                     Style="{DynamicResource IconButton}"
                     Clicked="OnFindCloseClicked" />
             <Entry x:Name="FindEntry"
@@ -205,32 +212,33 @@
         <Border Grid.Row="3"
                 x:Name="BottomToolbar"
                 BackgroundColor="{DynamicResource Surface}"
-                StrokeThickness="0"
-                Padding="10,6"
+                Stroke="{DynamicResource BorderColor}"
+                StrokeThickness="1"
+                Padding="8,6"
                 IsVisible="{OnPlatform WinUI=False, Android=True}">
-            <HorizontalStackLayout HorizontalOptions="Center" Spacing="18">
+            <HorizontalStackLayout HorizontalOptions="Center" Spacing="10">
                 <Button x:Name="BottomBackButton"
-                        Text="←"
-                        FontSize="20"
-                        Style="{DynamicResource GhostButton}"
+                        ImageSource="icon_back_light.png"
+                        Padding="0"
+                        Style="{DynamicResource IconButton}"
                         Clicked="OnBackClicked" />
                 <Button x:Name="BottomForwardButton"
-                        Text="→"
-                        FontSize="20"
-                        Style="{DynamicResource GhostButton}"
+                        ImageSource="icon_forward_light.png"
+                        Padding="0"
+                        Style="{DynamicResource IconButton}"
                         Clicked="OnForwardClicked" />
                 <Button x:Name="BottomReloadButton"
-                        Text="⟳"
-                        FontSize="20"
-                        Style="{DynamicResource GhostButton}"
+                        ImageSource="icon_reload_light.png"
+                        Padding="0"
+                        Style="{DynamicResource IconButton}"
                         Clicked="OnReloadClicked" />
-                <Button Text="⌂"
-                        FontSize="20"
-                        Style="{DynamicResource GhostButton}"
+                <Button ImageSource="icon_home_light.png"
+                        Padding="0"
+                        Style="{DynamicResource IconButton}"
                         Clicked="OnHomeClicked" />
-                <Button Text="⧉"
-                        FontSize="20"
-                        Style="{DynamicResource GhostButton}"
+                <Button ImageSource="icon_external_light.png"
+                        Padding="0"
+                        Style="{DynamicResource IconButton}"
                         Clicked="OnOpenExternalClicked" />
             </HorizontalStackLayout>
         </Border>

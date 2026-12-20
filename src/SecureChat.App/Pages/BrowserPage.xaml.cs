@@ -113,10 +113,10 @@ public partial class BrowserPage : ContentPage
             var label = new Label
             {
                 Text = ShortTabTitle(_tabs[i].Url),
-                FontSize = 12,
+                FontSize = 13,
                 LineBreakMode = LineBreakMode.TailTruncation,
                 VerticalOptions = LayoutOptions.Center,
-                TextColor = Res(i == _activeTab ? "AccentText" : "TextPrimary")
+                TextColor = Res(i == _activeTab ? "Accent" : "TextPrimary")
             };
             var select = new TapGestureRecognizer();
             select.Tapped += (_, _) => SelectTab(index);
@@ -124,15 +124,13 @@ public partial class BrowserPage : ContentPage
 
             var close = new Button
             {
-                Text = "✕",
-                FontSize = 10,
-                WidthRequest = 24,
-                HeightRequest = 24,
-                MinimumWidthRequest = 24,
-                MinimumHeightRequest = 24,
+                ImageSource = "icon_close_light.png",
+                WidthRequest = 26,
+                HeightRequest = 26,
+                MinimumWidthRequest = 26,
+                MinimumHeightRequest = 26,
                 Padding = 0,
-                BackgroundColor = Colors.Transparent,
-                TextColor = Res("TextMuted")
+                BackgroundColor = Colors.Transparent
             };
             close.Clicked += (_, _) => CloseTab(index);
 
@@ -140,8 +138,9 @@ public partial class BrowserPage : ContentPage
             {
                 StrokeThickness = i == _activeTab ? 1 : 0,
                 Stroke = i == _activeTab ? Res("Accent") : Colors.Transparent,
-                Padding = new Thickness(8, 2),
+                Padding = new Thickness(10, 4),
                 BackgroundColor = Res(i == _activeTab ? "AccentSoft" : "Surface"),
+                StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
                 Content = new HorizontalStackLayout
                 {
                     Spacing = 4,
@@ -153,13 +152,12 @@ public partial class BrowserPage : ContentPage
 
         var add = new Button
         {
-            Text = "＋",
-            FontSize = 16,
+            ImageSource = "icon_plus.png",
             WidthRequest = 32,
             HeightRequest = 32,
             Padding = 0,
-            BackgroundColor = Colors.Transparent,
-            TextColor = Res("Accent")
+            BackgroundColor = Res("AccentSoft"),
+            CornerRadius = 16
         };
         add.Clicked += (_, _) => NewTab();
         TabsStrip.Children.Add(add);

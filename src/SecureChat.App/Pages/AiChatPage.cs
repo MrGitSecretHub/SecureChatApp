@@ -33,26 +33,25 @@ public sealed class AiChatPage : ContentPage
     };
     private readonly Button _send = new()
     {
-        Text = "➤",
+        ImageSource = "icon_send_white.png",
         WidthRequest = 44,
         HeightRequest = 44,
         MinimumWidthRequest = 44,
         Padding = 0,
         CornerRadius = 22,
-        TextColor = Colors.White,
         BackgroundColor = (Color)Application.Current!.Resources["Accent"],
         HorizontalOptions = LayoutOptions.End,
         VerticalOptions = LayoutOptions.Center
     };
     private readonly Label _chatTitle = new()
     {
-        FontSize = 15,
+        FontSize = 17,
         FontAttributes = FontAttributes.Bold,
         LineBreakMode = LineBreakMode.TailTruncation
     };
     private readonly Label _modelInfo = new()
     {
-        FontSize = 11,
+        FontSize = 12,
         TextColor = (Color)Application.Current!.Resources["TextMuted"]
     };
     private readonly Label _modelChipText = new()
@@ -84,7 +83,7 @@ public sealed class AiChatPage : ContentPage
     };
     private readonly Label _thinkingLabel = new()
     {
-        Text = "🤖 Думаю…",
+        Text = "Думаю…",
         FontSize = 13,
         TextColor = (Color)Application.Current!.Resources["TextMuted"]
     };
@@ -127,6 +126,9 @@ public sealed class AiChatPage : ContentPage
     {
         Title = Loc.T("ai_title", "ИИ-ассистент");
         _send.SetDynamicResource(Button.TextColorProperty, "AccentText");
+        _chatTitle.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+        _modelInfo.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+        _send.SetDynamicResource(Button.BackgroundColorProperty, "Accent");
         _entry.Completed += async (_, _) =>
         {
             if (!_busy)
@@ -176,17 +178,28 @@ public sealed class AiChatPage : ContentPage
 
         var newChat = new Button
         {
-            Text = "＋ " + Loc.T("ai_new_chat", "Новый чат"),
-            Style = (Style)Application.Current!.Resources["SecondaryButton"],
-            Margin = new Thickness(10, 10, 10, 4)
+            Text = Loc.T("ai_new_chat", "Новый чат"),
+            Style = (Style)Application.Current!.Resources["PrimaryButton"],
+            ImageSource = "icon_plus_white.png",
+            ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 8),
+            Margin = new Thickness(10, 10, 10, 6)
         };
         newChat.Clicked += OnNewChatClicked;
 
+        var sessionsTitle = new Label
+        {
+            Text = Loc.T("ui_030", "Диалоги"),
+            FontSize = 13,
+            FontAttributes = FontAttributes.Bold,
+            Margin = new Thickness(14, 6, 14, 2)
+        };
+        sessionsTitle.SetDynamicResource(Label.TextColorProperty, "TextSecondary");
+
         _leftPanel = new VerticalStackLayout
         {
-            Spacing = 2,
-            BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
-            Children = { newChat, _chatsScroll }
+            Spacing = 4,
+            BackgroundColor = (Color)Application.Current!.Resources["Surface"],
+            Children = { sessionsTitle, newChat, _chatsScroll }
         };
         if (_isMobile)
         {
@@ -220,7 +233,7 @@ public sealed class AiChatPage : ContentPage
         var heroTitle = new Label
         {
             Text = Loc.T("ai_hero_title", "Чем могу помочь?"),
-            FontSize = 26,
+            FontSize = 28,
             FontAttributes = FontAttributes.Bold,
             HorizontalTextAlignment = TextAlignment.Center,
             TextColor = (Color)Application.Current!.Resources["TextPrimary"]
@@ -229,14 +242,34 @@ public sealed class AiChatPage : ContentPage
         {
             Text = Loc.T("ai_hero_subtitle",
                 "Задайте вопрос — я отвечу с учётом выбранной модели и настроек."),
-            FontSize = 13,
+            FontSize = 14,
             HorizontalTextAlignment = TextAlignment.Center,
             TextColor = (Color)Application.Current!.Resources["TextMuted"]
         };
+        var heroBadge = new Border
+        {
+            WidthRequest = 64,
+            HeightRequest = 64,
+            HorizontalOptions = LayoutOptions.Center,
+            BackgroundColor = (Color)Application.Current!.Resources["AccentSoft"],
+            StrokeThickness = 0,
+            StrokeShape = new RoundRectangle { CornerRadius = 20 },
+            Content = new Label
+            {
+                Text = "AI",
+                FontSize = 22,
+                FontAttributes = FontAttributes.Bold,
+                TextColor = (Color)Application.Current!.Resources["Accent"],
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center
+            }
+        };
+        _emptyHero.Spacing = 12;
+        _emptyHero.Children.Add(heroBadge);
         _emptyHero.Children.Add(heroTitle);
         _emptyHero.Children.Add(heroSubtitle);
         _emptyHero.Children.Add(_suggestions);
-        _emptyHero.WidthRequest = Math.Min(520, _chatWidth);
+        _emptyHero.WidthRequest = Math.Min(540, _chatWidth);
 
         _header = new Grid
         {
@@ -245,9 +278,10 @@ public sealed class AiChatPage : ContentPage
                 new(), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)
             },
             ColumnSpacing = 8,
-            Padding = new Thickness(18, 12),
+            Padding = new Thickness(16, 10),
             HorizontalOptions = LayoutOptions.Center,
-            WidthRequest = _chatWidth
+            WidthRequest = _chatWidth,
+            BackgroundColor = (Color)Application.Current!.Resources["Surface"]
         };
         var titles = new VerticalStackLayout
         {
@@ -260,14 +294,12 @@ public sealed class AiChatPage : ContentPage
 
         _webButton = new Button
         {
-            Text = "🌐",
-            FontSize = 18,
-            WidthRequest = 38,
-            HeightRequest = 38,
+            ImageSource = "nav_globe.png",
+            WidthRequest = 40,
+            HeightRequest = 40,
             Padding = 0,
-            CornerRadius = 19,
+            CornerRadius = 20,
             BackgroundColor = Colors.Transparent,
-            TextColor = (Color)Application.Current!.Resources["TextMuted"],
             VerticalOptions = LayoutOptions.Center
         };
         _webButton.Clicked += (_, _) => ToggleWebSearch();
@@ -290,8 +322,10 @@ public sealed class AiChatPage : ContentPage
             {
                 new Label
                 {
-                    Text = "✨",
-                    FontSize = 13,
+                    Text = "AI",
+                    FontSize = 11,
+                    FontAttributes = FontAttributes.Bold,
+                    TextColor = (Color)Application.Current!.Resources["Accent"],
                     VerticalOptions = LayoutOptions.Center
                 },
                 _modelChipText,
@@ -312,14 +346,12 @@ public sealed class AiChatPage : ContentPage
 
         var plus = new Button
         {
-            Text = "＋",
-            FontSize = 20,
-            WidthRequest = 38,
-            HeightRequest = 38,
+            ImageSource = "icon_plus.png",
+            WidthRequest = 40,
+            HeightRequest = 40,
             Padding = 0,
-            CornerRadius = 19,
+            CornerRadius = 20,
             BackgroundColor = (Color)Application.Current!.Resources["AccentSoft"],
-            TextColor = (Color)Application.Current!.Resources["Accent"],
             VerticalOptions = LayoutOptions.Center
         };
         plus.Clicked += OnNewChatClicked;
@@ -340,8 +372,8 @@ public sealed class AiChatPage : ContentPage
                     BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
                     StrokeThickness = 1,
                     Stroke = (Color)Application.Current!.Resources["BorderColor"],
-                    Padding = new Thickness(14, 8),
-                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 18 },
+                    Padding = new Thickness(14, 10),
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 24 },
                     Content = new Grid
                     {
                         ColumnDefinitions = new ColumnDefinitionCollection { new(), new(GridLength.Auto) },
@@ -376,7 +408,7 @@ public sealed class AiChatPage : ContentPage
         {
             _backdrop = new Button
             {
-                BackgroundColor = Color.FromArgb("#99000000"),
+                BackgroundColor = (Color)Application.Current!.Resources["Scrim"],
                 Padding = 0,
                 CornerRadius = 0,
                 IsVisible = false
@@ -460,13 +492,17 @@ public sealed class AiChatPage : ContentPage
         {
             var star = new Button
             {
-                Text = chat.IsFavorite ? "⭐" : "☆",
-                FontSize = 16,
-                WidthRequest = 32,
-                MinimumWidthRequest = 32,
+                Text = chat.IsFavorite ? "★" : "☆",
+                FontSize = 18,
+                WidthRequest = 34,
+                MinimumWidthRequest = 34,
+                HeightRequest = 34,
+                MinimumHeightRequest = 34,
                 Padding = 0,
+                CornerRadius = 10,
                 BackgroundColor = Colors.Transparent,
-                TextColor = (Color)Application.Current!.Resources["TextPrimary"],
+                TextColor = (Color)Application.Current!.Resources[
+                    chat.IsFavorite ? "Accent" : "TextMuted"],
                 VerticalOptions = LayoutOptions.Center
             };
             star.Clicked += async (_, _) =>
@@ -480,23 +516,25 @@ public sealed class AiChatPage : ContentPage
                 Text = string.IsNullOrWhiteSpace(chat.Title)
                     ? Loc.T("ai_new_chat", "Новый чат")
                     : chat.Title,
-                FontSize = 12,
+                FontSize = 13,
+                FontAttributes = FontAttributes.Bold,
                 LineBreakMode = LineBreakMode.TailTruncation,
                 VerticalOptions = LayoutOptions.Center
             };
+            title.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
             var selectTap = new TapGestureRecognizer();
             selectTap.Tapped += (_, _) => SelectChat(chat);
             title.GestureRecognizers.Add(selectTap);
 
             var delete = new Button
             {
-                Text = "🗑️",
-                FontSize = 14,
+                ImageSource = "icon_trash_light.png",
                 WidthRequest = 32,
                 MinimumWidthRequest = 32,
+                HeightRequest = 32,
                 Padding = 0,
+                CornerRadius = 10,
                 BackgroundColor = Colors.Transparent,
-                TextColor = (Color)Application.Current!.Resources["TextMuted"],
                 VerticalOptions = LayoutOptions.Center
             };
             delete.Clicked += async (_, _) =>
@@ -514,7 +552,8 @@ public sealed class AiChatPage : ContentPage
                 {
                     new(GridLength.Auto), new(), new(GridLength.Auto)
                 },
-                Padding = new Thickness(4, 6),
+                ColumnSpacing = 4,
+                Padding = new Thickness(6, 8),
                 BackgroundColor = ReferenceEquals(chat, _current)
                     ? (Color)Application.Current!.Resources["AccentSoft"]
                     : Colors.Transparent
@@ -528,10 +567,11 @@ public sealed class AiChatPage : ContentPage
             var border = new Border
             {
                 StrokeThickness = 0,
-                StrokeShape = new RoundRectangle { CornerRadius = 8 },
+                StrokeShape = new RoundRectangle { CornerRadius = 12 },
                 Content = row,
                 Margin = new Thickness(2, 1)
             };
+            border.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(() => SelectChat(chat)) });
             _chatList.Children.Add(border);
         }
     }
@@ -601,13 +641,8 @@ public sealed class AiChatPage : ContentPage
         var button = new Button
         {
             Text = label,
-            FontSize = 13,
-            Padding = new Thickness(14, 8),
-            CornerRadius = 16,
-            Margin = new Thickness(2),
-            MinimumHeightRequest = 40,
-            BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
-            TextColor = (Color)Application.Current!.Resources["TextPrimary"]
+            Style = (Style)Application.Current!.Resources["ChipButton"],
+            Margin = new Thickness(3)
         };
         button.Clicked += (_, _) =>
         {
