@@ -168,12 +168,11 @@ public sealed class DiscoverPage : ContentPage
                      .Where(item => !string.Equals(item.Id, _session.User?.Id, StringComparison.Ordinal))
                      .Take(200))
         {
-            var subtitle = string.IsNullOrWhiteSpace(user.Nickname)
-                ? "@" + user.Username
-                : $"{user.Nickname} · @{user.Username}";
+            var tag = string.IsNullOrWhiteSpace(user.Tag) ? user.Username : user.Tag!;
+            var title = string.IsNullOrWhiteSpace(user.Nickname) ? "@" + tag : user.Nickname!;
             var row = BuildRow(
-                user.Username,
-                subtitle,
+                title,
+                "@" + tag,
                 user.AvatarBase64,
                 isSpace: false,
                 async () => await Navigation.PushAsync(new UserProfilePage(user.Username)));
@@ -252,6 +251,8 @@ public sealed class DiscoverPage : ContentPage
         {
             row.IsVisible = string.IsNullOrWhiteSpace(query) ||
                 user.Username.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(user.Tag) &&
+                 user.Tag!.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                 (!string.IsNullOrWhiteSpace(user.Nickname) &&
                  user.Nickname.Contains(query, StringComparison.OrdinalIgnoreCase));
         }

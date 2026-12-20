@@ -91,7 +91,7 @@
                                            VerticalTextAlignment="Center" />
                                 </Border>
                                 <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                    <Label Text="{Binding Username}"
+                                    <Label Text="{Binding DisplayName}"
                                            FontSize="14"
                                            FontAttributes="Bold"
                                            TextColor="{DynamicResource TextPrimary}"

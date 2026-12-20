@@ -4,6 +4,10 @@ public sealed class UserRecord
 {
     public required string Id { get; init; }
     public required string Username { get; init; }
+
+    /// <summary>Публичный уникальный тег для упоминаний и поиска (по умолчанию = Username).</summary>
+    public string Tag { get; init; } = string.Empty;
+
     public required byte[] AuthHash { get; init; }
     public required byte[] AuthSalt { get; init; }
     public required string EncryptionPublicKey { get; init; }

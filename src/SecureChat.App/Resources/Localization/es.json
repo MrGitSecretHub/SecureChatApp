@@ -1465,5 +1465,11 @@
   "login_recover_code": "Recover by code",
   "login_restore_keys": "Restore keys",
   "login_backup_placeholder": "Backup key (base64)",
-  "login_import_keys": "Import keys"
+  "login_import_keys": "Import keys",
+  "profile_tag_title": "Etiqueta única (@username)",
+  "profile_tag_hint": "Visible para todos. Se usa para menciones y búsqueda. El usuario de inicio de sesión no cambia.",
+  "profile_tag_invalid": "Etiqueta: 3–32 caracteres, solo letras latinas, dígitos y «_».",
+  "profile_tag_taken": "Esta etiqueta ya está en uso.",
+  "profile_login_label": "Usuario de inicio de sesión",
+  "profile_tag_server_old": "El servidor no admite cambiar la etiqueta. Actualiza la aplicación del servidor."
 }

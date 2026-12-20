@@ -455,7 +455,7 @@ public partial class SpaceChatPage : ContentPage
         MainThread.BeginInvokeOnMainThread(() =>
         {
             _ = ShowActivityAsync(
-                string.Format(Loc.T(key), username),
+                string.Format(Loc.T(key), ResolveMemberName(username)),
                 (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
                 900);
         });
@@ -533,7 +533,7 @@ public partial class SpaceChatPage : ContentPage
 
             var members = await membersTask;
             _members = members;
-            MessageEntry.SetMembers(members.Select(member => member.Username));
+            MessageEntry.SetMembers(MentionTags());
 
             // Права модератора (закрепление, удаление чужого, удаление тем).
             _canModerate = members.Any(member =>
@@ -549,9 +549,7 @@ public partial class SpaceChatPage : ContentPage
 
             // Для подсветки @упоминаний в сообщениях, отправленных до появления
             // этой функции (payload старых версий не несёт список упомянутых).
-            SpaceMessageVm.SetFallbackMembers(
-                _spaceId,
-                members.Select(member => member.Username));
+            SpaceMessageVm.SetFallbackMembers(_spaceId, MentionTokens());
 
             // Режимы канала (подписи «через @админ») берём из описания пространства.
             _community = (await spacesTask).FirstOrDefault(s => s.Id == _spaceId);
@@ -806,23 +804,80 @@ KeyWaitBanner.IsVisible = false;
         OfflineBanner.IsVisible = true;
     }
 
+    /// <summary>Публичные теги участников (@username) для меню и разбора упоминаний.</summary>
+    private List<string> MentionTags() => _members
+        .Select(member => string.IsNullOrWhiteSpace(member.Tag) ? member.Username : member.Tag)
+        .Where(tag => !string.IsNullOrWhiteSpace(tag))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    /// <summary>И логины, и теги — чтобы подсвечивать старые и новые упоминания.</summary>
+    private List<string> MentionTokens() => _members
+        .SelectMany(member => new[]
+        {
+            member.Username,
+            string.IsNullOrWhiteSpace(member.Tag) ? member.Username : member.Tag
+        })
+        .Where(name => !string.IsNullOrWhiteSpace(name))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private SpaceMemberDto? FindMember(string usernameOrTag) => _members.FirstOrDefault(member =>
+        string.Equals(member.Username, usernameOrTag, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(member.Tag, usernameOrTag, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(member.Tag, usernameOrTag.TrimStart('@'), StringComparison.OrdinalIgnoreCase));
+
+    private string ResolveMemberName(string username)
+    {
+        var member = _members.FirstOrDefault(item =>
+            string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+        if (member is null)
+        {
+            return username;
+        }
+
+        if (!string.IsNullOrWhiteSpace(member.DisplayName))
+        {
+            return member.DisplayName;
+        }
+
+        return string.IsNullOrWhiteSpace(member.Tag) ? member.Username : "@" + member.Tag;
+    }
+
+    private string ResolveMemberTag(string username)
+    {
+        var member = _members.FirstOrDefault(item =>
+            string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+        return string.IsNullOrWhiteSpace(member?.Tag) ? username : member!.Tag;
+    }
+
     /// <summary>Создаёт VM сообщения и подписывает её на нажатия по @упоминаниям.</summary>
     private SpaceMessageVm CreateVm(SpaceMessageDto message, SpaceMessagePayload payload)
     {
+        var my = AppServices.Get<AppSession>();
         var vm = SpaceMessageVm.From(
             message,
             payload,
             _myUserId ?? string.Empty,
             _canModerate,
             isChannel: _spaceType == SpaceTypes.Channel,
-            myUsername: AppServices.Get<AppSession>().User?.Username);
+            myUsername: my.Username,
+            myTag: my.Tag);
 
-        // Автор ленты канала — сам канал; с подписями — «канал через @админ».
+        var senderName = ResolveMemberName(message.SenderUsername);
+        vm.Sender = senderName;
+        vm.AuthorText = senderName;
+
+        // Автор ленты канала — сам канал; с подписями — «канал через @тег».
         if (_spaceType == SpaceTypes.Channel)
         {
             vm.AuthorText = _signMessages
-                ? string.Format(Loc.T("rs_002"), _spaceName, vm.Sender)
+                ? string.Format(Loc.T("rs_002"), _spaceName, ResolveMemberTag(message.SenderUsername))
                 : _spaceName;
+        }
+        else
+        {
+            vm.AuthorText = senderName;
         }
 
         vm.MentionTapped += OnMessageMentionTapped;
@@ -832,7 +887,7 @@ KeyWaitBanner.IsVisible = false;
         vm.ViewCount = message.ViewCount;
         if (payload.Kind == MessageKinds.PollVote && payload.PollVote is not null)
         {
-            _spaceVotes[message.Id] = (payload.PollVote, vm.Sender);
+            _spaceVotes[message.Id] = (payload.PollVote, message.SenderUsername);
         }
         return vm;
     }
@@ -1242,7 +1297,7 @@ KeyWaitBanner.IsVisible = false;
                     Text = text,
                     Mentions = SpaceMentions.ParseForSend(
                         text,
-                        _members.Select(member => member.Username),
+                        MentionTags(),
                         allowAll: _canModerate)
                 };
                 var edited = await _spaces.EditMessageAsync(
@@ -1279,11 +1334,11 @@ KeyWaitBanner.IsVisible = false;
                 Text = text,
                 ReplyToMessageId = replyTarget?.Id,
                 ReplyToText = MessagePreview(replyTarget),
-                ReplyToSender = replyTarget?.Sender,
+                ReplyToSender = replyTarget?.SenderUsername,
                 Silent = _silentPosting,
                 Mentions = SpaceMentions.ParseForSend(
                     text,
-                    _members.Select(member => member.Username),
+                    MentionTags(),
                     allowAll: _canModerate)
             };
 
@@ -1333,15 +1388,18 @@ KeyWaitBanner.IsVisible = false;
     /// <summary>Нажали @упоминание в тексте сообщения: показываем профиль.</summary>
     private async void OnMessageMentionTapped(SpaceMessageVm message, string username)
     {
-        if (string.Equals(username, AppServices.Get<AppSession>().User?.Username,
-                StringComparison.OrdinalIgnoreCase))
+        var session = AppServices.Get<AppSession>();
+        var member = FindMember(username);
+        var targetUsername = member?.Username ?? username.TrimStart('@');
+        if (string.Equals(targetUsername, session.Username, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(targetUsername, session.Tag, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
         try
         {
-            await Navigation.PushAsync(new UserProfilePage(username));
+            await Navigation.PushAsync(new UserProfilePage(targetUsername));
         }
         catch (Exception ex)
         {
@@ -2829,9 +2887,9 @@ KeyWaitBanner.IsVisible = false;
                 Text = glyph,
                 ReplyToMessageId = _replyingTo?.Id,
                 ReplyToText = MessagePreview(_replyingTo),
-                ReplyToSender = _replyingTo?.Sender,
+                ReplyToSender = _replyingTo?.SenderUsername,
                 Silent = _silentPosting,
-                Mentions = SpaceMentions.Parse(glyph, _members.Select(member => member.Username))
+                Mentions = SpaceMentions.Parse(glyph, MentionTags())
             };
 
             _silentPosting = false;

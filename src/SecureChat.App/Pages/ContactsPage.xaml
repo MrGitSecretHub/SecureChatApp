@@ -184,10 +184,14 @@
                             </Border>
 
                             <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="{Binding Username}"
+                                <Label Text="{Binding DisplayName}"
                                        FontSize="15"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource TextPrimary}"
+                                       LineBreakMode="TailTruncation" />
+                                <Label Text="{Binding PublicTag}"
+                                       FontSize="12"
+                                       TextColor="{DynamicResource Accent}"
                                        LineBreakMode="TailTruncation" />
                                 <Label Text="{Binding FingerprintShort}"
                                        FontSize="11"

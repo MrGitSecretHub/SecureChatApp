@@ -2,6 +2,8 @@ using SecureChat.App.Services;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Net;
+using System.Text.RegularExpressions;
 
 namespace SecureChat.App.Pages;
 
@@ -37,6 +39,8 @@ public partial class SettingsPage : ContentPage
     private bool _tcpTunnelInitialized;
     private bool _proxyInitialized;
     private readonly ObservableCollection<ThemeTileVm> _themeItems = new();
+    private static readonly Regex TagPattern =
+        new("^[A-Za-z0-9_]{3,32}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public SettingsPage()
     {
@@ -81,6 +85,7 @@ public partial class SettingsPage : ContentPage
         CallRingtoneButton.Text = CallRingtones.NameOf(_session.CallRingtoneId);
         FingerprintLabel.Text = string.Format(Loc.T("set_fmt_001"), _session.Fingerprint);
         NicknameEntry.Text = _session.Nickname;
+        TagEntry.Text = _session.Tag;
         BioEditor.Text = _session.Bio;
 
         var avatar = _session.AvatarBase64 ?? _session.User?.AvatarBase64;
@@ -952,8 +957,15 @@ public partial class SettingsPage : ContentPage
     private void OnNicknameChanged(object sender, TextChangedEventArgs e)
     {
         _session.Nickname = e.NewTextValue ?? string.Empty;
+        if (_session.User is not null)
+        {
+            _session.User.Nickname = _session.Nickname;
+        }
         ScheduleProfileSync();
     }
+
+    private static string NormalizeTag(string? value) =>
+        (value ?? string.Empty).Trim().TrimStart('@').Trim();
 
     private void OnBioChanged(object sender, TextChangedEventArgs e)
     {
@@ -1013,13 +1025,43 @@ public partial class SettingsPage : ContentPage
 
     private async void OnSaveProfileClicked(object? sender, EventArgs e)
     {
+        await SaveProfileAsync();
+    }
+
+    private async Task SaveProfileAsync()
+    {
         _profileSyncCts?.Cancel();
+        var tag = NormalizeTag(TagEntry.Text);
+        if (!TagPattern.IsMatch(tag) || string.Equals(tag, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            await DisplayAlert(
+                Loc.T("set_016", "Ошибка"),
+                Loc.T("profile_tag_invalid", "Тег: 3–32 символа, только латиница, цифры и «_»."),
+                "OK");
+            return;
+        }
+
         try
         {
-            await SyncProfileAsync();
+            await SyncProfileAsync(throwOnError: true, tagOverride: tag);
+            TagEntry.Text = _session.Tag;
             await DisplayAlert(
                 Loc.T("settings_profile", "Profile"),
                 Loc.T("profile_saved", "Profile saved"), "OK");
+        }
+        catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        {
+            await DisplayAlert(
+                Loc.T("set_016", "Ошибка"),
+                Loc.T("profile_tag_taken", "Этот тег уже занят."),
+                "OK");
+        }
+        catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
+        {
+            var message = ex.Message.Contains("Тег", StringComparison.OrdinalIgnoreCase)
+                ? Loc.T("profile_tag_invalid", "Тег: 3–32 символа, только латиница, цифры и «_».")
+                : ex.Message;
+            await DisplayAlert(Loc.T("set_016", "Ошибка"), message, "OK");
         }
         catch (Exception ex)
         {
@@ -1027,7 +1069,7 @@ public partial class SettingsPage : ContentPage
         }
     }
 
-    private async Task SyncProfileAsync(bool throwOnError = false)
+    private async Task SyncProfileAsync(bool throwOnError = false, string? tagOverride = null)
     {
         if (!_session.IsAuthenticated || string.IsNullOrEmpty(_session.Token))
         {
@@ -1044,6 +1086,12 @@ public partial class SettingsPage : ContentPage
                     .ToUnixTimeMilliseconds()
                 : 0;
 
+            var tagToSend = NormalizeTag(tagOverride ?? _session.Tag);
+            if (string.IsNullOrEmpty(tagToSend))
+            {
+                tagToSend = _session.Username;
+            }
+
             var updated = await _apiClient.UpdateProfileAsync(
                 _session.ServerUrl,
                 _session.Token!,
@@ -1053,15 +1101,41 @@ public partial class SettingsPage : ContentPage
                 _session.StatusMessage,
                 _coverBase64,
                 StatusTextEntry.Text ?? string.Empty,
-                expires);
+                expires,
+                tagToSend);
+
+            if (tagOverride is not null &&
+                (string.IsNullOrWhiteSpace(updated.Tag) ||
+                 !string.Equals(updated.Tag, tagOverride, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException(Loc.T(
+                    "profile_tag_server_old",
+                    "Сервер не поддерживает смену тега. Обновите серверное приложение."));
+            }
+
+            var resolvedTag = string.IsNullOrWhiteSpace(updated.Tag)
+                ? _session.Username
+                : updated.Tag!;
+            _session.Nickname = updated.Nickname ?? string.Empty;
+            _session.Bio = updated.Bio ?? _session.Bio;
+            _session.StatusMessage = updated.StatusMessage ?? _session.StatusMessage;
 
             if (_session.User is not null)
             {
+                _session.User.Nickname = _session.Nickname;
+                _session.User.Tag = resolvedTag;
+                _session.User.Bio = updated.Bio ?? _session.User.Bio;
+                _session.User.StatusMessage = _session.StatusMessage;
                 _session.User.CoverBase64 = updated.CoverBase64;
                 _session.User.StatusText = updated.StatusText;
                 _session.User.StatusExpiresAtUnixMs = updated.StatusExpiresAtUnixMs;
                 _session.User.AvatarBase64 = updated.AvatarBase64;
                 _session.AvatarBase64 = updated.AvatarBase64;
+            }
+
+            if (tagOverride is not null)
+            {
+                TagEntry.Text = resolvedTag;
             }
 
             // Сохраняем обновлённый профиль для офлайн-восстановления.

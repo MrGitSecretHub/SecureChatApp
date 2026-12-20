@@ -1465,5 +1465,11 @@
   "login_recover_code": "Recover by code",
   "login_restore_keys": "Restore keys",
   "login_backup_placeholder": "Backup key (base64)",
-  "login_import_keys": "Import keys"
+  "login_import_keys": "Import keys",
+  "profile_tag_title": "अद्वितीय टैग (@username)",
+  "profile_tag_hint": "सभी को दिखाई देता है। उल्लेख और खोज के लिए उपयोग होता है। साइन-इन लॉगिन नहीं बदलता।",
+  "profile_tag_invalid": "टैग: 3–32 वर्ण, केवल लैटिन अक्षर, अंक और «_»।",
+  "profile_tag_taken": "यह टैग पहले से लिया गया है।",
+  "profile_login_label": "साइन-इन लॉगिन",
+  "profile_tag_server_old": "सर्वर टैग बदलने का समर्थन नहीं करता। सर्वर एप्लिकेशन अपडेट करें।"
 }

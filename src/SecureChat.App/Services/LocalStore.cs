@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecureChat.Core.Contracts;
 using SecureChat.Core.Serialization;
 
@@ -70,6 +71,27 @@ public sealed class StoredConversation
 {
     public string UserId { get; set; } = string.Empty;
     public string Username { get; set; } = string.Empty;
+
+    /// <summary>Отображаемое имя собеседника (публичный профиль).</summary>
+    public string Nickname { get; set; } = string.Empty;
+
+    /// <summary>Публичный уникальный тег (@username) для упоминаний и поиска.</summary>
+    public string Tag { get; set; } = string.Empty;
+
+    /// <summary>Имя для показа в списках/шапке: ник, иначе @тег, иначе логин.</summary>
+    [JsonIgnore]
+    public string DisplayName => string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
+        ? Username
+        : !string.IsNullOrWhiteSpace(Nickname)
+            ? Nickname
+            : !string.IsNullOrWhiteSpace(Tag)
+                ? "@" + Tag
+                : Username;
+
+    /// <summary>Публичный тег с @ (с fallback на логин для старых записей).</summary>
+    [JsonIgnore]
+    public string PublicTag => "@" + (string.IsNullOrWhiteSpace(Tag) ? Username : Tag);
+
     public string EncryptionPublicKey { get; set; } = string.Empty;
     public string SigningPublicKey { get; set; } = string.Empty;
     public string Fingerprint { get; set; } = string.Empty;
@@ -1465,6 +1487,10 @@ public sealed class LocalStore
             var bio = profile.Bio ?? string.Empty;
             var status = profile.OnlineStatus ?? "Онлайн";
             var statusColor = profile.OnlineStatusColor ?? "#3BA55D";
+            var nickname = (profile.Nickname ?? string.Empty).Trim();
+            var tag = string.IsNullOrWhiteSpace(profile.Tag)
+                ? profile.Username
+                : profile.Tag!.Trim().TrimStart('@');
 
             if (conversation is null)
             {
@@ -1472,6 +1498,8 @@ public sealed class LocalStore
                 {
                     UserId = profile.Id,
                     Username = profile.Username,
+                    Nickname = nickname,
+                    Tag = tag,
                     EncryptionPublicKey = profile.EncryptionPublicKey,
                     SigningPublicKey = profile.SigningPublicKey,
                     Fingerprint = profile.Fingerprint,
@@ -1501,6 +1529,8 @@ public sealed class LocalStore
                 }
 
                 changed |= conversation.UserId != profile.Id ||
+                           !string.Equals(conversation.Nickname, nickname, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.Tag, tag, StringComparison.Ordinal) ||
                            !string.Equals(conversation.Fingerprint, profile.Fingerprint, StringComparison.Ordinal) ||
                            !string.Equals(conversation.AvatarBase64 ?? string.Empty, avatar, StringComparison.Ordinal) ||
                            !string.Equals(conversation.Bio, bio, StringComparison.Ordinal) ||
@@ -1510,6 +1540,8 @@ public sealed class LocalStore
 
                 conversation.UserId = profile.Id;
                 conversation.Username = profile.Username;
+                conversation.Nickname = nickname;
+                conversation.Tag = tag;
                 conversation.EncryptionPublicKey = profile.EncryptionPublicKey;
                 conversation.SigningPublicKey = profile.SigningPublicKey;
                 conversation.Fingerprint = profile.Fingerprint;
@@ -3198,6 +3230,8 @@ public sealed class LocalStore
                 }
 
                 if (string.IsNullOrWhiteSpace(local.Bio)) local.Bio = incoming.Bio;
+                if (string.IsNullOrWhiteSpace(local.Nickname)) local.Nickname = incoming.Nickname;
+                if (string.IsNullOrWhiteSpace(local.Tag)) local.Tag = incoming.Tag;
                 if (string.IsNullOrWhiteSpace(local.Fingerprint)) local.Fingerprint = incoming.Fingerprint;
                 if (string.IsNullOrWhiteSpace(local.EncryptionPublicKey))
                 {
@@ -3605,6 +3639,8 @@ public sealed class LocalStore
     {
         UserId = source.UserId,
         Username = source.Username,
+        Nickname = source.Nickname,
+        Tag = source.Tag,
         EncryptionPublicKey = source.EncryptionPublicKey,
         SigningPublicKey = source.SigningPublicKey,
         Fingerprint = source.Fingerprint,

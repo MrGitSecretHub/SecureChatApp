@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SecureChat.Core.Contracts;
@@ -11,6 +12,9 @@ namespace SecureChat.Server.Controllers;
 [Route("api/users")]
 public sealed class UsersController : ControllerBase
 {
+    private static readonly Regex TagPattern =
+        new("^[A-Za-z0-9_]{3,32}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     private readonly ChatRepository _repository;
     private readonly PresenceTracker _presence;
 
@@ -108,6 +112,27 @@ public sealed class UsersController : ControllerBase
             return BadRequest(new ApiError { Error = "Имя не длиннее 64 символов." });
         }
 
+        // Публичный тег (@username): можно менять; старые клиенты поле не
+        // передают — тогда сохраняется текущий тег. Логин аккаунта не меняется.
+        var currentTag = string.IsNullOrWhiteSpace(user.Tag) ? user.Username : user.Tag;
+        var tag = currentTag;
+        if (request.Tag is not null)
+        {
+            tag = request.Tag.Trim().TrimStart('@');
+            if (!TagPattern.IsMatch(tag) || string.Equals(tag, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                return BadRequest(new ApiError
+                {
+                    Error = "Тег: 3–32 символа, только латиница, цифры и «_»."
+                });
+            }
+
+            if (!await _repository.IsUsernameOrTagAvailableAsync(tag, userId, cancellationToken))
+            {
+                return Conflict(new ApiError { Error = "Этот тег уже занят." });
+            }
+        }
+
         var bio = (request.Bio ?? string.Empty).Trim();
         if (bio.Length > 500)
         {
@@ -150,6 +175,7 @@ public sealed class UsersController : ControllerBase
             cover,
             statusText,
             expires,
+            tag,
             cancellationToken);
 
         var updated = await _repository.GetUserByIdAsync(userId, cancellationToken);

@@ -17,15 +17,22 @@ public sealed class SpaceMemberVm
 
     public required string UserId { get; init; }
     public required string Username { get; init; }
+    public string Tag { get; init; } = string.Empty;
+    public string DisplayName { get; init; } = string.Empty;
     public string Role { get; init; } = SpaceRoles.Member;
     public bool CanPost { get; init; } = true;
     public string OnlineStatus { get; init; } = "Онлайн";
     public long MutedUntilUnixMs { get; init; }
 
+    public string PublicTag => "@" + (string.IsNullOrWhiteSpace(Tag) ? Username : Tag);
+
+    /// <summary>Имя для показа: отображаемое имя, иначе @тег/логин.</summary>
+    public string NameText => !string.IsNullOrWhiteSpace(DisplayName) ? DisplayName : PublicTag;
+
     /// <summary>Запрет записи активен прямо сейчас.</summary>
     public bool IsMuted => MutedUntilUnixMs > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-    public string Initial => string.IsNullOrEmpty(Username) ? "?" : Username[..1].ToUpperInvariant();
+    public string Initial => string.IsNullOrEmpty(NameText) ? "?" : NameText.TrimStart('@')[..1].ToUpperInvariant();
 
     public Color AvatarColor
     {
@@ -59,13 +66,15 @@ public sealed class SpaceMemberVm
         : CanPost ? "Может писать" : "Только чтение";
 
     public string StatusText => IsMuted
-        ? $"{OnlineStatus} · {RoleText} · 🔇"
-        : $"{OnlineStatus} · {RoleText}";
+        ? $"{OnlineStatus} · {RoleText} · {PublicTag} · 🔇"
+        : $"{OnlineStatus} · {RoleText} · {PublicTag}";
 
     public static SpaceMemberVm From(SpaceMemberDto source) => new()
     {
         UserId = source.UserId,
         Username = source.Username,
+        Tag = string.IsNullOrWhiteSpace(source.Tag) ? source.Username : source.Tag,
+        DisplayName = source.DisplayName ?? string.Empty,
         Role = source.Role,
         CanPost = source.CanPost,
         OnlineStatus = source.OnlineStatus,

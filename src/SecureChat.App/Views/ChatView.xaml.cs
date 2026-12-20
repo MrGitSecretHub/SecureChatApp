@@ -677,7 +677,7 @@ public partial class ChatView : ContentView
                           !string.IsNullOrWhiteSpace(stored.UserId);
             AudioCallButton.IsVisible = canCall;
             VideoCallButton.IsVisible = canCall;
-            ContactLabel.Text = _conversation.Username;
+            ContactLabel.Text = _conversation.DisplayName;
             ContactAvatar.Source = AvatarSource(_conversation.AvatarBase64);
             RefreshMessageAvatars();
             KeyWarningLabel.IsVisible = _conversation.KeysChanged;
@@ -740,7 +740,7 @@ public partial class ChatView : ContentView
 
                 _conversation = updated;
                 UpdateScreenshotProtection();
-                ContactLabel.Text = updated.Username;
+                ContactLabel.Text = updated.DisplayName;
                 ContactAvatar.Source = AvatarSource(updated.AvatarBase64);
                 RefreshMessageAvatars();
                 KeyWarningLabel.IsVisible = updated.KeysChanged;
@@ -1031,7 +1031,9 @@ public partial class ChatView : ContentView
             return;
         }
 
-        if (string.Equals(username, _session.Username, StringComparison.OrdinalIgnoreCase))
+        var self = _session;
+        if (string.Equals(username, self.Username, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(username, self.Tag, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -1574,7 +1576,7 @@ public partial class ChatView : ContentView
         }
 
         ProfileAvatar.Source = AvatarSource(_conversation.AvatarBase64);
-        ProfileName.Text = _conversation.Username;
+        ProfileName.Text = _conversation.DisplayName;
         ProfileStatus.Text = _conversation.OnlineStatus;
         ProfileBio.IsVisible = !string.IsNullOrWhiteSpace(_conversation.Bio);
         ProfileBio.Text = _conversation.Bio;
@@ -1665,14 +1667,18 @@ public partial class ChatView : ContentView
             var usernames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrWhiteSpace(_username))
             {
-                usernames.Add(_username);
+                var peer = rows.FirstOrDefault(item =>
+                    string.Equals(item.Username, _username, StringComparison.OrdinalIgnoreCase));
+                usernames.Add(peer is not null
+                    ? peer.PublicTag.TrimStart('@')
+                    : _username);
             }
 
             foreach (var row in rows)
             {
                 if (!string.IsNullOrWhiteSpace(row.Username))
                 {
-                    usernames.Add(row.Username);
+                    usernames.Add(row.PublicTag.TrimStart('@'));
                 }
             }
 
@@ -1699,10 +1705,10 @@ public partial class ChatView : ContentView
         var changed = (await AppServices.Get<LocalStore>().GetConversationAsync(_username))?.KeysChanged ?? false;
         var verified = await _chatManager.IsKeyVerifiedAsync(_username);
         VerifyBadge.IsVisible = true;
-        VerifyBadge.Text = changed ? "⚠️" : (verified ? "🔒" : "🔓");
-        VerifyBadge.TextColor = changed
-            ? (Color?)Application.Current?.Resources["Danger"] ?? Colors.Red
-            : (verified ? Colors.LightGreen : Colors.Gray);
+        VerifyBadge.ImageSource = changed
+            ? "icon_warning_light.png"
+            : verified ? "icon_lock.png" : "icon_unlock_light.png";
+        VerifyBadge.Opacity = changed ? 1 : verified ? 1 : 0.7;
     }
 
     private async void OnVerifyBadgeClicked(object sender, EventArgs e)

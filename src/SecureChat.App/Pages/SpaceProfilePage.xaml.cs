@@ -74,7 +74,12 @@ public partial class SpaceProfilePage : ContentPage
 
             var owner = members.FirstOrDefault(item =>
                 string.Equals(item.Role, SpaceRoles.Owner, StringComparison.OrdinalIgnoreCase));
-            OwnerLabel.Text = Loc.T("uc_007", "Владелец: ") + (owner?.Username ?? dto.OwnerUsername);
+            var ownerName = owner is null
+                ? dto.OwnerUsername
+                : !string.IsNullOrWhiteSpace(owner.DisplayName)
+                    ? owner.DisplayName
+                    : "@" + (string.IsNullOrWhiteSpace(owner.Tag) ? owner.Username : owner.Tag);
+            OwnerLabel.Text = Loc.T("uc_007", "Владелец: ") + ownerName;
 
             var isModerator = dto.MyRole is SpaceRoles.Owner or SpaceRoles.Admin;
             SettingsButton.IsVisible = isModerator;

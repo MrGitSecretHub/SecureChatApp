@@ -294,11 +294,13 @@ public sealed class ApiException : Exception
         string coverBase64 = "",
         string statusText = "",
         long statusExpiresAtUnixMs = 0,
+        string? tag = null,
         CancellationToken cancellationToken = default)
     {
         var request = new UpdateProfileRequest
         {
             Nickname = nickname,
+            Tag = tag,
             Bio = bio,
             AvatarBase64 = avatarBase64,
             StatusMessage = statusMessage,

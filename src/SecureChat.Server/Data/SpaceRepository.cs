@@ -854,11 +854,11 @@ public sealed class SpaceRepository
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT u.Id, u.Username, m.Role, m.CanPost, m.MutedUntilUnixMs, u.SigningPublicKey
+            SELECT u.Id, u.Username, u.Tag, u.Nickname, m.Role, m.CanPost, m.MutedUntilUnixMs, u.SigningPublicKey
             FROM SpaceMembers m
             JOIN Users u ON u.Id = m.UserId
             WHERE m.SpaceId = $spaceId
-            ORDER BY u.Username COLLATE NOCASE;
+            ORDER BY COALESCE(NULLIF(u.Nickname, ''), NULLIF(u.Tag, ''), u.Username) COLLATE NOCASE;
             """;
         command.Parameters.AddWithValue("$spaceId", spaceId);
 
@@ -870,11 +870,15 @@ public sealed class SpaceRepository
             {
                 UserId = reader.GetString(0),
                 Username = reader.GetString(1),
-                Role = reader.GetString(2),
-                CanPost = reader.GetInt64(3) == 1,
+                Tag = reader.IsDBNull(2) || string.IsNullOrWhiteSpace(reader.GetString(2))
+                    ? reader.GetString(1)
+                    : reader.GetString(2),
+                DisplayName = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                Role = reader.GetString(4),
+                CanPost = reader.GetInt64(5) == 1,
                 OnlineStatus = "Онлайн",
-                MutedUntilUnixMs = reader.GetInt64(4),
-                SigningPublicKey = reader.IsDBNull(5) ? string.Empty : reader.GetString(5)
+                MutedUntilUnixMs = reader.GetInt64(6),
+                SigningPublicKey = reader.IsDBNull(7) ? string.Empty : reader.GetString(7)
             });
         }
 

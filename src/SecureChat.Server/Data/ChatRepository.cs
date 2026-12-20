@@ -133,6 +133,7 @@ public sealed class ChatRepository
         await command.ExecuteNonQueryAsync(cancellationToken);
 
         await EnsureProfileColumnsAsync(connection, cancellationToken);
+        await EnsureUserTagsAsync(connection, cancellationToken);
         await EnsureMessageExpiryColumnsAsync(connection, cancellationToken);
         await EnsureMediaTableMigrationAsync(connection, cancellationToken);
         await EnsureMessagePairIndexAsync(connection, cancellationToken);
@@ -175,6 +176,7 @@ public sealed class ChatRepository
         var columns = new (string Name, string Definition)[]
         {
             ("Nickname", "TEXT NOT NULL DEFAULT ''"),
+            ("Tag", "TEXT NOT NULL DEFAULT ''"),
             ("Bio", "TEXT NOT NULL DEFAULT ''"),
             ("AvatarBase64", "TEXT NOT NULL DEFAULT ''"),
             ("StatusMessage", "TEXT NOT NULL DEFAULT 'Онлайн'"),
@@ -200,6 +202,32 @@ public sealed class ChatRepository
             alter.CommandText = $"ALTER TABLE Users ADD COLUMN {column.Name} {column.Definition};";
             await alter.ExecuteNonQueryAsync(cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Публичный тег (@username): у старых аккаунтов инициализируется логином,
+    /// затем поддерживается уникальный индекс без учёта регистра.
+    /// </summary>
+    private static async Task EnsureUserTagsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await using (var migrate = connection.CreateCommand())
+        {
+            migrate.CommandText = """
+                UPDATE Users
+                SET Tag = Username
+                WHERE Tag IS NULL OR Trim(Tag) = '';
+                """;
+            await migrate.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using var index = connection.CreateCommand();
+        index.CommandText = """
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_Users_Tag
+                ON Users (Tag COLLATE NOCASE);
+            """;
+        await index.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>Добавляет колонку срока жизни в таблицу Messages для уже созданных баз.</summary>
@@ -302,17 +330,18 @@ public sealed class ChatRepository
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT DISTINCT u.Id, u.Username, u.AuthHash, u.AuthSalt,
+            SELECT DISTINCT u.Id, u.Username, u.Tag, u.AuthHash, u.AuthSalt,
                    u.EncryptionPublicKey, u.SigningPublicKey, u.CreatedAt,
                    u.Nickname, u.Bio, u.AvatarBase64, u.StatusMessage, u.LastSeenUnixMs,
-                   u.IsAdmin, u.PushTopic, u.TokenVersion, u.CoverBase64, u.StatusText, u.StatusExpiresAtUnixMs
+                   u.IsAdmin, u.PushTopic, u.TokenVersion, u.CoverBase64, u.StatusText, u.StatusExpiresAtUnixMs,
+                   u.RecoveryHash, u.RecoverySalt
             FROM Users u
             WHERE u.Id <> $me AND u.Id IN (
                 SELECT CASE WHEN SenderId = $me THEN RecipientId ELSE SenderId END
                 FROM Messages
                 WHERE SenderId = $me OR RecipientId = $me
             )
-            ORDER BY u.Username;
+            ORDER BY u.Username COLLATE NOCASE;
             """;
         command.Parameters.AddWithValue("$me", userId);
         var result = new List<UserRecord>();
@@ -327,13 +356,13 @@ public sealed class ChatRepository
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Username, AuthHash, AuthSalt,
+            SELECT Id, Username, Tag, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
                    IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
                    RecoveryHash, RecoverySalt
             FROM Users
-            ORDER BY Username;
+            ORDER BY Username COLLATE NOCASE;
             """;
         var result = new List<UserRecord>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -345,18 +374,26 @@ public sealed class ChatRepository
         string username,
         CancellationToken cancellationToken = default)
     {
+        username = (username ?? string.Empty).Trim().TrimStart('@');
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return null;
+        }
+
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(cancellationToken);
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Username, AuthHash, AuthSalt,
+            SELECT Id, Username, Tag, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
                    IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
                    RecoveryHash, RecoverySalt
             FROM Users
             WHERE Username = $username COLLATE NOCASE
+               OR (Tag <> '' AND Tag = $username COLLATE NOCASE)
+            ORDER BY CASE WHEN Username = $username COLLATE NOCASE THEN 0 ELSE 1 END
             LIMIT 1;
             """;
         command.Parameters.AddWithValue("$username", username);
@@ -374,7 +411,7 @@ public sealed class ChatRepository
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Username, AuthHash, AuthSalt,
+            SELECT Id, Username, Tag, AuthHash, AuthSalt,
                    EncryptionPublicKey, SigningPublicKey, CreatedAt,
                    Nickname, Bio, AvatarBase64, StatusMessage, LastSeenUnixMs,
                    IsAdmin, PushTopic, TokenVersion, CoverBase64, StatusText, StatusExpiresAtUnixMs,
@@ -791,6 +828,7 @@ public sealed class ChatRepository
         string coverBase64 = "",
         string statusText = "",
         long statusExpiresAtUnixMs = 0,
+        string? tag = null,
         CancellationToken cancellationToken = default)
     {
         await _writeLock.WaitAsync(cancellationToken);
@@ -803,6 +841,7 @@ public sealed class ChatRepository
             command.CommandText = """
                 UPDATE Users
                 SET Nickname = $nickname,
+                    Tag = COALESCE(NULLIF($tag, ''), NULLIF(Tag, ''), Username),
                     Bio = $bio,
                     -- Пустой аватар из старого клиента не стирает сохранённый.
                     AvatarBase64 = COALESCE(NULLIF($avatar, ''), AvatarBase64),
@@ -813,6 +852,7 @@ public sealed class ChatRepository
                 WHERE Id = $id;
                 """;
             command.Parameters.AddWithValue("$nickname", nickname);
+            command.Parameters.AddWithValue("$tag", tag ?? string.Empty);
             command.Parameters.AddWithValue("$bio", bio);
             command.Parameters.AddWithValue("$avatar", avatarBase64);
             command.Parameters.AddWithValue("$status", statusMessage);
@@ -917,16 +957,18 @@ public sealed class ChatRepository
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO Users
-                    (Id, Username, AuthHash, AuthSalt,
+                    (Id, Username, Tag, AuthHash, AuthSalt,
                      EncryptionPublicKey, SigningPublicKey, CreatedAt, PushTopic,
                      RecoveryHash, RecoverySalt)
                 VALUES
-                    ($id, $username, $hash, $salt,
+                    ($id, $username, $tag, $hash, $salt,
                      $encryptionKey, $signingKey, $createdAt, $pushTopic,
                      $recoveryHash, $recoverySalt);
                 """;
             command.Parameters.AddWithValue("$id", user.Id);
             command.Parameters.AddWithValue("$username", user.Username);
+            command.Parameters.AddWithValue("$tag",
+                string.IsNullOrWhiteSpace(user.Tag) ? user.Username : user.Tag);
             command.Parameters.AddWithValue("$hash", user.AuthHash);
             command.Parameters.AddWithValue("$salt", user.AuthSalt);
             command.Parameters.AddWithValue("$encryptionKey", user.EncryptionPublicKey);
@@ -1509,32 +1551,59 @@ public sealed class ChatRepository
         return null;
     }
 
-    private static UserRecord MapUser(SqliteDataReader reader) => new()
+    private static UserRecord MapUser(SqliteDataReader reader)
     {
-        Id = reader.GetString(0),
-        Username = reader.GetString(1),
-        AuthHash = reader.GetFieldValue<byte[]>(2),
-        AuthSalt = reader.GetFieldValue<byte[]>(3),
-        EncryptionPublicKey = reader.GetString(4),
-        SigningPublicKey = reader.GetString(5),
-        CreatedAt = DateTimeOffset.Parse(
-            reader.GetString(6),
-            System.Globalization.CultureInfo.InvariantCulture,
-            System.Globalization.DateTimeStyles.RoundtripKind),
-        Nickname = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
-        Bio = reader.IsDBNull(8) ? string.Empty : reader.GetString(8),
-        AvatarBase64 = reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
-        StatusMessage = reader.IsDBNull(10) ? "Онлайн" : reader.GetString(10),
-        LastSeenUnixMs = reader.IsDBNull(11) ? 0 : reader.GetInt64(11),
-        IsAdmin = reader.IsDBNull(12) ? false : reader.GetInt64(12) == 1,
-        PushTopic = reader.IsDBNull(13) ? string.Empty : reader.GetString(13),
-        TokenVersion = reader.IsDBNull(14) ? 0 : reader.GetInt32(14),
-        CoverBase64 = reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
-        StatusText = reader.IsDBNull(16) ? string.Empty : reader.GetString(16),
-        StatusExpiresAtUnixMs = reader.IsDBNull(17) ? 0 : reader.GetInt64(17),
-        RecoveryHash = reader.IsDBNull(18) ? null : reader.GetFieldValue<byte[]>(18),
-        RecoverySalt = reader.IsDBNull(19) ? null : reader.GetFieldValue<byte[]>(19)
-    };
+        var username = reader.GetString(1);
+        var rawTag = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
+        return new UserRecord
+        {
+            Id = reader.GetString(0),
+            Username = username,
+            Tag = string.IsNullOrWhiteSpace(rawTag) ? username : rawTag,
+            AuthHash = reader.GetFieldValue<byte[]>(3),
+            AuthSalt = reader.GetFieldValue<byte[]>(4),
+            EncryptionPublicKey = reader.GetString(5),
+            SigningPublicKey = reader.GetString(6),
+            CreatedAt = DateTimeOffset.Parse(
+                reader.GetString(7),
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind),
+            Nickname = reader.IsDBNull(8) ? string.Empty : reader.GetString(8),
+            Bio = reader.IsDBNull(9) ? string.Empty : reader.GetString(9),
+            AvatarBase64 = reader.IsDBNull(10) ? string.Empty : reader.GetString(10),
+            StatusMessage = reader.IsDBNull(11) ? "Онлайн" : reader.GetString(11),
+            LastSeenUnixMs = reader.IsDBNull(12) ? 0 : reader.GetInt64(12),
+            IsAdmin = reader.IsDBNull(13) ? false : reader.GetInt64(13) == 1,
+            PushTopic = reader.IsDBNull(14) ? string.Empty : reader.GetString(14),
+            TokenVersion = reader.IsDBNull(15) ? 0 : reader.GetInt32(15),
+            CoverBase64 = reader.IsDBNull(16) ? string.Empty : reader.GetString(16),
+            StatusText = reader.IsDBNull(17) ? string.Empty : reader.GetString(17),
+            StatusExpiresAtUnixMs = reader.IsDBNull(18) ? 0 : reader.GetInt64(18),
+            RecoveryHash = reader.IsDBNull(19) ? null : reader.GetFieldValue<byte[]>(19),
+            RecoverySalt = reader.IsDBNull(20) ? null : reader.GetFieldValue<byte[]>(20)
+        };
+    }
+
+    /// <summary>Свободен ли тег/логин для указанного пользователя (без учёта регистра).</summary>
+    public async Task<bool> IsUsernameOrTagAvailableAsync(
+        string tag,
+        string excludeUserId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(1) FROM Users
+            WHERE Id <> $id
+              AND (Username = $tag COLLATE NOCASE
+                   OR (Tag <> '' AND Tag = $tag COLLATE NOCASE));
+            """;
+        command.Parameters.AddWithValue("$id", excludeUserId);
+        command.Parameters.AddWithValue("$tag", tag);
+        var count = Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken));
+        return count == 0;
+    }
 
     /// <summary>Создаёт индекс для быстрого удаления всей переписки между двумя пользователями.</summary>
     private async Task EnsureMessagePairIndexAsync(SqliteConnection connection, CancellationToken cancellationToken)

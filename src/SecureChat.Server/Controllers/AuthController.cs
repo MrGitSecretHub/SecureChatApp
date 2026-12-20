@@ -99,6 +99,7 @@ public sealed class AuthController : ControllerBase
         {
             Id = Guid.NewGuid().ToString("N"),
             Username = username,
+            Tag = username,
             AuthHash = hash,
             AuthSalt = salt,
             EncryptionPublicKey = request.EncryptionPublicKey,
@@ -406,6 +407,7 @@ public sealed class AuthController : ControllerBase
         {
             Id = user.Id,
             Username = user.Username,
+            Tag = string.IsNullOrWhiteSpace(user.Tag) ? user.Username : user.Tag,
             EncryptionPublicKey = user.EncryptionPublicKey,
             SigningPublicKey = user.SigningPublicKey,
             Fingerprint = SecureChat.Core.Crypto.Fingerprint.Compute(user.SigningPublicKey),

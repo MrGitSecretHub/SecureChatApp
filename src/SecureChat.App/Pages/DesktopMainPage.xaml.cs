@@ -400,7 +400,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     {
         var displayName = !string.IsNullOrWhiteSpace(_session.Nickname)
             ? _session.Nickname
-            : _session.Username;
+            : string.IsNullOrWhiteSpace(_session.Tag) ? _session.Username : "@" + _session.Tag;
         UserLabel.Text = displayName;
 
         var status = _session.StatusMessage;
@@ -513,6 +513,8 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
             if (!string.IsNullOrWhiteSpace(query) &&
                 !conversation.Username.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !conversation.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !(conversation.Tag?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) &&
                 !conversation.LastMessage.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -614,6 +616,8 @@ public partial class DesktopMainPage : ContentPage, IDisposable
               .Append(item.IsMuted ? '1' : '0').Append(':')
               .Append(item.IsArchived ? '1' : '0').Append(':')
               .Append(item.LastMessage?.Length ?? 0).Append(':')
+              .Append(item.Nickname).Append(':')
+              .Append(item.Tag).Append(':')
               .Append(item.AvatarBase64?.Length ?? 0).Append('|');
         }
         return sb.ToString();
@@ -1010,7 +1014,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             ? Loc.T("chat_protect_off", "🔓 Снять защиту")
             : Loc.T("chat_protect_on", "🛡 Сделать защищённым");
         var hideAction = Loc.T("chat_hide", "🙈 Скрыть чат");
-        var choice = await DisplayActionSheet(vm.Username, "Отмена", null,
+        var choice = await DisplayActionSheet(vm.DisplayName, "Отмена", null,
             archiveAction, muteAction, protectAction, hideAction,
             Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
 

@@ -1465,5 +1465,11 @@
   "login_recover_code": "Recover by code",
   "login_restore_keys": "Restore keys",
   "login_backup_placeholder": "Backup key (base64)",
-  "login_import_keys": "Import keys"
+  "login_import_keys": "Import keys",
+  "profile_tag_title": "Unique tag (@username)",
+  "profile_tag_hint": "Visible to everyone. Used for mentions and search. The sign-in login does not change.",
+  "profile_tag_invalid": "Tag: 3–32 characters, Latin letters, digits and «_» only.",
+  "profile_tag_taken": "This tag is already taken.",
+  "profile_login_label": "Sign-in login",
+  "profile_tag_server_old": "The server does not support changing the tag. Update the server application."
 }

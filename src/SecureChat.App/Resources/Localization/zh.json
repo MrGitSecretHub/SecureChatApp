@@ -1465,5 +1465,11 @@
   "login_recover_code": "Recover by code",
   "login_restore_keys": "Restore keys",
   "login_backup_placeholder": "Backup key (base64)",
-  "login_import_keys": "Import keys"
+  "login_import_keys": "Import keys",
+  "profile_tag_title": "唯一标签 (@username)",
+  "profile_tag_hint": "所有人可见。用于提及和搜索。登录名不会改变。",
+  "profile_tag_invalid": "标签：3–32 个字符，仅限拉丁字母、数字和「_」。",
+  "profile_tag_taken": "该标签已被占用。",
+  "profile_login_label": "登录名",
+  "profile_tag_server_old": "服务器不支持更改标签。请更新服务器应用。"
 }

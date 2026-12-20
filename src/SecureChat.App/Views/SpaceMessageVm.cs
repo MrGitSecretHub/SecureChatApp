@@ -84,6 +84,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public required string SenderId { get; init; }
     public required string Sender { get; set; }
 
+    /// <summary>Внутренний логин автора (не меняется при смене публичного тега).</summary>
+    public string SenderUsername { get; init; } = string.Empty;
+
     /// <summary>
     /// Автор как он показан в ленте: в канале — название канала, а с подписями —
     /// «Канал через @админ». В группах совпадает с Sender.
@@ -774,7 +777,8 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         string myUserId,
         bool canModerate,
         bool isChannel = false,
-        string? myUsername = null)
+        string? myUsername = null,
+        string? myTag = null)
     {
         var mine = string.Equals(source.SenderId, myUserId, StringComparison.Ordinal);
         var vm = new SpaceMessageVm(isChannel)
@@ -784,6 +788,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             TopicId = source.TopicId,
             SenderId = source.SenderId,
             Sender = source.SenderUsername,
+            SenderUsername = source.SenderUsername,
             IsMine = mine,
             Kind = payload.Kind,
             Media = payload.Media,
@@ -840,14 +845,17 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         vm.RebuildLinks();
         vm.SetReactions(source.Reactions, myUserId);
 
-        if (!string.IsNullOrEmpty(myUsername))
+        if (!string.IsNullOrEmpty(myUsername) || !string.IsNullOrEmpty(myTag))
         {
             vm.MentionedMe = vm.Mentions.Any(name =>
-                string.Equals(name, myUsername, StringComparison.OrdinalIgnoreCase));
+                (!string.IsNullOrEmpty(myUsername) &&
+                 string.Equals(name, myUsername, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(myTag) &&
+                 string.Equals(name, myTag, StringComparison.OrdinalIgnoreCase)));
             vm.MentionedByAll = !vm.MentionedMe && vm.Mentions.Contains(
                 SpaceMentions.AllToken, StringComparer.OrdinalIgnoreCase);
-            vm.RepliedToMe = string.Equals(payload.ReplyToSender, myUsername,
-                StringComparison.OrdinalIgnoreCase);
+            vm.RepliedToMe = !string.IsNullOrEmpty(myUsername) &&
+                string.Equals(payload.ReplyToSender, myUsername, StringComparison.OrdinalIgnoreCase);
         }
 
         return vm;
@@ -944,7 +952,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         string myUserId,
         bool canModerate)
     {
-        return From(source, new SpaceMessagePayload { Kind = "text", Text = text }, myUserId, canModerate);
+        var session = AppServices.Get<AppSession>();
+        return SpaceMessageVm.From(source, new SpaceMessagePayload { Kind = "text", Text = text }, myUserId, canModerate,
+            myUsername: session.Username, myTag: session.Tag);
     }
 
     private static string FormatSize(long size) => size switch

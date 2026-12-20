@@ -80,8 +80,10 @@ public sealed class SpaceMentionNotifier
             var payload = await _spaces.DecryptPayloadAsync(message.SpaceId, message);
 
             // Триггеры, как в Telegram: личное @упоминание, ответ на моё сообщение, @all.
+            var myTag = string.IsNullOrWhiteSpace(me.Tag) ? me.Username : me.Tag;
             var personal = payload is not null && payload.Mentions.Any(name =>
-                string.Equals(name, me.Username, StringComparison.OrdinalIgnoreCase));
+                string.Equals(name, me.Username, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, myTag, StringComparison.OrdinalIgnoreCase));
             var forAll = payload is not null && payload.Mentions.Contains(
                 SpaceMentions.AllToken, StringComparer.OrdinalIgnoreCase);
             var repliedToMe = payload is not null && string.Equals(

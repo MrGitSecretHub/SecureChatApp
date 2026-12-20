@@ -1465,5 +1465,11 @@
   "login_recover_code": "Recover by code",
   "login_restore_keys": "Restore keys",
   "login_backup_placeholder": "Backup key (base64)",
-  "login_import_keys": "Import keys"
+  "login_import_keys": "Import keys",
+  "profile_tag_title": "وسم فريد (@username)",
+  "profile_tag_hint": "ظاهر للجميع. يُستخدم للإشارات والبحث. لا يتغير اسم تسجيل الدخول.",
+  "profile_tag_invalid": "الوسم: 3–32 حرفًا، أحرف لاتينية وأرقام و«_» فقط.",
+  "profile_tag_taken": "هذا الوسم مستخدم بالفعل.",
+  "profile_login_label": "اسم تسجيل الدخول",
+  "profile_tag_server_old": "الخادم لا يدعم تغيير الوسم. حدّث تطبيق الخادم."
 }

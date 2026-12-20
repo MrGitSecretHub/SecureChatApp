@@ -323,6 +323,7 @@ public sealed class AccountService
         {
             Id = userId,
             Username = saved.Username,
+            Tag = saved.Username,
             EncryptionPublicKey = identity.EncryptionPublicKey,
             SigningPublicKey = identity.SigningPublicKey,
             Fingerprint = identity.Fingerprint,

@@ -530,6 +530,10 @@ public sealed class SpaceService
         foreach (var profile in profiles)
         {
             byName[profile.Username] = profile;
+            if (!string.IsNullOrWhiteSpace(profile.Tag))
+            {
+                byName[profile.Tag!] = profile;
+            }
         }
 
         var memberIds = new List<string>();

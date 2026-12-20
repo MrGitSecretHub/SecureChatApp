@@ -810,6 +810,8 @@ public sealed class ChatManager
         {
             Id = user.Id,
             Username = SelfChatUsername,
+            Tag = user.Tag,
+            Nickname = user.Nickname,
             EncryptionPublicKey = user.EncryptionPublicKey,
             SigningPublicKey = user.SigningPublicKey,
             Fingerprint = user.Fingerprint,

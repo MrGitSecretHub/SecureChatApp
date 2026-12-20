@@ -1465,5 +1465,11 @@
   "login_recover_code": "Recover by code",
   "login_restore_keys": "Restore keys",
   "login_backup_placeholder": "Backup key (base64)",
-  "login_import_keys": "Import keys"
+  "login_import_keys": "Import keys",
+  "profile_tag_title": "Eindeutiges Tag (@username)",
+  "profile_tag_hint": "Für alle sichtbar. Wird für Erwähnungen und Suche verwendet. Der Anmeldename ändert sich nicht.",
+  "profile_tag_invalid": "Tag: 3–32 Zeichen, nur lateinische Buchstaben, Ziffern und «_».",
+  "profile_tag_taken": "Dieses Tag ist bereits vergeben.",
+  "profile_login_label": "Anmeldename",
+  "profile_tag_server_old": "Der Server unterstützt das Ändern des Tags nicht. Aktualisieren Sie die Serveranwendung."
 }

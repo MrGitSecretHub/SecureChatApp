@@ -43,6 +43,14 @@ public sealed class UserProfileDto
 {
     public required string Id { get; set; }
     public required string Username { get; set; }
+
+    /// <summary>
+    /// Публичный уникальный тег (@username) для упоминаний и поиска.
+    /// Меняется в настройках; логин <see cref="Username"/> остаётся ключом аккаунта.
+    /// Пусто/отсутствует — используется <see cref="Username"/>.
+    /// </summary>
+    public string? Tag { get; set; }
+
     public required string EncryptionPublicKey { get; set; }
     public required string SigningPublicKey { get; set; }
     public required string Fingerprint { get; set; }
@@ -80,6 +88,10 @@ public sealed class UserProfileDto
 public sealed class UpdateProfileRequest
 {
     public string? Nickname { get; set; }
+
+    /// <summary>Новый публичный тег (@username); null — не менять.</summary>
+    public string? Tag { get; set; }
+
     public string? Bio { get; set; }
     public string? AvatarBase64 { get; set; }
     public string? StatusMessage { get; set; }

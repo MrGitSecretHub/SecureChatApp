@@ -208,7 +208,7 @@
                             </Grid>
 
                             <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
-                                <Label Text="{Binding Username}"
+                                <Label Text="{Binding DisplayName}"
                                        FontAttributes="{Binding NameWeight}"
                                        FontSize="15"
                                        TextColor="{DynamicResource TextPrimary}"

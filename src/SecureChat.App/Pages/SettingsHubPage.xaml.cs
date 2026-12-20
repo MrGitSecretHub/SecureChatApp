@@ -19,11 +19,12 @@ public partial class SettingsHubPage : ContentPage
     {
         base.OnAppearing();
         var username = _session.Username ?? string.Empty;
+        var tag = string.IsNullOrWhiteSpace(_session.User?.Tag) ? _session.Username : _session.Tag;
         var nickname = string.IsNullOrWhiteSpace(_session.Nickname) ? username : _session.Nickname;
         HubNicknameLabel.Text = string.IsNullOrWhiteSpace(nickname)
             ? Loc.T("s_settings_profile", "Профиль")
             : nickname;
-        HubUsernameLabel.Text = string.IsNullOrWhiteSpace(username) ? string.Empty : "@" + username;
+        HubUsernameLabel.Text = string.IsNullOrWhiteSpace(tag) ? string.Empty : "@" + tag;
         HubAvatarInitial.Text = string.IsNullOrWhiteSpace(username)
             ? "?"
             : username[..1].ToUpperInvariant();

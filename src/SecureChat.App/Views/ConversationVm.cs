@@ -22,6 +22,8 @@ public sealed class ConversationVm : INotifyPropertyChanged
     private bool _isArchived;
     private bool _isMuted;
     private bool _isProtected;
+    private string _nickname = string.Empty;
+    private string _tag = string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -140,6 +142,55 @@ public sealed class ConversationVm : INotifyPropertyChanged
         set => Set(ref _isProtected, value, nameof(IsProtected));
     }
 
+    /// <summary>Отображаемое имя собеседника из публичного профиля.</summary>
+    public string Nickname
+    {
+        get => _nickname;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(_nickname, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _nickname = next;
+            Notify(nameof(Nickname));
+            Notify(nameof(DisplayName));
+        }
+    }
+
+    /// <summary>Публичный уникальный тег (@username) для упоминаний и поиска.</summary>
+    public string Tag
+    {
+        get => _tag;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(_tag, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _tag = next;
+            Notify(nameof(Tag));
+            Notify(nameof(DisplayName));
+            Notify(nameof(PublicTag));
+        }
+    }
+
+    /// <summary>Имя в списке чатов: ник, иначе @тег, иначе логин.</summary>
+    public string DisplayName => string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
+        ? Username
+        : !string.IsNullOrWhiteSpace(_nickname)
+            ? _nickname
+            : !string.IsNullOrWhiteSpace(_tag)
+                ? "@" + _tag
+                : Username;
+
+    /// <summary>Публичный тег с @ (fallback на логин).</summary>
+    public string PublicTag => "@" + (string.IsNullOrWhiteSpace(_tag) ? Username : _tag);
+
     /// <summary>Имя жирное, если есть непрочитанные сообщения.</summary>
     public FontAttributes NameWeight => HasUnread
         ? FontAttributes.Bold
@@ -190,6 +241,8 @@ public sealed class ConversationVm : INotifyPropertyChanged
         IsArchived = source.IsArchived,
         IsMuted = source.IsMuted,
         IsProtected = source.IsProtected,
+        Nickname = source.Nickname,
+        Tag = source.Tag,
         AvatarColor = ContactAvatar.ColorFor(source.Username),
         Initial = string.IsNullOrWhiteSpace(source.Username)
             ? "?"
@@ -231,6 +284,8 @@ public sealed class ConversationVm : INotifyPropertyChanged
         Set(ref _onlineStatusColor, onlineColor, nameof(OnlineStatusColor));
         Set(ref _isArchived, source.IsArchived, nameof(IsArchived));
         IsMuted = source.IsMuted;
+        Nickname = source.Nickname;
+        Tag = source.Tag;
     }
 
     private void Set<T>(ref T field, T value, string property)

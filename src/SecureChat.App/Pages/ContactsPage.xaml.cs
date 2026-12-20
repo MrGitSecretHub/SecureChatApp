@@ -59,6 +59,8 @@ public partial class ContactsPage : ContentPage
             _contacts.Add(new ContactVm
             {
                 Username = conversation.Username,
+                Nickname = conversation.Nickname,
+                Tag = conversation.Tag,
                 Fingerprint = conversation.Fingerprint,
                 KeysChanged = conversation.KeysChanged
             });
@@ -280,6 +282,8 @@ public partial class ContactsPage : ContentPage
 public sealed class ContactVm
 {
     public required string Username { get; init; }
+    public string Nickname { get; init; } = string.Empty;
+    public string Tag { get; init; } = string.Empty;
     public required string Fingerprint { get; init; }
     public bool KeysChanged { get; init; }
     public Color AvatarColor => SecureChat.App.Views.ContactAvatar.ColorFor(Username);
@@ -287,6 +291,14 @@ public sealed class ContactVm
     public string Initial => string.IsNullOrWhiteSpace(Username)
         ? "?"
         : Username[..1].ToUpperInvariant();
+
+    public string PublicTag => "@" + (string.IsNullOrWhiteSpace(Tag) ? Username : Tag);
+
+    public string DisplayName => string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
+        ? Username
+        : !string.IsNullOrWhiteSpace(Nickname)
+            ? Nickname
+            : PublicTag;
 
     /// <summary>Короткий отпечаток для компактной строки списка; полный — в чате/профиле.</summary>
     public string FingerprintShort

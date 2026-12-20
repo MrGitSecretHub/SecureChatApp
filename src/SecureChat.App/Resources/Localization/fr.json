@@ -1465,5 +1465,11 @@
   "login_recover_code": "Recover by code",
   "login_restore_keys": "Restore keys",
   "login_backup_placeholder": "Backup key (base64)",
-  "login_import_keys": "Import keys"
+  "login_import_keys": "Import keys",
+  "profile_tag_title": "Tag unique (@username)",
+  "profile_tag_hint": "Visible par tous. Utilisé pour les mentions et la recherche. L'identifiant de connexion ne change pas.",
+  "profile_tag_invalid": "Tag : 3–32 caractères, lettres latines, chiffres et «_» uniquement.",
+  "profile_tag_taken": "Ce tag est déjà pris.",
+  "profile_login_label": "Identifiant de connexion",
+  "profile_tag_server_old": "Le serveur ne prend pas en charge la modification du tag. Mettez à jour l'application serveur."
 }

@@ -1465,5 +1465,11 @@
   "login_recover_code": "Recover by code",
   "login_restore_keys": "Restore keys",
   "login_backup_placeholder": "Backup key (base64)",
-  "login_import_keys": "Import keys"
+  "login_import_keys": "Import keys",
+  "profile_tag_title": "Benzersiz etiket (@username)",
+  "profile_tag_hint": "Herkes tarafından görülür. Bahsetmeler ve arama için kullanılır. Giriş kullanıcı adı değişmez.",
+  "profile_tag_invalid": "Etiket: 3–32 karakter, yalnızca Latin harfleri, rakamlar ve «_».",
+  "profile_tag_taken": "Bu etiket zaten alınmış.",
+  "profile_login_label": "Giriş kullanıcı adı",
+  "profile_tag_server_old": "Sunucu etiketi değiştirmeyi desteklemiyor. Sunucu uygulamasını güncelleyin."
 }

@@ -12,7 +12,7 @@ namespace SecureChat.App.Views;
 public partial class UserProfilePage : ContentPage
 {
     private readonly ApiClient _api = AppServices.Get<ApiClient>();
-    private readonly string _username;
+    private string _username;
     private UserProfileDto? _profile;
     private readonly List<string> _avatars = new();
     private int _avatarIndex;
@@ -116,13 +116,16 @@ public partial class UserProfilePage : ContentPage
     private void ApplyProfile(UserProfileDto profile)
     {
         _profile = profile;
+        _username = profile.Username;
 
-        var displayName = !string.IsNullOrWhiteSpace(profile.Nickname)
-            ? profile.Nickname!
-            : profile.Username;
+        var tag = string.IsNullOrWhiteSpace(profile.Tag) ? profile.Username : profile.Tag!;
+        var displayName = string.IsNullOrWhiteSpace(profile.Nickname)
+            ? "@" + tag
+            : profile.Nickname!;
         NicknameLabel.Text = displayName;
-        UsernameLabel.Text = "@" + profile.Username;
+        UsernameLabel.Text = "@" + tag;
         InitialLabel.Text = displayName[..1].ToUpperInvariant();
+        Title = displayName;
 
         // Приватность важнее ручного статуса: показываем реальную активность
         // по времени последнего входа, а не «неактивен/занят».

@@ -119,7 +119,31 @@
                         <Label Text="{DynamicResource s_set_103}" Style="{DynamicResource SectionTitle}" Margin="0" />
                         <Entry x:Name="NicknameEntry"
                                Placeholder="{DynamicResource s_set_058}"
+                               MaxLength="64"
                                TextChanged="OnNicknameChanged" />
+                    </VerticalStackLayout>
+
+                    <!-- Публичный уникальный тег @username -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="{DynamicResource profile_tag_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <Label Text="@"
+                                   FontSize="18"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource Accent}"
+                                   VerticalOptions="Center" />
+                            <Entry Grid.Column="1"
+                                   x:Name="TagEntry"
+                                   Placeholder="username"
+                                   MaxLength="33"
+                                   IsSpellCheckEnabled="False"
+                                   ReturnType="Done"
+                                   Completed="OnSaveProfileClicked"
+                                   Keyboard="Plain" />
+                        </Grid>
+                        <Label Text="{DynamicResource profile_tag_hint}"
+                               Style="{DynamicResource Caption}"
+                               LineBreakMode="WordWrap" />
                     </VerticalStackLayout>
 
                     <!-- Био -->
@@ -157,7 +181,7 @@
                     <!-- Аккаунт -->
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Spacing="3">
-                            <Label Text="{DynamicResource s_set_052}" Style="{DynamicResource Caption}" />
+                            <Label Text="{DynamicResource profile_login_label}" Style="{DynamicResource Caption}" />
                             <Label x:Name="UsernameLabel" FontSize="15" FontAttributes="Bold" />
                         </VerticalStackLayout>
                         <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">

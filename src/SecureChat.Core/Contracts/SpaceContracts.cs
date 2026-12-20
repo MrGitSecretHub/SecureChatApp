@@ -84,6 +84,13 @@ public sealed class SpaceMemberDto
 {
     public required string UserId { get; set; }
     public required string Username { get; set; }
+
+    /// <summary>Публичный тег (@username) для упоминаний и отображения.</summary>
+    public string Tag { get; set; } = string.Empty;
+
+    /// <summary>Отображаемое имя (пусто — показывать тег/логин).</summary>
+    public string DisplayName { get; set; } = string.Empty;
+
     public required string Role { get; set; }
     public bool CanPost { get; set; } = true;
     public string OnlineStatus { get; set; } = "Онлайн";

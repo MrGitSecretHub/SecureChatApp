@@ -19,6 +19,10 @@ public sealed class AppSession
     public void UpdateToken(string token) => Token = token;
 
     public string Username => User?.Username ?? string.Empty;
+
+    /// <summary>Публичный уникальный тег (@username) для упоминаний и поиска.</summary>
+    public string Tag => string.IsNullOrWhiteSpace(User?.Tag) ? Username : User!.Tag!;
+
     public string Fingerprint => User?.Fingerprint ?? string.Empty;
 
     /// <summary>Локальное отображаемое имя (редактируется в профиле).</summary>
@@ -243,8 +247,15 @@ public sealed class AppSession
         Identity = identity;
         Token = auth.Token;
         ServerUrl = NormalizeServerUrl(serverUrl);
-        // Профиль с сервера — источник аватара для всех экранов и синхронизации.
+        // Профиль с сервера — источник аватара и публичных данных для всех экранов.
         AvatarBase64 = auth.User?.AvatarBase64 ?? string.Empty;
+        Nickname = auth.User?.Nickname ?? string.Empty;
+        Bio = auth.User?.Bio ?? string.Empty;
+        StatusMessage = auth.User?.StatusMessage ?? "Онлайн";
+        if (User is not null && string.IsNullOrWhiteSpace(User.Tag))
+        {
+            User.Tag = User.Username;
+        }
         RestoredOffline = false;
     }
 
