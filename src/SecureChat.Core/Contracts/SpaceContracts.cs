@@ -59,6 +59,12 @@ public sealed class UpdateSpaceRequest
 
     /// <summary>Подписывать посты канала именем автора («через @админ»): null — не менять.</summary>
     public bool? SignMessages { get; set; }
+
+    /// <summary>Новый аватар пространства (base64): null — не менять, пустая строка — убрать.</summary>
+    public string? AvatarBase64 { get; set; }
+
+    /// <summary>Разрешить звонки в пространстве: null — не менять.</summary>
+    public bool? CallsEnabled { get; set; }
 }
 
 public sealed class SpaceDto
@@ -67,6 +73,13 @@ public sealed class SpaceDto
     public required string Name { get; set; }
     public required string Type { get; set; }
     public string Description { get; set; } = string.Empty;
+
+    /// <summary>Аватар пространства в base64 (JPEG/PNG), пусто — стандартный значок.</summary>
+    public string AvatarBase64 { get; set; } = string.Empty;
+
+    /// <summary>Разрешены ли групповые звонки в пространстве.</summary>
+    public bool CallsEnabled { get; set; } = true;
+
     public bool IsPublic { get; set; }
     public bool IsHidden { get; set; }
     public required string OwnerId { get; set; }

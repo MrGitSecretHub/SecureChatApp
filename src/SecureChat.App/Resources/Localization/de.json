@@ -1471,5 +1471,10 @@
   "profile_tag_invalid": "Tag: 3–32 Zeichen, nur lateinische Buchstaben, Ziffern und «_».",
   "profile_tag_taken": "Dieses Tag ist bereits vergeben.",
   "profile_login_label": "Anmeldename",
-  "profile_tag_server_old": "Der Server unterstützt das Ändern des Tags nicht. Aktualisieren Sie die Serveranwendung."
+  "profile_tag_server_old": "Der Server unterstützt das Ändern des Tags nicht. Aktualisieren Sie die Serveranwendung.",
+  "space_avatar_choose": "Foto ändern",
+  "space_avatar_remove": "Foto entfernen",
+  "space_calls_title": "Anrufe im Bereich",
+  "space_calls_hint": "Mitglieder können Gruppen-Sprach- und Videoanrufe starten.",
+  "space_calls_disabled": "Anrufe in diesem Bereich wurden von einem Administrator deaktiviert."
 }

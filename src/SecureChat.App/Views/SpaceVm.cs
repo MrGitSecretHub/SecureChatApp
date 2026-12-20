@@ -10,6 +10,7 @@ public sealed class SpaceVm
     public required string Name { get; init; }
     public required string Type { get; init; }
     public string Description { get; init; } = string.Empty;
+    public string AvatarBase64 { get; init; } = string.Empty;
     public string Icon { get; init; } = "👥";
     public string TypeBadge { get; init; } = Loc.T("rs_040", "Группа");
     public string MembersText { get; init; } = string.Empty;
@@ -82,6 +83,7 @@ public sealed class SpaceVm
             Name = source.Name,
             Type = source.Type,
             Description = source.Description,
+            AvatarBase64 = source.AvatarBase64 ?? string.Empty,
             Icon = icon,
             TypeBadge = typeBadge,
             MembersText = members,

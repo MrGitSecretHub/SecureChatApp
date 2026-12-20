@@ -1471,5 +1471,10 @@
   "profile_tag_invalid": "Etiqueta: 3–32 caracteres, solo letras latinas, dígitos y «_».",
   "profile_tag_taken": "Esta etiqueta ya está en uso.",
   "profile_login_label": "Usuario de inicio de sesión",
-  "profile_tag_server_old": "El servidor no admite cambiar la etiqueta. Actualiza la aplicación del servidor."
+  "profile_tag_server_old": "El servidor no admite cambiar la etiqueta. Actualiza la aplicación del servidor.",
+  "space_avatar_choose": "Cambiar foto",
+  "space_avatar_remove": "Quitar foto",
+  "space_calls_title": "Llamadas del espacio",
+  "space_calls_hint": "Los miembros pueden iniciar llamadas grupales de voz y video.",
+  "space_calls_disabled": "Las llamadas en este espacio están desactivadas por un administrador."
 }

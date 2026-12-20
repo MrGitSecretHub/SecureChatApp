@@ -1587,13 +1587,20 @@ public sealed class ChatHub : Hub
             return null;
         }
 
+        if (request.AvatarBase64 is { Length: > 512 * 1024 })
+        {
+            return null;
+        }
+
         await _spaces.UpdateAsync(
             space.Id,
             request.Name.Trim(),
             request.Description?.Trim() ?? string.Empty,
             request.IsPublic,
             request.IsHidden,
-            request.SignMessages);
+            request.SignMessages,
+            request.AvatarBase64,
+            request.CallsEnabled);
 
         return await _spaces.GetAsync(space.Id, userId);
     }

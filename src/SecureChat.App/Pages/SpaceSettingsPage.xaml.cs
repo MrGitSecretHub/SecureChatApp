@@ -24,6 +24,7 @@ public partial class SpaceSettingsPage : ContentPage
     private readonly string _spaceType;
     private SpaceDto? _space;
     private bool _isAdmin;
+    private string _avatarBase64 = string.Empty;
     private string? _currentWallpaperPath;
     private bool _currentWallpaperDim;
 
@@ -44,6 +45,7 @@ public partial class SpaceSettingsPage : ContentPage
         };
 
         MembersView.ItemsSource = _memberRows;
+        UpdateAvatarPreview();
     }
 
     protected override async void OnAppearing()
@@ -72,12 +74,14 @@ public partial class SpaceSettingsPage : ContentPage
 
                 NameEntry.Text = _space.Name;
                 DescriptionEditor.Text = _space.Description;
+                _avatarBase64 = _space.AvatarBase64 ?? string.Empty;
 
                 var isAdmin = _space.MyRole is SpaceRoles.Owner or SpaceRoles.Admin;
                 _isAdmin = isAdmin;
                 DistributeKeyButton.IsVisible = isAdmin;
                 NameEntry.IsEnabled = isAdmin;
                 DescriptionEditor.IsEnabled = isAdmin;
+                ChooseAvatarButton.IsEnabled = isAdmin;
 
                 PublicRow.IsVisible = isAdmin;
                 PublicSwitch.IsToggled = _space.IsPublic;
@@ -86,7 +90,10 @@ public partial class SpaceSettingsPage : ContentPage
                 HiddenSwitch.IsToggled = _space.IsHidden;
                 SignRow.IsVisible = isAdmin && _spaceType == SpaceTypes.Channel;
                 SignSwitch.IsToggled = _space.SignMessages;
+                CallsRow.IsVisible = isAdmin;
+                CallsSwitch.IsToggled = _space.CallsEnabled;
                 DeleteButton.IsVisible = _space.MyRole == SpaceRoles.Owner;
+                UpdateAvatarPreview();
             }
 
             var members = await _spaces.GetMembersAsync(_spaceId);
@@ -132,6 +139,83 @@ public partial class SpaceSettingsPage : ContentPage
         _currentWallpaperDim = await session.GetSpaceWallpaperDimAsync(_spaceId);
         UpdateWallpaperPreview();
         SpaceWallpaperDimSwitch.IsToggled = _currentWallpaperDim;
+    }
+
+    private void UpdateAvatarPreview()
+    {
+        SpaceAvatarImage.Source = null;
+        SpaceAvatarImage.IsVisible = false;
+        SpaceIconLabel.IsVisible = true;
+        if (string.IsNullOrWhiteSpace(_avatarBase64))
+        {
+            RemoveAvatarButton.IsVisible = false;
+            return;
+        }
+
+        try
+        {
+            var bytes = Convert.FromBase64String(_avatarBase64);
+            SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
+            SpaceAvatarImage.IsVisible = true;
+            SpaceIconLabel.IsVisible = false;
+        }
+        catch (FormatException)
+        {
+            _avatarBase64 = string.Empty;
+        }
+
+        RemoveAvatarButton.IsVisible = _isAdmin && !string.IsNullOrEmpty(_avatarBase64);
+    }
+
+    private async void OnChooseAvatarClicked(object sender, EventArgs e)
+    {
+        if (!_isAdmin)
+        {
+            return;
+        }
+
+        try
+        {
+            var file = await FilePicker.Default.PickAsync(new PickOptions
+            {
+                PickerTitle = Loc.T("s_space_avatar_choose", "Изменить фото"),
+                FileTypes = FilePickerFileType.Images
+            });
+            if (file is null)
+            {
+                return;
+            }
+
+            using var stream = await file.OpenReadAsync();
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            var (data, _) = MediaCompression.CompressImage(
+                buffer.ToArray(), file.ContentType ?? "image/jpeg");
+            var base64 = Convert.ToBase64String(data);
+            if (base64.Length > 512 * 1024)
+            {
+                throw new InvalidOperationException(Loc.T(
+                    "set_109", "Не удалось сохранить аватар: файл слишком большой."));
+            }
+
+            _avatarBase64 = base64;
+            UpdateAvatarPreview();
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+        }
+    }
+
+    private void OnRemoveAvatarClicked(object sender, EventArgs e)
+    {
+        if (!_isAdmin)
+        {
+            return;
+        }
+
+        _avatarBase64 = string.Empty;
+        UpdateAvatarPreview();
     }
 
     private async void OnRotateKeyClicked(object sender, EventArgs e)
@@ -180,7 +264,9 @@ public partial class SpaceSettingsPage : ContentPage
                 isHidden: canEdit ? HiddenSwitch.IsToggled : null,
                 signMessages: canEdit && _spaceType == SpaceTypes.Channel
                     ? SignSwitch.IsToggled
-                    : null);
+                    : null,
+                avatarBase64: canEdit ? _avatarBase64 : null,
+                callsEnabled: canEdit ? CallsSwitch.IsToggled : null);
             if (updated is not null)
             {
                 await DisplayAlert(Loc.T("set_036", "Готово"), Loc.T("uc_019", "Настройки пространства сохранены."), "OK");

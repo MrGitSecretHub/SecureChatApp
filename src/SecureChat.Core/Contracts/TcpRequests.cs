@@ -181,6 +181,11 @@ public sealed class TcpSpaceUpdateRequest
     public required string SpaceId { get; set; }
     public required string Name { get; set; }
     public string Description { get; set; } = string.Empty;
+    public bool? IsPublic { get; set; }
+    public bool? IsHidden { get; set; }
+    public bool? SignMessages { get; set; }
+    public string? AvatarBase64 { get; set; }
+    public bool? CallsEnabled { get; set; }
 }
 
 /// <summary>Изменение роли участника пространства.</summary>

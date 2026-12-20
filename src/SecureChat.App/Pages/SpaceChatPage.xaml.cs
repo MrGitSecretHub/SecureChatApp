@@ -190,6 +190,7 @@ public partial class SpaceChatPage : ContentPage
             ApplyForumPaneLayout();
         }
         PinnedItemsViewInline.ItemsSource = _pinnedItems;
+        ApplySpacePretty(null);
     }
 
     protected override async void OnAppearing()
@@ -554,6 +555,7 @@ public partial class SpaceChatPage : ContentPage
             // Режимы канала (подписи «через @админ») берём из описания пространства.
             _community = (await spacesTask).FirstOrDefault(s => s.Id == _spaceId);
             _signMessages = _community?.SignMessages == true;
+            ApplySpacePretty(_community);
 
             // Статус темы форума: закрытая тема не принимает новых сообщений.
             _currentTopicClosed = topicsTask is not null &&
@@ -1618,6 +1620,15 @@ KeyWaitBanner.IsVisible = false;
 
     private async void OnCallSpaceClicked(object sender, EventArgs e)
     {
+        if (_community is { CallsEnabled: false })
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("space_calls_disabled", "Звонки в этом пространстве отключены администратором."),
+                Loc.T("common_ok", "ОК"));
+            return;
+        }
+
         var selfId = AppServices.Get<AppSession>().User?.Id ?? _myUserId ?? string.Empty;
         var members = _members
             .Where(member => !string.IsNullOrWhiteSpace(member.UserId) &&
@@ -1700,6 +1711,20 @@ KeyWaitBanner.IsVisible = false;
         selected.Run?.Invoke();
     }
 
+    private async void OnBackClicked(object? sender, EventArgs e)
+    {
+        if (Navigation.NavigationStack.Count > 1)
+        {
+            await Navigation.PopAsync();
+            return;
+        }
+
+        if (Shell.Current is not null)
+        {
+            await Shell.Current.GoToAsync("//chats");
+        }
+    }
+
     private async void OnSettingsClicked(object sender, EventArgs e)
     {
         try
@@ -1710,6 +1735,35 @@ KeyWaitBanner.IsVisible = false;
         {
             await this.ShowErrorAsync(ex);
         }
+    }
+
+    /// <summary>Аватар пространства, стандартный значок по типу и доступность звонков.</summary>
+    private void ApplySpacePretty(SpaceDto? space)
+    {
+        var type = space?.Type ?? _spaceType;
+        SpaceTypeEmoji.Text = SpaceAvatar.GlyphFor(type);
+        SpaceAvatarGlyph.IsVisible = false;
+        SpaceTypeEmoji.IsVisible = true;
+        SpaceAvatarImage.Source = null;
+        SpaceAvatarImage.IsVisible = false;
+
+        var avatar = space?.AvatarBase64;
+        if (!string.IsNullOrWhiteSpace(avatar))
+        {
+            try
+            {
+                var bytes = Convert.FromBase64String(avatar);
+                SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
+                SpaceAvatarImage.IsVisible = true;
+                SpaceTypeEmoji.IsVisible = false;
+            }
+            catch (FormatException)
+            {
+                // Повреждённый base64 — остаётся стандартный значок типа.
+            }
+        }
+
+        CallSpaceButton.IsVisible = space?.CallsEnabled ?? true;
     }
 
     /// <summary>Локальное отключение звука пространства: звук и уведомления об упоминаниях.</summary>

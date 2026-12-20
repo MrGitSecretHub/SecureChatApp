@@ -1471,5 +1471,10 @@
   "profile_tag_invalid": "标签：3–32 个字符，仅限拉丁字母、数字和「_」。",
   "profile_tag_taken": "该标签已被占用。",
   "profile_login_label": "登录名",
-  "profile_tag_server_old": "服务器不支持更改标签。请更新服务器应用。"
+  "profile_tag_server_old": "服务器不支持更改标签。请更新服务器应用。",
+  "space_avatar_choose": "更改照片",
+  "space_avatar_remove": "移除照片",
+  "space_calls_title": "空间通话",
+  "space_calls_hint": "成员可以发起群组语音和视频通话。",
+  "space_calls_disabled": "管理员已禁用此空间中的通话。"
 }

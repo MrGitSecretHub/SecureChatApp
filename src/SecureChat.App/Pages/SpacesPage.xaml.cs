@@ -199,6 +199,35 @@ public partial class SpacesPage : ContentPage
 
     private void AddRow(SpaceVm space)
     {
+        var avatarContent = new Grid();
+        avatarContent.Children.Add(new Label
+        {
+            Text = SpaceAvatar.GlyphFor(space.Type),
+            FontSize = 18,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center
+        });
+        if (!string.IsNullOrWhiteSpace(space.AvatarBase64))
+        {
+            try
+            {
+                var image = new Image
+                {
+                    Source = SafeImageSource.FromBytes(Convert.FromBase64String(space.AvatarBase64)),
+                    Aspect = Aspect.AspectFill,
+                    WidthRequest = 44,
+                    HeightRequest = 44,
+                    HorizontalOptions = LayoutOptions.Center,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                avatarContent.Children.Add(image);
+            }
+            catch (FormatException)
+            {
+                // Повреждённый base64 — оставляем стандартный значок.
+            }
+        }
+
         var avatar = new Border
         {
             WidthRequest = 44,
@@ -206,13 +235,7 @@ public partial class SpacesPage : ContentPage
             BackgroundColor = SpaceAvatar.ColorFor(string.IsNullOrEmpty(space.Id) ? space.Name : space.Id),
             VerticalOptions = LayoutOptions.Center,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.Ellipse(),
-            Content = new Label
-            {
-                Text = SpaceAvatar.GlyphFor(space.Type),
-                FontSize = 18,
-                HorizontalOptions = LayoutOptions.Center,
-                VerticalOptions = LayoutOptions.Center
-            }
+            Content = avatarContent
         };
 
         var info = new VerticalStackLayout

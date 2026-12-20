@@ -1471,5 +1471,10 @@
   "profile_tag_invalid": "Tag: 3–32 characters, Latin letters, digits and «_» only.",
   "profile_tag_taken": "This tag is already taken.",
   "profile_login_label": "Sign-in login",
-  "profile_tag_server_old": "The server does not support changing the tag. Update the server application."
+  "profile_tag_server_old": "The server does not support changing the tag. Update the server application.",
+  "space_avatar_choose": "Change photo",
+  "space_avatar_remove": "Remove photo",
+  "space_calls_title": "Space calls",
+  "space_calls_hint": "Members can start group voice and video calls.",
+  "space_calls_disabled": "Calls in this space are disabled by an administrator."
 }

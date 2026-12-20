@@ -200,7 +200,7 @@ public sealed class DiscoverPage : ContentPage
             var row = BuildRow(
                 space.Name,
                 meta,
-                null,
+                space.AvatarBase64,
                 isSpace: true,
                 async () => await Navigation.PushAsync(new SpaceChatPage(
                     spaceRef.Id, spaceRef.Name, spaceRef.Type, spaceRef.CanPost)));

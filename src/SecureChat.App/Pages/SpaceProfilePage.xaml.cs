@@ -29,6 +29,29 @@ public partial class SpaceProfilePage : ContentPage
         await LoadAsync();
     }
 
+    private void ApplySpaceAvatar(string? avatarBase64)
+    {
+        SpaceAvatarImage.Source = null;
+        SpaceAvatarImage.IsVisible = false;
+        SpaceIconLabel.IsVisible = true;
+        if (string.IsNullOrWhiteSpace(avatarBase64))
+        {
+            return;
+        }
+
+        try
+        {
+            var bytes = Convert.FromBase64String(avatarBase64);
+            SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
+            SpaceAvatarImage.IsVisible = true;
+            SpaceIconLabel.IsVisible = false;
+        }
+        catch (FormatException)
+        {
+            // Повреждённый аватар — остаётся значок типа пространства.
+        }
+    }
+
     private async Task LoadAsync()
     {
         try
@@ -45,6 +68,7 @@ public partial class SpaceProfilePage : ContentPage
             _spaceType = dto.Type;
             Title = dto.Name;
             SpaceNameLabel.Text = dto.Name;
+            ApplySpaceAvatar(dto.AvatarBase64);
 
             (SpaceIconLabel.Text, SpaceTypeLabel.Text) = dto.Type switch
             {

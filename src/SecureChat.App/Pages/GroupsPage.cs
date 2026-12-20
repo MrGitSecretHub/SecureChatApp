@@ -253,15 +253,41 @@ public sealed class GroupsPage : ContentPage
             VerticalOptions = LayoutOptions.Center,
             StrokeShape = new RoundRectangle { CornerRadius = 15 }
         };
-        avatar.Content = new Label
+        avatar.Content = new Grid
         {
-            Text = initial,
-            FontSize = 18,
-            FontAttributes = FontAttributes.Bold,
-            TextColor = Colors.White,
-            HorizontalTextAlignment = TextAlignment.Center,
-            VerticalTextAlignment = TextAlignment.Center
+            Children =
+            {
+                new Label
+                {
+                    Text = initial,
+                    FontSize = 18,
+                    FontAttributes = FontAttributes.Bold,
+                    TextColor = Colors.White,
+                    HorizontalTextAlignment = TextAlignment.Center,
+                    VerticalTextAlignment = TextAlignment.Center
+                }
+            }
         };
+        if (!string.IsNullOrWhiteSpace(space.AvatarBase64))
+        {
+            try
+            {
+                var image = new Image
+                {
+                    Source = SafeImageSource.FromBytes(Convert.FromBase64String(space.AvatarBase64)),
+                    Aspect = Aspect.AspectFill,
+                    WidthRequest = 48,
+                    HeightRequest = 48,
+                    HorizontalOptions = LayoutOptions.Center,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                ((Grid)avatar.Content).Children.Add(image);
+            }
+            catch (FormatException)
+            {
+                // Повреждённый аватар — остаётся буква.
+            }
+        }
 
         var title = new Label
         {

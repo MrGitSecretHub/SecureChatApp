@@ -12,29 +12,57 @@
                 <VerticalStackLayout Spacing="12">
                     <Label Text="{DynamicResource s_ui_136}" Style="{DynamicResource H2}" />
 
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                        <Border WidthRequest="56"
-                                HeightRequest="56"
+                    <VerticalStackLayout Spacing="8" HorizontalOptions="Center">
+                        <Border WidthRequest="92"
+                                HeightRequest="92"
                                 BackgroundColor="{DynamicResource AccentSoft}"
-                                VerticalOptions="Center">
+                                StrokeThickness="0"
+                                HorizontalOptions="Center">
                             <Border.StrokeShape>
                                 <Ellipse />
                             </Border.StrokeShape>
-                            <Label x:Name="SpaceIconLabel"
-                                   FontSize="24"
-                                   HorizontalOptions="Center"
-                                   VerticalOptions="Center" />
+                            <Grid>
+                                <Label x:Name="SpaceIconLabel"
+                                       FontSize="34"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                                <Image x:Name="SpaceAvatarImage"
+                                       Aspect="AspectFill"
+                                       WidthRequest="92"
+                                       HeightRequest="92"
+                                       IsVisible="False" />
+                            </Grid>
                         </Border>
-                        <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
-                            <Label x:Name="SpaceNameLabel"
-                                   FontSize="17"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource TextPrimary}" />
-                            <Label x:Name="SpaceTypeLabel"
-                                   FontSize="12"
-                                   TextColor="{DynamicResource TextMuted}" />
-                        </VerticalStackLayout>
-                    </Grid>
+                        <HorizontalStackLayout Spacing="8" HorizontalOptions="Center">
+                            <Button x:Name="ChooseAvatarButton"
+                                    Text="{DynamicResource s_space_avatar_choose}"
+                                    Style="{DynamicResource SecondaryButton}"
+                                    FontSize="12"
+                                    Padding="14,6"
+                                    MinimumHeightRequest="36"
+                                    HeightRequest="36"
+                                    CornerRadius="12"
+                                    Clicked="OnChooseAvatarClicked" />
+                            <Button x:Name="RemoveAvatarButton"
+                                    Text="{DynamicResource s_space_avatar_remove}"
+                                    Style="{DynamicResource GhostButton}"
+                                    FontSize="12"
+                                    Padding="12,6"
+                                    MinimumHeightRequest="36"
+                                    HeightRequest="36"
+                                    IsVisible="False"
+                                    Clicked="OnRemoveAvatarClicked" />
+                        </HorizontalStackLayout>
+                        <Label x:Name="SpaceNameLabel"
+                               FontSize="18"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               HorizontalTextAlignment="Center" />
+                        <Label x:Name="SpaceTypeLabel"
+                               FontSize="12"
+                               TextColor="{DynamicResource TextMuted}"
+                               HorizontalTextAlignment="Center" />
+                    </VerticalStackLayout>
 
                     <VerticalStackLayout Spacing="4">
                         <Label Text="{DynamicResource s_ui_072}" Style="{DynamicResource SectionTitle}" Margin="0" />
@@ -44,7 +72,8 @@
                     <VerticalStackLayout Spacing="4">
                         <Label Text="{DynamicResource s_ui_094}" Style="{DynamicResource SectionTitle}" Margin="0" />
                         <Editor x:Name="DescriptionEditor"
-                                HeightRequest="80"
+                                HeightRequest="96"
+                                MaxLength="500"
                                 AutoSize="TextChanges"
                                 Placeholder="{DynamicResource s_ui_061}"
                                 PlaceholderColor="{DynamicResource TextMuted}" />
@@ -93,6 +122,22 @@
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
                         <Switch x:Name="SignSwitch"
+                                Grid.Column="1"
+                                HorizontalOptions="End"
+                                VerticalOptions="Center" />
+                    </Grid>
+
+                    <!-- Звонки в пространстве -->
+                    <Grid x:Name="CallsRow"
+                          ColumnDefinitions="*,Auto"
+                          ColumnSpacing="10"
+                          IsVisible="False">
+                        <VerticalStackLayout Spacing="2" VerticalOptions="Center">
+                            <Label Text="{DynamicResource s_space_calls_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                            <Label Text="{DynamicResource s_space_calls_hint}"
+                                   Style="{DynamicResource Caption}" />
+                        </VerticalStackLayout>
+                        <Switch x:Name="CallsSwitch"
                                 Grid.Column="1"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />

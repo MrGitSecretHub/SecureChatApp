@@ -1471,5 +1471,10 @@
   "profile_tag_invalid": "Etiket: 3–32 karakter, yalnızca Latin harfleri, rakamlar ve «_».",
   "profile_tag_taken": "Bu etiket zaten alınmış.",
   "profile_login_label": "Giriş kullanıcı adı",
-  "profile_tag_server_old": "Sunucu etiketi değiştirmeyi desteklemiyor. Sunucu uygulamasını güncelleyin."
+  "profile_tag_server_old": "Sunucu etiketi değiştirmeyi desteklemiyor. Sunucu uygulamasını güncelleyin.",
+  "space_avatar_choose": "Fotoğrafı değiştir",
+  "space_avatar_remove": "Fotoğrafı kaldır",
+  "space_calls_title": "Alan aramaları",
+  "space_calls_hint": "Üyeler grup sesli ve görüntülü aramalar başlatabilir.",
+  "space_calls_disabled": "Bu alandaki aramalar bir yönetici tarafından devre dışı bırakıldı."
 }

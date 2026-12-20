@@ -77,7 +77,9 @@ public sealed class SpaceRepository
                 IsHidden    INTEGER NOT NULL DEFAULT 0,
                 OwnerId     TEXT NOT NULL,
                 CreatedAt   TEXT NOT NULL,
-                SignMessages INTEGER NOT NULL DEFAULT 0
+                SignMessages INTEGER NOT NULL DEFAULT 0,
+                AvatarBase64 TEXT NOT NULL DEFAULT '',
+                CallsEnabled INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS SpaceMembers (
@@ -509,6 +511,20 @@ public sealed class SpaceRepository
             enable.CommandText = "UPDATE Spaces SET SignMessages = 1 WHERE Type = 'channel';";
             await enable.ExecuteNonQueryAsync(cancellationToken);
         }
+
+        if (!existing.Contains("AvatarBase64"))
+        {
+            await using var alterAvatar = connection.CreateCommand();
+            alterAvatar.CommandText = "ALTER TABLE Spaces ADD COLUMN AvatarBase64 TEXT NOT NULL DEFAULT '';";
+            await alterAvatar.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (!existing.Contains("CallsEnabled"))
+        {
+            await using var alterCalls = connection.CreateCommand();
+            alterCalls.CommandText = "ALTER TABLE Spaces ADD COLUMN CallsEnabled INTEGER NOT NULL DEFAULT 1;";
+            await alterCalls.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     /// <summary>Добавляет колонку мута в уже созданную таблицу SpaceMembers.</summary>
@@ -634,9 +650,9 @@ public sealed class SpaceRepository
             {
                 insert.CommandText = """
                     INSERT INTO Spaces
-                        (Id, Name, Type, Description, IsPublic, IsHidden, OwnerId, CreatedAt, SignMessages)
+                        (Id, Name, Type, Description, IsPublic, IsHidden, OwnerId, CreatedAt, SignMessages, AvatarBase64, CallsEnabled)
                     VALUES
-                        ($id, $name, $type, $description, $isPublic, $isHidden, $ownerId, $createdAt, $signMessages);
+                        ($id, $name, $type, $description, $isPublic, $isHidden, $ownerId, $createdAt, $signMessages, '', 1);
                     """;
                 insert.Parameters.AddWithValue("$id", id);
                 insert.Parameters.AddWithValue("$name", request.Name.Trim());
@@ -689,7 +705,7 @@ public sealed class SpaceRepository
                    (SELECT COUNT(*) FROM SpaceMembers sm WHERE sm.SpaceId = s.Id),
                    (SELECT COUNT(*) FROM Topics t WHERE t.SpaceId = s.Id),
                    (SELECT Username FROM Users WHERE Users.Id = s.OwnerId),
-                   s.SignMessages
+                   s.SignMessages, s.AvatarBase64, s.CallsEnabled
             FROM Spaces s
             LEFT JOIN SpaceMembers m ON m.SpaceId = s.Id AND m.UserId = $viewerId
             WHERE s.Id = $spaceId
@@ -721,7 +737,9 @@ public sealed class SpaceRepository
             CanPost = !reader.IsDBNull(8) && reader.GetInt64(8) == 1,
             MemberCount = reader.GetInt32(9),
             TopicCount = reader.GetInt32(10),
-            SignMessages = reader.GetInt64(12) == 1
+            SignMessages = reader.GetInt64(12) == 1,
+            AvatarBase64 = reader.IsDBNull(13) ? string.Empty : reader.GetString(13),
+            CallsEnabled = reader.IsDBNull(14) || reader.GetInt64(14) == 1
         };
     }
 
@@ -742,7 +760,7 @@ public sealed class SpaceRepository
                    (SELECT COALESCE(Text, '') FROM SpaceMessages sm
                        WHERE sm.SpaceId = s.Id ORDER BY SentAtUnixMs DESC LIMIT 1),
                    (SELECT Username FROM Users WHERE Users.Id = s.OwnerId),
-                   s.SignMessages
+                   s.SignMessages, s.AvatarBase64, s.CallsEnabled
             FROM Spaces s
             LEFT JOIN SpaceMembers m ON m.SpaceId = s.Id AND m.UserId = $userId
             WHERE m.UserId IS NOT NULL OR (s.IsPublic = 1 AND s.IsHidden = 0)
@@ -770,7 +788,9 @@ public sealed class SpaceRepository
                 LastMessageAtUnixMs = reader.GetInt64(11),
                 LastMessageText = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
                 OwnerUsername = reader.IsDBNull(13) ? reader.GetString(6) : reader.GetString(13),
-                SignMessages = reader.GetInt64(14) == 1
+                SignMessages = reader.GetInt64(14) == 1,
+                AvatarBase64 = reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
+                CallsEnabled = reader.IsDBNull(16) || reader.GetInt64(16) == 1
             });
         }
 
@@ -795,7 +815,7 @@ public sealed class SpaceRepository
                    (SELECT COALESCE(Text, '') FROM SpaceMessages sm
                        WHERE sm.SpaceId = s.Id ORDER BY SentAtUnixMs DESC LIMIT 1),
                    (SELECT Username FROM Users WHERE Users.Id = s.OwnerId),
-                   s.SignMessages
+                   s.SignMessages, s.AvatarBase64, s.CallsEnabled
             FROM Spaces s
             INNER JOIN SpaceMembers m ON m.SpaceId = s.Id AND m.UserId = $userId
             ORDER BY 11 DESC, s.Name COLLATE NOCASE;
@@ -822,7 +842,9 @@ public sealed class SpaceRepository
                 LastMessageAtUnixMs = reader.GetInt64(11),
                 LastMessageText = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
                 OwnerUsername = reader.IsDBNull(13) ? reader.GetString(6) : reader.GetString(13),
-                SignMessages = reader.GetInt64(14) == 1
+                SignMessages = reader.GetInt64(14) == 1,
+                AvatarBase64 = reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
+                CallsEnabled = reader.IsDBNull(16) || reader.GetInt64(16) == 1
             });
         }
         return result;
@@ -1334,6 +1356,8 @@ public sealed class SpaceRepository
         bool? isPublic = null,
         bool? isHidden = null,
         bool? signMessages = null,
+        string? avatarBase64 = null,
+        bool? callsEnabled = null,
         CancellationToken cancellationToken = default)
     {
         await _writeLock.WaitAsync(cancellationToken);
@@ -1349,7 +1373,9 @@ public sealed class SpaceRepository
                     Description = $description,
                     IsPublic = COALESCE($isPublic, IsPublic),
                     IsHidden = COALESCE($isHidden, IsHidden),
-                    SignMessages = COALESCE($signMessages, SignMessages)
+                    SignMessages = COALESCE($signMessages, SignMessages),
+                    AvatarBase64 = CASE WHEN $avatar IS NULL THEN AvatarBase64 ELSE $avatar END,
+                    CallsEnabled = COALESCE($callsEnabled, CallsEnabled)
                 WHERE Id = $spaceId;
                 """;
             command.Parameters.AddWithValue("$name", name);
@@ -1363,6 +1389,12 @@ public sealed class SpaceRepository
             command.Parameters.AddWithValue(
                 "$signMessages",
                 signMessages.HasValue ? (signMessages.Value ? 1 : 0) : DBNull.Value);
+            command.Parameters.AddWithValue(
+                "$avatar",
+                avatarBase64 is null ? DBNull.Value : avatarBase64);
+            command.Parameters.AddWithValue(
+                "$callsEnabled",
+                callsEnabled.HasValue ? (callsEnabled.Value ? 1 : 0) : DBNull.Value);
             command.Parameters.AddWithValue("$spaceId", spaceId);
 
             return await command.ExecuteNonQueryAsync(cancellationToken) > 0;

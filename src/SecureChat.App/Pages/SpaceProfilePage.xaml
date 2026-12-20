@@ -19,11 +19,18 @@
                             <Border.StrokeShape>
                                 <Ellipse />
                             </Border.StrokeShape>
-                            <Label x:Name="SpaceIconLabel"
-                                   Text="👥"
-                                   FontSize="26"
-                                   HorizontalOptions="Center"
-                                   VerticalOptions="Center" />
+                            <Grid>
+                                <Label x:Name="SpaceIconLabel"
+                                       Text="👥"
+                                       FontSize="26"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                                <Image x:Name="SpaceAvatarImage"
+                                       Aspect="AspectFill"
+                                       WidthRequest="64"
+                                       HeightRequest="64"
+                                       IsVisible="False" />
+                            </Grid>
                         </Border>
                         <VerticalStackLayout Grid.Column="1" Spacing="4" VerticalOptions="Center">
                             <Label x:Name="SpaceNameLabel"

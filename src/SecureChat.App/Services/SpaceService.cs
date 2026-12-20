@@ -1281,6 +1281,8 @@ public sealed class SpaceService
         bool? isPublic = null,
         bool? isHidden = null,
         bool? signMessages = null,
+        string? avatarBase64 = null,
+        bool? callsEnabled = null,
         CancellationToken cancellationToken = default)
     {
         var connection = await GetConnectionAsync();
@@ -1291,7 +1293,14 @@ public sealed class SpaceService
 
         var tcpUpdate = await TryTcpAsync("spaces.update", new TcpSpaceUpdateRequest
         {
-            SpaceId = spaceId, Name = name, Description = description
+            SpaceId = spaceId,
+            Name = name,
+            Description = description,
+            IsPublic = isPublic,
+            IsHidden = isHidden,
+            SignMessages = signMessages,
+            AvatarBase64 = avatarBase64,
+            CallsEnabled = callsEnabled
         }, cancellationToken);
         if (tcpUpdate.HasValue)
             return tcpUpdate.Value.Deserialize<SpaceDto>(ChatJson.Options);
@@ -1303,7 +1312,9 @@ public sealed class SpaceService
             Description = description,
             IsPublic = isPublic,
             IsHidden = isHidden,
-            SignMessages = signMessages
+            SignMessages = signMessages,
+            AvatarBase64 = avatarBase64,
+            CallsEnabled = callsEnabled
         };
 
         return await connection.InvokeAsync<SpaceDto?>("UpdateSpace", request, cancellationToken);

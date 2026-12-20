@@ -765,7 +765,17 @@ public sealed class TcpChatServer : BackgroundService
                 var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
                 var space = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
                 if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin)) { await SendErrorAsync(principal, frame.Id, "Нет права", cancellationToken); return; }
-                await _spaces.UpdateAsync(req.SpaceId, req.Name, req.Description, null, null, null, cancellationToken);
+                if (req.AvatarBase64 is { Length: > 512 * 1024 }) { await SendErrorAsync(principal, frame.Id, "Аватар слишком большой", cancellationToken); return; }
+                await _spaces.UpdateAsync(
+                    req.SpaceId,
+                    req.Name,
+                    req.Description,
+                    req.IsPublic,
+                    req.IsHidden,
+                    req.SignMessages,
+                    req.AvatarBase64,
+                    req.CallsEnabled,
+                    cancellationToken);
                 var updated = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.update.result", Id = frame.Id, Payload = JsonSerializer.SerializeToElement(updated, SpaceJsonOptions) }, cancellationToken);
                 return;

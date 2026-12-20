@@ -3323,6 +3323,8 @@ public partial class ChatView : ContentView
 
     private void OnCloseClicked(object sender, EventArgs e) => CloseRequested?.Invoke();
 
+    private void OnBackClicked(object sender, EventArgs e) => CloseRequested?.Invoke();
+
     protected override void OnSizeAllocated(double width, double height)
     {
         base.OnSizeAllocated(width, height);

@@ -1471,5 +1471,10 @@
   "profile_tag_invalid": "الوسم: 3–32 حرفًا، أحرف لاتينية وأرقام و«_» فقط.",
   "profile_tag_taken": "هذا الوسم مستخدم بالفعل.",
   "profile_login_label": "اسم تسجيل الدخول",
-  "profile_tag_server_old": "الخادم لا يدعم تغيير الوسم. حدّث تطبيق الخادم."
+  "profile_tag_server_old": "الخادم لا يدعم تغيير الوسم. حدّث تطبيق الخادم.",
+  "space_avatar_choose": "تغيير الصورة",
+  "space_avatar_remove": "إزالة الصورة",
+  "space_calls_title": "مكالمات المساحة",
+  "space_calls_hint": "يمكن للأعضاء بدء مكالمات صوتية ومرئية جماعية.",
+  "space_calls_disabled": "المكالمات في هذه المساحة معطلة من قبل المسؤول."
 }
