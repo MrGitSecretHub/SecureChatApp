@@ -41,7 +41,7 @@
         <Grid Grid.Row="0"
               ColumnDefinitions="Auto,*,Auto,Auto,Auto"
               ColumnSpacing="4"
-              Padding="8,8"
+              Padding="{OnPlatform Android='8,26,8,8', WinUI='8,8,8,8'}"
               BackgroundColor="{DynamicResource Surface}">
             <Border Grid.Column="0"
                     WidthRequest="40"

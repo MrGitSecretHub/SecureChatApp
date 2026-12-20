@@ -4,7 +4,8 @@
              x:Class="SecureChat.App.Pages.ChatsPage"
              Shell.NavBarIsVisible="False"
              Title="{DynamicResource s_chats_title}">
-    <Grid Padding="10,6,10,0" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
+    <Grid Padding="{OnPlatform Android='10,28,10,0', WinUI='10,8,10,0'}"
+          RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
 
         <!-- Современная шапка -->
         <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4" Padding="0,0,0,4">
@@ -13,13 +14,14 @@
                     Style="{DynamicResource IconButton}"
                     WidthRequest="40"
                     HeightRequest="40"
-                    Padding="0"
+                    Padding="10"
                     Clicked="OnMenuClicked"
                     ToolTipProperties.Text="{DynamicResource s_common_settings}" />
             <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center" Margin="4,0,4,0">
                 <Label Text="{DynamicResource s_chats_title}"
-                       FontSize="24"
+                       FontSize="23"
                        FontAttributes="Bold"
+                       LineHeight="1.05"
                        TextColor="{DynamicResource TextPrimary}"
                        LineBreakMode="TailTruncation" />
                 <HorizontalStackLayout Spacing="5" VerticalOptions="Center">
@@ -42,7 +44,7 @@
                     Style="{DynamicResource IconButton}"
                     WidthRequest="40"
                     HeightRequest="40"
-                    Padding="0"
+                    Padding="10"
                     VerticalOptions="Center"
                     Clicked="OnAddContactClicked"
                     ToolTipProperties.Text="{DynamicResource s_ui_032}" />
@@ -51,7 +53,7 @@
                     Style="{DynamicResource IconButton}"
                     WidthRequest="40"
                     HeightRequest="40"
-                    Padding="0"
+                    Padding="8"
                     VerticalOptions="Center"
                     Clicked="OnAiChatClicked"
                     ToolTipProperties.Text="{DynamicResource ai_title}" />
@@ -61,7 +63,7 @@
                     Style="{DynamicResource IconButton}"
                     WidthRequest="40"
                     HeightRequest="40"
-                    Padding="0"
+                    Padding="8"
                     VerticalOptions="Center"
                     Clicked="OnLockClicked"
                     ToolTipProperties.Text="{DynamicResource pin_lock_now}" />
