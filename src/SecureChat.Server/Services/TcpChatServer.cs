@@ -1493,4 +1493,24 @@ public sealed class TcpSessionRegistry
             : Array.Empty<TcpSession>();
 
     public IReadOnlyCollection<string> UserIds => _byUser.Keys.ToList();
+
+    /// <summary>Рассылает один кадр всем активным TCP-сессиям (сериализуя один раз).</summary>
+    public async Task BroadcastAsync(TcpFrame frame, CancellationToken cancellationToken = default)
+    {
+        var payload = TcpSession.Serialize(frame);
+        foreach (var sessions in _byUser.Values)
+        {
+            foreach (var session in sessions.Values)
+            {
+                try
+                {
+                    await session.WritePayloadAsync(payload, cancellationToken);
+                }
+                catch
+                {
+                    // Сессия могла закрыться — она будет удалена при обработке finally.
+                }
+            }
+        }
+    }
 }

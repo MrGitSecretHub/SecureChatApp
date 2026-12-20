@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
@@ -9,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using SecureChat.Core.Contracts;
 using SecureChat.Server.Controllers;
 using SecureChat.Server.Data;
+using SecureChat.Server.Hubs;
 
 namespace SecureChat.Server.Tests;
 
@@ -142,6 +144,73 @@ public sealed class ProfileTagTests : IAsyncLifetime
         Assert.IsType<ConflictObjectResult>(taken);
     }
 
+    [Fact]
+    public async Task UsersController_BroadcastsProfileUpdated_OnlyWhenPublicProfileChanges()
+    {
+        var alice = await CreateUserAsync("alice");
+        var hub = new FakeHubContext();
+        var controller = NewController(alice.Id, hub);
+        var request = new UpdateProfileRequest { Nickname = "Алиса", Tag = "alice_live" };
+
+        var ok = await controller.UpdateProfile(request, CancellationToken.None);
+        Assert.IsType<OkObjectResult>(ok);
+
+        var call = Assert.Single(hub.Proxy.Calls);
+        Assert.Equal("ProfileUpdated", call.Method);
+        var payload = Assert.IsType<UserProfileDto>(Assert.Single(call.Args));
+        Assert.Equal("alice", payload.Username);
+        Assert.Equal("alice_live", payload.Tag);
+        Assert.Equal("Алиса", payload.Nickname);
+        // Аватар не менялся — тяжёлый base64 в событие не попадает.
+        Assert.Null(payload.AvatarBase64);
+
+        // Повторное сохранение без изменений не создаёт лишнюю рассылку.
+        var repeated = await controller.UpdateProfile(request, CancellationToken.None);
+        Assert.IsType<OkObjectResult>(repeated);
+        Assert.Single(hub.Proxy.Calls);
+    }
+
+    /// <summary>Фейковый IHubContext для проверки широковещательных событий без сети.</summary>
+    private sealed class FakeHubContext : IHubContext<ChatHub>
+    {
+        public FakeClientProxy Proxy { get; } = new();
+        public IHubClients Clients => new FakeHubClients(Proxy);
+        public IGroupManager Groups => new FakeGroupManager();
+    }
+
+    private sealed class FakeHubClients : IHubClients
+    {
+        private readonly FakeClientProxy _proxy;
+        public FakeHubClients(FakeClientProxy proxy) => _proxy = proxy;
+        public IClientProxy All => _proxy;
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => _proxy;
+        public IClientProxy Client(string connectionId) => _proxy;
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => _proxy;
+        public IClientProxy Group(string groupName) => _proxy;
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => _proxy;
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => _proxy;
+        public IClientProxy User(string userId) => _proxy;
+        public IClientProxy Users(IReadOnlyList<string> userIds) => _proxy;
+    }
+
+    private sealed class FakeClientProxy : IClientProxy
+    {
+        public List<(string Method, object?[] Args)> Calls { get; } = new();
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+        {
+            Calls.Add((method, args));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeGroupManager : IGroupManager
+    {
+        public Task AddToGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+        public Task RemoveFromGroupAsync(string connectionId, string groupName, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
     private async Task<UserRecord> CreateUserAsync(string username)
     {
         var key = Convert.ToBase64String(Encoding.UTF8.GetBytes(new string('k', 32)));
@@ -160,7 +229,8 @@ public sealed class ProfileTagTests : IAsyncLifetime
         return (await _repository.GetUserByIdAsync(user.Id))!;
     }
 
-    private UsersController NewController(string userId) => new(_repository, new PresenceTracker())
+    private UsersController NewController(string userId, IHubContext<ChatHub>? hub = null) =>
+        new(_repository, new PresenceTracker(), hub)
     {
         ControllerContext = new ControllerContext
         {

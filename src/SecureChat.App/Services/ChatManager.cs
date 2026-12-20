@@ -89,9 +89,12 @@ public sealed class ChatManager
             _ = OnPrivateConversationDeletedAsync(userId);
         _chatService.PrivateConversationCleared += userId =>
             _ = OnPrivateConversationClearedAsync(userId);
+        _chatService.ProfileUpdated += profile =>
+            _ = ApplyProfileUpdatedAsync(profile);
     }
 
     public event Action? ConversationsChanged;
+    public event Action<UserProfileDto>? ProfileUpdated;
     public event Action<StoredMessage, string>? MessageAdded;
     public event Action<StoredMessage, string>? IncomingMessage;
     public event Action<string>? MessageDeleted;
@@ -121,6 +124,54 @@ public sealed class ChatManager
 
     /// <summary>Идёт попытка восстановить соединение.</summary>
     public bool IsReconnecting => _chatService.IsReconnecting;
+    /// <summary>
+    /// Живое обновление публичного профиля (имя, @тег, аватар, био): обновляем
+    /// локальный профиль контакта и уведомляем открытые экраны без перезахода.
+    /// </summary>
+    private async Task ApplyProfileUpdatedAsync(UserProfileDto profile)
+    {
+        try
+        {
+            if (profile is null ||
+                string.IsNullOrWhiteSpace(profile.Id) ||
+                string.IsNullOrWhiteSpace(profile.Username))
+            {
+                return;
+            }
+
+            var self = _session.User;
+            if (self is not null && string.Equals(self.Id, profile.Id, StringComparison.Ordinal))
+            {
+                _session.ApplyProfileFromServer(profile);
+                ProfileUpdated?.Invoke(profile);
+                ConversationsChanged?.Invoke();
+                return;
+            }
+
+            // Создаём новый контакт только при входящем сообщении/поиске;
+            // событие профиля обновляет уже существующую переписку.
+            var existing = await _localStore.GetConversationAsync(profile.Username);
+            if (existing is null)
+            {
+                return;
+            }
+
+            // В событии неизменившийся аватар не передаётся (null) — сохраняем локальный.
+            if (profile.AvatarBase64 is null)
+            {
+                profile.AvatarBase64 = existing.AvatarBase64;
+            }
+
+            await _localStore.AddOrUpdateContactAsync(profile);
+            ProfileUpdated?.Invoke(profile);
+            ConversationsChanged?.Invoke();
+        }
+        catch
+        {
+            // Живое обновление профиля не должно ломать чат.
+        }
+    }
+
     /// <summary>Пользователь сверил отпечаток: принимаем новые ключи и снимаем флаг.</summary>
     public async Task AcceptNewKeysAsync(string username)
     {

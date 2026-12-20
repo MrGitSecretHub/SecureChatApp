@@ -754,6 +754,46 @@ public partial class ChatView : ContentView
         }
     }
 
+    /// <summary>Профиль собеседника изменился на другом устройстве — обновляем шапку и профиль.</summary>
+    private void OnProfileUpdated(UserProfileDto profile)
+    {
+        if (profile is null)
+        {
+            return;
+        }
+
+        MainThread.BeginInvokeOnMainThread(async () =>
+        {
+            try
+            {
+                var current = _conversation;
+                if (current is null ||
+                    (!string.Equals(current.UserId, profile.Id, StringComparison.Ordinal) &&
+                     !string.Equals(current.Username, profile.Username, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return;
+                }
+
+                var updated = await _chatManager.GetConversationAsync(current.Username);
+                if (updated is null)
+                {
+                    return;
+                }
+
+                _conversation = updated;
+                ContactLabel.Text = updated.DisplayName;
+                ContactAvatar.Source = AvatarSource(updated.AvatarBase64);
+                RefreshMessageAvatars();
+                FillProfile();
+                _ = RefreshVerifyBadgeAsync();
+            }
+            catch
+            {
+                // Живое обновление шапки не критично для переписки.
+            }
+        });
+    }
+
     private bool IsProtectedChat => _conversation?.IsProtected == true;
 
     private void SetScreenshotProtection(bool enabled)
@@ -857,6 +897,7 @@ public partial class ChatView : ContentView
         _chatManager.Error += OnError;
         _chatManager.ConnectionStateChanged += OnConnectionStateChanged;
         _chatManager.ReconnectStarted += OnReconnectStarted;
+        _chatManager.ProfileUpdated += OnProfileUpdated;
     }
 
     private void Unsubscribe()
@@ -878,6 +919,7 @@ public partial class ChatView : ContentView
         _chatManager.Error -= OnError;
         _chatManager.ConnectionStateChanged -= OnConnectionStateChanged;
         _chatManager.ReconnectStarted -= OnReconnectStarted;
+        _chatManager.ProfileUpdated -= OnProfileUpdated;
     }
 
     private bool IsCurrent(string username) =>

@@ -241,6 +241,39 @@ public sealed class AppSession
         }
     }
 
+    /// <summary>Применить публичный профиль текущего пользователя, пришедший с другого устройства.</summary>
+    public void ApplyProfileFromServer(UserProfileDto profile)
+    {
+        if (User is null || !string.Equals(User.Id, profile.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        User.Nickname = profile.Nickname ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(profile.Tag))
+        {
+            User.Tag = profile.Tag;
+        }
+
+        User.Bio = profile.Bio ?? string.Empty;
+        User.StatusMessage = profile.StatusMessage ?? "Онлайн";
+        User.StatusText = profile.StatusText ?? string.Empty;
+        User.StatusExpiresAtUnixMs = profile.StatusExpiresAtUnixMs;
+        if (profile.AvatarBase64 is not null)
+        {
+            User.AvatarBase64 = profile.AvatarBase64;
+            AvatarBase64 = profile.AvatarBase64;
+        }
+        if (profile.CoverBase64 is not null)
+        {
+            User.CoverBase64 = profile.CoverBase64;
+        }
+
+        Nickname = User.Nickname;
+        Bio = User.Bio;
+        StatusMessage = User.StatusMessage;
+    }
+
     public void SignIn(AuthResponse auth, IdentityKeys identity, string serverUrl)
     {
         User = auth.User;

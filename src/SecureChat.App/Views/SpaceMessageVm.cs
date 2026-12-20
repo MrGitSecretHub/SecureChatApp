@@ -92,6 +92,17 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     /// «Канал через @админ». В группах совпадает с Sender.
     /// </summary>
     public string AuthorText { get; set; } = string.Empty;
+
+    /// <summary>Обновляет отображаемое имя и подпись автора без перестройки ленты.</summary>
+    public void SetSenderDisplay(string sender, string authorText)
+    {
+        Sender = sender;
+        AuthorText = authorText;
+        OnPropertyChanged(nameof(Sender));
+        OnPropertyChanged(nameof(AuthorText));
+        OnPropertyChanged(nameof(SenderInitial));
+    }
+
     public bool IsMine { get; init; }
 
     /// <summary>Один раз анимировать появление пузыря для живого сообщения.</summary>

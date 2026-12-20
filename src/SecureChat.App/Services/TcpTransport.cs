@@ -37,6 +37,7 @@ public sealed class TcpTransport : IDisposable
     public event Action<string, string>? TypingReceived;
     public event Action<string>? PrivateMessageDeleted;
     public event Action<string, string, string>? CallSignalReceived;
+    public event Action<UserProfileDto>? ProfileUpdated;
     public event Action<bool>? ConnectionStateChanged;
     public event Action<string>? Error;
 
@@ -276,6 +277,22 @@ public sealed class TcpTransport : IDisposable
                         if (TryReadCallSignal(callPayload, out var callFromId, out var callFromName, out var callSignal))
                         {
                             CallSignalReceived?.Invoke(callFromId, callFromName, callSignal);
+                        }
+
+                        break;
+
+                    case "profileUpdated" when frame.Payload is { } profilePayload:
+                        try
+                        {
+                            var profile = profilePayload.Deserialize<UserProfileDto>(FrameJsonOptions);
+                            if (profile is not null && !string.IsNullOrWhiteSpace(profile.Id))
+                            {
+                                ProfileUpdated?.Invoke(profile);
+                            }
+                        }
+                        catch (JsonException)
+                        {
+                            // Повреждённый кадр профиля игнорируем.
                         }
 
                         break;

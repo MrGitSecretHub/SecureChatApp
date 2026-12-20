@@ -16,6 +16,7 @@ public partial class PostCommentsPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
+    private readonly ChatManager _chat = AppServices.Get<ChatManager>();
     private readonly ObservableCollection<SpaceMessageVm> _comments = new();
     private readonly string _spaceId;
     private readonly string? _topicId;
@@ -47,6 +48,7 @@ public partial class PostCommentsPage : ContentPage
         _spaces.Subscribe();
         _spaces.SpaceMessageReceived += OnSpaceMessageReceived;
         _spaces.SpaceMessageDeleted += OnSpaceMessageDeleted;
+        _chat.ProfileUpdated += OnProfileUpdated;
         _myUserId = AppServices.Get<AppSession>().User?.Id ?? string.Empty;
         RefreshSenderNameColors();
         await LoadAsync();
@@ -75,7 +77,53 @@ public partial class PostCommentsPage : ContentPage
         base.OnDisappearing();
         _spaces.SpaceMessageReceived -= OnSpaceMessageReceived;
         _spaces.SpaceMessageDeleted -= OnSpaceMessageDeleted;
+        _chat.ProfileUpdated -= OnProfileUpdated;
     }
+
+    private void OnProfileUpdated(UserProfileDto profile) =>
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (profile is null || string.IsNullOrWhiteSpace(profile.Id))
+            {
+                return;
+            }
+
+            var idx = _members.FindIndex(member =>
+                string.Equals(member.UserId, profile.Id, StringComparison.Ordinal));
+            var username = idx >= 0 ? _members[idx].Username : profile.Username;
+            if (idx >= 0)
+            {
+                var old = _members[idx];
+                _members[idx] = new SpaceMemberDto
+                {
+                    UserId = old.UserId,
+                    Username = old.Username,
+                    Tag = string.IsNullOrWhiteSpace(profile.Tag) ? old.Username : profile.Tag!,
+                    DisplayName = profile.Nickname ?? string.Empty,
+                    Role = old.Role,
+                    CanPost = old.CanPost,
+                    OnlineStatus = old.OnlineStatus,
+                    SigningPublicKey = old.SigningPublicKey,
+                    MutedUntilUnixMs = old.MutedUntilUnixMs
+                };
+                CommentEntry.SetMembers(MentionTags());
+                SpaceMessageVm.SetFallbackMembers(_spaceId, MentionTokens());
+            }
+
+            var display = idx >= 0
+                ? ResolveMemberName(username)
+                : !string.IsNullOrWhiteSpace(profile.Nickname)
+                    ? profile.Nickname!
+                    : "@" + (string.IsNullOrWhiteSpace(profile.Tag) ? username : profile.Tag!);
+            foreach (var comment in _comments)
+            {
+                if (string.Equals(comment.SenderId, profile.Id, StringComparison.Ordinal) ||
+                    string.Equals(comment.SenderUsername, username, StringComparison.OrdinalIgnoreCase))
+                {
+                    comment.SetSenderDisplay(display, display);
+                }
+            }
+        });
 
     private async Task LoadAsync()
     {

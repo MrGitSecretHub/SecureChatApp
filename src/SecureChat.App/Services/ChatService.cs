@@ -36,6 +36,8 @@ public sealed class ChatService : IDisposable
             PrivateMessageDeleted?.Invoke(messageId);
         _tcp.CallSignalReceived += (fromId, fromName, signal) =>
             CallSignalReceived?.Invoke(fromId, fromName, signal);
+        _tcp.ProfileUpdated += profile =>
+            ProfileUpdated?.Invoke(profile);
         _tcp.ConnectionStateChanged += state =>
             ConnectionStateChanged?.Invoke(state);
         _tcp.Error += message =>
@@ -58,6 +60,9 @@ public sealed class ChatService : IDisposable
 
     /// <summary>Сигналинг WebRTC-звонка: fromUserId, fromUsername, JSON сигнала.</summary>
     public event Action<string, string, string>? CallSignalReceived;
+
+    /// <summary>Публичный профиль пользователя изменился (имя, тег, аватар и т.п.).</summary>
+    public event Action<UserProfileDto>? ProfileUpdated;
 
     public bool IsConnected => _usingTcp
         ? _tcp.IsConnected
@@ -254,6 +259,15 @@ public sealed class ChatService : IDisposable
             "CallSignal",
             (fromUserId, fromUsername, signal) =>
                 CallSignalReceived?.Invoke(fromUserId, fromUsername, signal));
+        _connection.On<UserProfileDto>(
+            "ProfileUpdated",
+            profile =>
+            {
+                if (profile is not null && !string.IsNullOrWhiteSpace(profile.Id))
+                {
+                    ProfileUpdated?.Invoke(profile);
+                }
+            });
         _connection.Reconnecting += _ =>
         {
             ConnectionStateChanged?.Invoke(false);

@@ -215,6 +215,7 @@ public partial class SpaceChatPage : ContentPage
 
         AppServices.Get<AppSession>().AppearanceChanged += OnAppearanceChanged;
         _chat.ConnectionStateChanged += OnConnectionStateChanged;
+        _chat.ProfileUpdated += OnProfileUpdated;
         _ = _callLogs.MigrateLegacyGroupLogsAsync();
         RefreshSenderNameColors();
         ApplySpaceWallpaper();
@@ -281,6 +282,7 @@ public partial class SpaceChatPage : ContentPage
         _chatService.Tcp.SpaceEventReceived -= OnTcpSpaceEvent;
         AppServices.Get<AppSession>().AppearanceChanged -= OnAppearanceChanged;
         _chat.ConnectionStateChanged -= OnConnectionStateChanged;
+        _chat.ProfileUpdated -= OnProfileUpdated;
     }
 
     private void OnConnectionStateChanged(bool connected)
@@ -1735,6 +1737,63 @@ KeyWaitBanner.IsVisible = false;
         {
             await this.ShowErrorAsync(ex);
         }
+    }
+
+    /// <summary>Участник обновил публичный профиль — обновляем имена в ленте и меню упоминаний.</summary>
+    private void OnProfileUpdated(UserProfileDto profile) =>
+        MainThread.BeginInvokeOnMainThread(() => ApplyMemberProfile(profile));
+
+    private void ApplyMemberProfile(UserProfileDto profile)
+    {
+        if (profile is null || string.IsNullOrWhiteSpace(profile.Id))
+        {
+            return;
+        }
+
+        var idx = _members.FindIndex(member =>
+            string.Equals(member.UserId, profile.Id, StringComparison.Ordinal));
+        var username = idx >= 0 ? _members[idx].Username : profile.Username;
+        if (idx >= 0)
+        {
+            var old = _members[idx];
+            _members[idx] = new SpaceMemberDto
+            {
+                UserId = old.UserId,
+                Username = old.Username,
+                Tag = string.IsNullOrWhiteSpace(profile.Tag) ? old.Username : profile.Tag!,
+                DisplayName = profile.Nickname ?? string.Empty,
+                Role = old.Role,
+                CanPost = old.CanPost,
+                OnlineStatus = old.OnlineStatus,
+                SigningPublicKey = old.SigningPublicKey,
+                MutedUntilUnixMs = old.MutedUntilUnixMs
+            };
+            MessageEntry.SetMembers(MentionTags());
+            SpaceMessageVm.SetFallbackMembers(_spaceId, MentionTokens());
+        }
+
+        var display = idx >= 0
+            ? ResolveMemberName(username)
+            : !string.IsNullOrWhiteSpace(profile.Nickname)
+                ? profile.Nickname!
+                : "@" + (string.IsNullOrWhiteSpace(profile.Tag) ? username : profile.Tag!);
+        var tag = idx >= 0
+            ? ResolveMemberTag(username)
+            : string.IsNullOrWhiteSpace(profile.Tag) ? username : profile.Tag!;
+        var author = _spaceType == SpaceTypes.Channel
+            ? _signMessages ? string.Format(Loc.T("rs_002"), _spaceName, tag) : _spaceName
+            : display;
+
+        foreach (var vm in _messages)
+        {
+            if (string.Equals(vm.SenderId, profile.Id, StringComparison.Ordinal) ||
+                string.Equals(vm.SenderUsername, username, StringComparison.OrdinalIgnoreCase))
+            {
+                vm.SetSenderDisplay(display, author);
+            }
+        }
+
+        UpdatePinnedBanner();
     }
 
     /// <summary>Аватар пространства, стандартный значок по типу и доступность звонков.</summary>
