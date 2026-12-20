@@ -14,7 +14,7 @@
                     Style="{DynamicResource IconButton}"
                     WidthRequest="40"
                     HeightRequest="40"
-                    Padding="10"
+                    Padding="8"
                     Clicked="OnMenuClicked"
                     ToolTipProperties.Text="{DynamicResource s_common_settings}" />
             <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center" Margin="4,0,4,0">
@@ -44,7 +44,7 @@
                     Style="{DynamicResource IconButton}"
                     WidthRequest="40"
                     HeightRequest="40"
-                    Padding="10"
+                    Padding="8"
                     VerticalOptions="Center"
                     Clicked="OnAddContactClicked"
                     ToolTipProperties.Text="{DynamicResource s_ui_032}" />
