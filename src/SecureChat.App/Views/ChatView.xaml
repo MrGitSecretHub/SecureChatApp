@@ -1094,22 +1094,18 @@
                                                 <VerticalStackLayout Grid.Column="1"
                                                                    Spacing="0"
                                                                    VerticalOptions="Center">
-                                                    <Border HeightRequest="24"
-                                                            Padding="0,10"
+                                                    <Border HeightRequest="34"
+                                                            Padding="0,2"
                                                             BackgroundColor="Transparent"
                                                             StrokeThickness="0">
-                                                        <Border.GestureRecognizers>
-                                                            <TapGestureRecognizer Tapped="OnVoiceProgressTapped" />
-                                                        </Border.GestureRecognizers>
-                                                        <ProgressBar Progress="{Binding PlaybackProgress, Converter={StaticResource PercentToDoubleConverter}}"
-                                                                     HeightRequest="4"
-                                                                     VerticalOptions="Center"
-                                                                     ProgressColor="{DynamicResource Accent}"
-                                                                     BackgroundColor="{DynamicResource BorderColor}" />
+                                                        <views:VoiceWaveformView
+                                                            Seed="{Binding Id}"
+                                                            Progress="{Binding PlaybackProgress}"
+                                                            SeekRequested="OnVoiceSeekRequested" />
                                                     </Border>
-                                                    <Grid ColumnDefinitions="Auto,*"
+                                                    <Grid ColumnDefinitions="Auto,*,Auto"
                                                           ColumnSpacing="6"
-                                                          Margin="0,-2,0,0">
+                                                          Margin="0,-6,0,0">
                                                         <Label Text="{Binding PlaybackTimeText}"
                                                                FontSize="11"
                                                                TextColor="{DynamicResource TextMuted}"
@@ -1120,20 +1116,31 @@
                                                                TextColor="{DynamicResource TextMuted}"
                                                                HorizontalTextAlignment="End"
                                                                VerticalOptions="Center" />
+                                                        <Button Grid.Column="2"
+                                                                Text="{Binding PlaybackSpeedText}"
+                                                                FontSize="10"
+                                                                TextColor="{DynamicResource Accent}"
+                                                                BackgroundColor="Transparent"
+                                                                WidthRequest="34"
+                                                                HeightRequest="22"
+                                                                Padding="0"
+                                                                MinimumWidthRequest="0"
+                                                                MinimumHeightRequest="0"
+                                                                VerticalOptions="Center"
+                                                                CommandParameter="{Binding .}"
+                                                                Clicked="OnVoiceSpeedClicked" />
                                                     </Grid>
                                                 </VerticalStackLayout>
                                                 <Button Grid.Column="2"
-                                                        x:Name="PlayVoiceButton"
-                                                        Text="{Binding IsPlaying, Converter={StaticResource PausePlayConverter}}"
+                                                        ImageSource="{Binding IsPlaying, Converter={StaticResource PausePlayConverter}}"
                                                         FontSize="14"
-                                                        WidthRequest="32"
-                                                        HeightRequest="32"
-                                                        Padding="0"
+                                                        WidthRequest="36"
+                                                        HeightRequest="36"
+                                                        Padding="8"
                                                         MinimumWidthRequest="0"
                                                         MinimumHeightRequest="0"
                                                         BackgroundColor="{DynamicResource Accent}"
-                                                        TextColor="White"
-                                                        CornerRadius="16"
+                                                        CornerRadius="18"
                                                         VerticalOptions="Center"
                                                         CommandParameter="{Binding .}"
                                                         Clicked="OnPlayVoiceClicked" />

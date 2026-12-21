@@ -1,5 +1,6 @@
 #if ANDROID
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,6 +16,9 @@ public sealed class AudioRecorderAndroid : IAudioRecorder
     private MediaRecorder? _recorder;
     private string? _outputPath;
     private bool _recording;
+    private readonly Stopwatch _stopwatch = new();
+
+    public long LastDurationMs => _stopwatch.ElapsedMilliseconds;
 
     public async Task<string?> RecordAsync(CancellationToken cancellationToken = default)
     {
@@ -47,6 +51,7 @@ public sealed class AudioRecorderAndroid : IAudioRecorder
             _recorder.Prepare();
             _recorder.Start();
             _recording = true;
+            _stopwatch.Restart();
         }
         catch
         {
@@ -66,6 +71,7 @@ public sealed class AudioRecorderAndroid : IAudioRecorder
         _recorder.Release();
         _recorder = null;
         _recording = false;
+        _stopwatch.Stop();
 
         return _outputPath;
     }
@@ -73,6 +79,7 @@ public sealed class AudioRecorderAndroid : IAudioRecorder
     public Task CancelAsync()
     {
         _recording = false;
+        _stopwatch.Reset();
         try
         {
             _recorder?.Stop();

@@ -13,6 +13,23 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
     public double PositionSeconds => _player?.CurrentPosition / 1000.0 ?? 0;
     public double DurationSeconds => _player?.Duration / 1000.0 ?? 0;
 
+    private double _playbackRate = 1.0;
+    public double PlaybackRate
+    {
+        get => _playbackRate;
+        set
+        {
+            _playbackRate = Math.Clamp(value, 0.5, 3.0);
+            if (_player is not null)
+            {
+                var parameters = new Android.Media.PlaybackParams();
+                parameters.SetSpeed((float)_playbackRate);
+                parameters.SetPitch(1f);
+                _player.PlaybackParams = parameters;
+            }
+        }
+    }
+
     public event EventHandler? Completed;
 
     public Task<bool> OpenAsync(string path)

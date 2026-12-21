@@ -104,6 +104,10 @@ public sealed class MessageVm : INotifyPropertyChanged
                 canSeeVoters: message.IsMine);
         }
         Update(message, ownName, peerName, peerAvatar);
+        if (IsVoice && message.MediaDurationMs > 0)
+        {
+            UpdatePlayback(0, message.MediaDurationMs / 1000.0);
+        }
     }
 
     /// <summary>Разбор опроса: поддерживает обычный, вложенный и экранированный JSON.</summary>
@@ -961,6 +965,15 @@ public sealed class MessageVm : INotifyPropertyChanged
     public string PlaybackTimerText => _playbackDurationSeconds > 0
         ? $"{PlaybackTimeText} / {PlaybackDurationText}"
         : PlaybackTimeText;
+
+    /// <summary>Текущая скорость воспроизведения: 1× / 1.5× / 2×.</summary>
+    public string PlaybackSpeedText { get; private set; } = VoicePlaybackSpeed.Label;
+
+    public void UpdatePlaybackSpeed()
+    {
+        PlaybackSpeedText = VoicePlaybackSpeed.Label;
+        Notify(nameof(PlaybackSpeedText));
+    }
 
     /// <summary>Обновляет позицию и длительность реального аудиоплеера (в секундах).</summary>
     public void UpdatePlayback(double positionSeconds, double durationSeconds)

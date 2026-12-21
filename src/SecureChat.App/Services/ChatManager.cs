@@ -1067,7 +1067,8 @@ public sealed class ChatManager
         string? replyToText = null,
         string? replyToFileName = null,
         string? replyToSender = null,
-        string? caption = null)
+        string? caption = null,
+        long durationMs = 0)
     {
         var self = await GetOrCreateSelfConversationAsync();
         var messageId = Guid.NewGuid().ToString("N");
@@ -1087,6 +1088,7 @@ public sealed class ChatManager
             FileName = fileName,
             ContentType = contentType,
             MediaSize = data.LongLength,
+            MediaDurationMs = durationMs,
             MediaDownloaded = true,
             SenderUsername = self.Username,
             IsForwarded = isForwarded,
@@ -1895,7 +1897,8 @@ public sealed class ChatManager
         string? replyToFileName = null,
         string? replyToSender = null,
         bool isOnce = false,
-        string? caption = null)
+        string? caption = null,
+        long durationMs = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(username);
         ArgumentNullException.ThrowIfNull(data);
@@ -1945,7 +1948,8 @@ public sealed class ChatManager
                 replyToText,
                 replyToFileName,
                 replyToSender,
-                caption);
+                caption,
+                durationMs);
             return;
         }
 
@@ -1983,6 +1987,7 @@ public sealed class ChatManager
             FileName = safeName,
             ContentType = normalizedContentType,
             MediaSize = data.LongLength,
+            MediaDurationMs = durationMs,
             MediaKey = encryptedMedia.Key,
             MediaNonce = encryptedMedia.Nonce,
             MediaTag = encryptedMedia.Tag,

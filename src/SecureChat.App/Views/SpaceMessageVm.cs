@@ -666,6 +666,15 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         ? $"{PlaybackTimeText} / {PlaybackDurationText}"
         : PlaybackTimeText;
 
+    /// <summary>Текущая скорость воспроизведения: 1× / 1.5× / 2×.</summary>
+    public string PlaybackSpeedText { get; private set; } = VoicePlaybackSpeed.Label;
+
+    public void UpdatePlaybackSpeed()
+    {
+        PlaybackSpeedText = VoicePlaybackSpeed.Label;
+        OnPropertyChanged(nameof(PlaybackSpeedText));
+    }
+
     /// <summary>Обновляет позицию и длительность реального аудиоплеера (в секундах).</summary>
     public void UpdatePlayback(double positionSeconds, double durationSeconds)
     {
@@ -826,6 +835,11 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             TextStyle = (Style)Application.Current!.Resources[mine ? "MessageTextMe" : "MessageTextThem"],
             MetaColor = ResolveMetaColor(mine)
         };
+
+        if (vm.IsVoice && payload.Media is { DurationMs: > 0 } mediaWithDuration)
+        {
+            vm.UpdatePlayback(0, mediaWithDuration.DurationMs / 1000.0);
+        }
 
         if (payload.Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
         {

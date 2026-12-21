@@ -102,6 +102,7 @@ public partial class SpaceChatPage : ContentPage
         public string ContentType { get; set; } = string.Empty;
         public byte[] Data { get; set; } = Array.Empty<byte>();
         public string? MessageKind { get; set; }
+        public long DurationMs { get; set; }
 
         /// <summary>Подпись к медиа-сообщению пространства.</summary>
         public string? Caption { get; set; }
@@ -2711,7 +2712,9 @@ KeyWaitBanner.IsVisible = false;
                 ?? throw new InvalidOperationException(Loc.T("rs_023", "Воспроизведение не поддерживается на этой платформе."));
 
             await player.OpenAsync(path);
+            player.PlaybackRate = VoicePlaybackSpeed.Current;
             message.UpdatePlayback(0, player.DurationSeconds);
+            message.UpdatePlaybackSpeed();
 
             player.Completed += (_, _) =>
                 MainThread.BeginInvokeOnMainThread(StopVoicePlayback);
@@ -2768,9 +2771,19 @@ KeyWaitBanner.IsVisible = false;
 
     private void OnVoiceProgressTapped(object sender, TappedEventArgs e)
     {
+        if (sender is View view && e.GetPosition(view) is { } point)
+        {
+            SeekVoice(view, point.X / Math.Max(1, view.Width));
+        }
+    }
+
+    private void OnVoiceSeekRequested(object? sender, VoiceSeekEventArgs e) =>
+        SeekVoice(sender as View, e.Ratio);
+
+    private void SeekVoice(View? view, double ratio)
+    {
 #if ANDROID || WINDOWS
-        if (sender is not View view ||
-            view.BindingContext is not SpaceMessageVm message ||
+        if (view?.BindingContext is not SpaceMessageVm message ||
             _voicePlayer is null ||
             _voicePlayingMessageId != message.Id)
         {
@@ -2778,22 +2791,31 @@ KeyWaitBanner.IsVisible = false;
         }
 
         var duration = _voicePlayer.DurationSeconds;
-        if (duration <= 0 || view.Width <= 0)
+        if (duration <= 0)
         {
             return;
         }
 
-        var point = e.GetPosition(view);
-        if (point is null)
-        {
-            return;
-        }
-
-        var ratio = Math.Clamp(point.Value.X / view.Width, 0, 1);
-        var position = ratio * duration;
+        var position = Math.Clamp(ratio, 0, 1) * duration;
         _voicePlayer.SeekSeconds(position);
         message.UpdatePlayback(position, duration);
+#else
+        _ = view;
+        _ = ratio;
 #endif
+    }
+
+    private void OnVoiceSpeedClicked(object? sender, EventArgs e)
+    {
+        var message = (sender as Element)?.BindingContext as SpaceMessageVm;
+        var rate = VoicePlaybackSpeed.Next();
+        if (_voicePlayer is not null &&
+            message is not null &&
+            _voicePlayingMessageId == message.Id)
+        {
+            _voicePlayer.PlaybackRate = rate;
+        }
+        message?.UpdatePlaybackSpeed();
     }
 
     private void StopVoicePlayback()
@@ -2844,6 +2866,13 @@ KeyWaitBanner.IsVisible = false;
             }
             else
             {
+                var duration = _voicePlayer.DurationSeconds;
+                if (duration > 0 && _voicePlayer.PositionSeconds >= duration - 0.25)
+                {
+                    _voicePlayer.SeekSeconds(0);
+                    message.UpdatePlayback(0, duration);
+                }
+
                 _voicePlayer.Play();
                 message.IsPlaying = true;
                 StartVoiceProgressTimer(message);
@@ -3179,7 +3208,12 @@ KeyWaitBanner.IsVisible = false;
                 SendActivity("recording_voice");
                     var voice = await RecordVoiceMessageAsync(this);
                     if (voice is null) return;
-                    EnqueueMediaItem("voice.m4a", voice.Value.ContentType, voice.Value.Data, MessageKinds.Voice);
+                    EnqueueMediaItem(
+                        "voice.m4a",
+                        voice.Value.ContentType,
+                        voice.Value.Data,
+                        MessageKinds.Voice,
+                        durationMs: voice.Value.DurationMs);
                     break;
 
                 case "circle":
@@ -3203,7 +3237,12 @@ KeyWaitBanner.IsVisible = false;
     }
 
     private void EnqueueMediaItem(
-        string fileName, string contentType, byte[] data, string? kind, string? caption = null)
+        string fileName,
+        string contentType,
+        byte[] data,
+        string? kind,
+        string? caption = null,
+        long durationMs = 0)
     {
         var prepared = kind is null
             ? MediaCompression.CompressImage(data, contentType)
@@ -3217,6 +3256,7 @@ KeyWaitBanner.IsVisible = false;
             Data = prepared.Data,
             ContentType = prepared.ContentType,
             MessageKind = kind,
+            DurationMs = durationMs,
             Caption = caption
         });
     }
@@ -3264,7 +3304,8 @@ KeyWaitBanner.IsVisible = false;
                         item.Caption ?? string.Empty,
                         messageKind: item.MessageKind,
                         progress: progress,
-                        cancellationToken: item.Cts.Token);
+                        cancellationToken: item.Cts.Token,
+                        durationMs: item.DurationMs);
                     if (sent is null)
                     {
                         throw new InvalidOperationException(Loc.T(
@@ -3440,7 +3481,7 @@ KeyWaitBanner.IsVisible = false;
         await Task.CompletedTask;
     }
 
-    private async Task<(byte[] Data, string ContentType)?> RecordVoiceMessageAsync(Page page)
+    private async Task<(byte[] Data, string ContentType, long DurationMs)?> RecordVoiceMessageAsync(Page page)
     {
 #if WINDOWS
         if (!await WindowsRecording.EnsureMicrophoneAllowedAsync(page))
@@ -3616,7 +3657,7 @@ KeyWaitBanner.IsVisible = false;
         {
             var data = await File.ReadAllBytesAsync(path);
             DeleteQuietly(path);
-            return (data, "audio/mp4");
+            return (data, "audio/mp4", _audioRecorder.LastDurationMs);
         }
         catch (Exception ex)
         {

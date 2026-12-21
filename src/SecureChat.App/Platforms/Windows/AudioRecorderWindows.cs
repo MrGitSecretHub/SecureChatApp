@@ -1,5 +1,6 @@
 #if WINDOWS
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -16,6 +17,9 @@ public sealed class AudioRecorderWindows : IAudioRecorder
     private MediaCapture? _capture;
     private StorageFile? _outputFile;
     private bool _recording;
+    private readonly Stopwatch _stopwatch = new();
+
+    public long LastDurationMs => _stopwatch.ElapsedMilliseconds;
 
     public async Task<string?> RecordAsync(CancellationToken cancellationToken = default)
     {
@@ -59,6 +63,7 @@ public sealed class AudioRecorderWindows : IAudioRecorder
         {
             await _capture.StartRecordToStorageFileAsync(profile, _outputFile).AsTask(cancellationToken);
             _recording = true;
+            _stopwatch.Restart();
         }
         catch (Exception ex)
         {
@@ -97,6 +102,7 @@ public sealed class AudioRecorderWindows : IAudioRecorder
         _capture.Dispose();
         _capture = null;
         _recording = false;
+        _stopwatch.Stop();
 
         return _outputFile.Path;
     }
@@ -104,6 +110,7 @@ public sealed class AudioRecorderWindows : IAudioRecorder
     public Task CancelAsync()
     {
         _recording = false;
+        _stopwatch.Reset();
         try
         {
             _capture?.StopRecordAsync().AsTask().Wait(1000);

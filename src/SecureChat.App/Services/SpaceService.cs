@@ -1062,7 +1062,8 @@ public sealed class SpaceService
         bool isForwarded = false,
         string? messageKind = null,
         CancellationToken cancellationToken = default,
-        IProgress<int>? progress = null)
+        IProgress<int>? progress = null,
+        long durationMs = 0)
     {
         if (data.Length == 0)
         {
@@ -1126,7 +1127,8 @@ public sealed class SpaceService
                 Size = data.LongLength,
                 Key = encrypted.Key,
                 Nonce = encrypted.Nonce,
-                Tag = encrypted.Tag
+                Tag = encrypted.Tag,
+                DurationMs = durationMs
             }
         };
 

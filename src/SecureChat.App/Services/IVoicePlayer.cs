@@ -10,6 +10,9 @@ public interface IVoicePlayer
     double PositionSeconds { get; }
     double DurationSeconds { get; }
 
+    /// <summary>Скорость воспроизведения: 1.0, 1.5 или 2.0.</summary>
+    double PlaybackRate { get; set; }
+
     /// <summary>Срабатывает по завершении воспроизведения (или ошибке) — вне UI-потока.</summary>
     event EventHandler? Completed;
 

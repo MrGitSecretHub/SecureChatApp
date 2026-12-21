@@ -16,6 +16,28 @@ public sealed class VoicePlayerWindows : IVoicePlayer
     public double PositionSeconds => _player?.PlaybackSession.Position.TotalSeconds ?? 0;
     public double DurationSeconds => _player?.PlaybackSession.NaturalDuration.TotalSeconds ?? 0;
 
+    private double _playbackRate = 1.0;
+    public double PlaybackRate
+    {
+        get => _playbackRate;
+        set
+        {
+            _playbackRate = Math.Clamp(value, 0.5, 3.0);
+            var session = _player?.PlaybackSession;
+            if (session is not null)
+            {
+                try
+                {
+                    session.PlaybackRate = _playbackRate;
+                }
+                catch
+                {
+                    // Плеер может не поддерживать выбранную скорость.
+                }
+            }
+        }
+    }
+
     public event EventHandler? Completed;
 
     public async Task<bool> OpenAsync(string path)

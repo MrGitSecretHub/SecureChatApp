@@ -107,6 +107,7 @@ public partial class ChatView : ContentView
         public string ContentType { get; set; } = string.Empty;
         public byte[] Data { get; set; } = Array.Empty<byte>();
         public string? MessageKind { get; set; }
+        public long DurationMs { get; set; }
 
         /// <summary>Одноразовое вложение: удалится после просмотра.</summary>
         public bool IsOnce { get; set; }
@@ -1991,7 +1992,7 @@ public partial class ChatView : ContentView
             try
             {
                 var items = staged
-                    .Select(entry => (entry.FileName, entry.Data, entry.ContentType, entry.MessageKind))
+                    .Select(entry => (entry.FileName, entry.Data, entry.ContentType, entry.MessageKind, 0L))
                     .ToList();
                 await SendAttachmentsAsync(user, items, caption, sendOnceStaged);
                 ResetViewOnce();
@@ -2225,7 +2226,12 @@ public partial class ChatView : ContentView
                 }
 
                 await SendOneAttachmentAsync(
-                    user, "voice.m4a", recorded.Value.ContentType, recorded.Value.Data, MessageKinds.Voice);
+                    user,
+                    "voice.m4a",
+                    recorded.Value.ContentType,
+                    recorded.Value.Data,
+                    MessageKinds.Voice,
+                    recorded.Value.DurationMs);
                 break;
 
             case "circle":
@@ -2317,13 +2323,18 @@ public partial class ChatView : ContentView
 
     /// <summary>Отправка одного вложения (записанные голосовое/кружок).</summary>
     private Task SendOneAttachmentAsync(
-        string user, string fileName, string contentType, byte[] data, string? messageKind)
+        string user,
+        string fileName,
+        string contentType,
+        byte[] data,
+        string? messageKind,
+        long durationMs = 0)
     {
         var isOnce = _viewOnceNext;
         ResetViewOnce();
         return SendAttachmentsAsync(
             user,
-            new[] { (fileName, data, contentType, messageKind) },
+            new[] { (fileName, data, contentType, messageKind, durationMs) },
             isOnce: isOnce);
     }
 
@@ -2334,7 +2345,7 @@ public partial class ChatView : ContentView
     /// </summary>
     private async Task SendAttachmentsAsync(
         string user,
-        IReadOnlyList<(string FileName, byte[] Data, string ContentType, string? Kind)> items,
+        IReadOnlyList<(string FileName, byte[] Data, string ContentType, string? Kind, long DurationMs)> items,
         string? caption = null,
         bool isOnce = false)
     {
@@ -2359,7 +2370,7 @@ public partial class ChatView : ContentView
             _replyingTo = null;
             ReplyBar.IsVisible = false;
 
-            foreach (var (fileName, data, contentType, kind) in items)
+            foreach (var (fileName, data, contentType, kind, durationMs) in items)
             {
                 var prepared = kind is null
                     ? MediaCompression.CompressImage(data, contentType)
@@ -2372,6 +2383,7 @@ public partial class ChatView : ContentView
                     Data = prepared.Data,
                     ContentType = prepared.ContentType,
                     MessageKind = kind,
+                    DurationMs = durationMs,
                     IsOnce = isOnce,
                     Caption = albumIndex == 0 || CaptionAllItems ? normalizedCaption : null,
                     AlbumId = isAlbum ? albumId : null,
@@ -2450,7 +2462,8 @@ public partial class ChatView : ContentView
                         replyToFileName: item.ReplyToFileName,
                         replyToSender: item.ReplyToSender,
                         caption: item.Caption,
-                        isOnce: item.IsOnce);
+                        isOnce: item.IsOnce,
+                        durationMs: item.DurationMs);
 
                     item.Progress = 100;
                     item.Status = Loc.T("set_036", "Готово");
@@ -4530,6 +4543,13 @@ public partial class ChatView : ContentView
             }
             else
             {
+                var duration = _voicePlayer.DurationSeconds;
+                if (duration > 0 && _voicePlayer.PositionSeconds >= duration - 0.25)
+                {
+                    _voicePlayer.SeekSeconds(0);
+                    message.UpdatePlayback(0, duration);
+                }
+
                 _voicePlayer.Play();
                 message.IsPlaying = true;
                 StartVoiceProgressTimer(message);
@@ -4569,7 +4589,9 @@ public partial class ChatView : ContentView
                 ?? throw new InvalidOperationException(Loc.T("rs_023", "Воспроизведение не поддерживается на этой платформе."));
 
             await player.OpenAsync(path);
+            player.PlaybackRate = VoicePlaybackSpeed.Current;
             message.UpdatePlayback(0, player.DurationSeconds);
+            message.UpdatePlaybackSpeed();
 
             player.Completed += (_, _) =>
                 MainThread.BeginInvokeOnMainThread(StopVoicePlayback);
@@ -4647,9 +4669,19 @@ public partial class ChatView : ContentView
 
     private void OnVoiceProgressTapped(object sender, TappedEventArgs e)
     {
+        if (sender is View view && e.GetPosition(view) is { } point)
+        {
+            SeekVoice(view, point.X / Math.Max(1, view.Width));
+        }
+    }
+
+    private void OnVoiceSeekRequested(object? sender, VoiceSeekEventArgs e) =>
+        SeekVoice(sender as View, e.Ratio);
+
+    private void SeekVoice(View? view, double ratio)
+    {
 #if ANDROID || WINDOWS
-        if (sender is not View view ||
-            view.BindingContext is not MessageVm message ||
+        if (view?.BindingContext is not MessageVm message ||
             _voicePlayer is null ||
             _voicePlayingMessageId != message.Id)
         {
@@ -4657,23 +4689,31 @@ public partial class ChatView : ContentView
         }
 
         var duration = _voicePlayer.DurationSeconds;
-        if (duration <= 0 || view.Width <= 0)
+        if (duration <= 0)
         {
             return;
         }
 
-        var point = e.GetPosition(view);
-        if (point is null)
-        {
-            return;
-        }
-
-        // Перемотка по координате касания относительно ширины аудиодорожки.
-        var ratio = Math.Clamp(point.Value.X / view.Width, 0, 1);
-        var position = ratio * duration;
+        var position = Math.Clamp(ratio, 0, 1) * duration;
         _voicePlayer.SeekSeconds(position);
         message.UpdatePlayback(position, duration);
+#else
+        _ = view;
+        _ = ratio;
 #endif
+    }
+
+    private void OnVoiceSpeedClicked(object? sender, EventArgs e)
+    {
+        var message = (sender as Element)?.BindingContext as MessageVm;
+        var rate = VoicePlaybackSpeed.Next();
+        if (_voicePlayer is not null &&
+            message is not null &&
+            _voicePlayingMessageId == message.Id)
+        {
+            _voicePlayer.PlaybackRate = rate;
+        }
+        message?.UpdatePlaybackSpeed();
     }
 
     private async void OnPlayVideoCircleClicked(object sender, EventArgs e)
@@ -5356,7 +5396,7 @@ public partial class ChatView : ContentView
     private static string Shorten(string text, int maxLength) =>
         text.Length <= maxLength ? text : text[..maxLength] + "…";
 
-    private async Task<(byte[] Data, string ContentType)?> RecordVoiceMessageAsync(Page page)
+    private async Task<(byte[] Data, string ContentType, long DurationMs)?> RecordVoiceMessageAsync(Page page)
     {
 #if WINDOWS
         if (!await WindowsRecording.EnsureMicrophoneAllowedAsync(page))
@@ -5532,7 +5572,7 @@ public partial class ChatView : ContentView
         {
             var data = await File.ReadAllBytesAsync(path);
             DeleteQuietly(path);
-            return (data, "audio/mp4");
+            return (data, "audio/mp4", _audioRecorder.LastDurationMs);
         }
         catch (Exception ex)
         {
