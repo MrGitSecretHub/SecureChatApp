@@ -441,6 +441,22 @@ public sealed class ApiException : Exception
         return await ReadAsync<IReadOnlyList<AvatarHistoryEntryDto>>(response, cancellationToken);
     }
 
+    /// <summary>Удаляет запись из истории аватаров текущего пользователя.</summary>
+    public async Task DeleteAvatarHistoryEntryAsync(
+        string serverUrl,
+        string token,
+        string entryId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BuildUri(serverUrl, $"api/users/me/avatar-history/{Uri.EscapeDataString(entryId)}"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
     /// <summary>Свой случайный ntfy-topic для push-уведомлений.</summary>
     public async Task<string> GetPushTopicAsync(
         string serverUrl,

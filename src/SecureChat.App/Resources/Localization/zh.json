@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "无法打开图片。",
   "avatar_history_title": "头像历史",
   "avatar_history_empty": "尚无已保存的头像。",
-  "avatar_viewer_counter": "第 {0} 张，共 {1} 张"
+  "avatar_viewer_counter": "第 {0} 张，共 {1} 张",
+  "avatar_menu_more": "更多",
+  "avatar_menu_new_sticker": "创建新贴纸",
+  "avatar_menu_save_as": "另存为...",
+  "avatar_copy_done": "图片已复制到剪贴板",
+  "avatar_copy_failed": "无法复制图片：{0}",
+  "avatar_sticker_created": "贴纸已添加到你的贴纸包",
+  "avatar_sticker_failed": "无法创建贴纸：{0}",
+  "avatar_delete_confirm": "从历史记录中删除此头像？此操作无法撤销。",
+  "avatar_delete_current": "无法从历史记录中删除当前头像。请先设置新头像。",
+  "avatar_delete_failed": "无法删除头像：{0}",
+  "avatar_delete_unavailable": "服务器不支持从历史记录中删除头像。"
 }

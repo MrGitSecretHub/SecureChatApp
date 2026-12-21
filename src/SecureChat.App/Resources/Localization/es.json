@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "No se pudo abrir la imagen.",
   "avatar_history_title": "Historial de avatares",
   "avatar_history_empty": "Aún no hay avatares guardados.",
-  "avatar_viewer_counter": "Foto {0} de {1}"
+  "avatar_viewer_counter": "Foto {0} de {1}",
+  "avatar_menu_more": "Más",
+  "avatar_menu_new_sticker": "Crear nuevo sticker",
+  "avatar_menu_save_as": "Guardar como...",
+  "avatar_copy_done": "Imagen copiada al portapapeles",
+  "avatar_copy_failed": "No se pudo copiar la imagen: {0}",
+  "avatar_sticker_created": "Sticker añadido a tu paquete",
+  "avatar_sticker_failed": "No se pudo crear el sticker: {0}",
+  "avatar_delete_confirm": "¿Eliminar este avatar del historial? No se puede deshacer.",
+  "avatar_delete_current": "El avatar actual no se puede eliminar del historial. Primero establece un avatar nuevo.",
+  "avatar_delete_failed": "No se pudo eliminar el avatar: {0}",
+  "avatar_delete_unavailable": "El servidor no admite eliminar avatares del historial."
 }

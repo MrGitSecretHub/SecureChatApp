@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "Bild konnte nicht geöffnet werden.",
   "avatar_history_title": "Avatar-Verlauf",
   "avatar_history_empty": "Noch keine gespeicherten Avatare.",
-  "avatar_viewer_counter": "Foto {0} von {1}"
+  "avatar_viewer_counter": "Foto {0} von {1}",
+  "avatar_menu_more": "Mehr",
+  "avatar_menu_new_sticker": "Neuen Sticker erstellen",
+  "avatar_menu_save_as": "Speichern unter...",
+  "avatar_copy_done": "Bild in die Zwischenablage kopiert",
+  "avatar_copy_failed": "Bild konnte nicht kopiert werden: {0}",
+  "avatar_sticker_created": "Sticker zu deinem Paket hinzugefügt",
+  "avatar_sticker_failed": "Sticker konnte nicht erstellt werden: {0}",
+  "avatar_delete_confirm": "Diesen Avatar aus dem Verlauf löschen? Dies kann nicht rückgängig gemacht werden.",
+  "avatar_delete_current": "Der aktuelle Avatar kann nicht aus dem Verlauf gelöscht werden. Legen Sie zuerst einen neuen Avatar fest.",
+  "avatar_delete_failed": "Avatar konnte nicht gelöscht werden: {0}",
+  "avatar_delete_unavailable": "Der Server unterstützt das Löschen von Avataren aus dem Verlauf nicht."
 }

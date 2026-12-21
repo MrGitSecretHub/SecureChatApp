@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "Не удалось открыть изображение.",
   "avatar_history_title": "История аватаров",
   "avatar_history_empty": "Сохранённых аватаров пока нет.",
-  "avatar_viewer_counter": "Фотография {0} из {1}"
+  "avatar_viewer_counter": "Фотография {0} из {1}",
+  "avatar_menu_more": "Ещё",
+  "avatar_menu_new_sticker": "Создать новый стикер",
+  "avatar_menu_save_as": "Сохранить как...",
+  "avatar_copy_done": "Изображение скопировано в буфер обмена",
+  "avatar_copy_failed": "Не удалось скопировать изображение: {0}",
+  "avatar_sticker_created": "Стикер добавлен в ваш набор",
+  "avatar_sticker_failed": "Не удалось создать стикер: {0}",
+  "avatar_delete_confirm": "Удалить этот аватар из истории? Отменить действие нельзя.",
+  "avatar_delete_current": "Текущий аватар нельзя удалить из истории. Сначала установите новый аватар.",
+  "avatar_delete_failed": "Не удалось удалить аватар: {0}",
+  "avatar_delete_unavailable": "Сервер не поддерживает удаление аватаров из истории."
 }

@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "छवि नहीं खोल सके।",
   "avatar_history_title": "अवतार इतिहास",
   "avatar_history_empty": "अभी तक कोई सहेजा गया अवतार नहीं।",
-  "avatar_viewer_counter": "फ़ोटो {0} / {1}"
+  "avatar_viewer_counter": "फ़ोटो {0} / {1}",
+  "avatar_menu_more": "अधिक",
+  "avatar_menu_new_sticker": "नया स्टिकर बनाएँ",
+  "avatar_menu_save_as": "इस रूप में सहेजें...",
+  "avatar_copy_done": "छवि क्लिपबोर्ड पर कॉपी की गई",
+  "avatar_copy_failed": "छवि कॉपी नहीं हो सकी: {0}",
+  "avatar_sticker_created": "स्टिकर आपके पैक में जोड़ा गया",
+  "avatar_sticker_failed": "स्टिकर नहीं बन सका: {0}",
+  "avatar_delete_confirm": "इस अवतार को इतिहास से हटाएँ? इसे पूर्ववत नहीं किया जा सकता।",
+  "avatar_delete_current": "वर्तमान अवतार को इतिहास से नहीं हटाया जा सकता। पहले नया अवतार सेट करें।",
+  "avatar_delete_failed": "अवतार नहीं हटाया जा सका: {0}",
+  "avatar_delete_unavailable": "सर्वर इतिहास से अवतार हटाने का समर्थन नहीं करता।"
 }

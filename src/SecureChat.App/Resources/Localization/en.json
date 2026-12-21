@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "Could not open the image.",
   "avatar_history_title": "Avatar history",
   "avatar_history_empty": "No saved avatars yet.",
-  "avatar_viewer_counter": "Photo {0} of {1}"
+  "avatar_viewer_counter": "Photo {0} of {1}",
+  "avatar_menu_more": "More",
+  "avatar_menu_new_sticker": "Create new sticker",
+  "avatar_menu_save_as": "Save as...",
+  "avatar_copy_done": "Image copied to clipboard",
+  "avatar_copy_failed": "Could not copy image: {0}",
+  "avatar_sticker_created": "Sticker added to your pack",
+  "avatar_sticker_failed": "Could not create sticker: {0}",
+  "avatar_delete_confirm": "Delete this avatar from history? This cannot be undone.",
+  "avatar_delete_current": "The current avatar cannot be deleted from history. Set a new avatar first.",
+  "avatar_delete_failed": "Could not delete avatar: {0}",
+  "avatar_delete_unavailable": "The server does not support deleting avatars from history."
 }

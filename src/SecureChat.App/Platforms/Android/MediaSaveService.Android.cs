@@ -5,6 +5,9 @@ namespace SecureChat.App.Services;
 
 public sealed partial class MediaSaveService
 {
+    private partial Task<string?> SaveAsCoreAsync(string fileName, string contentType, byte[] bytes) =>
+        SaveCoreAsync(fileName, contentType, bytes);
+
     // Стандартные колонки MediaStore (в .NET Android нет констант-обёрток).
     private const string ColumnDisplayName = "display_name";
     private const string ColumnMimeType = "mime_type";

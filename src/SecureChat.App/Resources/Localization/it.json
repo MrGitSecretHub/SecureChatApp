@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "Impossibile aprire l'immagine.",
   "avatar_history_title": "Cronologia avatar",
   "avatar_history_empty": "Nessun avatar salvato finora.",
-  "avatar_viewer_counter": "Foto {0} di {1}"
+  "avatar_viewer_counter": "Foto {0} di {1}",
+  "avatar_menu_more": "Altro",
+  "avatar_menu_new_sticker": "Crea nuovo sticker",
+  "avatar_menu_save_as": "Salva come...",
+  "avatar_copy_done": "Immagine copiata negli appunti",
+  "avatar_copy_failed": "Impossibile copiare l'immagine: {0}",
+  "avatar_sticker_created": "Sticker aggiunto al tuo pacchetto",
+  "avatar_sticker_failed": "Impossibile creare lo sticker: {0}",
+  "avatar_delete_confirm": "Eliminare questo avatar dalla cronologia? L'operazione non può essere annullata.",
+  "avatar_delete_current": "L'avatar attuale non può essere eliminato dalla cronologia. Imposta prima un nuovo avatar.",
+  "avatar_delete_failed": "Impossibile eliminare l'avatar: {0}",
+  "avatar_delete_unavailable": "Il server non supporta l'eliminazione degli avatar dalla cronologia."
 }

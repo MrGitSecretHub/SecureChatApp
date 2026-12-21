@@ -170,6 +170,62 @@ public sealed class ProfileTagTests : IAsyncLifetime
         Assert.Single(hub.Proxy.Calls);
     }
 
+    [Fact]
+    public async Task AvatarHistory_EntriesHaveIds_AndOnlyOldOnesCanBeDeleted()
+    {
+        var alice = await CreateUserAsync("alice");
+        await _repository.UpdateProfileAsync(
+            alice.Id, "Алиса", string.Empty, "avatar-old", "Онлайн");
+        await _repository.UpdateProfileAsync(
+            alice.Id, "Алиса", string.Empty, "avatar-new", "Онлайн");
+
+        var entries = await _repository.GetAvatarHistoryEntriesAsync(alice.Id);
+        Assert.Equal(2, entries.Count);
+        Assert.All(entries, entry =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(entry.Id));
+            Assert.True(entry.CreatedAtUnixMs > 0);
+        });
+
+        var current = entries.Single(entry => entry.Base64 == "avatar-new");
+        Assert.False(await _repository.DeleteAvatarHistoryEntryAsync(alice.Id, current.Id));
+
+        var old = entries.Single(entry => entry.Base64 == "avatar-old");
+        Assert.True(await _repository.DeleteAvatarHistoryEntryAsync(alice.Id, old.Id));
+
+        var remaining = await _repository.GetAvatarHistoryEntriesAsync(alice.Id);
+        var only = Assert.Single(remaining);
+        Assert.Equal("avatar-new", only.Base64);
+    }
+
+    [Fact]
+    public async Task UsersController_DeletesOwnHistoryEntry_ButRejectsCurrentAndForeign()
+    {
+        var alice = await CreateUserAsync("alice");
+        var bob = await CreateUserAsync("bob");
+        await _repository.UpdateProfileAsync(
+            alice.Id, "Алиса", string.Empty, "avatar-old", "Онлайн");
+        await _repository.UpdateProfileAsync(
+            alice.Id, "Алиса", string.Empty, "avatar-new", "Онлайн");
+
+        var entries = await _repository.GetAvatarHistoryEntriesAsync(alice.Id);
+        var old = entries.Single(entry => entry.Base64 == "avatar-old");
+        var current = entries.Single(entry => entry.Base64 == "avatar-new");
+
+        var bobController = NewController(bob.Id);
+        Assert.IsType<NotFoundObjectResult>(
+            await bobController.DeleteAvatarHistoryEntry(old.Id, CancellationToken.None));
+
+        var aliceController = NewController(alice.Id);
+        Assert.IsType<NotFoundObjectResult>(
+            await aliceController.DeleteAvatarHistoryEntry(current.Id, CancellationToken.None));
+        Assert.IsType<NoContentResult>(
+            await aliceController.DeleteAvatarHistoryEntry(old.Id, CancellationToken.None));
+
+        var remaining = await _repository.GetAvatarHistoryEntriesAsync(alice.Id);
+        Assert.Equal(current.Id, Assert.Single(remaining).Id);
+    }
+
     /// <summary>Фейковый IHubContext для проверки широковещательных событий без сети.</summary>
     private sealed class FakeHubContext : IHubContext<ChatHub>
     {

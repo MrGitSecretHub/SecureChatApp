@@ -91,6 +91,34 @@ public sealed class UsersController : ControllerBase
         return Ok(history);
     }
 
+    [HttpDelete("me/avatar-history/{entryId}")]
+    public async Task<IActionResult> DeleteAvatarHistoryEntry(
+        string entryId,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized();
+        }
+
+        if (string.IsNullOrWhiteSpace(entryId) || entryId.Length > 128)
+        {
+            return BadRequest(new ApiError { Error = "Некорректный идентификатор записи." });
+        }
+
+        var deleted = await _repository.DeleteAvatarHistoryEntryAsync(
+            userId,
+            entryId,
+            cancellationToken);
+        return deleted
+            ? NoContent()
+            : NotFound(new ApiError
+            {
+                Error = "Запись не найдена или является текущим аватаром."
+            });
+    }
+
     [HttpGet("contacts")]
     public async Task<IActionResult> Contacts(CancellationToken cancellationToken)
     {

@@ -1010,7 +1010,8 @@ public partial class SettingsPage : ContentPage
                     .Where(item => !string.IsNullOrWhiteSpace(item.Base64))
                     .Select(item => new SecureChat.App.Views.AvatarViewerItem(
                         item.Base64,
-                        item.CreatedAtUnixMs)));
+                        item.CreatedAtUnixMs,
+                        item.Id)));
                 historyLoaded = true;
             }
             catch
@@ -1061,7 +1062,11 @@ public partial class SettingsPage : ContentPage
                     ? _session.Username
                     : _session.Tag);
             await Navigation.PushAsync(
-                new SecureChat.App.Views.AvatarViewerPage(avatars, 0, ownerLabel));
+                new SecureChat.App.Views.AvatarViewerPage(
+                    avatars,
+                    0,
+                    ownerLabel,
+                    DeleteAvatarHistoryEntryAsync));
         }
         catch (Exception ex)
         {
@@ -1073,6 +1078,45 @@ public partial class SettingsPage : ContentPage
         finally
         {
             AvatarHistoryButton.IsEnabled = true;
+        }
+    }
+
+    private async Task DeleteAvatarHistoryEntryAsync(SecureChat.App.Views.AvatarViewerItem item)
+    {
+        var current = _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(item.Base64) &&
+            string.Equals(item.Base64, current, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                Loc.T("avatar_delete_current",
+                    "Текущий аватар нельзя удалить из истории. Сначала установите новый аватар."));
+        }
+
+        if (string.IsNullOrWhiteSpace(item.Id))
+        {
+            throw new InvalidOperationException(
+                Loc.T("avatar_delete_unavailable",
+                    "Сервер не поддерживает удаление аватаров из истории."));
+        }
+
+        if (!_session.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Token))
+        {
+            throw new InvalidOperationException(
+                Loc.T("uc_052", "Нет подключения к серверу — данные профиля недоступны."));
+        }
+
+        try
+        {
+            await _apiClient.DeleteAvatarHistoryEntryAsync(
+                _session.ServerUrl,
+                _session.Token,
+                item.Id);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(string.Format(
+                Loc.T("avatar_delete_failed", "Не удалось удалить аватар: {0}"),
+                ex.Message));
         }
     }
 

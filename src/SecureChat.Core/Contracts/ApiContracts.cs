@@ -102,6 +102,7 @@ public sealed class UpdateProfileRequest
 
 public sealed class AvatarHistoryEntryDto
 {
+    public string Id { get; set; } = string.Empty;
     public string Base64 { get; set; } = string.Empty;
     public long CreatedAtUnixMs { get; set; }
 }

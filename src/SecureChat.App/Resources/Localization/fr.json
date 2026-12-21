@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "Impossible d’ouvrir l’image.",
   "avatar_history_title": "Historique des avatars",
   "avatar_history_empty": "Aucun avatar enregistré pour l’instant.",
-  "avatar_viewer_counter": "Photo {0} sur {1}"
+  "avatar_viewer_counter": "Photo {0} sur {1}",
+  "avatar_menu_more": "Plus",
+  "avatar_menu_new_sticker": "Créer un nouveau sticker",
+  "avatar_menu_save_as": "Enregistrer sous...",
+  "avatar_copy_done": "Image copiée dans le presse-papiers",
+  "avatar_copy_failed": "Impossible de copier l'image : {0}",
+  "avatar_sticker_created": "Sticker ajouté à votre pack",
+  "avatar_sticker_failed": "Impossible de créer le sticker : {0}",
+  "avatar_delete_confirm": "Supprimer cet avatar de l'historique ? Cette action est irréversible.",
+  "avatar_delete_current": "L'avatar actuel ne peut pas être supprimé de l'historique. Définissez d'abord un nouvel avatar.",
+  "avatar_delete_failed": "Impossible de supprimer l'avatar : {0}",
+  "avatar_delete_unavailable": "Le serveur ne prend pas en charge la suppression des avatars de l'historique."
 }

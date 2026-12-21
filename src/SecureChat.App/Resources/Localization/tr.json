@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "Görsel açılamadı.",
   "avatar_history_title": "Avatar geçmişi",
   "avatar_history_empty": "Henüz kayıtlı avatar yok.",
-  "avatar_viewer_counter": "Fotoğraf {0} / {1}"
+  "avatar_viewer_counter": "Fotoğraf {0} / {1}",
+  "avatar_menu_more": "Daha fazla",
+  "avatar_menu_new_sticker": "Yeni çıkartma oluştur",
+  "avatar_menu_save_as": "Farklı kaydet...",
+  "avatar_copy_done": "Görsel panoya kopyalandı",
+  "avatar_copy_failed": "Görsel kopyalanamadı: {0}",
+  "avatar_sticker_created": "Çıkartma paketinize eklendi",
+  "avatar_sticker_failed": "Çıkartma oluşturulamadı: {0}",
+  "avatar_delete_confirm": "Bu avatar geçmişten silinsin mi? Bu işlem geri alınamaz.",
+  "avatar_delete_current": "Mevcut avatar geçmişten silinemez. Önce yeni bir avatar ayarlayın.",
+  "avatar_delete_failed": "Avatar silinemedi: {0}",
+  "avatar_delete_unavailable": "Sunucu avatarları geçmişten silmeyi desteklemiyor."
 }

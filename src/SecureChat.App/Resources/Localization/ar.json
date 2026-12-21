@@ -1491,5 +1491,16 @@
   "avatar_crop_failed": "تعذر فتح الصورة.",
   "avatar_history_title": "سجل الصور الرمزية",
   "avatar_history_empty": "لا توجد صور رمزية محفوظة بعد.",
-  "avatar_viewer_counter": "الصورة {0} من {1}"
+  "avatar_viewer_counter": "الصورة {0} من {1}",
+  "avatar_menu_more": "المزيد",
+  "avatar_menu_new_sticker": "إنشاء ملصق جديد",
+  "avatar_menu_save_as": "حفظ باسم...",
+  "avatar_copy_done": "تم نسخ الصورة إلى الحافظة",
+  "avatar_copy_failed": "تعذر نسخ الصورة: {0}",
+  "avatar_sticker_created": "تمت إضافة الملصق إلى حزمتك",
+  "avatar_sticker_failed": "تعذر إنشاء الملصق: {0}",
+  "avatar_delete_confirm": "حذف هذه الصورة الرمزية من السجل؟ لا يمكن التراجع عن هذا الإجراء.",
+  "avatar_delete_current": "لا يمكن حذف الصورة الرمزية الحالية من السجل. عيّن صورة رمزية جديدة أولاً.",
+  "avatar_delete_failed": "تعذر حذف الصورة الرمزية: {0}",
+  "avatar_delete_unavailable": "لا يدعم الخادم حذف الصور الرمزية من السجل."
 }

@@ -926,7 +926,7 @@ public sealed class ChatRepository
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Base64, CreatedAt FROM AvatarHistory
+            SELECT Id, Base64, CreatedAt FROM AvatarHistory
             WHERE UserId = $user
             ORDER BY CreatedAt DESC
             LIMIT 30;
@@ -936,7 +936,7 @@ public sealed class ChatRepository
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            var createdRaw = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+            var createdRaw = reader.IsDBNull(2) ? string.Empty : reader.GetString(2);
             var createdMs = DateTimeOffset.TryParse(
                 createdRaw,
                 System.Globalization.CultureInfo.InvariantCulture,
@@ -946,11 +946,48 @@ public sealed class ChatRepository
                 : 0;
             result.Add(new AvatarHistoryEntryDto
             {
-                Base64 = reader.GetString(0),
+                Id = reader.IsDBNull(0) ? string.Empty : reader.GetString(0),
+                Base64 = reader.GetString(1),
                 CreatedAtUnixMs = createdMs
             });
         }
         return result;
+    }
+
+    /// <summary>
+    /// Удаляет запись истории аватаров пользователя. Текущий аватар профиля
+    /// защищён от удаления на уровне запроса.
+    /// </summary>
+    public async Task<bool> DeleteAvatarHistoryEntryAsync(
+        string userId,
+        string entryId,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(entryId))
+        {
+            return false;
+        }
+
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                DELETE FROM AvatarHistory
+                WHERE Id = $id
+                  AND UserId = $user
+                  AND Base64 <> COALESCE((SELECT AvatarBase64 FROM Users WHERE Id = $user), '');
+                """;
+            command.Parameters.AddWithValue("$id", entryId);
+            command.Parameters.AddWithValue("$user", userId);
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     /// <summary>Фиксирует время последнего выхода в сеть.</summary>
