@@ -1490,5 +1490,6 @@
   "avatar_crop_apply": "Uygula",
   "avatar_crop_failed": "Görsel açılamadı.",
   "avatar_history_title": "Avatar geçmişi",
-  "avatar_history_empty": "Henüz kayıtlı avatar yok."
+  "avatar_history_empty": "Henüz kayıtlı avatar yok.",
+  "avatar_viewer_counter": "Fotoğraf {0} / {1}"
 }

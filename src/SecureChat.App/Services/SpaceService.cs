@@ -124,6 +124,9 @@ public sealed class SpaceService
     public event Action<string, string>? SpaceMessageDeleted;
     public event Action<TopicDto>? TopicCreated;
 
+    /// <summary>Настройки/аватар пространства изменены — обновляем шапку и списки на лету.</summary>
+    public event Action<SpaceDto>? SpaceUpdated;
+
     /// <summary>Тему переименовали, закрыли или переставили.</summary>
     public event Action<TopicDto>? TopicUpdated;
 
@@ -159,6 +162,16 @@ public sealed class SpaceService
         connection.On<SpaceMessageDto>(
             "SpaceMessage",
             message => SpaceMessageReceived?.Invoke(message));
+
+        connection.On<SpaceDto>(
+            "SpaceUpdated",
+            space =>
+            {
+                if (space is not null && !string.IsNullOrWhiteSpace(space.Id))
+                {
+                    SpaceUpdated?.Invoke(space);
+                }
+            });
 
         connection.On<SpaceMessageDto>(
             "SpaceMessageUpdated",
@@ -1303,7 +1316,14 @@ public sealed class SpaceService
             CallsEnabled = callsEnabled
         }, cancellationToken);
         if (tcpUpdate.HasValue)
-            return tcpUpdate.Value.Deserialize<SpaceDto>(ChatJson.Options);
+        {
+            var tcpResult = tcpUpdate.Value.Deserialize<SpaceDto>(ChatJson.Options);
+            if (tcpResult is not null)
+            {
+                SpaceUpdated?.Invoke(tcpResult);
+            }
+            return tcpResult;
+        }
 
         var request = new UpdateSpaceRequest
         {
@@ -1317,7 +1337,12 @@ public sealed class SpaceService
             CallsEnabled = callsEnabled
         };
 
-        return await connection.InvokeAsync<SpaceDto?>("UpdateSpace", request, cancellationToken);
+        var updated = await connection.InvokeAsync<SpaceDto?>("UpdateSpace", request, cancellationToken);
+        if (updated is not null)
+        {
+            SpaceUpdated?.Invoke(updated);
+        }
+        return updated;
     }
 
     /// <summary>Меняет роль участника и/или право писать (null — оставить как есть).</summary>
@@ -1665,6 +1690,18 @@ public sealed class SpaceService
                 InvalidateSpaceKey(spaceId);
                 SpaceKeyRotated?.Invoke(spaceId);
             }
+        }
+        else if (type == "spaceUpdated" && payload.HasValue)
+        {
+            try
+            {
+                var space = payload.Value.Deserialize<SpaceDto>(ChatJson.Options);
+                if (space is not null && !string.IsNullOrWhiteSpace(space.Id))
+                {
+                    SpaceUpdated?.Invoke(space);
+                }
+            }
+            catch (JsonException) { }
         }
         else if (type == "topicUpdated" && payload.HasValue)
         {

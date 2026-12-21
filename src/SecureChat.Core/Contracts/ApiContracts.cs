@@ -100,6 +100,12 @@ public sealed class UpdateProfileRequest
     public long? StatusExpiresAtUnixMs { get; set; }
 }
 
+public sealed class AvatarHistoryEntryDto
+{
+    public string Base64 { get; set; } = string.Empty;
+    public long CreatedAtUnixMs { get; set; }
+}
+
 public sealed class ApiError
 {
     public required string Error { get; set; }

@@ -1490,5 +1490,6 @@
   "avatar_crop_apply": "Применить",
   "avatar_crop_failed": "Не удалось открыть изображение.",
   "avatar_history_title": "История аватаров",
-  "avatar_history_empty": "Сохранённых аватаров пока нет."
+  "avatar_history_empty": "Сохранённых аватаров пока нет.",
+  "avatar_viewer_counter": "Фотография {0} из {1}"
 }

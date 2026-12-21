@@ -1490,5 +1490,6 @@
   "avatar_crop_apply": "应用",
   "avatar_crop_failed": "无法打开图片。",
   "avatar_history_title": "头像历史",
-  "avatar_history_empty": "尚无已保存的头像。"
+  "avatar_history_empty": "尚无已保存的头像。",
+  "avatar_viewer_counter": "第 {0} 张，共 {1} 张"
 }

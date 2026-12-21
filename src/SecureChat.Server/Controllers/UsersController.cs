@@ -80,6 +80,17 @@ public sealed class UsersController : ControllerBase
         return Ok(history);
     }
 
+    [HttpGet("{username}/avatar-history")]
+    public async Task<IActionResult> AvatarHistoryWithDates(
+        string username,
+        CancellationToken cancellationToken)
+    {
+        var user = await _repository.GetUserByUsernameAsync(username, cancellationToken);
+        if (user is null) return NotFound();
+        var history = await _repository.GetAvatarHistoryEntriesAsync(user.Id, cancellationToken);
+        return Ok(history);
+    }
+
     [HttpGet("contacts")]
     public async Task<IActionResult> Contacts(CancellationToken cancellationToken)
     {

@@ -8,16 +8,17 @@ public sealed class ServerVersionTests
     public void ReportsSemanticVersionFromAssembly()
     {
         Assert.Matches(@"^\d+\.\d+\.\d+$", ServerVersion.Current);
-        Assert.Equal("3.11.0", ServerVersion.Current);
+        Assert.Equal("3.12.0", ServerVersion.Current);
         Assert.Matches(@"^\d+\.\d+\.\d+$", ServerVersion.MinClientVersion);
     }
 
     [Theory]
-    [InlineData("3.17.1", true)]
-    [InlineData("v3.17.1", true)]
-    [InlineData("3.17.2", true)]
+    [InlineData("3.17.4", true)]
+    [InlineData("v3.17.4", true)]
+    [InlineData("3.17.5", true)]
     [InlineData("3.18.0", true)]
-    [InlineData("3.17.0", false)]
+    [InlineData("3.17.3", false)]
+    [InlineData("3.17.1", false)]
     [InlineData("3.16.0", false)]
     [InlineData("", false)]
     [InlineData(null, false)]

@@ -1490,5 +1490,6 @@
   "avatar_crop_apply": "تطبيق",
   "avatar_crop_failed": "تعذر فتح الصورة.",
   "avatar_history_title": "سجل الصور الرمزية",
-  "avatar_history_empty": "لا توجد صور رمزية محفوظة بعد."
+  "avatar_history_empty": "لا توجد صور رمزية محفوظة بعد.",
+  "avatar_viewer_counter": "الصورة {0} من {1}"
 }

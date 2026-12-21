@@ -416,6 +416,31 @@ public sealed class ApiException : Exception
         return await ReadAsync<IReadOnlyList<string>>(response, cancellationToken);
     }
 
+    /// <summary>История аватаров с датами (новые сначала); для старых серверов — fallback без дат.</summary>
+    public async Task<IReadOnlyList<AvatarHistoryEntryDto>> GetAvatarHistoryEntriesAsync(
+        string serverUrl,
+        string token,
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, $"api/users/{Uri.EscapeDataString(username)}/avatar-history"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            var legacy = await GetAvatarHistoryAsync(serverUrl, token, username, cancellationToken);
+            return legacy
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => new AvatarHistoryEntryDto { Base64 = item })
+                .ToList();
+        }
+
+        return await ReadAsync<IReadOnlyList<AvatarHistoryEntryDto>>(response, cancellationToken);
+    }
+
     /// <summary>Свой случайный ntfy-topic для push-уведомлений.</summary>
     public async Task<string> GetPushTopicAsync(
         string serverUrl,

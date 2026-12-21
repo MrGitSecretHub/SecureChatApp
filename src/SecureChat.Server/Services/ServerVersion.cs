@@ -8,7 +8,7 @@ namespace SecureChat.Server.Services;
 public static class ServerVersion
 {
     /// <summary>Минимальная версия клиента с исправленной проверкой версии и фоновыми звонками.</summary>
-    public const string MinClientVersion = "3.17.1";
+    public const string MinClientVersion = "3.17.4";
 
     public static string Current { get; } = ResolveCurrent();
 

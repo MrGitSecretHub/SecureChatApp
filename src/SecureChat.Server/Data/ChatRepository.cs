@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Data.Sqlite;
+using SecureChat.Core.Contracts;
 
 namespace SecureChat.Server.Data;
 
@@ -913,6 +914,42 @@ public sealed class ChatRepository
         var result = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken)) result.Add(reader.GetString(0));
+        return result;
+    }
+
+    /// <summary>История аватаров с датами (новые сначала).</summary>
+    public async Task<IReadOnlyList<AvatarHistoryEntryDto>> GetAvatarHistoryEntriesAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT Base64, CreatedAt FROM AvatarHistory
+            WHERE UserId = $user
+            ORDER BY CreatedAt DESC
+            LIMIT 30;
+            """;
+        command.Parameters.AddWithValue("$user", userId);
+        var result = new List<AvatarHistoryEntryDto>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var createdRaw = reader.IsDBNull(1) ? string.Empty : reader.GetString(1);
+            var createdMs = DateTimeOffset.TryParse(
+                createdRaw,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.RoundtripKind,
+                out var parsed)
+                ? parsed.ToUnixTimeMilliseconds()
+                : 0;
+            result.Add(new AvatarHistoryEntryDto
+            {
+                Base64 = reader.GetString(0),
+                CreatedAtUnixMs = createdMs
+            });
+        }
         return result;
     }
 

@@ -998,15 +998,19 @@ public partial class SettingsPage : ContentPage
         AvatarHistoryButton.IsEnabled = false;
         try
         {
-            var avatars = new List<string>();
+            var avatars = new List<SecureChat.App.Views.AvatarViewerItem>();
             var historyLoaded = false;
             try
             {
-                var history = await _apiClient.GetAvatarHistoryAsync(
+                var history = await _apiClient.GetAvatarHistoryEntriesAsync(
                     _session.ServerUrl,
                     _session.Token,
                     _session.Username);
-                avatars.AddRange(history.Where(item => !string.IsNullOrWhiteSpace(item)));
+                avatars.AddRange(history
+                    .Where(item => !string.IsNullOrWhiteSpace(item.Base64))
+                    .Select(item => new SecureChat.App.Views.AvatarViewerItem(
+                        item.Base64,
+                        item.CreatedAtUnixMs)));
                 historyLoaded = true;
             }
             catch
@@ -1017,8 +1021,18 @@ public partial class SettingsPage : ContentPage
             var current = _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty;
             if (!string.IsNullOrWhiteSpace(current))
             {
-                avatars.RemoveAll(item => string.Equals(item, current, StringComparison.Ordinal));
-                avatars.Insert(0, current);
+                var existingIndex = avatars.FindIndex(item =>
+                    string.Equals(item.Base64, current, StringComparison.Ordinal));
+                if (existingIndex >= 0)
+                {
+                    var existing = avatars[existingIndex];
+                    avatars.RemoveAt(existingIndex);
+                    avatars.Insert(0, existing);
+                }
+                else
+                {
+                    avatars.Insert(0, new SecureChat.App.Views.AvatarViewerItem(current));
+                }
             }
 
             if (avatars.Count == 0)
@@ -1041,7 +1055,13 @@ public partial class SettingsPage : ContentPage
                 return;
             }
 
-            await Navigation.PushAsync(new SecureChat.App.Views.AvatarViewerPage(avatars, 0));
+            var ownerLabel = !string.IsNullOrWhiteSpace(_session.Nickname)
+                ? _session.Nickname
+                : "@" + (string.IsNullOrWhiteSpace(_session.Tag)
+                    ? _session.Username
+                    : _session.Tag);
+            await Navigation.PushAsync(
+                new SecureChat.App.Views.AvatarViewerPage(avatars, 0, ownerLabel));
         }
         catch (Exception ex)
         {

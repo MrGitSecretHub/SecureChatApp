@@ -109,11 +109,22 @@ public sealed class GroupsPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        _spaces.Subscribe();
+        _spaces.SpaceUpdated += OnSpaceUpdated;
         if (DateTime.UtcNow - _lastLoadUtc > TimeSpan.FromSeconds(45))
         {
             _ = LoadAsync();
         }
     }
+
+    protected override void OnDisappearing()
+    {
+        _spaces.SpaceUpdated -= OnSpaceUpdated;
+        base.OnDisappearing();
+    }
+
+    private void OnSpaceUpdated(SpaceDto space) =>
+        MainThread.BeginInvokeOnMainThread(() => _ = LoadAsync());
 
     private static string TypeLabel(string type) => type switch
     {
@@ -154,7 +165,8 @@ public sealed class GroupsPage : ContentPage
             var signature = _typeFilter + "|" + string.Join("|", groups.Select(group =>
             {
                 unreadBySpace.TryGetValue(group.Id, out var unread);
-                return $"{group.Id}:{group.Name}:{group.MemberCount}:{group.LastMessageAtUnixMs}:{unread}";
+                var avatar = group.AvatarBase64 ?? string.Empty;
+                return $"{group.Id}:{group.Name}:{group.MemberCount}:{group.LastMessageAtUnixMs}:{unread}:{group.CallsEnabled}:{group.Description?.Length ?? 0}:{avatar.Length}:{StringComparer.Ordinal.GetHashCode(avatar)}";
             }));
             if (signature == _lastSignature)
             {

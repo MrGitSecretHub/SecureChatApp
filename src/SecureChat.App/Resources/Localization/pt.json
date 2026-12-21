@@ -1490,5 +1490,6 @@
   "avatar_crop_apply": "Aplicar",
   "avatar_crop_failed": "Não foi possível abrir a imagem.",
   "avatar_history_title": "Histórico de avatares",
-  "avatar_history_empty": "Ainda não há avatares salvos."
+  "avatar_history_empty": "Ainda não há avatares salvos.",
+  "avatar_viewer_counter": "Foto {0} de {1}"
 }

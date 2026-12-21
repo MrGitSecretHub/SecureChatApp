@@ -26,6 +26,7 @@ public partial class SpacesPage : ContentPage
         base.OnAppearing();
         _spaces.Subscribe();
         _spaces.JoinRequestResolved += OnJoinRequestResolved;
+        _spaces.SpaceUpdated += OnSpaceUpdated;
         await LoadAsync();
     }
 
@@ -33,7 +34,11 @@ public partial class SpacesPage : ContentPage
     {
         base.OnDisappearing();
         _spaces.JoinRequestResolved -= OnJoinRequestResolved;
+        _spaces.SpaceUpdated -= OnSpaceUpdated;
     }
+
+    private void OnSpaceUpdated(SpaceDto space) =>
+        MainThread.BeginInvokeOnMainThread(() => _ = LoadAsync());
 
     /// <summary>Заявку приняли — обновляем список пространств и показываем результат.</summary>
     private async void OnJoinRequestResolved(string spaceId, bool approved, string spaceName)

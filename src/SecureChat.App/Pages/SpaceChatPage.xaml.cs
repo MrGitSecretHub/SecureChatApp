@@ -43,7 +43,7 @@ public partial class SpaceChatPage : ContentPage
     private bool _suppressTopicSelection;
     private bool _skipNextLoad;
     private readonly string _spaceId;
-    private readonly string _spaceName;
+    private string _spaceName;
     private readonly string _spaceType;
     private SpaceDto? _community;
     private bool _signMessages;
@@ -212,6 +212,7 @@ public partial class SpaceChatPage : ContentPage
         _spaces.SpaceActivityReceived += OnSpaceActivityReceived;
         _spaces.SpaceKeyRotated += OnSpaceKeyRotated;
         _spaces.SpaceMessagesViewed += OnSpaceMessagesViewed;
+        _spaces.SpaceUpdated += OnSpaceUpdated;
         _callLogs.SpaceCallLogChanged += OnSpaceCallLogChanged;
 
         // TCP-транспорт: события пространств приходят не через SignalR.
@@ -285,6 +286,7 @@ public partial class SpaceChatPage : ContentPage
         _spaces.SpaceActivityReceived -= OnSpaceActivityReceived;
         _spaces.SpaceKeyRotated -= OnSpaceKeyRotated;
         _spaces.SpaceMessagesViewed -= OnSpaceMessagesViewed;
+        _spaces.SpaceUpdated -= OnSpaceUpdated;
         _callLogs.SpaceCallLogChanged -= OnSpaceCallLogChanged;
         _scheduledPosts.PostSent -= OnScheduledPostSent;
         _chatService.Tcp.SpaceEventReceived -= OnTcpSpaceEvent;
@@ -1803,6 +1805,66 @@ KeyWaitBanner.IsVisible = false;
         }
 
         UpdatePinnedBanner();
+    }
+
+    /// <summary>Настройки пространства изменены (в т.ч. аватар/название/звонки) — обновляем шапку сразу.</summary>
+    private void OnSpaceUpdated(SpaceDto space) =>
+        MainThread.BeginInvokeOnMainThread(() => ApplySpaceUpdate(space));
+
+    private void ApplySpaceUpdate(SpaceDto space)
+    {
+        if (space is null || !string.Equals(space.Id, _spaceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var old = _community;
+        var hasRole = !string.IsNullOrWhiteSpace(space.MyRole);
+        var merged = new SpaceDto
+        {
+            Id = _spaceId,
+            Name = string.IsNullOrWhiteSpace(space.Name) ? old?.Name ?? _spaceName : space.Name,
+            Type = old?.Type ?? _spaceType,
+            Description = space.Description ?? old?.Description ?? string.Empty,
+            AvatarBase64 = space.AvatarBase64 ?? string.Empty,
+            CallsEnabled = space.CallsEnabled,
+            IsPublic = space.IsPublic,
+            IsHidden = space.IsHidden,
+            OwnerId = old?.OwnerId ?? space.OwnerId,
+            OwnerUsername = old?.OwnerUsername ?? space.OwnerUsername,
+            MyRole = hasRole ? space.MyRole : old?.MyRole ?? string.Empty,
+            CanPost = hasRole ? space.CanPost : old?.CanPost ?? true,
+            MemberCount = space.MemberCount > 0 ? space.MemberCount : old?.MemberCount ?? 0,
+            TopicCount = space.TopicCount > 0 ? space.TopicCount : old?.TopicCount ?? 0,
+            SignMessages = space.SignMessages,
+            LastMessageAtUnixMs = old?.LastMessageAtUnixMs ?? 0,
+            LastMessageText = old?.LastMessageText ?? string.Empty
+        };
+
+        _community = merged;
+        _spaceName = merged.Name;
+        _signMessages = merged.SignMessages;
+
+        var isSection = _spaceType is SpaceTypes.Forum or SpaceTypes.Community && _topicId is not null;
+        Title = merged.Name;
+        SpaceTitleLabel.Text = isSection ? _topicTitle ?? merged.Name : merged.Name;
+        SpaceInfoLabel.Text = isSection
+            ? $"{merged.Name} · {string.Format(Loc.T("uc_000"), merged.MemberCount)}"
+            : string.Format(Loc.T("uc_000"), merged.MemberCount);
+        ApplySpacePretty(merged);
+
+        if (CommunityInfoCard.IsVisible)
+        {
+            CommunityInfoTitle.Text = merged.Name;
+            CommunityInfoMeta.Text = string.Format(
+                Loc.T("community_members_channels", "{0} members · {1} channels"),
+                merged.MemberCount,
+                merged.TopicCount);
+            CommunityInfoDescription.Text = merged.Description;
+            CommunityLeaveButton.IsVisible =
+                merged.MyRole is not null &&
+                merged.MyRole != SpaceRoles.Owner;
+        }
     }
 
     /// <summary>Аватар пространства, стандартный значок по типу и доступность звонков.</summary>

@@ -22,8 +22,19 @@ public partial class DesktopSpacesPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _spaces.Subscribe();
+        _spaces.SpaceUpdated += OnSpaceUpdated;
         await LoadAsync();
     }
+
+    protected override void OnDisappearing()
+    {
+        _spaces.SpaceUpdated -= OnSpaceUpdated;
+        base.OnDisappearing();
+    }
+
+    private void OnSpaceUpdated(SpaceDto space) =>
+        MainThread.BeginInvokeOnMainThread(() => _ = LoadAsync());
 
     private async Task LoadAsync()
     {
@@ -121,6 +132,23 @@ public partial class DesktopSpacesPage : ContentPage
         }
     }
 
+    private static ImageSource AvatarSource(SpaceDto space)
+    {
+        if (!string.IsNullOrWhiteSpace(space.AvatarBase64))
+        {
+            try
+            {
+                return SafeImageSource.FromBytes(Convert.FromBase64String(space.AvatarBase64));
+            }
+            catch (FormatException)
+            {
+                // Повреждённый base64 — показываем стандартный значок типа.
+            }
+        }
+
+        return SecureChat.App.Views.SpaceAvatar.IconSourceFor(space.Type);
+    }
+
     private static Label SectionLabel(string text) => new()
     {
         Text = text,
@@ -134,15 +162,18 @@ public partial class DesktopSpacesPage : ContentPage
     {
         foreach (var space in items)
         {
-            var avatar = new Border
+            var avatarSource = AvatarSource(space);
+        var avatar = new Border
             {
                 WidthRequest = 42, HeightRequest = 42,
                 BackgroundColor = SecureChat.App.Views.SpaceAvatar.ColorFor(string.IsNullOrEmpty(space.Id) ? space.Name : space.Id),
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
                 Content = new Image
                 {
-                    Source = SecureChat.App.Views.SpaceAvatar.IconSourceFor(space.Type),
-                    WidthRequest = 22, HeightRequest = 22,
+                    Source = avatarSource,
+                    WidthRequest = string.IsNullOrWhiteSpace(space.AvatarBase64) ? 22 : 42,
+                    HeightRequest = string.IsNullOrWhiteSpace(space.AvatarBase64) ? 22 : 42,
+                    Aspect = Aspect.AspectFill,
                     HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center
                 }
             };
@@ -259,7 +290,7 @@ public partial class DesktopSpacesPage : ContentPage
 
         DetailAvatar.BackgroundColor = SecureChat.App.Views.SpaceAvatar.ColorFor(
             string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);
-        DetailAvatarImage.Source = SecureChat.App.Views.SpaceAvatar.IconSourceFor(space.Type);
+        DetailAvatarImage.Source = AvatarSource(space);
         DetailName.Text = space.Name;
         DetailType.TextColor = SecureChat.App.Views.SpaceAvatar.ColorFor(
             string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);

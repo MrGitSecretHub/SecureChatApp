@@ -60,7 +60,7 @@ builder.Services.AddControllers();
 builder.Services
     .AddSignalR(options =>
     {
-        options.MaximumReceiveMessageSize = 128 * 1024;
+        options.MaximumReceiveMessageSize = 1024 * 1024;
         options.MaximumParallelInvocationsPerClient = 4;
         options.EnableDetailedErrors = builder.Environment.IsDevelopment();
     })

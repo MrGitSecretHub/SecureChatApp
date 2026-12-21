@@ -1490,5 +1490,6 @@
   "avatar_crop_apply": "लागू करें",
   "avatar_crop_failed": "छवि नहीं खोल सके।",
   "avatar_history_title": "अवतार इतिहास",
-  "avatar_history_empty": "अभी तक कोई सहेजा गया अवतार नहीं।"
+  "avatar_history_empty": "अभी तक कोई सहेजा गया अवतार नहीं।",
+  "avatar_viewer_counter": "फ़ोटो {0} / {1}"
 }

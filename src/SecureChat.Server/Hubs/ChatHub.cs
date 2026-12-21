@@ -1617,7 +1617,30 @@ public sealed class ChatHub : Hub
             request.AvatarBase64,
             request.CallsEnabled);
 
-        return await _spaces.GetAsync(space.Id, userId);
+        var updated = await _spaces.GetAsync(space.Id, userId);
+        try
+        {
+            var broadcast = await _spaces.GetAsync(space.Id, string.Empty) ?? updated;
+            if (broadcast is not null)
+            {
+                await Clients.Group($"space:{space.Id}").SendAsync("SpaceUpdated", broadcast);
+                var payload = JsonSerializer.SerializeToElement(broadcast, ChatJson.Options);
+                foreach (var memberId in await _spaces.GetMemberIdsAsync(space.Id))
+                {
+                    await SendTcpAsync(memberId, new SecureChat.Server.Services.TcpFrame
+                    {
+                        Type = "spaceUpdated",
+                        Payload = payload
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Не удалось разослать обновление пространства {SpaceId}", space.Id);
+        }
+
+        return updated;
     }
 
     public async Task<bool> UpdateSpaceMember(string spaceId, string userId, string? role, bool? canPost)

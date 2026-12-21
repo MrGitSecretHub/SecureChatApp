@@ -27,7 +27,25 @@ public partial class SpaceProfilePage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _spaces.Subscribe();
+        _spaces.SpaceUpdated += OnSpaceUpdated;
         await LoadAsync();
+    }
+
+    protected override void OnDisappearing()
+    {
+        _spaces.SpaceUpdated -= OnSpaceUpdated;
+        base.OnDisappearing();
+    }
+
+    private void OnSpaceUpdated(SpaceDto space)
+    {
+        if (space is null || !string.Equals(space.Id, _spaceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        MainThread.BeginInvokeOnMainThread(async () => await LoadAsync());
     }
 
     private void ApplySpaceAvatar(string? avatarBase64)

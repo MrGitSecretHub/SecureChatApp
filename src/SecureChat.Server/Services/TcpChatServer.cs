@@ -797,6 +797,33 @@ public sealed class TcpChatServer : BackgroundService
                     cancellationToken);
                 var updated = await _spaces.GetAsync(req.SpaceId, userId, cancellationToken);
                 await SendToCallerAsync(principal, new TcpFrame { Type = "spaces.update.result", Id = frame.Id, Payload = JsonSerializer.SerializeToElement(updated, SpaceJsonOptions) }, cancellationToken);
+                try
+                {
+                    var broadcast = await _spaces.GetAsync(req.SpaceId, string.Empty, cancellationToken) ?? updated;
+                    if (broadcast is not null)
+                    {
+                        var memberIds = await _spaces.GetMemberIdsAsync(req.SpaceId, cancellationToken);
+                        var payload = JsonSerializer.SerializeToElement(broadcast, SpaceJsonOptions);
+                        await SendToUsersAsync(memberIds, new TcpFrame
+                        {
+                            Type = "spaceUpdated",
+                            Payload = payload
+                        }, cancellationToken);
+                        try
+                        {
+                            await _hub.Clients.Group($"space:{req.SpaceId}")
+                                .SendAsync("SpaceUpdated", broadcast, cancellationToken);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Не удалось разослать обновление пространства {SpaceId} по SignalR", req.SpaceId);
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Не удалось разослать обновление пространства {SpaceId} по TCP", req.SpaceId);
+                }
                 return;
             }
 
