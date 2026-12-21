@@ -984,6 +984,78 @@ public partial class SettingsPage : ContentPage
         }
     }
 
+    private async void OnAvatarHistoryClicked(object? sender, EventArgs e)
+    {
+        if (!_session.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Token))
+        {
+            await DisplayAlert(
+                Loc.T("avatar_history_title", "История аватаров"),
+                Loc.T("uc_052", "Нет подключения к серверу — данные профиля недоступны."),
+                Loc.T("common_ok", "OK"));
+            return;
+        }
+
+        AvatarHistoryButton.IsEnabled = false;
+        try
+        {
+            var avatars = new List<string>();
+            var historyLoaded = false;
+            try
+            {
+                var history = await _apiClient.GetAvatarHistoryAsync(
+                    _session.ServerUrl,
+                    _session.Token,
+                    _session.Username);
+                avatars.AddRange(history.Where(item => !string.IsNullOrWhiteSpace(item)));
+                historyLoaded = true;
+            }
+            catch
+            {
+                // Если история не загрузилась, покажем хотя бы текущий сохранённый аватар.
+            }
+
+            var current = _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(current))
+            {
+                avatars.RemoveAll(item => string.Equals(item, current, StringComparison.Ordinal));
+                avatars.Insert(0, current);
+            }
+
+            if (avatars.Count == 0)
+            {
+                await DisplayAlert(
+                    Loc.T("avatar_history_title", "История аватаров"),
+                    historyLoaded
+                        ? Loc.T("avatar_history_empty", "Сохранённых аватаров пока нет.")
+                        : Loc.T("uc_052", "Нет подключения к серверу — данные профиля недоступны."),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            if (!historyLoaded && avatars.Count == 1)
+            {
+                await DisplayAlert(
+                    Loc.T("avatar_history_title", "История аватаров"),
+                    Loc.T("uc_052", "Нет подключения к серверу — данные профиля недоступны."),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            await Navigation.PushAsync(new SecureChat.App.Views.AvatarViewerPage(avatars, 0));
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(
+                Loc.T("avatar_history_title", "История аватаров"),
+                ex.Message,
+                Loc.T("common_ok", "OK"));
+        }
+        finally
+        {
+            AvatarHistoryButton.IsEnabled = true;
+        }
+    }
+
     private async void OnCoverClicked(object? sender, EventArgs e)
     {
         try
@@ -1161,9 +1233,17 @@ public partial class SettingsPage : ContentPage
             using var stream = await file.OpenReadAsync();
             using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
-            var (data, _) = MediaCompression.CompressImage(
-                ms.ToArray(), file.ContentType ?? "image/jpeg");
-            var base64 = Convert.ToBase64String(data);
+            var original = ms.ToArray();
+
+            // Выбираем важный фрагмент в круглом окне; на сервер и в историю
+            // попадёт уже обрезанный квадратный аватар 512×512.
+            var cropped = await AvatarCropPage.ShowAsync(Navigation, original);
+            if (cropped is null || cropped.Length == 0)
+            {
+                return;
+            }
+
+            var base64 = Convert.ToBase64String(cropped);
             if (base64.Length > 512 * 1024)
             {
                 throw new InvalidOperationException(

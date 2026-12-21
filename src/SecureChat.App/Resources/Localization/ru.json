@@ -1483,5 +1483,12 @@
   "version_status_unchecked": "Версия ещё не проверялась",
   "version_status_check_failed": "Не удалось проверить обновления",
   "version_server_requires_newer": "Сервер требует версию клиента {0} или новее. Обновите приложение.",
-  "version_server_unknown": "Версия сервера не определена"
+  "version_server_unknown": "Версия сервера не определена",
+  "avatar_crop_title": "Выбор аватара",
+  "avatar_crop_hint": "Перетащите фото и выберите масштаб",
+  "avatar_crop_zoom": "Масштаб",
+  "avatar_crop_apply": "Применить",
+  "avatar_crop_failed": "Не удалось открыть изображение.",
+  "avatar_history_title": "История аватаров",
+  "avatar_history_empty": "Сохранённых аватаров пока нет."
 }

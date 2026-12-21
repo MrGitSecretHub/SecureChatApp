@@ -1,12 +1,17 @@
 using SecureChat.App.Services;
+using Microsoft.Maui.Controls.Shapes;
+
 namespace SecureChat.App.Views;
 
 /// <summary>
-/// Полноэкранный просмотр аватара в стиле Telegram: тёмный фон, стрелки
-/// и счётчик для истории аватаров, свайп вниз для закрытия.
+/// Полноэкранный просмотр истории аватаров: круглый кадр с фрагментом аватара,
+/// стрелки/свайпы для перелистывания и счётчик. Старые записи истории, сохранённые
+/// до обрезки, показываются вписанными в круг, а не полным прямоугольным снимком.
 /// </summary>
 public sealed class AvatarViewerPage : ContentPage
 {
+    private const double FrameSize = 300;
+
     private readonly IReadOnlyList<string> _avatars;
     private int _index;
     private readonly Image _image;
@@ -24,29 +29,36 @@ public sealed class AvatarViewerPage : ContentPage
 
         _image = new Image
         {
-            Aspect = Aspect.AspectFit,
+            Aspect = Aspect.AspectFill,
+            WidthRequest = FrameSize,
+            HeightRequest = FrameSize,
             HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center
+            VerticalOptions = LayoutOptions.Center,
+            InputTransparent = true
+        };
+
+        var frame = new Border
+        {
+            WidthRequest = FrameSize,
+            HeightRequest = FrameSize,
+            Padding = 0,
+            BackgroundColor = Color.FromArgb("#111827"),
+            Stroke = Color.FromArgb("#40FFFFFF"),
+            StrokeThickness = 2,
+            StrokeShape = new RoundRectangle { CornerRadius = FrameSize / 2 },
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center,
+            Content = _image
         };
         var tap = new TapGestureRecognizer();
-        tap.Tapped += (_, _) => Navigation.PopAsync();
-        _image.GestureRecognizers.Add(tap);
-        _image.GestureRecognizers.Add(new SwipeGestureRecognizer
-        {
-            Direction = SwipeDirection.Right
-        });
-        _image.GestureRecognizers.Add(new SwipeGestureRecognizer
-        {
-            Direction = SwipeDirection.Left
-        });
-        foreach (var recognizer in _image.GestureRecognizers.OfType<SwipeGestureRecognizer>())
-        {
-            recognizer.Swiped += (_, e) =>
-            {
-                if (e.Direction == SwipeDirection.Right) Show(_index - 1);
-                else Show(_index + 1);
-            };
-        }
+        tap.Tapped += async (_, _) => await Navigation.PopAsync();
+        frame.GestureRecognizers.Add(tap);
+        var swipeRight = new SwipeGestureRecognizer { Direction = SwipeDirection.Right };
+        swipeRight.Swiped += (_, _) => Show(_index - 1);
+        frame.GestureRecognizers.Add(swipeRight);
+        var swipeLeft = new SwipeGestureRecognizer { Direction = SwipeDirection.Left };
+        swipeLeft.Swiped += (_, _) => Show(_index + 1);
+        frame.GestureRecognizers.Add(swipeLeft);
 
         _counter = new Label
         {
@@ -56,26 +68,39 @@ public sealed class AvatarViewerPage : ContentPage
         };
         _prev = new Button
         {
-            Text = "‹", FontSize = 34, BackgroundColor = Color.FromArgb("#55FFFFFF"),
-            TextColor = Colors.White, WidthRequest = 46, HeightRequest = 46,
-            CornerRadius = 23, Padding = 0,
+            Text = "‹",
+            FontSize = 34,
+            BackgroundColor = Color.FromArgb("#55FFFFFF"),
+            TextColor = Colors.White,
+            WidthRequest = 46,
+            HeightRequest = 46,
+            CornerRadius = 23,
+            Padding = 0,
             VerticalOptions = LayoutOptions.Center
         };
         _prev.Clicked += (_, _) => Show(_index - 1);
         _next = new Button
         {
-            Text = "›", FontSize = 34, BackgroundColor = Color.FromArgb("#55FFFFFF"),
-            TextColor = Colors.White, WidthRequest = 46, HeightRequest = 46,
-            CornerRadius = 23, Padding = 0,
+            Text = "›",
+            FontSize = 34,
+            BackgroundColor = Color.FromArgb("#55FFFFFF"),
+            TextColor = Colors.White,
+            WidthRequest = 46,
+            HeightRequest = 46,
+            CornerRadius = 23,
+            Padding = 0,
             VerticalOptions = LayoutOptions.Center
         };
         _next.Clicked += (_, _) => Show(_index + 1);
 
         var close = new Button
         {
-            Text = "✕", FontSize = 18, BackgroundColor = Color.FromArgb("#55FFFFFF"),
-            TextColor = Colors.White, WidthRequest = 42, HeightRequest = 42,
-            CornerRadius = 21, Padding = 0,
+            ImageSource = "icon_close_light.png",
+            BackgroundColor = Color.FromArgb("#55FFFFFF"),
+            WidthRequest = 42,
+            HeightRequest = 42,
+            CornerRadius = 21,
+            Padding = 10,
             HorizontalOptions = LayoutOptions.End,
             VerticalOptions = LayoutOptions.Start,
             Margin = new Thickness(0, 12, 16, 0)
@@ -87,8 +112,13 @@ public sealed class AvatarViewerPage : ContentPage
             BackgroundColor = Colors.Black,
             Children =
             {
-                new BoxView { Color = Colors.Black, HorizontalOptions = LayoutOptions.Fill, VerticalOptions = LayoutOptions.Fill },
-                _image,
+                new BoxView
+                {
+                    Color = Colors.Black,
+                    HorizontalOptions = LayoutOptions.Fill,
+                    VerticalOptions = LayoutOptions.Fill
+                },
+                frame,
                 new HorizontalStackLayout
                 {
                     Spacing = 12,
@@ -117,7 +147,11 @@ public sealed class AvatarViewerPage : ContentPage
             var bytes = Convert.FromBase64String(_avatars[_index]);
             _image.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
         }
-        catch { }
+        catch
+        {
+            // Повреждённая запись — остаётся пустой круг.
+        }
+
         var many = _avatars.Count > 1;
         _prev.IsVisible = many;
         _next.IsVisible = many;

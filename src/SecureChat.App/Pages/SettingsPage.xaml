@@ -92,6 +92,7 @@
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
                         <Border WidthRequest="72"
                                 HeightRequest="72"
+                                VerticalOptions="Center"
                                 BackgroundColor="{DynamicResource AccentSoft}">
                             <Border.StrokeShape>
                                 <Ellipse />
@@ -104,13 +105,26 @@
                                    Aspect="AspectFill" />
                         </Border>
 
-                        <VerticalStackLayout Grid.Column="1" Spacing="8" VerticalOptions="Center">
+                        <VerticalStackLayout Grid.Column="1" Spacing="6" VerticalOptions="Center">
                             <Label Text="{DynamicResource s_set_007}" Style="{DynamicResource SectionTitle}" Margin="0" />
                             <Button x:Name="AvatarButton"
                                     Text="{DynamicResource s_set_031}"
                                     Style="{DynamicResource SecondaryButton}"
+                                    FontSize="12"
+                                    HeightRequest="36"
+                                    MinimumHeightRequest="36"
+                                    Padding="12,4"
                                     HorizontalOptions="Start"
                                     Clicked="OnAvatarClicked" />
+                            <Button x:Name="AvatarHistoryButton"
+                                    Text="{DynamicResource s_avatar_history_title}"
+                                    Style="{DynamicResource GhostButton}"
+                                    FontSize="12"
+                                    HeightRequest="32"
+                                    MinimumHeightRequest="32"
+                                    Padding="10,2"
+                                    HorizontalOptions="Start"
+                                    Clicked="OnAvatarHistoryClicked" />
                         </VerticalStackLayout>
                     </Grid>
 

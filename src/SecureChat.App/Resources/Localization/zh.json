@@ -1483,5 +1483,12 @@
   "version_status_unchecked": "尚未检查版本",
   "version_status_check_failed": "无法检查更新",
   "version_server_requires_newer": "服务器要求客户端版本 {0} 或更高。请更新应用。",
-  "version_server_unknown": "服务器版本未知"
+  "version_server_unknown": "服务器版本未知",
+  "avatar_crop_title": "裁剪头像",
+  "avatar_crop_hint": "拖动照片并选择缩放比例",
+  "avatar_crop_zoom": "缩放",
+  "avatar_crop_apply": "应用",
+  "avatar_crop_failed": "无法打开图片。",
+  "avatar_history_title": "头像历史",
+  "avatar_history_empty": "尚无已保存的头像。"
 }

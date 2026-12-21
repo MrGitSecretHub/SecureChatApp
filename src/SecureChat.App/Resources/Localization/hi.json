@@ -1483,5 +1483,12 @@
   "version_status_unchecked": "संस्करण की अभी जाँच नहीं हुई",
   "version_status_check_failed": "अपडेट जाँचे नहीं जा सके",
   "version_server_requires_newer": "सर्वर को क्लाइंट संस्करण {0} या नया चाहिए। कृपया ऐप अपडेट करें।",
-  "version_server_unknown": "सर्वर संस्करण अज्ञात"
+  "version_server_unknown": "सर्वर संस्करण अज्ञात",
+  "avatar_crop_title": "अवतार क्रॉप करें",
+  "avatar_crop_hint": "फ़ोटो खींचें और ज़ूम चुनें",
+  "avatar_crop_zoom": "ज़ूम",
+  "avatar_crop_apply": "लागू करें",
+  "avatar_crop_failed": "छवि नहीं खोल सके।",
+  "avatar_history_title": "अवतार इतिहास",
+  "avatar_history_empty": "अभी तक कोई सहेजा गया अवतार नहीं।"
 }

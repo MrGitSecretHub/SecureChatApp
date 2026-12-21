@@ -1483,5 +1483,12 @@
   "version_status_unchecked": "Version noch nicht geprüft",
   "version_status_check_failed": "Updates konnten nicht geprüft werden",
   "version_server_requires_newer": "Der Server erfordert Client-Version {0} oder neuer. Bitte aktualisiere die App.",
-  "version_server_unknown": "Serverversion unbekannt"
+  "version_server_unknown": "Serverversion unbekannt",
+  "avatar_crop_title": "Avatar zuschneiden",
+  "avatar_crop_hint": "Foto verschieben und Zoom wählen",
+  "avatar_crop_zoom": "Zoom",
+  "avatar_crop_apply": "Übernehmen",
+  "avatar_crop_failed": "Bild konnte nicht geöffnet werden.",
+  "avatar_history_title": "Avatar-Verlauf",
+  "avatar_history_empty": "Noch keine gespeicherten Avatare."
 }

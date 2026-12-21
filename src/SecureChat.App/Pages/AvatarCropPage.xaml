@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="SecureChat.App.Pages.AvatarCropPage"
+             Shell.NavBarIsVisible="False"
+             NavigationPage.HasNavigationBar="False"
+             BackgroundColor="{DynamicResource PageBackground}">
+    <Grid RowDefinitions="Auto,*,Auto"
+          RowSpacing="12"
+          Padding="{OnPlatform Android='16,26,16,24', WinUI='16,16,16,24'}">
+
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,*" ColumnSpacing="8">
+            <Button x:Name="CloseButton"
+                    ImageSource="icon_close_light.png"
+                    Style="{DynamicResource IconButton}"
+                    WidthRequest="40"
+                    HeightRequest="40"
+                    Padding="8"
+                    VerticalOptions="Center"
+                    Clicked="OnCloseClicked" />
+            <VerticalStackLayout Grid.Column="1" Spacing="1" VerticalOptions="Center">
+                <Label Text="{DynamicResource s_avatar_crop_title}"
+                       FontSize="18"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource TextPrimary}" />
+                <Label Text="{DynamicResource s_avatar_crop_hint}"
+                       Style="{DynamicResource Caption}"
+                       LineBreakMode="WordWrap" />
+            </VerticalStackLayout>
+        </Grid>
+
+        <VerticalStackLayout Grid.Row="1"
+                             Spacing="14"
+                             HorizontalOptions="Center"
+                             VerticalOptions="Center">
+            <Border x:Name="CropViewport"
+                    WidthRequest="280"
+                    HeightRequest="280"
+                    Padding="0"
+                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                    Stroke="{DynamicResource Accent}"
+                    StrokeThickness="2">
+                <Border.StrokeShape>
+                    <Ellipse />
+                </Border.StrokeShape>
+                <Grid x:Name="CropSurface"
+                      WidthRequest="280"
+                      HeightRequest="280">
+                    <Grid.GestureRecognizers>
+                        <PanGestureRecognizer PanUpdated="OnPanUpdated" />
+                        <PinchGestureRecognizer PinchUpdated="OnPinchUpdated" />
+                    </Grid.GestureRecognizers>
+                    <Image x:Name="CropImage"
+                           Aspect="Fill"
+                           AnchorX="0.5"
+                           AnchorY="0.5"
+                           InputTransparent="True"
+                           HorizontalOptions="Center"
+                           VerticalOptions="Center" />
+                </Grid>
+            </Border>
+
+            <VerticalStackLayout Spacing="2" WidthRequest="280">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <Label Grid.Column="0"
+                           Text="{DynamicResource s_avatar_crop_zoom}"
+                           Style="{DynamicResource Caption}"
+                           VerticalOptions="Center" />
+                    <Label Grid.Column="1"
+                           x:Name="ZoomValueLabel"
+                           Text="100%"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextSecondary}"
+                           VerticalOptions="Center" />
+                </Grid>
+                <Slider x:Name="ZoomSlider"
+                        Minimum="1"
+                        Maximum="3"
+                        Value="1"
+                        MinimumTrackColor="{DynamicResource Accent}"
+                        MaximumTrackColor="{DynamicResource BorderColor}"
+                        ThumbColor="{DynamicResource Accent}"
+                        ValueChanged="OnZoomChanged" />
+            </VerticalStackLayout>
+        </VerticalStackLayout>
+
+        <Button Grid.Row="2"
+                x:Name="ApplyButton"
+                Text="{DynamicResource s_avatar_crop_apply}"
+                Style="{DynamicResource PrimaryButton}"
+                HeightRequest="46"
+                Clicked="OnApplyClicked" />
+    </Grid>
+</ContentPage>

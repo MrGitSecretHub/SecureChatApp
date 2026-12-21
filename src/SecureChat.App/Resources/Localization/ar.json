@@ -1483,5 +1483,12 @@
   "version_status_unchecked": "لم يتم التحقق من الإصدار بعد",
   "version_status_check_failed": "تعذر التحقق من التحديثات",
   "version_server_requires_newer": "يتطلب الخادم إصدار العميل {0} أو أحدث. يرجى تحديث التطبيق.",
-  "version_server_unknown": "إصدار الخادم غير معروف"
+  "version_server_unknown": "إصدار الخادم غير معروف",
+  "avatar_crop_title": "قص الصورة الرمزية",
+  "avatar_crop_hint": "اسحب الصورة واختر التكبير",
+  "avatar_crop_zoom": "التكبير",
+  "avatar_crop_apply": "تطبيق",
+  "avatar_crop_failed": "تعذر فتح الصورة.",
+  "avatar_history_title": "سجل الصور الرمزية",
+  "avatar_history_empty": "لا توجد صور رمزية محفوظة بعد."
 }

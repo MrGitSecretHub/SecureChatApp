@@ -183,9 +183,13 @@ public partial class SpaceSettingsPage : ContentPage
             using var stream = await file.OpenReadAsync();
             using var buffer = new MemoryStream();
             await stream.CopyToAsync(buffer);
-            var (data, _) = MediaCompression.CompressImage(
-                buffer.ToArray(), file.ContentType ?? "image/jpeg");
-            var base64 = Convert.ToBase64String(data);
+            var cropped = await AvatarCropPage.ShowAsync(Navigation, buffer.ToArray());
+            if (cropped is null || cropped.Length == 0)
+            {
+                return;
+            }
+
+            var base64 = Convert.ToBase64String(cropped);
             if (base64.Length > 512 * 1024)
             {
                 throw new InvalidOperationException(Loc.T(

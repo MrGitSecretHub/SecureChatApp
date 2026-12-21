@@ -1483,5 +1483,12 @@
   "version_status_unchecked": "Version pas encore vérifiée",
   "version_status_check_failed": "Impossible de vérifier les mises à jour",
   "version_server_requires_newer": "Le serveur exige la version {0} ou ultérieure du client. Veuillez mettre l’application à jour.",
-  "version_server_unknown": "Version du serveur inconnue"
+  "version_server_unknown": "Version du serveur inconnue",
+  "avatar_crop_title": "Recadrer l’avatar",
+  "avatar_crop_hint": "Déplacez la photo et choisissez le zoom",
+  "avatar_crop_zoom": "Zoom",
+  "avatar_crop_apply": "Appliquer",
+  "avatar_crop_failed": "Impossible d’ouvrir l’image.",
+  "avatar_history_title": "Historique des avatars",
+  "avatar_history_empty": "Aucun avatar enregistré pour l’instant."
 }

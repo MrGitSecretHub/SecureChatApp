@@ -23,12 +23,14 @@
                                IsVisible="False" />
                         <HorizontalStackLayout Spacing="14">
                             <VerticalStackLayout Spacing="4" WidthRequest="84">
-                                <Grid WidthRequest="84" HeightRequest="84">
-                                    <Border StrokeThickness="0"
-                                            BackgroundColor="{DynamicResource AccentSoft}">
-                                        <Border.StrokeShape>
-                                            <RoundRectangle CornerRadius="42" />
-                                        </Border.StrokeShape>
+                                <Border StrokeThickness="0"
+                                        WidthRequest="84"
+                                        HeightRequest="84"
+                                        BackgroundColor="{DynamicResource AccentSoft}">
+                                    <Border.StrokeShape>
+                                        <Ellipse />
+                                    </Border.StrokeShape>
+                                    <Grid>
                                         <Label x:Name="InitialLabel"
                                                Text="?"
                                                FontSize="34"
@@ -36,13 +38,12 @@
                                                TextColor="{DynamicResource Accent}"
                                                HorizontalOptions="Center"
                                                VerticalOptions="Center" />
-                                    </Border>
-                                    <Image x:Name="AvatarImage"
-                                           Aspect="AspectFill"
-                                           WidthRequest="84"
-                                           HeightRequest="84">
-                                    </Image>
-                                </Grid>
+                                        <Image x:Name="AvatarImage"
+                                               Aspect="AspectFill"
+                                               WidthRequest="84"
+                                               HeightRequest="84" />
+                                    </Grid>
+                                </Border>
                                 <HorizontalStackLayout Spacing="2" HorizontalOptions="Center">
                                     <Button x:Name="AvatarPrevButton"
                                             Text="‹" FontSize="18" Padding="0"

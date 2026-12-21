@@ -1483,5 +1483,12 @@
   "version_status_unchecked": "Sürüm henüz denetlenmedi",
   "version_status_check_failed": "Güncellemeler denetlenemedi",
   "version_server_requires_newer": "Sunucu, {0} veya daha yeni bir istemci sürümü gerektiriyor. Lütfen uygulamayı güncelleyin.",
-  "version_server_unknown": "Sunucu sürümü bilinmiyor"
+  "version_server_unknown": "Sunucu sürümü bilinmiyor",
+  "avatar_crop_title": "Avatarı kırp",
+  "avatar_crop_hint": "Fotoğrafı sürükleyip yakınlaştırmayı seçin",
+  "avatar_crop_zoom": "Yakınlaştırma",
+  "avatar_crop_apply": "Uygula",
+  "avatar_crop_failed": "Görsel açılamadı.",
+  "avatar_history_title": "Avatar geçmişi",
+  "avatar_history_empty": "Henüz kayıtlı avatar yok."
 }
