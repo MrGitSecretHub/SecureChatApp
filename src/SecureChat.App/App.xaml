@@ -38,17 +38,17 @@
             <!-- Акцент -->
             <Color x:Key="Accent">#2563EB</Color>
             <Color x:Key="AccentHover">#1D4ED8</Color>
-            <Color x:Key="AccentSoft">#2563EB24</Color>
+            <Color x:Key="AccentSoft">#222563EB</Color>
             <Color x:Key="AccentText">#FFFFFF</Color>
-            <Color x:Key="FocusRing">#2563EB66</Color>
+            <Color x:Key="FocusRing">#662563EB</Color>
             <Color x:Key="Scrim">#99000000</Color>
 
             <Color x:Key="Success">#22C55E</Color>
-            <Color x:Key="SuccessSoft">#22C55E22</Color>
+            <Color x:Key="SuccessSoft">#2222C55E</Color>
             <Color x:Key="Danger">#F87171</Color>
-            <Color x:Key="DangerSoft">#F8717122</Color>
+            <Color x:Key="DangerSoft">#22F87171</Color>
             <Color x:Key="Warning">#FBBF24</Color>
-            <Color x:Key="WarningSoft">#FBBF2422</Color>
+            <Color x:Key="WarningSoft">#22FBBF24</Color>
 
             <!-- Пузыри сообщений -->
             <Color x:Key="MessageMe">#2563EB</Color>
@@ -61,7 +61,7 @@
             <Color x:Key="OfflineDot">#5F6E7D</Color>
 
             <Color x:Key="Muted">#8C9BAA</Color>
-            <Color x:Key="SelectionOverlay">#2563EB33</Color>
+            <Color x:Key="SelectionOverlay">#332563EB</Color>
 
             <!-- Размеры шрифта -->
             <x:Double x:Key="FontSizeBody">14</x:Double>

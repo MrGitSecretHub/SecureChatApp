@@ -276,9 +276,9 @@ public partial class App : Application
         res["TextDisabled"] = palette.TextDisabledColor;
         res["Muted"] = palette.TextMutedColor;
         res["Success"] = palette.SuccessColor;
-        res["SuccessSoft"] = palette.SuccessColor.WithAlpha(0x22);
+        res["SuccessSoft"] = palette.SuccessColor.WithAlpha(0x22 / 255f);
         res["Danger"] = palette.DangerColor;
-        res["DangerSoft"] = palette.DangerColor.WithAlpha(0x22);
+        res["DangerSoft"] = palette.DangerColor.WithAlpha(0x22 / 255f);
         res["Warning"] = palette.WarningColor;
         res["MessageThem"] = palette.MessageThemColor;
         res["MessageThemText"] = palette.MessageThemTextColor;
@@ -520,9 +520,9 @@ public partial class App : Application
             ? palette.AccentHoverColor
             : Shift(color, 0.08);
         res["AccentText"] = TextOn(color);
-        res["AccentSoft"] = color.WithAlpha(0x22);
-        res["SelectionOverlay"] = color.WithAlpha(0x33);
-        res["FocusRing"] = color.WithAlpha(0x66);
+        res["AccentSoft"] = color.WithAlpha(0x22 / 255f);
+        res["SelectionOverlay"] = color.WithAlpha(0x33 / 255f);
+        res["FocusRing"] = color.WithAlpha(0x66 / 255f);
 
         // Свой пузырь берёт цвет из палитры (как в превью темы), а не из акцента.
         var messageMe = palette.MessageMeColor;
@@ -541,8 +541,8 @@ public partial class App : Application
             res["SurfaceElevated"] = palette.IsDark ? Shift(surface, 0.04) : surface;
             res["SurfacePressed"] = Shift(surface, palette.IsDark ? 0.10 : -0.06);
             res["Scrim"] = palette.IsDark ? Color.FromArgb("#99000000") : Color.FromArgb("#660F172A");
-            res["WarningSoft"] = warning.WithAlpha(0x22);
-            res["FocusRing"] = accent.WithAlpha(0x66);
+            res["WarningSoft"] = warning.WithAlpha(0x22 / 255f);
+            res["FocusRing"] = accent.WithAlpha(0x66 / 255f);
             if (!res.ContainsKey("TextOnDanger"))
             {
                 res["TextOnDanger"] = Colors.White;
@@ -612,8 +612,8 @@ public partial class App : Application
         if (applied.Contains("Accent"))
         {
             var accent = (Color)res["Accent"];
-            res["AccentSoft"] = accent.WithAlpha(0x22);
-            res["SelectionOverlay"] = accent.WithAlpha(0x33);
+            res["AccentSoft"] = accent.WithAlpha(0x22 / 255f);
+            res["SelectionOverlay"] = accent.WithAlpha(0x33 / 255f);
             res["AccentText"] = TextOn(accent);
 
             if (!applied.Contains("MessageMe"))
@@ -630,12 +630,12 @@ public partial class App : Application
         // Полупрозрачные варианты статусов следуют за своим цветом.
         if (applied.Contains("Success"))
         {
-            res["SuccessSoft"] = ((Color)res["Success"]).WithAlpha(0x22);
+            res["SuccessSoft"] = ((Color)res["Success"]).WithAlpha(0x22 / 255f);
         }
 
         if (applied.Contains("Danger"))
         {
-            res["DangerSoft"] = ((Color)res["Danger"]).WithAlpha(0x22);
+            res["DangerSoft"] = ((Color)res["Danger"]).WithAlpha(0x22 / 255f);
         }
 
         // Цвета наведения — чуть светлее/темнее своей базы.
