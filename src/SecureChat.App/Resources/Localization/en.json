@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "Remove photo",
   "space_calls_title": "Space calls",
   "space_calls_hint": "Members can start group voice and video calls.",
-  "space_calls_disabled": "Calls in this space are disabled by an administrator."
+  "space_calls_disabled": "Calls in this space are disabled by an administrator.",
+  "version_client": "Client",
+  "version_status_up_to_date": "Up to date",
+  "version_status_update_available": "Update {0} available",
+  "version_status_unchecked": "Version not checked yet",
+  "version_status_check_failed": "Could not check for updates",
+  "version_server_requires_newer": "Server requires client version {0} or newer. Update the app.",
+  "version_server_unknown": "Server version unknown"
 }

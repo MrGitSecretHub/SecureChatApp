@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "移除照片",
   "space_calls_title": "空间通话",
   "space_calls_hint": "成员可以发起群组语音和视频通话。",
-  "space_calls_disabled": "管理员已禁用此空间中的通话。"
+  "space_calls_disabled": "管理员已禁用此空间中的通话。",
+  "version_client": "客户端",
+  "version_status_up_to_date": "已是最新版本",
+  "version_status_update_available": "有可用更新 {0}",
+  "version_status_unchecked": "尚未检查版本",
+  "version_status_check_failed": "无法检查更新",
+  "version_server_requires_newer": "服务器要求客户端版本 {0} 或更高。请更新应用。",
+  "version_server_unknown": "服务器版本未知"
 }

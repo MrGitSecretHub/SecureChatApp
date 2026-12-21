@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "Fotoğrafı kaldır",
   "space_calls_title": "Alan aramaları",
   "space_calls_hint": "Üyeler grup sesli ve görüntülü aramalar başlatabilir.",
-  "space_calls_disabled": "Bu alandaki aramalar bir yönetici tarafından devre dışı bırakıldı."
+  "space_calls_disabled": "Bu alandaki aramalar bir yönetici tarafından devre dışı bırakıldı.",
+  "version_client": "İstemci",
+  "version_status_up_to_date": "Güncel sürüm",
+  "version_status_update_available": "{0} güncellemesi mevcut",
+  "version_status_unchecked": "Sürüm henüz denetlenmedi",
+  "version_status_check_failed": "Güncellemeler denetlenemedi",
+  "version_server_requires_newer": "Sunucu, {0} veya daha yeni bir istemci sürümü gerektiriyor. Lütfen uygulamayı güncelleyin.",
+  "version_server_unknown": "Sunucu sürümü bilinmiyor"
 }

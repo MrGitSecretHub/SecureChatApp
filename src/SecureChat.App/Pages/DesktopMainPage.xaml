@@ -388,12 +388,44 @@
                 </CollectionView.ItemTemplate>
             </CollectionView>
 
-            <!-- Нижняя панель: быстрые действия и выход -->
+            <!-- Нижняя панель: обновление, быстрые действия и выход -->
             <Grid Grid.Row="6"
                   Padding="12,8,12,12"
-                  RowDefinitions="Auto"
+                  RowDefinitions="Auto,Auto"
                   RowSpacing="8">
-                <Grid Grid.Row="0"
+                <Border Grid.Row="0"
+                        x:Name="UpdateBanner"
+                        IsVisible="False"
+                        BackgroundColor="{DynamicResource AccentSoft}"
+                        Stroke="{DynamicResource Accent}"
+                        StrokeThickness="1"
+                        Padding="9,7">
+                    <Border.StrokeShape>
+                        <RoundRectangle CornerRadius="11" />
+                    </Border.StrokeShape>
+                    <Border.GestureRecognizers>
+                        <TapGestureRecognizer Tapped="OnUpdateBannerTapped" />
+                    </Border.GestureRecognizers>
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                        <Image Grid.Column="0"
+                               Source="icon_reload_light.png"
+                               WidthRequest="16"
+                               HeightRequest="16"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="UpdateBannerLabel"
+                               FontSize="11"
+                               TextColor="{DynamicResource Accent}"
+                               LineBreakMode="WordWrap"
+                               VerticalOptions="Center" />
+                        <Image Grid.Column="2"
+                               Source="icon_chevron_right.png"
+                               WidthRequest="14"
+                               HeightRequest="14"
+                               VerticalOptions="Center" />
+                    </Grid>
+                </Border>
+                <Grid Grid.Row="1"
                       ColumnDefinitions="*,*,*,*,*,*,*"
                       ColumnSpacing="8">
                     <Button Grid.Column="0"

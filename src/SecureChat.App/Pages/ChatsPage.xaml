@@ -69,13 +69,45 @@
                     ToolTipProperties.Text="{DynamicResource pin_lock_now}" />
         </Grid>
 
-        <!-- Статус подключения -->
-        <Label x:Name="StatusLabel"
-               Grid.Row="1"
-               Style="{DynamicResource Caption}"
-               TextColor="{DynamicResource Danger}"
-               IsVisible="False"
-               LineBreakMode="WordWrap" />
+        <!-- Статус подключения и баннер доступного обновления -->
+        <VerticalStackLayout Grid.Row="1" Spacing="4">
+            <Label x:Name="StatusLabel"
+                   Style="{DynamicResource Caption}"
+                   TextColor="{DynamicResource Danger}"
+                   IsVisible="False"
+                   LineBreakMode="WordWrap" />
+            <Border x:Name="UpdateBanner"
+                    IsVisible="False"
+                    BackgroundColor="{DynamicResource AccentSoft}"
+                    Stroke="{DynamicResource Accent}"
+                    StrokeThickness="1"
+                    Padding="10,7">
+                <Border.StrokeShape>
+                    <RoundRectangle CornerRadius="12" />
+                </Border.StrokeShape>
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnUpdateBannerTapped" />
+                </Border.GestureRecognizers>
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Image Grid.Column="0"
+                           Source="icon_reload_light.png"
+                           WidthRequest="18"
+                           HeightRequest="18"
+                           VerticalOptions="Center" />
+                    <Label Grid.Column="1"
+                           x:Name="UpdateBannerLabel"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextPrimary}"
+                           LineBreakMode="WordWrap"
+                           VerticalOptions="Center" />
+                    <Image Grid.Column="2"
+                           Source="icon_chevron_right.png"
+                           WidthRequest="16"
+                           HeightRequest="16"
+                           VerticalOptions="Center" />
+                </Grid>
+            </Border>
+        </VerticalStackLayout>
 
         <!-- Поиск по сообщениям -->
         <SearchBar Grid.Row="3"

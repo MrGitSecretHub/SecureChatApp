@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "Убрать фото",
   "space_calls_title": "Звонки в пространстве",
   "space_calls_hint": "Участники могут начинать групповые аудио- и видеозвонки.",
-  "space_calls_disabled": "Звонки в этом пространстве отключены администратором."
+  "space_calls_disabled": "Звонки в этом пространстве отключены администратором.",
+  "version_client": "Клиент",
+  "version_status_up_to_date": "Актуальная версия",
+  "version_status_update_available": "Доступно обновление {0}",
+  "version_status_unchecked": "Версия ещё не проверялась",
+  "version_status_check_failed": "Не удалось проверить обновления",
+  "version_server_requires_newer": "Сервер требует версию клиента {0} или новее. Обновите приложение.",
+  "version_server_unknown": "Версия сервера не определена"
 }

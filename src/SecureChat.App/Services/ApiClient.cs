@@ -5,6 +5,8 @@ using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Services;
 
+public sealed record ServerHealthInfo(string? Version, string? MinClientVersion);
+
 public sealed class ApiException : Exception
 {
     public HttpStatusCode StatusCode { get; }
@@ -459,6 +461,41 @@ public sealed class ApiException : Exception
             ? time
             : null;
     }
+
+    public async Task<ServerHealthInfo?> GetServerHealthAsync(
+        string serverUrl,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var response = await _http.GetAsync(
+                BuildUri(serverUrl, "api/health"),
+                cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            using var document = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync(cancellationToken));
+            var root = document.RootElement;
+            return new ServerHealthInfo(
+                ReadHealthString(root, "version"),
+                ReadHealthString(root, "minClientVersion"));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ReadHealthString(JsonElement root, string name) =>
+        root.ValueKind == JsonValueKind.Object &&
+        root.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString()!.Trim()
+            : null;
 
     public async Task UploadMediaAsync(
         string serverUrl,

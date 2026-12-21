@@ -184,10 +184,54 @@
                 </VerticalStackLayout>
             </Border>
 
-            <Button x:Name="UpdateButton"
-                    Style="{DynamicResource PrimaryButton}"
-                    Text="{DynamicResource s_update_check}"
-                    Clicked="OnUpdateClicked" />
+            <!-- Версия клиента, версия сервера и статус обновлений -->
+            <Border Style="{DynamicResource Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="{DynamicResource s_update_title}"
+                           Style="{DynamicResource H2}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="{DynamicResource s_version_client}"
+                               Style="{DynamicResource Caption}"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="ClientVersionLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="{DynamicResource s_settings_server}"
+                               Style="{DynamicResource Caption}"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="ServerVersionLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}"
+                            StrokeThickness="0"
+                            Padding="10,8">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="10" />
+                        </Border.StrokeShape>
+                        <Label x:Name="VersionStatusLabel"
+                               FontSize="12"
+                               TextColor="{DynamicResource TextMuted}"
+                               LineBreakMode="WordWrap" />
+                    </Border>
+                    <Button x:Name="UpdateButton"
+                            Style="{DynamicResource SecondaryButton}"
+                            Text="{DynamicResource s_update_check}"
+                            ImageSource="icon_reload_light.png"
+                            ContentLayout="Left,6"
+                            Clicked="OnUpdateClicked" />
+                </VerticalStackLayout>
+            </Border>
         </VerticalStackLayout>
     </ScrollView>
 </ContentPage>

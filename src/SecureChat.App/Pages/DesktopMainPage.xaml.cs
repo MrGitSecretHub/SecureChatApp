@@ -23,6 +23,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private readonly AccountService _account = AppServices.Get<AccountService>();
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
     private readonly NotificationService _notifications = AppServices.Get<NotificationService>();
+    private readonly UpdateService _updates = AppServices.Get<UpdateService>();
     private readonly ObservableCollection<ConversationVm> _conversations = new();
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
@@ -48,6 +49,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private bool _disposed;
     private bool _linkSubscribed;
     private bool _transfersSubscribed;
+    private bool _versionSubscribed;
     private bool _processingLink;
     private bool? _compactMode;
     private double _sidebarWidth = Preferences.Get("ui.sidebarWidth", 300d);
@@ -211,8 +213,15 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         }
         await ProcessPendingLinkAsync();
 
+        if (!_versionSubscribed)
+        {
+            _versionSubscribed = true;
+            _updates.StateChanged += OnVersionStateChanged;
+        }
+        RefreshUpdateBanner();
+
         // Автопроверка обновлений Windows (не чаще раза в сутки).
-        _ = AppServices.Get<UpdateService>().CheckOnStartupAsync(this);
+        _ = _updates.CheckOnStartupAsync(this);
     }
 
     private void OnPendingLinkChanged() =>
@@ -312,6 +321,12 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         {
             _transfersSubscribed = false;
             _chatManager.TransfersChanged -= OnTransfersChanged;
+        }
+
+        if (_versionSubscribed)
+        {
+            _versionSubscribed = false;
+            _updates.StateChanged -= OnVersionStateChanged;
         }
 
         if (_selectedUsername is not null)
@@ -1370,6 +1385,42 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
     private void OnConnectionStateChanged(bool connected) =>
         MainThread.BeginInvokeOnMainThread(() => UpdateConnectionState(connected));
+
+    private void OnVersionStateChanged() =>
+        MainThread.BeginInvokeOnMainThread(RefreshUpdateBanner);
+
+    private async void OnUpdateBannerTapped(object? sender, TappedEventArgs e) =>
+        await _updates.CheckManuallyAsync(this);
+
+    private void RefreshUpdateBanner()
+    {
+        if (_updates.ServerRequiresNewerClient)
+        {
+            UpdateBannerLabel.Text = string.Format(
+                Loc.T("version_server_requires_newer",
+                    "Сервер требует версию клиента {0} или новее. Обновите приложение."),
+                _updates.MinClientVersion);
+            UpdateBanner.SetDynamicResource(Border.BackgroundColorProperty, "DangerSoft");
+            UpdateBanner.SetDynamicResource(Border.StrokeProperty, "Danger");
+            UpdateBannerLabel.SetDynamicResource(Label.TextColorProperty, "Danger");
+            UpdateBanner.IsVisible = true;
+            return;
+        }
+
+        if (_updates.IsUpdateAvailable)
+        {
+            UpdateBannerLabel.Text = string.Format(
+                Loc.T("version_status_update_available", "Доступно обновление {0}"),
+                _updates.LatestVersion);
+            UpdateBanner.SetDynamicResource(Border.BackgroundColorProperty, "AccentSoft");
+            UpdateBanner.SetDynamicResource(Border.StrokeProperty, "Accent");
+            UpdateBannerLabel.SetDynamicResource(Label.TextColorProperty, "Accent");
+            UpdateBanner.IsVisible = true;
+            return;
+        }
+
+        UpdateBanner.IsVisible = false;
+    }
 
     private void UpdateConnectionState(bool connected)
     {

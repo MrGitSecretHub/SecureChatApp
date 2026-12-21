@@ -215,7 +215,9 @@ app.UseAuthorization();
 app.MapGet("/api/health", () => Results.Ok(new
 {
     status = "ok",
-    serverTime = DateTimeOffset.UtcNow
+    serverTime = DateTimeOffset.UtcNow,
+    version = ServerVersion.Current,
+    minClientVersion = ServerVersion.MinClientVersion
 }));
 
 static string InvitePage(

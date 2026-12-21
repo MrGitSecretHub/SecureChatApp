@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "Rimuovi foto",
   "space_calls_title": "Chiamate dello spazio",
   "space_calls_hint": "I membri possono avviare chiamate vocali e video di gruppo.",
-  "space_calls_disabled": "Le chiamate in questo spazio sono disabilitate da un amministratore."
+  "space_calls_disabled": "Le chiamate in questo spazio sono disabilitate da un amministratore.",
+  "version_client": "Client",
+  "version_status_up_to_date": "Versione aggiornata",
+  "version_status_update_available": "Aggiornamento {0} disponibile",
+  "version_status_unchecked": "Versione non ancora verificata",
+  "version_status_check_failed": "Impossibile verificare gli aggiornamenti",
+  "version_server_requires_newer": "Il server richiede la versione client {0} o successiva. Aggiorna l'app.",
+  "version_server_unknown": "Versione del server sconosciuta"
 }

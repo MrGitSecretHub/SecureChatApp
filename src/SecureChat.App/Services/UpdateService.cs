@@ -7,25 +7,90 @@ using Microsoft.Maui.ApplicationModel;
 
 namespace SecureChat.App.Services;
 
+public enum UpdateClientState
+{
+    Unknown,
+    UpToDate,
+    UpdateAvailable,
+    Failed
+}
+
 /// <summary>
-/// Проверка GitHub Releases и установка APK на Android.
-/// Запрос к API неавторизованный (лимит 60 запросов/час), поэтому проверка
-/// автоматически запускается не чаще одного раза в сутки.
+/// Проверка версий клиента и сервера.
+/// Клиент сравнивается с последним GitHub Release (не чаще раза в сутки),
+/// сервер сообщает свою версию и минимальную версию клиента в /api/health.
 /// </summary>
 public sealed class UpdateService
 {
     private const string LatestReleaseUrl =
         "https://api.github.com/repos/MrGitSecretHub/SecureChatApp/releases/latest";
     private const string LastCheckKey = "update.last.check";
+    private const string LastCheckedVersionKey = "update.last.checked.version";
+    private const string LastLatestKey = "update.last.latest";
     private const long CheckIntervalSeconds = 24 * 60 * 60;
+    private const int ServerRefreshIntervalSeconds = 60;
 
     private static readonly HttpClient Http = CreateClient();
+    private readonly ApiClient _api;
+    private readonly AppSession _session;
     private readonly SemaphoreSlim _cacheLock = new(1, 1);
     private bool _prompting;
+    private bool _serverWarningShown;
+    private bool _lastClientCheckFailed;
+    private string _latestVersion = string.Empty;
+    private string? _serverVersion;
+    private string? _minClientVersion;
+    private bool _serverVersionChecked;
+    private bool _serverCheckFailed;
+    private DateTime _lastServerRefreshUtc = DateTime.MinValue;
+
+    public UpdateService(ApiClient api, AppSession session)
+    {
+        _api = api;
+        _session = session;
+        try
+        {
+            _latestVersion = Preferences.Get(LastLatestKey, string.Empty);
+        }
+        catch
+        {
+            _latestVersion = string.Empty;
+        }
+
+        RefreshCachedClientState();
+    }
+
+    public event Action? StateChanged;
+
+    public string CurrentVersion => AppVersion.Display;
+
+    public string LatestVersion => _latestVersion;
+
+    public UpdateClientState ClientState { get; private set; }
+
+    public bool IsUpdateAvailable => ClientState == UpdateClientState.UpdateAvailable;
+
+    public bool ServerVersionKnown => !string.IsNullOrWhiteSpace(_serverVersion);
+
+    public string? ServerVersion => _serverVersion;
+
+    public string? MinClientVersion => _minClientVersion;
+
+    public bool ServerVersionChecked => _serverVersionChecked;
+
+    public bool ServerCheckFailed => _serverCheckFailed;
+
+    /// <summary>Сервер сообщил минимальную версию новее установленного клиента.</summary>
+    public bool ServerRequiresNewerClient =>
+        !string.IsNullOrWhiteSpace(_minClientVersion) &&
+        AppVersion.IsOlderThan(_minClientVersion);
 
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient();
+        var client = new HttpClient
+        {
+            Timeout = TimeSpan.FromMinutes(5)
+        };
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"SecureChatApp/{AppVersion.Display}");
         client.DefaultRequestHeaders.Accept.Add(
             new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
@@ -33,12 +98,34 @@ public sealed class UpdateService
     }
 
     /// <summary>Автоматическая проверка при запуске (не чаще раза в сутки).</summary>
-    public Task CheckOnStartupAsync(Page page)
+    public async Task CheckOnStartupAsync(Page page)
     {
         // Остатки прошлых обновлений (архив, распакованные файлы) не должны
         // задерживаться в кэше — чистим после запуска, когда install-скрипт уже отработал.
         _ = CleanupStaleUpdateCacheAsync();
-        return CheckAsync(page, force: false);
+
+        try
+        {
+            await RefreshServerInfoAsync();
+        }
+        catch
+        {
+            // Недоступность health-check не должна мешать запуску.
+        }
+
+        if (ServerRequiresNewerClient && !_serverWarningShown)
+        {
+            _serverWarningShown = true;
+            await SafeAlertAsync(
+                page,
+                Loc.T("update_title", "Обновление"),
+                string.Format(
+                    Loc.T("version_server_requires_newer",
+                        "Сервер требует версию клиента {0} или новее. Обновите приложение."),
+                    _minClientVersion));
+        }
+
+        await CheckClientAsync(page, force: false);
     }
 
     private async Task CleanupStaleUpdateCacheAsync()
@@ -113,68 +200,149 @@ public sealed class UpdateService
     }
 #endif
 
-    /// <summary>Проверка по кнопке в настройках — всегда.</summary>
-    public Task CheckManuallyAsync(Page page) => CheckAsync(page, force: true);
+    /// <summary>Проверка по кнопке в настройках — всегда, включая версию сервера.</summary>
+    public async Task CheckManuallyAsync(Page page)
+    {
+        // Проверяем сервер параллельно: недоступность health-check не должна
+        // задерживать проверку обновления клиента.
+        var serverTask = RefreshServerInfoSafeAsync(force: true);
+        await CheckClientAsync(page, force: true);
+        await serverTask;
+    }
 
-    private async Task CheckAsync(Page page, bool force)
+    private async Task RefreshServerInfoSafeAsync(bool force = false)
+    {
+        try
+        {
+            await RefreshServerInfoAsync(force);
+        }
+        catch
+        {
+            // Состояние сервера не критично для проверки обновления клиента.
+        }
+    }
+
+    /// <summary>
+    /// Запрашивает версию сервера и минимальную поддерживаемую версию клиента.
+    /// Повторные вызовы в течение минуты используют закэшированный ответ.
+    /// </summary>
+    public async Task RefreshServerInfoAsync(bool force = false)
+    {
+        if (!force &&
+            DateTime.UtcNow - _lastServerRefreshUtc < TimeSpan.FromSeconds(ServerRefreshIntervalSeconds))
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_session.ServerUrl))
+        {
+            return;
+        }
+
+        _lastServerRefreshUtc = DateTime.UtcNow;
+        var info = await _api.GetServerHealthAsync(_session.ServerUrl);
+        _serverVersionChecked = true;
+        if (info is null)
+        {
+            _serverCheckFailed = true;
+            NotifyStateChanged();
+            return;
+        }
+
+        _serverCheckFailed = false;
+        _serverVersion = string.IsNullOrWhiteSpace(info.Version) ? null : info.Version;
+        _minClientVersion = string.IsNullOrWhiteSpace(info.MinClientVersion)
+            ? null
+            : info.MinClientVersion;
+        NotifyStateChanged();
+    }
+
+    private async Task CheckClientAsync(Page page, bool force)
     {
         if (_prompting) return;
+
         if (!force)
         {
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var last = Preferences.Get(LastCheckKey, 0L);
-            if (DateTimeOffset.UtcNow.ToUnixTimeSeconds() - last < CheckIntervalSeconds) return;
+            var lastVersion = Preferences.Get(LastCheckedVersionKey, string.Empty);
+            // После обновления приложения проверяем сразу, не дожидаясь суток.
+            if (string.Equals(lastVersion, AppVersion.Display, StringComparison.Ordinal) &&
+                now - last < CheckIntervalSeconds)
+            {
+                RefreshCachedClientState();
+                NotifyStateChanged();
+                return;
+            }
         }
+
         Preferences.Set(LastCheckKey, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Preferences.Set(LastCheckedVersionKey, AppVersion.Display);
 
         _prompting = true;
         try
         {
-            var release = await Http.GetFromJsonAsync<GitHubRelease>(LatestReleaseUrl);
-            if (release is null || string.IsNullOrWhiteSpace(release.TagName)) return;
+            GitHubRelease? release;
+            try
+            {
+                release = await Http.GetFromJsonAsync<GitHubRelease>(LatestReleaseUrl);
+            }
+            catch
+            {
+                await HandleClientCheckFailureAsync(page, force);
+                return;
+            }
 
-            if (!TryParseVersion(release.TagName, out var latest)) return;
-            var current = AppVersion.Parsed;
-            if (latest <= new Version(current.Major, current.Minor, current.Build))
+            var latest = AppVersion.ParseVersion(release?.TagName);
+            if (release is null || latest is null || string.IsNullOrWhiteSpace(release.TagName))
+            {
+                await HandleClientCheckFailureAsync(page, force);
+                return;
+            }
+
+            _lastClientCheckFailed = false;
+            _latestVersion = latest.ToString(3);
+            try
+            {
+                Preferences.Set(LastLatestKey, _latestVersion);
+            }
+            catch
+            {
+                // ignore
+            }
+
+            RefreshCachedClientState();
+            NotifyStateChanged();
+
+            if (latest <= AppVersion.Parsed)
             {
                 if (force)
                 {
-                    await page.DisplayAlert(
+                    await SafeAlertAsync(
+                        page,
                         Loc.T("update_title", "Обновление"),
-                        Loc.T("update_current", "У вас последняя версия."),
-                        Loc.T("common_ok", "OK"));
+                        Loc.T("update_current", "У вас последняя версия.") + " " + AppVersion.Display);
                 }
                 return;
             }
 
-#if WINDOWS
-            var asset = release.Assets?.FirstOrDefault(item =>
-                item.Name?.EndsWith("-win-x64.zip", StringComparison.OrdinalIgnoreCase) == true &&
-                !string.IsNullOrWhiteSpace(item.BrowserDownloadUrl));
-#else
-            var asset = release.Assets?.FirstOrDefault(item =>
-                item.Name?.EndsWith(".apk", StringComparison.OrdinalIgnoreCase) == true &&
-                !string.IsNullOrWhiteSpace(item.BrowserDownloadUrl));
-#endif
-            if (asset?.BrowserDownloadUrl is null) return;
+            var asset = SelectAsset(release);
+            if (asset?.BrowserDownloadUrl is null)
+            {
+                await HandleClientCheckFailureAsync(page, force);
+                return;
+            }
 
             var answer = await page.DisplayAlert(
                 Loc.T("update_title", "Обновление"),
-                string.Format(Loc.T("update_available", "Доступна версия {0}. Скачать и установить?"), release.TagName),
+                string.Format(
+                    Loc.T("update_available", "Доступна версия {0}. Скачать и установить?"),
+                    _latestVersion),
                 Loc.T("update_download", "Скачать"),
                 Loc.T("update_later", "Позже"));
             if (!answer) return;
 
             await DownloadAndInstallAsync(page, asset.BrowserDownloadUrl, asset.Name!);
-        }
-        catch
-        {
-            if (force)
-            {
-                await page.DisplayAlert(
-                    Loc.T("update_title", "Обновление"),
-                    Loc.T("update_failed", "Не удалось проверить обновление."),
-                    Loc.T("common_ok", "OK"));
-            }
         }
         finally
         {
@@ -182,13 +350,92 @@ public sealed class UpdateService
         }
     }
 
-    private static bool TryParseVersion(string tag, out Version version)
+    private async Task HandleClientCheckFailureAsync(Page page, bool force)
     {
-        var raw = tag.Trim().TrimStart('v', 'V');
-        var dash = raw.IndexOf('-');
-        if (dash >= 0) raw = raw[..dash];
-        if (!raw.Contains('.')) raw += ".0";
-        return Version.TryParse(raw, out version!);
+        _lastClientCheckFailed = true;
+        RefreshCachedClientState();
+        NotifyStateChanged();
+        if (force)
+        {
+            await SafeAlertAsync(
+                page,
+                Loc.T("update_title", "Обновление"),
+                Loc.T("update_failed", "Не удалось проверить обновление."));
+        }
+    }
+
+    private async Task SafeAlertAsync(Page page, string title, string message)
+    {
+        try
+        {
+            await page.DisplayAlert(title, message, Loc.T("common_ok", "OK"));
+        }
+        catch
+        {
+            // Диалог мог быть закрыт вместе со страницей.
+        }
+    }
+
+    private void RefreshCachedClientState()
+    {
+        var latest = AppVersion.ParseVersion(_latestVersion);
+        if (latest is not null && latest > AppVersion.Parsed)
+        {
+            ClientState = UpdateClientState.UpdateAvailable;
+        }
+        else if (_lastClientCheckFailed)
+        {
+            ClientState = UpdateClientState.Failed;
+        }
+        else if (latest is not null)
+        {
+            ClientState = UpdateClientState.UpToDate;
+        }
+        else
+        {
+            ClientState = UpdateClientState.Unknown;
+        }
+    }
+
+    private void NotifyStateChanged()
+    {
+        try
+        {
+            MainThread.BeginInvokeOnMainThread(() => StateChanged?.Invoke());
+        }
+        catch
+        {
+            // Если приложение уже закрывается, обновлять UI не нужно.
+        }
+    }
+
+    private static GitHubAsset? SelectAsset(GitHubRelease release)
+    {
+        var assets = release.Assets;
+        if (assets is null || assets.Count == 0)
+        {
+            return null;
+        }
+
+        static bool HasUrl(GitHubAsset item) =>
+            !string.IsNullOrWhiteSpace(item.Name) &&
+            !string.IsNullOrWhiteSpace(item.BrowserDownloadUrl);
+
+        static bool EndsWith(GitHubAsset item, string suffix) =>
+            item.Name?.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) == true;
+
+#if WINDOWS
+        return assets.FirstOrDefault(item =>
+            HasUrl(item) && EndsWith(item, "-win-x64.zip"));
+#elif ANDROID
+        // Universal APK работает и на arm64, и на x86_64 (LDPlayer/эмуляторы).
+        return assets.FirstOrDefault(item =>
+                   HasUrl(item) && EndsWith(item, "-universal.apk")) ??
+               assets.FirstOrDefault(item =>
+                   HasUrl(item) && EndsWith(item, ".apk"));
+#else
+        return assets.FirstOrDefault(HasUrl);
+#endif
     }
 
     private async Task DownloadAndInstallAsync(Page page, string url, string fileName)
@@ -212,10 +459,10 @@ public sealed class UpdateService
         }
         catch
         {
-            await page.DisplayAlert(
+            await SafeAlertAsync(
+                page,
                 Loc.T("update_title", "Обновление"),
-                Loc.T("update_failed", "Не удалось скачать обновление."),
-                Loc.T("common_ok", "OK"));
+                Loc.T("update_failed", "Не удалось скачать обновление."));
         }
 #elif WINDOWS
         var dir = WindowsUpdateCacheDirectory;
@@ -299,20 +546,20 @@ finally {{
                 DeleteEmptyWindowsUpdatesParent();
             }
 
-            await page.DisplayAlert(
+            await SafeAlertAsync(
+                page,
                 Loc.T("update_title", "Обновление"),
-                Loc.T("update_failed", "Не удалось скачать обновление."),
-                Loc.T("common_ok", "OK"));
+                Loc.T("update_failed", "Не удалось скачать обновление."));
         }
         finally
         {
             _cacheLock.Release();
         }
 #else
-        await page.DisplayAlert(
+        await SafeAlertAsync(
+            page,
             Loc.T("update_title", "Обновление"),
-            Loc.T("update_desktop_hint", "Обновление доступно только для Windows и Android."),
-            Loc.T("common_ok", "OK"));
+            Loc.T("update_desktop_hint", "Обновление доступно только для Windows и Android."));
 #endif
     }
 

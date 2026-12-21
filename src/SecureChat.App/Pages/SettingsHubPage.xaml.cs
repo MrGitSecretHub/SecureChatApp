@@ -9,6 +9,8 @@ namespace SecureChat.App.Pages;
 public partial class SettingsHubPage : ContentPage
 {
     private readonly AppSession _session = AppServices.Get<AppSession>();
+    private readonly UpdateService _updates = AppServices.Get<UpdateService>();
+    private bool _versionSubscribed;
 
     public SettingsHubPage()
     {
@@ -18,6 +20,12 @@ public partial class SettingsHubPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        if (!_versionSubscribed)
+        {
+            _versionSubscribed = true;
+            _updates.StateChanged += OnVersionStateChanged;
+        }
+
         var username = _session.Username ?? string.Empty;
         var tag = string.IsNullOrWhiteSpace(_session.User?.Tag) ? _session.Username : _session.Tag;
         var nickname = string.IsNullOrWhiteSpace(_session.Nickname) ? username : _session.Nickname;
@@ -55,6 +63,91 @@ public partial class SettingsHubPage : ContentPage
             HubAvatarImage.IsVisible = false;
             HubAvatarInitial.IsVisible = true;
         }
+
+        RefreshVersionUi();
+        _ = RefreshVersionsAsync();
+    }
+
+    protected override void OnDisappearing()
+    {
+        if (_versionSubscribed)
+        {
+            _versionSubscribed = false;
+            _updates.StateChanged -= OnVersionStateChanged;
+        }
+
+        base.OnDisappearing();
+    }
+
+    private void OnVersionStateChanged() =>
+        MainThread.BeginInvokeOnMainThread(RefreshVersionUi);
+
+    private async Task RefreshVersionsAsync()
+    {
+        try
+        {
+            await _updates.RefreshServerInfoAsync();
+        }
+        catch
+        {
+            // Состояние покажет RefreshVersionUi.
+        }
+
+        MainThread.BeginInvokeOnMainThread(RefreshVersionUi);
+    }
+
+    private void RefreshVersionUi()
+    {
+        ClientVersionLabel.Text = _updates.CurrentVersion;
+
+        if (_updates.ServerVersionKnown)
+        {
+            ServerVersionLabel.Text = _updates.ServerVersion;
+        }
+        else if (_updates.ServerCheckFailed)
+        {
+            ServerVersionLabel.Text = Loc.T("version_server_unknown", "Версия сервера не определена");
+        }
+        else if (_updates.ServerVersionChecked)
+        {
+            ServerVersionLabel.Text = Loc.T("version_server_unknown", "Версия сервера не определена");
+        }
+        else
+        {
+            ServerVersionLabel.Text = "…";
+        }
+
+        if (_updates.ServerRequiresNewerClient)
+        {
+            VersionStatusLabel.Text = string.Format(
+                Loc.T("version_server_requires_newer",
+                    "Сервер требует версию клиента {0} или новее. Обновите приложение."),
+                _updates.MinClientVersion);
+            VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Danger");
+            return;
+        }
+
+        switch (_updates.ClientState)
+        {
+            case UpdateClientState.UpdateAvailable:
+                VersionStatusLabel.Text = string.Format(
+                    Loc.T("version_status_update_available", "Доступно обновление {0}"),
+                    _updates.LatestVersion);
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Accent");
+                break;
+            case UpdateClientState.UpToDate:
+                VersionStatusLabel.Text = Loc.T("version_status_up_to_date", "Актуальная версия");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Success");
+                break;
+            case UpdateClientState.Failed:
+                VersionStatusLabel.Text = Loc.T("version_status_check_failed", "Не удалось проверить обновления");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Warning");
+                break;
+            default:
+                VersionStatusLabel.Text = Loc.T("version_status_unchecked", "Версия ещё не проверялась");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+                break;
+        }
     }
 
     private async void OnBackClicked(object? sender, EventArgs e)
@@ -73,7 +166,8 @@ public partial class SettingsHubPage : ContentPage
 
     private async void OnUpdateClicked(object sender, EventArgs e)
     {
-        await AppServices.Get<UpdateService>().CheckManuallyAsync(this);
+        await _updates.CheckManuallyAsync(this);
+        RefreshVersionUi();
     }
 
     private async void OnSectionTapped(object? sender, TappedEventArgs e)

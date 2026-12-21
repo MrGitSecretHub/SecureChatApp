@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "Supprimer la photo",
   "space_calls_title": "Appels de l'espace",
   "space_calls_hint": "Les membres peuvent lancer des appels vocaux et vidéo de groupe.",
-  "space_calls_disabled": "Les appels dans cet espace sont désactivés par un administrateur."
+  "space_calls_disabled": "Les appels dans cet espace sont désactivés par un administrateur.",
+  "version_client": "Client",
+  "version_status_up_to_date": "Version à jour",
+  "version_status_update_available": "Mise à jour {0} disponible",
+  "version_status_unchecked": "Version pas encore vérifiée",
+  "version_status_check_failed": "Impossible de vérifier les mises à jour",
+  "version_server_requires_newer": "Le serveur exige la version {0} ou ultérieure du client. Veuillez mettre l’application à jour.",
+  "version_server_unknown": "Version du serveur inconnue"
 }

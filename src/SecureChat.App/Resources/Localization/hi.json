@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "फ़ोटो हटाएँ",
   "space_calls_title": "स्पेस कॉल",
   "space_calls_hint": "सदस्य समूह वॉइस और वीडियो कॉल शुरू कर सकते हैं।",
-  "space_calls_disabled": "इस स्पेस में कॉल एक व्यवस्थापक द्वारा अक्षम हैं।"
+  "space_calls_disabled": "इस स्पेस में कॉल एक व्यवस्थापक द्वारा अक्षम हैं।",
+  "version_client": "क्लाइंट",
+  "version_status_up_to_date": "नवीनतम संस्करण",
+  "version_status_update_available": "अपडेट {0} उपलब्ध है",
+  "version_status_unchecked": "संस्करण की अभी जाँच नहीं हुई",
+  "version_status_check_failed": "अपडेट जाँचे नहीं जा सके",
+  "version_server_requires_newer": "सर्वर को क्लाइंट संस्करण {0} या नया चाहिए। कृपया ऐप अपडेट करें।",
+  "version_server_unknown": "सर्वर संस्करण अज्ञात"
 }

@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "إزالة الصورة",
   "space_calls_title": "مكالمات المساحة",
   "space_calls_hint": "يمكن للأعضاء بدء مكالمات صوتية ومرئية جماعية.",
-  "space_calls_disabled": "المكالمات في هذه المساحة معطلة من قبل المسؤول."
+  "space_calls_disabled": "المكالمات في هذه المساحة معطلة من قبل المسؤول.",
+  "version_client": "العميل",
+  "version_status_up_to_date": "الإصدار محدث",
+  "version_status_update_available": "التحديث {0} متاح",
+  "version_status_unchecked": "لم يتم التحقق من الإصدار بعد",
+  "version_status_check_failed": "تعذر التحقق من التحديثات",
+  "version_server_requires_newer": "يتطلب الخادم إصدار العميل {0} أو أحدث. يرجى تحديث التطبيق.",
+  "version_server_unknown": "إصدار الخادم غير معروف"
 }

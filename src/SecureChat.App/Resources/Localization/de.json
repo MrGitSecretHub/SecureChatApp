@@ -1476,5 +1476,12 @@
   "space_avatar_remove": "Foto entfernen",
   "space_calls_title": "Anrufe im Bereich",
   "space_calls_hint": "Mitglieder können Gruppen-Sprach- und Videoanrufe starten.",
-  "space_calls_disabled": "Anrufe in diesem Bereich wurden von einem Administrator deaktiviert."
+  "space_calls_disabled": "Anrufe in diesem Bereich wurden von einem Administrator deaktiviert.",
+  "version_client": "Client",
+  "version_status_up_to_date": "Aktuelle Version",
+  "version_status_update_available": "Update {0} verfügbar",
+  "version_status_unchecked": "Version noch nicht geprüft",
+  "version_status_check_failed": "Updates konnten nicht geprüft werden",
+  "version_server_requires_newer": "Der Server erfordert Client-Version {0} oder neuer. Bitte aktualisiere die App.",
+  "version_server_unknown": "Serverversion unbekannt"
 }

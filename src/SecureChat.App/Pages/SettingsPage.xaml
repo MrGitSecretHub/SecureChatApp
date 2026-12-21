@@ -478,11 +478,51 @@
                     <Label Text="{DynamicResource s_settings_server}" Style="{DynamicResource H2}" />
                     <Label Text="{DynamicResource s_set_012}"
                            Style="{DynamicResource Caption}" />
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="{DynamicResource s_version_client}"
+                               Style="{DynamicResource Caption}"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="VersionClientLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="{DynamicResource s_settings_server}"
+                               Style="{DynamicResource Caption}"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="VersionServerLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}"
+                            StrokeThickness="0"
+                            Padding="10,8">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="10" />
+                        </Border.StrokeShape>
+                        <Label x:Name="VersionStatusLabel"
+                               FontSize="12"
+                               TextColor="{DynamicResource TextMuted}"
+                               LineBreakMode="WordWrap" />
+                    </Border>
+
                     <Button Text="{DynamicResource s_set_125}"
                             Style="{DynamicResource SecondaryButton}"
                             HorizontalOptions="Start"
                             Clicked="OnCheckServerClicked" />
-                    <Button Text="{DynamicResource update_check}"
+                    <Button x:Name="CheckUpdateButton"
+                            Text="{DynamicResource update_check}"
+                            ImageSource="icon_reload_light.png"
+                            ContentLayout="Left,6"
                             Style="{DynamicResource SecondaryButton}"
                             HorizontalOptions="Start"
                             Clicked="OnCheckUpdateClicked" />

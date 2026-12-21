@@ -20,6 +20,8 @@ public partial class SettingsPage : ContentPage
     private readonly LocalizationService _localization = AppServices.Get<LocalizationService>();
     private readonly TranslationSettingsService _translate = AppServices.Get<TranslationSettingsService>();
     private readonly SessionStore _sessionStore = AppServices.Get<SessionStore>();
+    private readonly UpdateService _updates = AppServices.Get<UpdateService>();
+    private bool _versionSubscribed;
 
     private CancellationTokenSource? _profileSyncCts;
     private readonly SemaphoreSlim _profileSyncLock = new(1, 1);
@@ -82,6 +84,13 @@ public partial class SettingsPage : ContentPage
         UpdateGiphyStatus();
         _ = RefreshSyncStatusAsync();
         _ = RefreshPinStatusAsync();
+        RefreshVersionUi();
+        if (!_versionSubscribed)
+        {
+            _versionSubscribed = true;
+            _updates.StateChanged += OnVersionStateChanged;
+        }
+        _ = RefreshVersionsAsync();
         CallRingtoneButton.Text = CallRingtones.NameOf(_session.CallRingtoneId);
         FingerprintLabel.Text = string.Format(Loc.T("set_fmt_001"), _session.Fingerprint);
         NicknameEntry.Text = _session.Nickname;
@@ -1482,7 +1491,76 @@ public partial class SettingsPage : ContentPage
 
     private async void OnCheckUpdateClicked(object sender, EventArgs e)
     {
-        await AppServices.Get<UpdateService>().CheckManuallyAsync(this);
+        await _updates.CheckManuallyAsync(this);
+        RefreshVersionUi();
+    }
+
+    private void OnVersionStateChanged() =>
+        MainThread.BeginInvokeOnMainThread(RefreshVersionUi);
+
+    private async Task RefreshVersionsAsync()
+    {
+        try
+        {
+            await _updates.RefreshServerInfoAsync();
+        }
+        catch
+        {
+            // Версия сервера необязательна для работы настроек.
+        }
+
+        MainThread.BeginInvokeOnMainThread(RefreshVersionUi);
+    }
+
+    private void RefreshVersionUi()
+    {
+        VersionClientLabel.Text = _updates.CurrentVersion;
+        if (_updates.ServerVersionKnown)
+        {
+            VersionServerLabel.Text = _updates.ServerVersion;
+        }
+        else if (_updates.ServerVersionChecked)
+        {
+            VersionServerLabel.Text = Loc.T("version_server_unknown", "Версия сервера не определена");
+        }
+        else
+        {
+            VersionServerLabel.Text = "…";
+        }
+
+        if (_updates.ServerRequiresNewerClient)
+        {
+            VersionStatusLabel.Text = string.Format(
+                Loc.T("version_server_requires_newer",
+                    "Сервер требует версию клиента {0} или новее. Обновите приложение."),
+                _updates.MinClientVersion);
+            VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Danger");
+            return;
+        }
+
+        switch (_updates.ClientState)
+        {
+            case UpdateClientState.UpdateAvailable:
+                VersionStatusLabel.Text = string.Format(
+                    Loc.T("version_status_update_available", "Доступно обновление {0}"),
+                    _updates.LatestVersion);
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Accent");
+                break;
+            case UpdateClientState.UpToDate:
+                VersionStatusLabel.Text = Loc.T("version_status_up_to_date", "Актуальная версия");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Success");
+                break;
+            case UpdateClientState.Failed:
+                VersionStatusLabel.Text = Loc.T("version_status_check_failed",
+                    "Не удалось проверить обновления");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Warning");
+                break;
+            default:
+                VersionStatusLabel.Text = Loc.T("version_status_unchecked",
+                    "Версия ещё не проверялась");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+                break;
+        }
     }
 
     private async void OnRevokeAllClicked(object sender, EventArgs e)
@@ -1766,6 +1844,12 @@ public partial class SettingsPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        if (_versionSubscribed)
+        {
+            _versionSubscribed = false;
+            _updates.StateChanged -= OnVersionStateChanged;
+        }
+
         try
         {
             AppServices.Get<SoundService>().StopCallRingtone();
