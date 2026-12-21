@@ -1507,5 +1507,9 @@
   "voice_recording_pause": "Pause",
   "voice_recording_resume": "Fortsetzen",
   "voice_recording_hint": "Nach links wischen zum Abbrechen",
-  "voice_recording_limit": "5-Minuten-Limit erreicht"
+  "voice_recording_limit": "5-Minuten-Limit erreicht",
+  "voice_transcribe": "Transkribieren",
+  "voice_transcribing": "Sprache wird erkannt…",
+  "voice_transcript_empty": "Keine Sprache erkannt",
+  "voice_transcribe_error": "Transkription nicht verfügbar: {0}"
 }

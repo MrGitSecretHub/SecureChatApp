@@ -22,6 +22,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     private double _playbackPositionSeconds;
     private double _playbackDurationSeconds;
     private bool _showRemainingTime;
+    private string _voiceTranscript = string.Empty;
     private bool _mediaDownloaded;
     private int _transferProgress = 100;
     /// <summary>Прогресс передачи вложения 0..100 (отправка или скачивание).</summary>
@@ -666,6 +667,20 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     {
         _showRemainingTime = !_showRemainingTime;
         OnPropertyChanged(nameof(PlaybackTimeText));
+    }
+
+    public string VoiceTranscript
+    {
+        get => _voiceTranscript;
+        private set => Set(ref _voiceTranscript, value);
+    }
+
+    public bool HasVoiceTranscript => !string.IsNullOrWhiteSpace(_voiceTranscript);
+
+    public void SetVoiceTranscript(string text)
+    {
+        VoiceTranscript = text?.Trim() ?? string.Empty;
+        OnPropertyChanged(nameof(HasVoiceTranscript));
     }
 
     public string PlaybackDurationText =>

@@ -1143,6 +1143,21 @@
                                                            FontSize="10"
                                                            TextColor="{DynamicResource TextMuted}"
                                                            IsVisible="{Binding IsMediaDownloading}" />
+                                                    <Button Text="{DynamicResource voice_transcribe}"
+                                                            Style="{DynamicResource GhostButton}"
+                                                            FontSize="10"
+                                                            HeightRequest="24"
+                                                            Padding="8,0"
+                                                            HorizontalOptions="Start"
+                                                            MinimumWidthRequest="0"
+                                                            CommandParameter="{Binding .}"
+                                                            Clicked="OnTranscribeVoiceClicked" />
+                                                    <Label Text="{Binding VoiceTranscript}"
+                                                           FontSize="11"
+                                                           TextColor="{DynamicResource TextSecondary}"
+                                                           LineBreakMode="WordWrap"
+                                                           IsVisible="{Binding HasVoiceTranscript}"
+                                                           Margin="0,2,0,0" />
                                                 </VerticalStackLayout>
                                                 <Button Grid.Column="2"
                                                         ImageSource="{Binding IsPlaying, Converter={StaticResource PausePlayConverter}}"

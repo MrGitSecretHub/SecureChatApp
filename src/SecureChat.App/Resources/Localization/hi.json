@@ -1507,5 +1507,9 @@
   "voice_recording_pause": "रोकें",
   "voice_recording_resume": "जारी रखें",
   "voice_recording_hint": "रद्द करने के लिए बाएँ स्वाइप करें",
-  "voice_recording_limit": "5 मिनट की सीमा पहुँच गई"
+  "voice_recording_limit": "5 मिनट की सीमा पहुँच गई",
+  "voice_transcribe": "लिखित रूप में बदलें",
+  "voice_transcribing": "वाक्य पहचाना जा रहा है…",
+  "voice_transcript_empty": "कोई वाक्य पहचाना नहीं गया",
+  "voice_transcribe_error": "प्रतिलेख उपलब्ध नहीं: {0}"
 }

@@ -1507,5 +1507,9 @@
   "voice_recording_pause": "Duraklat",
   "voice_recording_resume": "Devam et",
   "voice_recording_hint": "İptal için sola kaydırın",
-  "voice_recording_limit": "5 dakika sınırına ulaşıldı"
+  "voice_recording_limit": "5 dakika sınırına ulaşıldı",
+  "voice_transcribe": "Yazıya çevir",
+  "voice_transcribing": "Ses tanınıyor…",
+  "voice_transcript_empty": "Konuşma algılanamadı",
+  "voice_transcribe_error": "Transkripsiyon kullanılamıyor: {0}"
 }

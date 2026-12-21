@@ -1507,5 +1507,9 @@
   "voice_recording_pause": "暂停",
   "voice_recording_resume": "继续",
   "voice_recording_hint": "向左滑动取消",
-  "voice_recording_limit": "已达到 5 分钟上限"
+  "voice_recording_limit": "已达到 5 分钟上限",
+  "voice_transcribe": "转写文字",
+  "voice_transcribing": "正在识别语音…",
+  "voice_transcript_empty": "未识别到语音",
+  "voice_transcribe_error": "无法转写：{0}"
 }

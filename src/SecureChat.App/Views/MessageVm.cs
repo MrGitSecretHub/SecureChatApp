@@ -57,6 +57,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     private double _playbackPositionSeconds;
     private double _playbackDurationSeconds;
     private bool _showRemainingTime;
+    private string _voiceTranscript = string.Empty;
     private bool _isDraft;
     private string? _replyToText;
     private string _deliveryStatus = string.Empty;
@@ -965,6 +966,20 @@ public sealed class MessageVm : INotifyPropertyChanged
     {
         _showRemainingTime = !_showRemainingTime;
         Notify(nameof(PlaybackTimeText));
+    }
+
+    public string VoiceTranscript
+    {
+        get => _voiceTranscript;
+        private set => Set(ref _voiceTranscript, value);
+    }
+
+    public bool HasVoiceTranscript => !string.IsNullOrWhiteSpace(_voiceTranscript);
+
+    public void SetVoiceTranscript(string text)
+    {
+        VoiceTranscript = text?.Trim() ?? string.Empty;
+        Notify(nameof(HasVoiceTranscript));
     }
 
     public string PlaybackDurationText =>

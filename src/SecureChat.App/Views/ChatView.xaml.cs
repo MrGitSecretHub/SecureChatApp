@@ -4801,6 +4801,61 @@ public partial class ChatView : ContentView
 #endif
     }
 
+    private async void OnTranscribeVoiceClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Element)?.BindingContext is not MessageVm message ||
+            string.IsNullOrEmpty(_username))
+        {
+            return;
+        }
+
+        try
+        {
+            ShowHint(Loc.T("voice_transcribing", "Распознавание речи…"), isError: false);
+            var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
+            if (bytes is null)
+            {
+                if (!_chatManager.IsOnline)
+                {
+                    ShowHint(Loc.T("rs_104", "Нет соединения: сообщение скачивается, повторите попытку."), isError: true);
+                    return;
+                }
+
+                await _chatManager.EnsureMediaAsync(_username, message.Id, manual: true);
+                bytes = await _chatManager.GetLocalMediaAsync(message.Id);
+            }
+
+            if (bytes is null)
+            {
+                ShowHint(Loc.T("rs_037", "Не удалось загрузить вложение."), isError: true);
+                return;
+            }
+
+            var result = await AppServices.Get<IVoiceTranscriber>().TranscribeAsync(bytes);
+            if (!result.Success)
+            {
+                ShowHint(string.Format(
+                    Loc.T("voice_transcribe_error", "Расшифровка недоступна: {0}"),
+                    result.Error ?? Loc.T("common_error", "Ошибка")), isError: true);
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(result.Text))
+            {
+                ShowHint(Loc.T("voice_transcript_empty", "Речь не распознана"), isError: true);
+                return;
+            }
+
+            message.SetVoiceTranscript(result.Text);
+        }
+        catch (Exception ex)
+        {
+            ShowHint(string.Format(
+                Loc.T("voice_transcribe_error", "Расшифровка недоступна: {0}"),
+                ex.Message), isError: true);
+        }
+    }
+
     private void OnVoiceTimeTapped(object? sender, TappedEventArgs e)
     {
         ((sender as Element)?.BindingContext as MessageVm)?.TogglePlaybackTimeMode();

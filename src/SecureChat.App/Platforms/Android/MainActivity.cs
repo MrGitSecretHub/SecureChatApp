@@ -108,4 +108,13 @@ public class MainActivity : MauiAppCompatActivity
             // Приложение ещё инициализируется — звонок обработается при следующем сигнале.
         }
     }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode == VoiceTranscriberAndroid.RequestCode)
+        {
+            VoiceTranscriberAndroid.Complete(resultCode, data);
+        }
+    }
 }

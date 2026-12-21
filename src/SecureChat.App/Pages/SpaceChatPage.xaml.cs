@@ -2904,6 +2904,61 @@ KeyWaitBanner.IsVisible = false;
 #endif
     }
 
+    private async void OnTranscribeVoiceClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Element)?.BindingContext is not SpaceMessageVm message ||
+            message.Media is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
+            byte[] bytes;
+            if (File.Exists(path))
+            {
+                bytes = await File.ReadAllBytesAsync(path);
+            }
+            else
+            {
+                bytes = await _spaces.DownloadMediaAsync(message.Media);
+            }
+
+            var result = await AppServices.Get<IVoiceTranscriber>().TranscribeAsync(bytes);
+            if (!result.Success)
+            {
+                await DisplayAlert(
+                    Loc.T("common_error", "Ошибка"),
+                    string.Format(
+                        Loc.T("voice_transcribe_error", "Расшифровка недоступна: {0}"),
+                        result.Error ?? Loc.T("common_error", "Ошибка")),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(result.Text))
+            {
+                await DisplayAlert(
+                    Loc.T("common_error", "Ошибка"),
+                    Loc.T("voice_transcript_empty", "Речь не распознана"),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            message.SetVoiceTranscript(result.Text);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(
+                Loc.T("common_error", "Ошибка"),
+                string.Format(
+                    Loc.T("voice_transcribe_error", "Расшифровка недоступна: {0}"),
+                    ex.Message),
+                Loc.T("common_ok", "OK"));
+        }
+    }
+
     private void OnVoiceTimeTapped(object? sender, TappedEventArgs e)
     {
         ((sender as Element)?.BindingContext as SpaceMessageVm)?.TogglePlaybackTimeMode();

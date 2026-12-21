@@ -1507,5 +1507,9 @@
   "voice_recording_pause": "إيقاف مؤقت",
   "voice_recording_resume": "متابعة",
   "voice_recording_hint": "اسحب لليسار للإلغاء",
-  "voice_recording_limit": "تم الوصول للحد الأقصى 5 دقائق"
+  "voice_recording_limit": "تم الوصول للحد الأقصى 5 دقائق",
+  "voice_transcribe": "نسخ النص",
+  "voice_transcribing": "جارٍ التعرف على الصوت…",
+  "voice_transcript_empty": "لم يتم التعرف على كلام",
+  "voice_transcribe_error": "النسخ غير متاح: {0}"
 }

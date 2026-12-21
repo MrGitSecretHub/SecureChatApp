@@ -28,6 +28,11 @@ public static class MauiProgram
         builder.Services.AddSingleton<WallpaperService>();
         builder.Services.AddSingleton<MediaSaveService>();
         builder.Services.AddSingleton<ImageClipboardService>();
+#if WINDOWS
+        builder.Services.AddSingleton<IVoiceTranscriber, VoiceTranscriberWindows>();
+#elif ANDROID
+        builder.Services.AddSingleton<IVoiceTranscriber, VoiceTranscriberAndroid>();
+#endif
         builder.Services.AddSingleton<ApiClient>();
         builder.Services.AddSingleton<LocalStore>();
         builder.Services.AddSingleton<ChatService>();

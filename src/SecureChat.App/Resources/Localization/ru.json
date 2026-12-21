@@ -1507,5 +1507,9 @@
   "voice_recording_pause": "Пауза",
   "voice_recording_resume": "Продолжить",
   "voice_recording_hint": "Свайп влево — отмена",
-  "voice_recording_limit": "Лимит 5 минут достигнут"
+  "voice_recording_limit": "Лимит 5 минут достигнут",
+  "voice_transcribe": "Расшифровать",
+  "voice_transcribing": "Распознавание речи…",
+  "voice_transcript_empty": "Речь не распознана",
+  "voice_transcribe_error": "Расшифровка недоступна: {0}"
 }
