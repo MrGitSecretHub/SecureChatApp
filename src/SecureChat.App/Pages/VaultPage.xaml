@@ -7,90 +7,143 @@
              BackgroundColor="{DynamicResource PageBackground}">
     <Grid Padding="16">
         <!-- PIN ещё не установлен -->
-        <VerticalStackLayout x:Name="NoPinPanel"
-                             VerticalOptions="Center"
-                             HorizontalOptions="Center"
-                             Spacing="14"
-                             WidthRequest="320"
-                             IsVisible="False">
-            <Label Text="🔐" FontSize="38" HorizontalTextAlignment="Center" />
-            <Label Text="{DynamicResource vault_title}"
-                   FontSize="20"
-                   FontAttributes="Bold"
-                   TextColor="{DynamicResource TextPrimary}"
-                   HorizontalTextAlignment="Center" />
-            <Label Text="{DynamicResource vault_need_pin}"
-                   FontSize="13"
-                   TextColor="{DynamicResource TextMuted}"
-                   HorizontalTextAlignment="Center" />
-            <Button Text="{DynamicResource vault_set_pin}"
-                    Style="{DynamicResource PrimaryButton}"
-                    Clicked="OnSetPinClicked" />
-        </VerticalStackLayout>
-
-        <!-- PIN-запрос -->
-        <ScrollView x:Name="GatePanel" VerticalOptions="Fill">
-            <VerticalStackLayout VerticalOptions="Center"
-                                 HorizontalOptions="Center"
-                                 Spacing="12"
-                                 WidthRequest="320"
-                                 Padding="0,24">
-                <Label Text="🔐" FontSize="34" HorizontalTextAlignment="Center" />
+        <Border x:Name="NoPinPanel"
+                Style="{StaticResource Card}"
+                VerticalOptions="Center"
+                HorizontalOptions="Center"
+                MaximumWidthRequest="420"
+                Padding="24,26"
+                IsVisible="False">
+            <VerticalStackLayout Spacing="12" HorizontalOptions="Fill">
+                <Border Style="{DynamicResource IconTile}"
+                        WidthRequest="52"
+                        HeightRequest="52"
+                        Padding="12"
+                        HorizontalOptions="Center">
+                    <Image Source="set_shield.png" WidthRequest="28" HeightRequest="28" />
+                </Border>
                 <Label Text="{DynamicResource vault_title}"
                        FontSize="20"
                        FontAttributes="Bold"
                        TextColor="{DynamicResource TextPrimary}"
                        HorizontalTextAlignment="Center" />
-                <Label Text="{DynamicResource vault_pin_hint}"
+                <Label Text="{DynamicResource vault_need_pin}"
                        FontSize="13"
                        TextColor="{DynamicResource TextMuted}"
-                       HorizontalTextAlignment="Center" />
-                <views:PinDotsView x:Name="Dots" Margin="0,4,0,0" />
-                <Label x:Name="ErrorLabel"
-                       FontSize="12"
-                       TextColor="{DynamicResource Danger}"
                        HorizontalTextAlignment="Center"
-                       IsVisible="False" />
-                <views:PinPadView x:Name="Keypad"
-                                 DigitEntered="OnDigitEntered"
-                                 BackspacePressed="OnBackspacePressed"
-                                 Margin="0,4,0,0" />
-                <Button x:Name="LegacyButton"
-                        Text="{DynamicResource pin_legacy}"
-                        Style="{DynamicResource GhostButton}"
-                        FontSize="12"
-                        Clicked="OnLegacyClicked"
-                        IsVisible="False" />
-                <VerticalStackLayout x:Name="LegacyStack" Spacing="8" IsVisible="False">
-                    <Entry x:Name="LegacyEntry"
-                           IsPassword="True"
-                           Placeholder="{DynamicResource pin_legacy_hint}"
-                           ReturnType="Done"
-                           Completed="OnLegacySubmitClicked" />
-                    <Button x:Name="LegacySubmitButton"
-                            Text="{DynamicResource pin_unlock}"
-                            Style="{DynamicResource PrimaryButton}"
-                            Clicked="OnLegacySubmitClicked" />
-                </VerticalStackLayout>
+                       LineHeight="1.25" />
+                <Button Text="{DynamicResource vault_set_pin}"
+                        Style="{DynamicResource PrimaryButton}"
+                        Clicked="OnSetPinClicked"
+                        Margin="0,6,0,0" />
             </VerticalStackLayout>
+        </Border>
+
+        <!-- PIN-запрос -->
+        <ScrollView x:Name="GatePanel" VerticalOptions="Fill">
+            <Border Style="{StaticResource Card}"
+                    VerticalOptions="Center"
+                    HorizontalOptions="Center"
+                    MaximumWidthRequest="400"
+                    Padding="20,22">
+                <VerticalStackLayout Spacing="12"
+                                     HorizontalOptions="Fill">
+                    <Border Style="{DynamicResource IconTile}"
+                            WidthRequest="50"
+                            HeightRequest="50"
+                            Padding="12"
+                            HorizontalOptions="Center">
+                        <Image Source="icon_lock.png" WidthRequest="26" HeightRequest="26" />
+                    </Border>
+                    <Label Text="{DynamicResource vault_title}"
+                           FontSize="20"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource TextPrimary}"
+                           HorizontalTextAlignment="Center" />
+                    <Label Text="{DynamicResource vault_pin_hint}"
+                           FontSize="13"
+                           TextColor="{DynamicResource TextMuted}"
+                           HorizontalTextAlignment="Center" />
+                    <views:PinDotsView x:Name="Dots" Margin="0,4,0,0" />
+                    <Label x:Name="ErrorLabel"
+                           FontSize="12"
+                           TextColor="{DynamicResource Danger}"
+                           HorizontalTextAlignment="Center"
+                           IsVisible="False" />
+                    <views:PinPadView x:Name="Keypad"
+                                     DigitEntered="OnDigitEntered"
+                                     BackspacePressed="OnBackspacePressed"
+                                     Margin="0,4,0,0" />
+                    <Button x:Name="LegacyButton"
+                            Text="{DynamicResource pin_legacy}"
+                            Style="{DynamicResource GhostButton}"
+                            FontSize="12"
+                            Clicked="OnLegacyClicked"
+                            IsVisible="False" />
+                    <VerticalStackLayout x:Name="LegacyStack" Spacing="8" IsVisible="False">
+                        <Entry x:Name="LegacyEntry"
+                               IsPassword="True"
+                               Placeholder="{DynamicResource pin_legacy_hint}"
+                               ReturnType="Done"
+                               Completed="OnLegacySubmitClicked" />
+                        <Button x:Name="LegacySubmitButton"
+                                Text="{DynamicResource pin_unlock}"
+                                Style="{DynamicResource PrimaryButton}"
+                                Clicked="OnLegacySubmitClicked" />
+                    </VerticalStackLayout>
+                </VerticalStackLayout>
+            </Border>
         </ScrollView>
 
         <!-- Содержимое сейфа -->
-        <Grid x:Name="ListPanel" RowDefinitions="Auto,Auto,*" RowSpacing="10" IsVisible="False">
-            <Label Text="{DynamicResource vault_hint}"
-                   Style="{DynamicResource Caption}" />
+        <Grid x:Name="ListPanel" RowDefinitions="Auto,Auto,*" RowSpacing="12" IsVisible="False">
+            <Border Style="{StaticResource Card}"
+                    Padding="12,10"
+                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                    StrokeThickness="0">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                    <Border Style="{DynamicResource IconTile}"
+                            WidthRequest="34"
+                            HeightRequest="34"
+                            Padding="8"
+                            VerticalOptions="Center">
+                        <Image Source="icon_lock.png" WidthRequest="18" HeightRequest="18" />
+                    </Border>
+                    <Label Grid.Column="1"
+                           Text="{DynamicResource vault_hint}"
+                           Style="{DynamicResource Caption}"
+                           FontSize="12"
+                           VerticalOptions="Center"
+                           LineBreakMode="WordWrap" />
+                </Grid>
+            </Border>
 
             <Grid Grid.Row="1" ColumnDefinitions="*,*,*" ColumnSpacing="8">
                 <Button Grid.Column="0"
+                        ImageSource="icon_note_light.png"
+                        ContentLayout="Top,4"
                         Text="{DynamicResource vault_add_note}"
+                        FontSize="12"
+                        HeightRequest="64"
+                        Padding="6,8"
                         Style="{DynamicResource SecondaryButton}"
                         Clicked="OnAddNoteClicked" />
                 <Button Grid.Column="1"
+                        ImageSource="set_key.png"
+                        ContentLayout="Top,4"
                         Text="{DynamicResource vault_add_password}"
+                        FontSize="12"
+                        HeightRequest="64"
+                        Padding="6,8"
                         Style="{DynamicResource SecondaryButton}"
                         Clicked="OnAddPasswordClicked" />
                 <Button Grid.Column="2"
+                        ImageSource="icon_file_light.png"
+                        ContentLayout="Top,4"
                         Text="{DynamicResource vault_add_file}"
+                        FontSize="12"
+                        HeightRequest="64"
+                        Padding="6,8"
                         Style="{DynamicResource SecondaryButton}"
                         Clicked="OnAddFileClicked" />
             </Grid>
@@ -101,20 +154,23 @@
                             SelectionChanged="OnItemSelected">
                 <CollectionView.ItemTemplate>
                     <DataTemplate>
-                        <Border BackgroundColor="{DynamicResource Surface}"
-                                Stroke="{DynamicResource BorderColor}"
-                                StrokeThickness="1"
-                                Padding="10"
-                                Margin="0,0,0,6">
-                            <Border.StrokeShape>
-                                <RoundRectangle CornerRadius="12" />
-                            </Border.StrokeShape>
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                <Label Grid.Column="0"
-                                       Text="{Binding Icon}"
-                                       FontSize="22"
-                                       VerticalOptions="Center" />
-                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                        <Border Style="{StaticResource Card}"
+                                Padding="12,10"
+                                Margin="0,0,0,8">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                <Border Grid.Column="0"
+                                        Style="{DynamicResource IconTile}"
+                                        WidthRequest="38"
+                                        HeightRequest="38"
+                                        Padding="9"
+                                        VerticalOptions="Center">
+                                    <Image Source="{Binding IconSource}"
+                                           WidthRequest="20"
+                                           HeightRequest="20" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1"
+                                                     Spacing="2"
+                                                     VerticalOptions="Center">
                                     <Label Text="{Binding Title}"
                                            FontSize="14"
                                            FontAttributes="Bold"
@@ -126,19 +182,32 @@
                                            LineBreakMode="TailTruncation"
                                            MaxLines="1" />
                                 </VerticalStackLayout>
+                                <Image Grid.Column="2"
+                                       Source="icon_chevron_right.png"
+                                       WidthRequest="16"
+                                       HeightRequest="16"
+                                       VerticalOptions="Center"
+                                       Opacity="0.75" />
                             </Grid>
                         </Border>
                     </DataTemplate>
                 </CollectionView.ItemTemplate>
             </CollectionView>
 
-            <Label x:Name="EmptyLabel"
-                   Grid.Row="2"
-                   Text="{DynamicResource vault_empty}"
-                   Style="{DynamicResource Caption}"
-                   HorizontalOptions="Center"
-                   VerticalOptions="Center"
-                   IsVisible="False" />
+            <VerticalStackLayout x:Name="EmptyLabel"
+                                 Grid.Row="2"
+                                 Spacing="8"
+                                 HorizontalOptions="Center"
+                                 VerticalOptions="Center"
+                                 IsVisible="False">
+                <Image Source="icon_inbox_light.png"
+                       WidthRequest="44"
+                       HeightRequest="44"
+                       Opacity="0.85" />
+                <Label Text="{DynamicResource vault_empty}"
+                       Style="{DynamicResource Caption}"
+                       HorizontalTextAlignment="Center" />
+            </VerticalStackLayout>
         </Grid>
     </Grid>
 </ContentPage>

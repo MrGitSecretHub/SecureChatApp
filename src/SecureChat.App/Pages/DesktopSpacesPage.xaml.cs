@@ -139,11 +139,10 @@ public partial class DesktopSpacesPage : ContentPage
                 WidthRequest = 42, HeightRequest = 42,
                 BackgroundColor = SecureChat.App.Views.SpaceAvatar.ColorFor(string.IsNullOrEmpty(space.Id) ? space.Name : space.Id),
                 StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
-                Content = new Label
+                Content = new Image
                 {
-                    Text = SecureChat.App.Views.SpaceAvatar.GlyphFor(space.Type),
-                    FontSize = 17, FontAttributes = FontAttributes.Bold,
-                    TextColor = Colors.White,
+                    Source = SecureChat.App.Views.SpaceAvatar.IconSourceFor(space.Type),
+                    WidthRequest = 22, HeightRequest = 22,
                     HorizontalOptions = LayoutOptions.Center, VerticalOptions = LayoutOptions.Center
                 }
             };
@@ -260,7 +259,7 @@ public partial class DesktopSpacesPage : ContentPage
 
         DetailAvatar.BackgroundColor = SecureChat.App.Views.SpaceAvatar.ColorFor(
             string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);
-        DetailAvatarLabel.Text = SecureChat.App.Views.SpaceAvatar.GlyphFor(space.Type);
+        DetailAvatarImage.Source = SecureChat.App.Views.SpaceAvatar.IconSourceFor(space.Type);
         DetailName.Text = space.Name;
         DetailType.TextColor = SecureChat.App.Views.SpaceAvatar.ColorFor(
             string.IsNullOrEmpty(space.Id) ? space.Name : space.Id);
@@ -328,9 +327,8 @@ public partial class DesktopSpacesPage : ContentPage
                 var space = _all.FirstOrDefault(s => s.Id == group.Key);
                 var btn = new Button
                 {
-                    Text = SecureChat.App.Views.SpaceAvatar.GlyphFor(space?.Type ?? "group"),
-                    WidthRequest = 36, HeightRequest = 36, CornerRadius = 18, Padding = 0, FontSize = 12,
-                    TextColor = Colors.White,
+                    ImageSource = SecureChat.App.Views.SpaceAvatar.IconSourceFor(space?.Type ?? "group"),
+                    WidthRequest = 36, HeightRequest = 36, CornerRadius = 18, Padding = 8,
                     BackgroundColor = SecureChat.App.Views.SpaceAvatar.ColorFor(
                         string.IsNullOrEmpty(space?.Id) ? (space?.Name ?? group.Key) : space!.Id)
                 };

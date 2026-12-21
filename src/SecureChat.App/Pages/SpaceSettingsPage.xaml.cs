@@ -36,13 +36,7 @@ public partial class SpaceSettingsPage : ContentPage
 
         Title = string.Format(Loc.T("rs_079"), spaceName);
         SpaceNameLabel.Text = spaceName;
-        SpaceIconLabel.Text = spaceType switch
-        {
-            SpaceTypes.Channel => "📢",
-            SpaceTypes.Community => "🌐",
-            SpaceTypes.Forum => "🧵",
-            _ => "👥"
-        };
+        SpaceIconImage.Source = SpaceAvatar.IconSourceFor(spaceType);
 
         MembersView.ItemsSource = _memberRows;
         UpdateAvatarPreview();
@@ -125,7 +119,7 @@ public partial class SpaceSettingsPage : ContentPage
             // Ошибку связи показываем тихо, без модального окна.
             if (ConnectionErrors.IsConnectionProblem(ex.Message))
             {
-                ErrorLabel.Text = $"⚡ {ex.Message}";
+                ErrorLabel.Text = ex.Message;
                 ErrorLabel.IsVisible = true;
                 return;
             }
@@ -145,7 +139,7 @@ public partial class SpaceSettingsPage : ContentPage
     {
         SpaceAvatarImage.Source = null;
         SpaceAvatarImage.IsVisible = false;
-        SpaceIconLabel.IsVisible = true;
+        SpaceIconImage.IsVisible = true;
         if (string.IsNullOrWhiteSpace(_avatarBase64))
         {
             RemoveAvatarButton.IsVisible = false;
@@ -157,7 +151,7 @@ public partial class SpaceSettingsPage : ContentPage
             var bytes = Convert.FromBase64String(_avatarBase64);
             SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
             SpaceAvatarImage.IsVisible = true;
-            SpaceIconLabel.IsVisible = false;
+            SpaceIconImage.IsVisible = false;
         }
         catch (FormatException)
         {

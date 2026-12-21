@@ -13,25 +13,25 @@ public sealed class PollCreatePage : ContentPage
 
     public PollCreatePage()
     {
-        Title = Loc.T("poll_create_title", "New poll");
+        Title = Loc.T("poll_create_title", "Новый опрос");
+        BackgroundColor = (Color?)Application.Current?.Resources["PageBackground"] ?? Colors.Black;
 
-        var layout = new VerticalStackLayout { Spacing = 12, Padding = 16 };
-        layout.Add(new Label { Text = Loc.T("poll_question", "Question"), FontAttributes = FontAttributes.Bold });
-        _question.Placeholder = Loc.T("poll_question_hint", "Ask a question");
+        var layout = new VerticalStackLayout
+        {
+            Spacing = 10
+        };
+
+        layout.Add(FieldLabel(Loc.T("poll_question", "Вопрос")));
+        _question.Placeholder = Loc.T("poll_question_hint", "Задайте вопрос");
         layout.Add(_question);
 
-        layout.Add(new Label
-        {
-            Text = Loc.T("poll_options", "Options"),
-            FontAttributes = FontAttributes.Bold,
-            Margin = new Thickness(0, 8, 0, 0)
-        });
+        layout.Add(FieldLabel(Loc.T("poll_options", "Варианты")));
         for (var i = 0; i < 4; i++)
         {
             var entry = new Entry
             {
                 Placeholder = string.Format(
-                    Loc.T("poll_option_hint", "Option {0}"), i + 1) +
+                    Loc.T("poll_option_hint", "Вариант {0}"), i + 1) +
                     (i < 2 ? " *" : string.Empty)
             };
             _options.Add(entry);
@@ -40,13 +40,46 @@ public sealed class PollCreatePage : ContentPage
 
         var create = new Button
         {
-            Text = Loc.T("poll_create", "Create poll"),
-            HorizontalOptions = LayoutOptions.Fill
+            Text = Loc.T("poll_create", "Создать опрос"),
+            ImageSource = "icon_poll_light.png",
+            ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 8),
+            HeightRequest = 46,
+            Margin = new Thickness(0, 6, 0, 0)
         };
+        create.SetDynamicResource(Button.BackgroundColorProperty, "Accent");
+        create.SetDynamicResource(Button.TextColorProperty, "AccentText");
+        create.CornerRadius = 14;
         create.Clicked += OnCreateClicked;
         layout.Add(create);
 
-        Content = new ScrollView { Content = layout };
+        var card = new Border
+        {
+            Style = (Style?)Application.Current?.Resources["Card"],
+            Content = layout
+        };
+
+        Content = new ScrollView
+        {
+            Content = new VerticalStackLayout
+            {
+                Padding = 16,
+                MaximumWidthRequest = 680,
+                Children = { card }
+            }
+        };
+    }
+
+    private static Label FieldLabel(string text)
+    {
+        var label = new Label
+        {
+            Text = text,
+            FontSize = 12,
+            FontAttributes = FontAttributes.Bold,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        label.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+        return label;
     }
 
     private async void OnCreateClicked(object? sender, EventArgs e)
@@ -57,8 +90,8 @@ public sealed class PollCreatePage : ContentPage
         if (string.IsNullOrEmpty(question) || options.Count < 2)
         {
             await DisplayAlert(
-                Loc.T("poll_create_title", "New poll"),
-                Loc.T("poll_need_two", "Enter a question and at least two options."),
+                Loc.T("poll_create_title", "Новый опрос"),
+                Loc.T("poll_need_two", "Введите вопрос и минимум два варианта."),
                 "OK");
             return;
         }

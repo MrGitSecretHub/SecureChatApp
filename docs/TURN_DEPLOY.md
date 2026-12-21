@@ -1,6 +1,6 @@
 # STUN/TURN сервер SecureChat
 
-На VPS `150.251.152.99` (Ubuntu 24.04) установлен и запущен **coturn 4.6.1**.
+На VPS (Ubuntu 24.04) установлен и запущен **coturn 4.6.1**.
 
 ## Порты
 
@@ -14,9 +14,9 @@
 
 ## Конфигурация coturn
 
-Файл `/etc/turnserver.conf` (права `640 root:turnserver`):
+Файл конфигурации coturn (права `640 root:turnserver`):
 
-- `listening-port=3478`, `listening-ip=150.251.152.99`, `relay-ip=150.251.152.99`, `external-ip=150.251.152.99`;
+- `listening-port=3478`, `listening-ip=<TURN_HOST>`, `relay-ip=<TURN_HOST>`, `external-ip=<TURN_HOST>`;
 - `min-port=49160`, `max-port=49200`;
 - `realm=securechat.local`, `fingerprint`;
 - авторизация через `use-auth-secret` + `static-auth-secret` (REST API, TTL-credentials);
@@ -24,7 +24,7 @@
 - запрещены peer-адреса из private/loopback/link-local/100.64.0.0/10 диапазонов;
 - лимиты `user-quota=12`, `total-quota=100`.
 
-Секрет **не хранится в git**: он записан в `/etc/turnserver.conf` и продублирован в `/opt/securechat/server/appsettings.Local.json` (`Turn:SharedSecret`, права `600 securechat:securechat`). В репозитории в `src/SecureChat.Server/appsettings.json` лежит только шаблон без секрета.
+Секрет **не хранится в git**: он записан в конфигурации coturn и продублирован в локальном `appsettings.Local.json` на сервере (`Turn:SharedSecret`, доступ ограничен владельцем сервиса). В репозитории в `src/SecureChat.Server/appsettings.json` лежит только шаблон без секрета.
 
 Сервис: `systemctl status coturn`, включён в автозапуск.
 
@@ -41,8 +41,8 @@ Authorization: Bearer <JWT>
 
 ```json
 {
-  "urls": ["turn:150.251.152.99:3478?transport=udp", "turn:150.251.152.99:3478?transport=tcp"],
-  "stunUrls": ["stun:150.251.152.99:3478"],
+  "urls": ["turn:<TURN_HOST>:3478?transport=udp", "turn:<TURN_HOST>:3478?transport=tcp"],
+  "stunUrls": ["stun:<TURN_HOST>:3478"],
   "username": "<unixExpiry>:<userId>",
   "credential": "<base64(HMAC-SHA1(sharedSecret, username))>",
   "ttlSeconds": 3600,
@@ -63,9 +63,9 @@ Authorization: Bearer <JWT>
 ## Ротация секрета
 
 1. Сгенерировать новый секрет: `openssl rand -hex 32`.
-2. Заменить `static-auth-secret` в `/etc/turnserver.conf`.
-3. Обновить `Turn:SharedSecret` в `/opt/securechat/server/appsettings.Local.json`.
-4. `systemctl restart coturn && systemctl restart securechat`.
+2. Заменить `static-auth-secret` в конфигурации coturn на сервере.
+3. Обновить `Turn:SharedSecret` в локальном `appsettings.Local.json` на сервере.
+4. Перезапустить coturn и сервер SecureChat.
 
 Выданные ранее credentials перестанут работать после истечения TTL (1 час).
 

@@ -357,10 +357,10 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public bool ShowMentionBadge => !IsMine && (MentionedMe || MentionedByAll || RepliedToMe);
 
     public string MentionBadgeText => MentionedMe
-        ? "🔔 Упомянули вас"
+        ? "Упомянули вас"
         : RepliedToMe
-            ? "↩ Ответ вам"
-            : "📢 Упомянули всех";
+            ? "Ответ вам"
+            : "Упомянули всех";
 
     /// <summary>Имена для подсветки: из payload или (для старых сообщений) по текущим участникам.</summary>
     private IReadOnlyCollection<string> RenderMentions()
@@ -518,7 +518,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         }
     }
 
-    public string StatsText => ViewCount > 0 ? $"👁 {ViewCount}" : string.Empty;
+    public string StatsText => ViewCount > 0
+        ? Loc.T("stories_views", "Просмотры") + ": " + ViewCount
+        : string.Empty;
     public bool HasStats => ViewCount > 0;
 
     /// <summary>Статус своего сообщения: Отправлено / Доставлено / Прочитано.</summary>
@@ -559,6 +561,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public bool IsCallLog => Kind == SecureChat.Core.Contracts.MessageKinds.Call;
     public bool ShowMessageRow => !IsCallLog;
     public string CallIcon { get; private set; } = "📞";
+    public string CallIconSource { get; private set; } = "icon_phone_accent.png";
     public string CallTitle { get; private set; } = string.Empty;
     public string CallSubtitle { get; private set; } = string.Empty;
 
@@ -578,9 +581,15 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
 
         var display = CallLogText.Describe(data);
         CallIcon = display.Icon;
+        CallIconSource = data?.Group == true
+            ? "icon_group_accent.png"
+            : data?.Video == true
+                ? "icon_video_accent.png"
+                : "icon_phone_accent.png";
         CallTitle = display.Title;
         CallSubtitle = display.Subtitle;
         OnPropertyChanged(nameof(CallIcon));
+        OnPropertyChanged(nameof(CallIconSource));
         OnPropertyChanged(nameof(CallTitle));
         OnPropertyChanged(nameof(CallSubtitle));
     }
@@ -591,13 +600,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public bool ShowComments => _isChannel && !IsComment;
 
     /// <summary>Подпись кнопки: «Ответить» без комментариев, иначе число с русскими формами.</summary>
-    public string CommentsText => CommentsCount switch
-    {
-        0 => "💬 Ответить",
-        1 => "💬 1 комментарий",
-        < 5 => $"💬 {CommentsCount} комментария",
-        _ => $"💬 {CommentsCount} комментариев"
-    };
+    public string CommentsText => CommentsCount <= 0
+        ? Loc.T("rs_185", "Ответить")
+        : Loc.T("ui_056", "Комментарии") + ": " + CommentsCount;
 
     /// <summary>Нажали на упоминание в тексте: (сообщение, логин упомянутого).</summary>
     public event Action<SpaceMessageVm, string>? MentionTapped;

@@ -8,51 +8,60 @@
     <Grid Padding="16">
         <!-- PIN-запрос перед списком скрытых чатов -->
         <ScrollView x:Name="GatePanel" VerticalOptions="Fill">
-            <VerticalStackLayout VerticalOptions="Center"
-                                 HorizontalOptions="Center"
-                                 Spacing="12"
-                                 WidthRequest="320"
-                                 Padding="0,24">
-                <Label Text="🔒"
-                       FontSize="34"
-                       HorizontalTextAlignment="Center" />
-                <Label Text="{DynamicResource hidden_chats_title}"
-                       FontSize="20"
-                       FontAttributes="Bold"
-                       TextColor="{DynamicResource TextPrimary}"
-                       HorizontalTextAlignment="Center" />
-                <Label Text="{DynamicResource hidden_chats_hint}"
-                       FontSize="13"
-                       TextColor="{DynamicResource TextMuted}"
-                       HorizontalTextAlignment="Center" />
-                <views:PinDotsView x:Name="Dots" Margin="0,4,0,0" />
-                <Label x:Name="ErrorLabel"
-                       FontSize="12"
-                       TextColor="{DynamicResource Danger}"
-                       HorizontalTextAlignment="Center"
-                       IsVisible="False" />
-                <views:PinPadView x:Name="Keypad"
-                                 DigitEntered="OnDigitEntered"
-                                 BackspacePressed="OnBackspacePressed"
-                                 Margin="0,4,0,0" />
-                <Button x:Name="LegacyButton"
-                        Text="{DynamicResource pin_legacy}"
-                        Style="{DynamicResource GhostButton}"
-                        FontSize="12"
-                        Clicked="OnLegacyClicked"
-                        IsVisible="False" />
-                <VerticalStackLayout x:Name="LegacyStack" Spacing="8" IsVisible="False">
-                    <Entry x:Name="LegacyEntry"
-                           IsPassword="True"
-                           Placeholder="{DynamicResource pin_legacy_hint}"
-                           ReturnType="Done"
-                           Completed="OnLegacySubmitClicked" />
-                    <Button x:Name="LegacySubmitButton"
-                            Text="{DynamicResource pin_unlock}"
-                            Style="{DynamicResource PrimaryButton}"
-                            Clicked="OnLegacySubmitClicked" />
+            <Border Style="{DynamicResource Card}"
+                    VerticalOptions="Center"
+                    HorizontalOptions="Center"
+                    MaximumWidthRequest="400"
+                    Padding="20,22">
+                <VerticalStackLayout HorizontalOptions="Fill"
+                                     Spacing="12">
+                    <Border Style="{DynamicResource IconTile}"
+                            WidthRequest="50"
+                            HeightRequest="50"
+                            Padding="12"
+                            HorizontalOptions="Center">
+                        <Image Source="icon_lock.png"
+                               WidthRequest="26"
+                               HeightRequest="26" />
+                    </Border>
+                    <Label Text="{DynamicResource hidden_chats_title}"
+                           FontSize="20"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource TextPrimary}"
+                           HorizontalTextAlignment="Center" />
+                    <Label Text="{DynamicResource hidden_chats_hint}"
+                           FontSize="13"
+                           TextColor="{DynamicResource TextMuted}"
+                           HorizontalTextAlignment="Center" />
+                    <views:PinDotsView x:Name="Dots" Margin="0,4,0,0" />
+                    <Label x:Name="ErrorLabel"
+                           FontSize="12"
+                           TextColor="{DynamicResource Danger}"
+                           HorizontalTextAlignment="Center"
+                           IsVisible="False" />
+                    <views:PinPadView x:Name="Keypad"
+                                     DigitEntered="OnDigitEntered"
+                                     BackspacePressed="OnBackspacePressed"
+                                     Margin="0,4,0,0" />
+                    <Button x:Name="LegacyButton"
+                            Text="{DynamicResource pin_legacy}"
+                            Style="{DynamicResource GhostButton}"
+                            FontSize="12"
+                            Clicked="OnLegacyClicked"
+                            IsVisible="False" />
+                    <VerticalStackLayout x:Name="LegacyStack" Spacing="8" IsVisible="False">
+                        <Entry x:Name="LegacyEntry"
+                               IsPassword="True"
+                               Placeholder="{DynamicResource pin_legacy_hint}"
+                               ReturnType="Done"
+                               Completed="OnLegacySubmitClicked" />
+                        <Button x:Name="LegacySubmitButton"
+                                Text="{DynamicResource pin_unlock}"
+                                Style="{DynamicResource PrimaryButton}"
+                                Clicked="OnLegacySubmitClicked" />
+                    </VerticalStackLayout>
                 </VerticalStackLayout>
-            </VerticalStackLayout>
+            </Border>
         </ScrollView>
 
         <!-- Список скрытых чатов после ввода PIN -->

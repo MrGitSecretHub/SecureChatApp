@@ -754,9 +754,11 @@
                         <Grid BackgroundColor="{DynamicResource SurfaceAlt}">
                             <Image x:Name="WallpaperPreviewImage"
                                    Aspect="AspectFill" />
-                            <Label x:Name="WallpaperEmptyLabel"
-                                   Text="🖼"
-                                   FontSize="30"
+                            <Image x:Name="WallpaperEmptyLabel"
+                                   Source="icon_image_light.png"
+                                   WidthRequest="36"
+                                   HeightRequest="36"
+                                   Opacity="0.8"
                                    HorizontalOptions="Center"
                                    VerticalOptions="Center" />
                         </Grid>

@@ -361,7 +361,7 @@ public partial class VaultPage : ContentPage
         {
             var file = await FilePicker.Default.PickAsync(new PickOptions
             {
-                PickerTitle = Loc.T("vault_add_file", "📎 Файл")
+                PickerTitle = Loc.T("vault_add_file", "Файл")
             });
             if (file is null)
             {
@@ -492,6 +492,13 @@ public sealed class VaultItemVm
         VaultItemTypes.Password => "🔑",
         VaultItemTypes.File => "📎",
         _ => "📝"
+    };
+
+    public string IconSource => Item.Type switch
+    {
+        VaultItemTypes.Password => "set_key.png",
+        VaultItemTypes.File => "icon_file_light.png",
+        _ => "icon_note_light.png"
     };
 
     public string Title => string.IsNullOrWhiteSpace(Item.Title)

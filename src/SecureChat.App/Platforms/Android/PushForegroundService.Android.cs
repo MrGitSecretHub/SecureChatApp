@@ -6,6 +6,7 @@ using Android.App;
 using Android.Content;
 using Android.OS;
 using AndroidX.Core.App;
+using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Services;
 
@@ -110,12 +111,26 @@ public sealed class PushForegroundService : Service
                     new Uri($"wss://ntfy.sh/{Uri.EscapeDataString(topic)}/ws"), token);
                 retrySeconds = 5;
                 var buffer = new byte[16 * 1024];
+                using var messageBuffer = new MemoryStream();
                 while (!token.IsCancellationRequested && socket.State == WebSocketState.Open)
                 {
                     var result = await socket.ReceiveAsync(
                         new ArraySegment<byte>(buffer), token);
                     if (result.MessageType == WebSocketMessageType.Close) break;
-                    var json = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                    if (result.MessageType != WebSocketMessageType.Text)
+                    {
+                        messageBuffer.SetLength(0);
+                        continue;
+                    }
+
+                    messageBuffer.Write(buffer, 0, result.Count);
+                    if (!result.EndOfMessage)
+                    {
+                        continue;
+                    }
+
+                    var json = Encoding.UTF8.GetString(messageBuffer.ToArray());
+                    messageBuffer.SetLength(0);
                     ShowMessageNotification(json);
                 }
             }
@@ -155,7 +170,6 @@ public sealed class PushForegroundService : Service
 
     private void ShowMessageNotification(string json)
     {
-        if (WasLocalNotificationShownRecently()) return;
         try
         {
             using var doc = JsonDocument.Parse(json);
@@ -165,6 +179,21 @@ public sealed class PushForegroundService : Service
                 ? msg.GetString() ?? string.Empty
                 : string.Empty;
             if (string.IsNullOrWhiteSpace(body)) return;
+
+            // Push входящего звонка: показывает полноэкранное уведомление и
+            // рингтон через BackgroundCallNotifier, даже если сеть приложения
+            // с сервером уже потеряна.
+            if (body.StartsWith(CallPushCodec.Prefix, StringComparison.Ordinal))
+            {
+                if (CallPushCodec.TryDecode(body, out var call) && call is not null)
+                {
+                    BackgroundCallNotifier.HandlePush(call);
+                }
+
+                return;
+            }
+
+            if (WasLocalNotificationShownRecently()) return;
 
             var notification = new NotificationCompat.Builder(this, ChannelId)
                 .SetSmallIcon(Resource.Drawable.ic_notification)

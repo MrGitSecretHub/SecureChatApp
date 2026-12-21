@@ -2295,10 +2295,10 @@ public sealed class ChatManager
     private static string BuildMediaPreview(string kind, string fileName) =>
         kind switch
         {
-            MessageKinds.Image => "📷 Фото",
-            MessageKinds.Voice => "🎤 Голосовое сообщение",
-            MessageKinds.VideoCircle => "📹 Видеокружок",
-            _ => $"📎 {fileName}"
+            MessageKinds.Image => Loc.T("rs_208", "Фото"),
+            MessageKinds.Voice => Loc.T("rs_197", "Голосовое сообщение"),
+            MessageKinds.VideoCircle => Loc.T("rs_209", "Видеокружок"),
+            _ => fileName
         };
 
     public async Task NotifyActivityAsync(string recipientId, string activity, string recipientUsername = "")

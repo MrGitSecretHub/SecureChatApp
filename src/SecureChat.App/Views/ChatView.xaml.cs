@@ -147,12 +147,12 @@ public partial class ChatView : ContentView
 
         public bool IsImage => ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
 
-        public string KindEmoji => ContentType switch
+        public string KindIconSource => ContentType switch
         {
-            var c when c.StartsWith("image/", StringComparison.OrdinalIgnoreCase) => "📷",
-            var c when c.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) => "🎤",
-            var c when c.StartsWith("video/", StringComparison.OrdinalIgnoreCase) => "📹",
-            _ => "📄"
+            var c when c.StartsWith("image/", StringComparison.OrdinalIgnoreCase) => "icon_image_light.png",
+            var c when c.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) => "icon_music_light.png",
+            var c when c.StartsWith("video/", StringComparison.OrdinalIgnoreCase) => "icon_video_light.png",
+            _ => "icon_file_light.png"
         };
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -2619,10 +2619,10 @@ public partial class ChatView : ContentView
 
             var body = message.Kind switch
             {
-                MessageKinds.Voice => "🎤 Голосовое сообщение",
-                MessageKinds.VideoCircle => "📹 Видеокружок",
-                MessageKinds.Image => "📷 Фото",
-                MessageKinds.File => $"📎 {message.FileName} ({message.FileSizeText})",
+                MessageKinds.Voice => Loc.T("rs_197", "Голосовое сообщение"),
+                MessageKinds.VideoCircle => Loc.T("rs_209", "Видеокружок"),
+                MessageKinds.Image => Loc.T("rs_208", "Фото"),
+                MessageKinds.File => $"{Loc.T("ui_169", "Файл")}: {message.FileName} ({message.FileSizeText})",
                 _ => message.DisplayText
             };
 
@@ -3203,7 +3203,7 @@ public partial class ChatView : ContentView
         // «Избранное» — служебный чат: его нельзя очистить или удалить.
         if (!string.Equals(_username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
         {
-            AddMenuItem("🧽 Очистить историю", ClearChatHistoryAsync);
+            AddMenuItem("Очистить историю", ClearChatHistoryAsync);
 
             AddMenuItem(Loc.T("rs_221", "🗑 Удалить чат"), DeleteChatAsync, isDanger: true);
         }
@@ -4874,47 +4874,47 @@ public partial class ChatView : ContentView
         var items = new List<(string Label, Func<Task> Action, bool Danger)>();
         if (message.CanRetry)
         {
-            items.Add((Loc.T("msg_retry_send", "↻ Повторить отправку"),
+            items.Add((Loc.T("msg_retry_send", "Повторить отправку"),
                 () => RetryAsync(message), false));
         }
 
         if (!IsProtectedChat)
         {
-            items.Add(("🌐 " + Loc.T("msg_translate", "Перевести"),
+            items.Add((Loc.T("msg_translate", "Перевести"),
                     () => TranslateMessageAsync(message), false));
 
             if (!string.IsNullOrWhiteSpace(message.DisplayText))
             {
-                items.Add(("🧠 " + Loc.T("ai_action_summary", "Кратко о переписке"),
+                items.Add((Loc.T("ai_action_summary", "Кратко о переписке"),
                     () => AiSummarizeAsync(), false));
-                items.Add(("💡 " + Loc.T("ai_action_explain", "Объяснить сообщение"),
+                items.Add((Loc.T("ai_action_explain", "Объяснить сообщение"),
                     () => AiExplainAsync(message), false));
-                items.Add(("✍️ " + Loc.T("ai_action_reply", "Ответить за меня"),
+                items.Add((Loc.T("ai_action_reply", "Ответить за меня"),
                     () => AiDraftReplyAsync(message), false));
             }
         }
 
-        items.Add((message.IsPinned ? Loc.T("rs_204", "📌 Открепить") : Loc.T("rs_203", "📌 Закрепить"),
+        items.Add((message.IsPinned ? Loc.T("rs_204", "Открепить") : Loc.T("rs_203", "Закрепить"),
             () => TogglePinAsync(message), false));
-        items.Add((message.IsBookmarked ? Loc.T("bookmark_remove", "🔖 Remove bookmark") : Loc.T("bookmark_add", "🔖 Add to bookmarks"),
+        items.Add((message.IsBookmarked ? Loc.T("bookmark_remove", "Убрать из закладок") : Loc.T("bookmark_add", "В закладки"),
             () => ToggleBookmarkAsync(message), false));
 
         if (message.IsMine)
         {
             if (message.Kind == MessageKinds.Text)
             {
-                items.Add((Loc.T("rs_192", "✏️ Редактировать"),
+                items.Add((Loc.T("rs_192", "Редактировать"),
                     () => { StartEdit(message); return Task.CompletedTask; }, false));
             }
 
-            items.Add(("🗑️ " + Loc.T("dg_075", "Удалить для себя"),
+            items.Add((Loc.T("dg_075", "Удалить для себя"),
                 () => DeleteForMeAsync(message), true));
-            items.Add(("🗑️ " + Loc.T("dg_074", "Удалить для всех"),
+            items.Add((Loc.T("dg_074", "Удалить для всех"),
                 () => DeleteForEveryoneAsync(message), true));
         }
         else
         {
-            items.Add(("🗑️ " + Loc.T("dg_060", "Скрыть у себя"),
+            items.Add((Loc.T("dg_060", "Скрыть у себя"),
                 () => DeleteForMeAsync(message), true));
         }
 
@@ -4923,25 +4923,25 @@ public partial class ChatView : ContentView
             foreach (var url in message.Urls.Take(3))
             {
                 var u = url;
-                items.Add(($"🔗 {Shorten(u, 38)}", () => OpenUrlAsync(u), false));
+                items.Add((Shorten(u, 38), () => OpenUrlAsync(u), false));
             }
             if (!IsProtectedChat)
             {
-                items.Add((Loc.T("rs_202", "📋 Копировать ссылку"), () => CopyUrlsAsync(message), false));
+                items.Add((Loc.T("rs_202", "Копировать ссылку"), () => CopyUrlsAsync(message), false));
             }
         }
 
-        items.Add((Loc.T("rs_218", "🔗 Ссылка на сообщение"), () => CopyMessageLinkAsync(message), false));
+        items.Add((Loc.T("rs_218", "Ссылка на сообщение"), () => CopyMessageLinkAsync(message), false));
         if (!IsProtectedChat && message.Kind is not MessageKinds.Text and not MessageKinds.Sticker)
         {
-            items.Add((Loc.T("rs_200", "💾 Сохранить на устройство"), () => SaveMessageMediaAsync(message), false));
+            items.Add((Loc.T("rs_200", "Сохранить на устройство"), () => SaveMessageMediaAsync(message), false));
         }
         if (!string.Equals(_username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
         {
-            items.Add((message.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать"),
+            items.Add((message.IsArchived ? Loc.T("rs_205", "Разархивировать") : Loc.T("rs_207", "Архивировать"),
                 () => ToggleArchiveAsync(message), false));
         }
-        items.Add((Loc.T("rs_184", "ℹ️ Информация"), () => ShowMessageInfo(message), false));
+        items.Add((Loc.T("rs_184", "Информация"), () => ShowMessageInfo(message), false));
         return items;
     }
 
@@ -5816,7 +5816,7 @@ public partial class ChatView : ContentView
     private void UpdateActionsButton()
     {
         if (ActionsButton is not null)
-            ActionsButton.Text = _ttlNext.HasValue ? "⏲" : "⚡";
+            ActionsButton.ImageSource = _ttlNext.HasValue ? "icon_clock_light.png" : "icon_more_light.png";
     }
 
     private void OnActionsClicked(object? sender, EventArgs e)

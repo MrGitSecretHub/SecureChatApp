@@ -22,8 +22,10 @@
                                 <Ellipse />
                             </Border.StrokeShape>
                             <Grid>
-                                <Label x:Name="SpaceIconLabel"
-                                       FontSize="34"
+                                <Image x:Name="SpaceIconImage"
+                                       Source="icon_group_light.png"
+                                       WidthRequest="40"
+                                       HeightRequest="40"
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                                 <Image x:Name="SpaceAvatarImage"
@@ -143,7 +145,7 @@
                                 VerticalOptions="Center" />
                     </Grid>
 
-                    <Button Text="Сохранить"
+                    <Button Text="{DynamicResource s_common_save}"
                             Style="{DynamicResource PrimaryButton}"
                             Clicked="OnSaveClicked" />
                     <Button x:Name="RotateKeyButton"
@@ -152,7 +154,9 @@
                             IsVisible="False"
                             Clicked="OnRotateKeyClicked" />
                     <Button x:Name="DistributeKeyButton"
-                            Text="🔑 Раздать ключ всем"
+                            Text="Раздать ключ всем"
+                            ImageSource="icon_key_light.png"
+                            ContentLayout="Left,8"
                             Style="{DynamicResource SecondaryButton}"
                             IsVisible="False"
                             Clicked="OnDistributeKeyClicked" />
@@ -285,23 +289,25 @@
                         <Grid BackgroundColor="{DynamicResource SurfaceAlt}">
                             <Image x:Name="SpaceWallpaperPreviewImage"
                                    Aspect="AspectFill" />
-                            <Label x:Name="SpaceWallpaperEmptyLabel"
-                                   Text="🖼"
-                                   FontSize="30"
+                            <Image x:Name="SpaceWallpaperEmptyLabel"
+                                   Source="icon_image_light.png"
+                                   WidthRequest="36"
+                                   HeightRequest="36"
+                                   Opacity="0.8"
                                    HorizontalOptions="Center"
                                    VerticalOptions="Center" />
                         </Grid>
                     </Border>
 
                     <HorizontalStackLayout Spacing="8">
-                        <Button Text="Из галереи"
+                        <Button Text="{DynamicResource s_set_048}"
                                 Style="{DynamicResource SecondaryButton}"
                                 Clicked="OnSpaceWallpaperGalleryClicked" />
-                        <Button Text="Из файла"
+                        <Button Text="{DynamicResource s_set_049}"
                                 Style="{DynamicResource SecondaryButton}"
                                 Clicked="OnSpaceWallpaperFileClicked" />
                         <Button x:Name="SpaceWallpaperRemoveButton"
-                                Text="Убрать"
+                                Text="{DynamicResource s_set_167}"
                                 Style="{DynamicResource GhostButton}"
                                 IsVisible="False"
                                 Clicked="OnSpaceWallpaperRemoveClicked" />
@@ -309,8 +315,8 @@
 
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Spacing="2">
-                            <Label Text="Затемнять обои" Style="{DynamicResource SectionTitle}" Margin="0" />
-                            <Label Text="Полупрозрачная вуаль поверх картинки для читабельности"
+                            <Label Text="{DynamicResource s_set_045}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                            <Label Text="{DynamicResource s_set_122}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
                         <Switch x:Name="SpaceWallpaperDimSwitch"

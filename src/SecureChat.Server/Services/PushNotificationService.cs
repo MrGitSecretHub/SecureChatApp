@@ -1,13 +1,16 @@
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
+using SecureChat.Core.Contracts;
 
 namespace SecureChat.Server.Services;
 
 /// <summary>
 /// Отправка push через ntfy. В уведомление не попадает текст сообщения —
 /// только имя отправителя и общий заголовок, чтобы не раскрывать E2E-содержимое.
+/// Для звонков передаются только метаданные вызова (без SDP/ICE).
 /// </summary>
 public sealed class PushNotificationService
 {
@@ -23,7 +26,12 @@ public sealed class PushNotificationService
             SingleWriter = false
         });
 
-    private readonly record struct PushJob(string Topic, string SenderName);
+    private readonly record struct PushJob(
+        string Topic,
+        string Title,
+        string Message,
+        string Tags,
+        string? Priority);
 
     public PushNotificationService(IConfiguration configuration, ILogger<PushNotificationService> logger)
     {
@@ -44,7 +52,7 @@ public sealed class PushNotificationService
     {
         await foreach (var job in _queue.Reader.ReadAllAsync())
         {
-            await SendAsync(job.Topic, job.SenderName);
+            await SendAsync(job);
         }
     }
 
@@ -55,25 +63,54 @@ public sealed class PushNotificationService
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(topic)) return Task.CompletedTask;
-        _queue.Writer.TryWrite(new PushJob(topic, senderName));
+        _queue.Writer.TryWrite(new PushJob(
+            topic,
+            "SecureChat",
+            $"New message from {senderName}",
+            "envelope",
+            null));
         return Task.CompletedTask;
     }
 
-    private async Task SendAsync(string topic, string senderName)
+    /// <summary>
+    /// Уведомить о входящем звонке. Payload кодируется в ASCII-строку и
+    /// декодируется фоновой службой Android; ntfy не показывает его текст.
+    /// </summary>
+    public Task NotifyCallAsync(
+        string topic,
+        CallPushPayload payload,
+        CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(topic)) return;
+        if (string.IsNullOrWhiteSpace(topic) || payload is null) return Task.CompletedTask;
+        _queue.Writer.TryWrite(new PushJob(
+            topic,
+            "SecureChat",
+            CallPushCodec.Encode(payload),
+            "phone",
+            "urgent"));
+        return Task.CompletedTask;
+    }
+
+    private async Task SendAsync(PushJob job)
+    {
+        if (string.IsNullOrWhiteSpace(job.Topic)) return;
         try
         {
             using var request = new HttpRequestMessage(
-                HttpMethod.Post, $"{_baseUrl}/{Uri.EscapeDataString(topic)}");
+                HttpMethod.Post, $"{_baseUrl}/{Uri.EscapeDataString(job.Topic)}");
             request.Content = new StringContent(string.Empty);
-            request.Headers.TryAddWithoutValidation("X-Title", "SecureChat");
-            request.Headers.TryAddWithoutValidation("X-Message", $"New message from {senderName}");
-            request.Headers.TryAddWithoutValidation("X-Tags", "envelope");
+            request.Headers.TryAddWithoutValidation("X-Title", job.Title);
+            request.Headers.TryAddWithoutValidation("X-Message", job.Message);
+            request.Headers.TryAddWithoutValidation("X-Tags", job.Tags);
+            if (!string.IsNullOrWhiteSpace(job.Priority))
+            {
+                request.Headers.TryAddWithoutValidation("X-Priority", job.Priority);
+            }
+
             using var response = await _http.SendAsync(request);
             // topic — это bearer-капабилити: зная его, можно слушать уведомления.
             var topicHash = Convert.ToHexString(
-                SHA256.HashData(Encoding.UTF8.GetBytes(topic)))[..8].ToLowerInvariant();
+                SHA256.HashData(Encoding.UTF8.GetBytes(job.Topic)))[..8].ToLowerInvariant();
             _logger.LogInformation(
                 "ntfy push: recipient={Recipient}, status={Status}",
                 topicHash, (int)response.StatusCode);
@@ -95,7 +132,12 @@ public sealed class PushNotificationService
         {
             if (!string.IsNullOrWhiteSpace(topic))
             {
-                _queue.Writer.TryWrite(new PushJob(topic, senderName));
+                _queue.Writer.TryWrite(new PushJob(
+                    topic,
+                    "SecureChat",
+                    $"New message from {senderName}",
+                    "envelope",
+                    null));
             }
         }
         return Task.CompletedTask;

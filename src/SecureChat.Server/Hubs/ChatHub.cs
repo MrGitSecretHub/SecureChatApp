@@ -1361,6 +1361,21 @@ public sealed class ChatHub : Hub
                 signal
             })
         });
+        try
+        {
+            await CallSignalPush.NotifyIfNeededAsync(
+                _push,
+                _presence,
+                _tcpSessions,
+                target,
+                userId,
+                sender.Username,
+                signal);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Не удалось отправить push звонка пользователю {UserId}", targetUserId);
+        }
         return true;
     }
 

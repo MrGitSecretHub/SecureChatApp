@@ -1,5 +1,6 @@
 using SecureChat.Core.Net;
 using SecureChat.App.Services;
+using SecureChat.App.Views;
 using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Pages;
@@ -33,7 +34,7 @@ public partial class SpaceProfilePage : ContentPage
     {
         SpaceAvatarImage.Source = null;
         SpaceAvatarImage.IsVisible = false;
-        SpaceIconLabel.IsVisible = true;
+        SpaceIconImage.IsVisible = true;
         if (string.IsNullOrWhiteSpace(avatarBase64))
         {
             return;
@@ -44,7 +45,7 @@ public partial class SpaceProfilePage : ContentPage
             var bytes = Convert.FromBase64String(avatarBase64);
             SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
             SpaceAvatarImage.IsVisible = true;
-            SpaceIconLabel.IsVisible = false;
+            SpaceIconImage.IsVisible = false;
         }
         catch (FormatException)
         {
@@ -70,12 +71,13 @@ public partial class SpaceProfilePage : ContentPage
             SpaceNameLabel.Text = dto.Name;
             ApplySpaceAvatar(dto.AvatarBase64);
 
-            (SpaceIconLabel.Text, SpaceTypeLabel.Text) = dto.Type switch
+            SpaceIconImage.Source = SpaceAvatar.IconSourceFor(dto.Type);
+            SpaceTypeLabel.Text = dto.Type switch
             {
-                SpaceTypes.Channel => ("📢", Loc.T("rs_065", "Канал")),
-                SpaceTypes.Forum => ("🧵", Loc.T("rs_165", "Форум")),
-                SpaceTypes.Community => ("🌐", Loc.T("rs_150", "Сообщество")),
-                _ => ("👥", Loc.T("rs_040", "Группа")),
+                SpaceTypes.Channel => Loc.T("rs_065", "Канал"),
+                SpaceTypes.Forum => Loc.T("rs_165", "Форум"),
+                SpaceTypes.Community => Loc.T("rs_150", "Сообщество"),
+                _ => Loc.T("rs_040", "Группа"),
             };
 
             DescriptionLabel.Text = string.IsNullOrWhiteSpace(dto.Description)
@@ -120,7 +122,7 @@ public partial class SpaceProfilePage : ContentPage
             // Ошибку связи показываем тихо, без модального окна.
             if (ConnectionErrors.IsConnectionProblem(ex.Message))
             {
-                ErrorLabel.Text = $"⚡ {ex.Message}";
+                ErrorLabel.Text = ex.Message;
                 ErrorLabel.IsVisible = true;
                 return;
             }

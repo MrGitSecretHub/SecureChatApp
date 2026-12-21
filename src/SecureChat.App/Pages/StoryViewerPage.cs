@@ -20,7 +20,7 @@ public sealed class StoryViewerPage : ContentPage
         SurfaceHex = "#000000",
         IsVisible = false
     };
-    private readonly Button _highlight = MakeGhost("⭐");
+    private readonly Button _highlight = MakeGhostIcon("icon_star_light.png");
     private readonly Grid _segments = new() { ColumnSpacing = 4, HeightRequest = 4, Margin = new Thickness(12, 10, 12, 0) };
     private readonly Label _name = new() { TextColor = Colors.White, FontAttributes = FontAttributes.Bold, FontSize = 15 };
     private readonly Label _time = new() { TextColor = Color.FromArgb("#CCFFFFFF"), FontSize = 11 };
@@ -41,12 +41,12 @@ public sealed class StoryViewerPage : ContentPage
         BackgroundColor = Color.FromArgb("#CC0B1220"),
         StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 }
     };
-    private readonly Button _views = MakeGhost("👁 0");
-    private readonly Button _openLink = MakeGhost("🔗");
-    private readonly Button _pause = MakeGhost("⏸");
-    private readonly Button _save = MakeGhost("💾");
-    private readonly Button _delete = MakeGhost("🗑 " + Loc.T("stories_delete", "Удалить историю"));
-    private readonly Button _reply = MakeAction("↩ " + Loc.T("stories_reply", "Reply"));
+    private readonly Button _views = MakeGhostWithText("icon_eye_light.png", "0");
+    private readonly Button _openLink = MakeGhostIcon("icon_link_light.png");
+    private readonly Button _pause = MakeGhostIcon("icon_pause_light.png");
+    private readonly Button _save = MakeGhostIcon("icon_save_light.png");
+    private readonly Button _delete = MakeGhostWithText("icon_trash_light.png", Loc.T("stories_delete", "Удалить историю"));
+    private readonly Button _reply = MakeGhostWithText("icon_reply_light.png", Loc.T("stories_reply", "Ответить"));
     private readonly Entry _replyEntry = new()
     {
         Placeholder = Loc.T("stories_reply_hint", "Reply to story…"),
@@ -139,14 +139,42 @@ public sealed class StoryViewerPage : ContentPage
         Padding = new Thickness(10, 0)
     };
 
-    private static Button MakeGhost(string text) => new()
+    private static Button MakeGhostIcon(string iconSource) => new()
+    {
+        ImageSource = iconSource,
+        BackgroundColor = Color.FromArgb("#44000000"),
+        WidthRequest = 34,
+        HeightRequest = 34,
+        Padding = 8,
+        MinimumWidthRequest = 34,
+        MinimumHeightRequest = 34,
+        CornerRadius = 17
+    };
+
+    private static Button MakeGhostWithText(string iconSource, string text) => new()
     {
         Text = text,
-        TextColor = Color.FromArgb("#CCFFFFFF"),
-        BackgroundColor = Color.FromArgb("#33000000"),
-        FontSize = 12,
+        ImageSource = iconSource,
+        ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 5),
+        TextColor = Color.FromArgb("#E6FFFFFF"),
+        BackgroundColor = Color.FromArgb("#44000000"),
+        FontSize = 11,
         HeightRequest = 34,
-        Padding = new Thickness(8, 0)
+        Padding = new Thickness(11, 0),
+        MinimumHeightRequest = 34,
+        CornerRadius = 17
+    };
+
+    private static Button MakeIconAction(string iconSource) => new()
+    {
+        ImageSource = iconSource,
+        BackgroundColor = Color.FromArgb("#66000000"),
+        WidthRequest = 34,
+        HeightRequest = 34,
+        Padding = 8,
+        MinimumWidthRequest = 34,
+        MinimumHeightRequest = 34,
+        CornerRadius = 17
     };
 
     public StoryViewerPage(StoryItem story) : this(new List<StoryItem> { story }, 0) { }
@@ -165,13 +193,14 @@ public sealed class StoryViewerPage : ContentPage
 
         var close = new Button
         {
-            Text = "✕",
-            TextColor = Colors.White,
-            BackgroundColor = Colors.Transparent,
-            FontSize = 18,
-            WidthRequest = 40,
-            HeightRequest = 40,
-            Padding = 0
+            ImageSource = "icon_close_light.png",
+            BackgroundColor = Color.FromArgb("#33000000"),
+            WidthRequest = 36,
+            HeightRequest = 36,
+            Padding = 8,
+            MinimumWidthRequest = 36,
+            MinimumHeightRequest = 36,
+            CornerRadius = 18
         };
         close.Clicked += async (_, _) => await Navigation.PopAsync();
 
@@ -411,7 +440,7 @@ public sealed class StoryViewerPage : ContentPage
         _highlight.IsVisible = story.IsMine;
         _openLink.IsVisible = !string.IsNullOrWhiteSpace(story.LinkUrl);
         _paused = false;
-        _pause.Text = "⏸";
+        _pause.ImageSource = "icon_pause_light.png";
         var bg = Color.FromArgb(string.IsNullOrEmpty(story.BackgroundHex) ? "#3B6FE8" : story.BackgroundHex);
         _backdropTop.Color = bg;
         _backdropBottom.Color = Color.FromArgb("#0B1220");
@@ -429,7 +458,7 @@ public sealed class StoryViewerPage : ContentPage
             catch (FormatException) { _image.IsVisible = false; }
         }
 
-        _views.Text = $"👁 {story.ViewCount}";
+        _views.Text = story.ViewCount.ToString();
         _delete.IsVisible = story.IsMine;
         _reply.IsVisible = !story.IsMine;
         _reactions.IsVisible = !story.IsMine;
@@ -486,7 +515,7 @@ public sealed class StoryViewerPage : ContentPage
     private void OnPauseClicked(object? sender, EventArgs e)
     {
         _paused = !_paused;
-        _pause.Text = _paused ? "▶" : "⏸";
+        _pause.ImageSource = _paused ? "icon_play_light.png" : "icon_pause_light.png";
         if (_paused)
         {
             _cts?.Cancel();
@@ -643,7 +672,7 @@ public sealed class StoryViewerPage : ContentPage
                 BackgroundColor = Color.FromArgb("#33FFFFFF"),
                 WidthRequest = 260
             };
-            var send = MakeAction("➤");
+            var send = MakeIconAction("icon_send_white.png");
             send.Clicked += async (_, _) =>
             {
                 if (!string.IsNullOrWhiteSpace(answer.Text))
@@ -658,7 +687,7 @@ public sealed class StoryViewerPage : ContentPage
         else
         {
             var slider = new Slider { Minimum = 0, Maximum = 100, Value = 50, WidthRequest = 240 };
-            var send = MakeAction("➤");
+            var send = MakeIconAction("icon_send_white.png");
             send.Clicked += async (_, _) =>
                 await SendStickerAsync(story, "slider", ((int)slider.Value).ToString());
             _stickerPanel.Children.Add(slider);

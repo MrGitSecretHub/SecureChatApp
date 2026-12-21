@@ -327,6 +327,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     public bool ShowMessageRow => !IsCall && !IsAlbumTail;
 
     public string CallIcon { get; private set; } = "📞";
+    public string CallIconSource { get; private set; } = "icon_phone_accent.png";
     public string CallTitle { get; private set; } = string.Empty;
     public string CallSubtitle { get; private set; } = string.Empty;
 
@@ -346,9 +347,15 @@ public sealed class MessageVm : INotifyPropertyChanged
 
         var display = CallLogText.Describe(data);
         CallIcon = display.Icon;
+        CallIconSource = data?.Group == true
+            ? "icon_group_accent.png"
+            : data?.Video == true
+                ? "icon_video_accent.png"
+                : "icon_phone_accent.png";
         CallTitle = display.Title;
         CallSubtitle = display.Subtitle;
         Notify(nameof(CallIcon));
+        Notify(nameof(CallIconSource));
         Notify(nameof(CallTitle));
         Notify(nameof(CallSubtitle));
     }

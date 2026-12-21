@@ -72,8 +72,9 @@
                            HeightRequest="22"
                            HorizontalOptions="Center"
                            VerticalOptions="Center" />
-                    <Label x:Name="SpaceTypeEmoji"
-                           FontSize="19"
+                    <Image x:Name="SpaceTypeImage"
+                           WidthRequest="22"
+                           HeightRequest="22"
                            HorizontalOptions="Center"
                            VerticalOptions="Center"
                            IsVisible="False" />
@@ -139,26 +140,26 @@
             <HorizontalStackLayout Grid.ColumnSpan="6"
                                    IsVisible="False">
                 <Button x:Name="TopicsButton"
-                        Text="🧵"
+                        ImageSource="icon_threads_light.png"
                         Clicked="OnTopicsClicked"
                         IsVisible="False" />
                 <Button x:Name="MentionsButton"
-                        Text="🎯"
+                        ImageSource="icon_mention_light.png"
                         Clicked="OnMentionsClicked"
                         IsVisible="False" />
                 <Button x:Name="MediaButton"
-                        Text="🖼"
+                        ImageSource="icon_image_light.png"
                         Clicked="OnMediaClicked" />
                 <Button x:Name="MuteButton"
-                        Text="🔔"
+                        ImageSource="icon_bell_light.png"
                         Clicked="OnToggleMuteClicked" />
                 <Button x:Name="SwitchSpaceButton"
-                        Text="⇄"
+                        ImageSource="icon_switch_light.png"
                         Clicked="OnSwitchSpaceClicked" />
             </HorizontalStackLayout>
         </Grid>
 
-        <!-- Список тем форума: левая панель на ПК, открывается кнопкой 🧵 -->
+        <!-- Список тем форума: левая панель на ПК, открывается из меню -->
         <Border Grid.Row="1"
                 Grid.RowSpan="4"
                 x:Name="ForumTopicsPane"
@@ -235,17 +236,29 @@
                                              Color="{DynamicResource Accent}"
                                              IsVisible="{Binding IsActive}"
                                              VerticalOptions="Fill" />
-                                    <VerticalStackLayout Grid.Column="1" Spacing="2">
-                                        <Label Text="{Binding Title}"
+                                    <Grid Grid.Column="1" RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5" RowSpacing="2">
+                                        <Label Grid.Row="0" Grid.Column="0"
+                                               Text="{Binding Title}"
                                                FontSize="14"
                                                TextColor="{DynamicResource TextPrimary}"
                                                LineBreakMode="TailTruncation" />
-                                        <Label Text="{Binding SubtitleText}"
+                                        <Image Grid.Row="0" Grid.Column="1"
+                                               Source="icon_pin_light.png"
+                                               WidthRequest="13" HeightRequest="13"
+                                               IsVisible="{Binding IsPinned}"
+                                               VerticalOptions="Center" />
+                                        <Image Grid.Row="0" Grid.Column="2"
+                                               Source="icon_lock.png"
+                                               WidthRequest="13" HeightRequest="13"
+                                               IsVisible="{Binding IsClosed}"
+                                               VerticalOptions="Center" />
+                                        <Label Grid.Row="1" Grid.ColumnSpan="3"
+                                               Text="{Binding SubtitleText}"
                                                FontSize="11"
                                                TextColor="{DynamicResource TextMuted}"
                                                LineBreakMode="TailTruncation"
                                                MaxLines="1" />
-                                    </VerticalStackLayout>
+                                    </Grid>
                                     <Border Grid.Column="2"
                                             IsVisible="{Binding HasUnread}"
                                             BackgroundColor="{DynamicResource Accent}"
@@ -285,10 +298,12 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <Border Grid.Column="0"
                         WidthRequest="44" HeightRequest="44"
-                        BackgroundColor="{DynamicResource Accent}"
+                        BackgroundColor="{DynamicResource AccentSoft}"
                         StrokeThickness="0">
                     <Border.StrokeShape><Ellipse /></Border.StrokeShape>
-                    <Label Text="🌐" FontSize="20" HorizontalOptions="Center" VerticalOptions="Center" />
+                    <Image Source="icon_globe_light.png"
+                           WidthRequest="22" HeightRequest="22"
+                           HorizontalOptions="Center" VerticalOptions="Center" />
                 </Border>
                 <VerticalStackLayout Grid.Column="1" Spacing="3">
                     <Label x:Name="CommunityInfoTitle"
@@ -303,8 +318,7 @@
                 </VerticalStackLayout>
                 <Button Grid.Column="2"
                         x:Name="CommunityLeaveButton"
-                        Text="🚪"
-                        FontSize="15"
+                        ImageSource="icon_leave_light.png"
                         Style="{DynamicResource IconButton}"
                         IsVisible="False"
                         Clicked="OnCommunityLeaveClicked"
@@ -325,7 +339,10 @@
                 <RoundRectangle CornerRadius="10" />
             </Border.StrokeShape>
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <Label Grid.Column="0" Text="🧵" FontSize="16" VerticalOptions="Center" />
+                <Image Grid.Column="0"
+                       Source="icon_threads_light.png"
+                       WidthRequest="18" HeightRequest="18"
+                       VerticalOptions="Center" />
                 <VerticalStackLayout Grid.Column="1" Spacing="2">
                     <Label x:Name="TopicInfoTitle"
                            FontSize="14"
@@ -337,10 +354,10 @@
                            TextColor="{DynamicResource TextMuted}"
                            LineBreakMode="TailTruncation" />
                 </VerticalStackLayout>
-                <Label Grid.Column="2"
+                <Image Grid.Column="2"
                        x:Name="TopicInfoLock"
-                       Text="🔒"
-                       FontSize="14"
+                       Source="icon_lock.png"
+                       WidthRequest="16" HeightRequest="16"
                        IsVisible="False"
                        VerticalOptions="Center" />
             </Grid>
@@ -355,7 +372,10 @@
               VerticalOptions="Center"
               Padding="24">
             <VerticalStackLayout Spacing="8" HorizontalOptions="Center">
-                <Label Text="📭" FontSize="34" HorizontalOptions="Center" />
+                <Image Source="icon_inbox_light.png"
+                       WidthRequest="44" HeightRequest="44"
+                       Opacity="0.85"
+                       HorizontalOptions="Center" />
                 <Label Text="{DynamicResource s_forum_empty}"
                        FontSize="15"
                        FontAttributes="Bold"
@@ -384,8 +404,8 @@
                 <TapGestureRecognizer Tapped="OnPinnedBannerTapped" />
             </Border.GestureRecognizers>
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <Label Text="📌"
-                       FontSize="12"
+                <Image Source="icon_pin_light.png"
+                       WidthRequest="15" HeightRequest="15"
                        VerticalOptions="Center" />
                 <VerticalStackLayout Grid.Column="1"
                                      VerticalOptions="Center"
@@ -400,12 +420,11 @@
                            LineBreakMode="TailTruncation" />
                 </VerticalStackLayout>
                 <Button Grid.Column="2"
-                        Text="✕"
-                        FontSize="12"
+                        ImageSource="icon_close_light.png"
                         Style="{DynamicResource IconButton}"
                         WidthRequest="32"
                         HeightRequest="32"
-                        Padding="4"
+                        Padding="8"
                         Clicked="OnUnpinBannerClicked"
                         ToolTipProperties.Text="{DynamicResource s_ui_096}" />
             </Grid>
@@ -425,9 +444,9 @@
                                  Padding="10,6">
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto"
                       ColumnSpacing="6">
-                    <Label Grid.Column="0"
-                           Text="📌"
-                           FontSize="11"
+                    <Image Grid.Column="0"
+                           Source="icon_pin_light.png"
+                           WidthRequest="13" HeightRequest="13"
                            VerticalOptions="Center" />
                     <Border Grid.Column="1"
                             BackgroundColor="{DynamicResource Surface}"
@@ -440,8 +459,8 @@
                             <RoundRectangle CornerRadius="12" />
                         </Border.StrokeShape>
                         <HorizontalStackLayout Spacing="3">
-                            <Label Text="📌"
-                                   FontSize="9"
+                            <Image Source="icon_pin_light.png"
+                                   WidthRequest="11" HeightRequest="11"
                                    VerticalOptions="Center" />
                             <Label x:Name="PinnedCountLabelInline"
                                    FontSize="10"
@@ -524,10 +543,9 @@
                        LineBreakMode="TailTruncation"
                        VerticalOptions="Center" />
                 <Button Grid.Column="1"
-                        Text="✕"
+                        ImageSource="icon_close_light.png"
                         Style="{DynamicResource IconButton}"
-                        FontSize="12"
-                        Padding="4"
+                        Padding="6"
                         WidthRequest="28"
                         HeightRequest="28"
                         Clicked="OnCancelActionClicked"
@@ -590,9 +608,20 @@
                                 <RoundRectangle CornerRadius="14" />
                             </Border.StrokeShape>
                             <HorizontalStackLayout Spacing="9" VerticalOptions="Center">
-                                <Label Text="{Binding CallIcon}"
-                                       FontSize="19"
-                                       VerticalOptions="Center" />
+                                <Border WidthRequest="32"
+                                        HeightRequest="32"
+                                        BackgroundColor="{DynamicResource AccentSoft}"
+                                        StrokeThickness="0"
+                                        VerticalOptions="Center">
+                                    <Border.StrokeShape>
+                                        <Ellipse />
+                                    </Border.StrokeShape>
+                                    <Image Source="{Binding CallIconSource}"
+                                           WidthRequest="17"
+                                           HeightRequest="17"
+                                           HorizontalOptions="Center"
+                                           VerticalOptions="Center" />
+                                </Border>
                                 <VerticalStackLayout Spacing="1" VerticalOptions="Center">
                                     <Label Text="{Binding CallTitle}"
                                            FontSize="13"
@@ -757,9 +786,9 @@
                                 <Grid IsVisible="{Binding IsVoice}"
                                       ColumnDefinitions="Auto,*,Auto"
                                       ColumnSpacing="10">
-                                    <Label Grid.Column="0"
-                                           Text="🎙️"
-                                           FontSize="16"
+                                    <Image Grid.Column="0"
+                                           Source="icon_mic_light.png"
+                                           WidthRequest="18" HeightRequest="18"
                                            VerticalOptions="Center" />
                                     <VerticalStackLayout Grid.Column="1"
                                                          Spacing="0"
@@ -812,9 +841,9 @@
                                 <Grid IsVisible="{Binding IsVideoCircle}"
                                       ColumnDefinitions="Auto,*,Auto"
                                       ColumnSpacing="10">
-                                    <Label Grid.Column="0"
-                                           Text="📹"
-                                           FontSize="20"
+                                    <Image Grid.Column="0"
+                                           Source="icon_video_light.png"
+                                           WidthRequest="22" HeightRequest="22"
                                            VerticalOptions="Center" />
                                     <VerticalStackLayout Grid.Column="1"
                                                          Spacing="2"
@@ -829,15 +858,13 @@
                                                TextColor="{DynamicResource TextMuted}" />
                                     </VerticalStackLayout>
                                     <Button Grid.Column="2"
-                                            Text="▶"
-                                            FontSize="14"
+                                            ImageSource="icon_play_white.png"
                                             WidthRequest="32"
                                             HeightRequest="32"
-                                            Padding="0"
+                                            Padding="9"
                                             MinimumWidthRequest="0"
                                             MinimumHeightRequest="0"
                                             BackgroundColor="{DynamicResource Accent}"
-                                            TextColor="White"
                                             CornerRadius="16"
                                             VerticalOptions="Center"
                                             CommandParameter="{Binding .}"
@@ -848,9 +875,9 @@
                                 <Grid IsVisible="{Binding IsFile}"
                                       ColumnDefinitions="Auto,*,Auto"
                                       ColumnSpacing="10">
-                                    <Label Grid.Column="0"
-                                           Text="📄"
-                                           FontSize="20"
+                                    <Image Grid.Column="0"
+                                           Source="icon_file_light.png"
+                                           WidthRequest="22" HeightRequest="22"
                                            VerticalOptions="Center" />
                                     <VerticalStackLayout Grid.Column="1"
                                                          Spacing="2"
@@ -1105,49 +1132,48 @@
                                                        Margin="0,4,0,0"
                                                        IsVisible="{Binding IsSelected}">
                                     <Button Style="{StaticResource SpaceActionButton}"
-                                            Text="📋"
+                                            ImageSource="icon_copy_light.png"
                                             CommandParameter="{Binding .}"
                                             Clicked="OnActionCopyClicked"
                                             ToolTipProperties.Text="{DynamicResource s_ui_060}" />
                                     <Button Style="{StaticResource SpaceActionButton}"
-                                            Text="🔗"
+                                            ImageSource="icon_link_light.png"
                                             CommandParameter="{Binding .}"
                                             Clicked="OnActionCopyLinkClicked"
                                             ToolTipProperties.Text="{DynamicResource s_ui_159}" />
                                     <Button Style="{StaticResource SpaceActionButton}"
-                                            Text="↩️"
+                                            ImageSource="icon_reply_light.png"
                                             CommandParameter="{Binding .}"
                                             Clicked="OnActionReplyClicked"
                                             ToolTipProperties.Text="{DynamicResource s_ui_095}" />
                                     <Button Style="{StaticResource SpaceActionButton}"
-                                            Text="😊"
+                                            ImageSource="icon_emoji_light.png"
                                             CommandParameter="{Binding .}"
                                             Clicked="OnActionReactionClicked"
                                             ToolTipProperties.Text="{DynamicResource s_ui_140}" />
                                     <Button Style="{StaticResource SpaceActionButton}"
-                                            Text="↪️"
+                                            ImageSource="icon_forward_light.png"
                                             CommandParameter="{Binding .}"
                                             Clicked="OnActionForwardClicked"
                                             ToolTipProperties.Text="{DynamicResource s_ui_113}" />
                                     <Button Style="{StaticResource SpaceActionButton}"
-                                            Text="✏️"
+                                            ImageSource="icon_edit_light.png"
                                             IsVisible="{Binding CanEdit}"
                                             CommandParameter="{Binding .}"
                                             Clicked="OnActionEditClicked"
                                             ToolTipProperties.Text="{DynamicResource s_ui_141}" />
                                     <Button Style="{StaticResource SpaceActionButton}"
-                                            Text="📌"
+                                            ImageSource="icon_pin_light.png"
                                             IsVisible="{Binding CanPin}"
                                             CommandParameter="{Binding .}"
                                             Clicked="OnActionPinClicked"
                                             ToolTipProperties.Text="{DynamicResource s_ui_039}" />
                                     <Button Style="{StaticResource SpaceActionButton}"
-                                            Text="🗑️"
-                                            TextColor="{DynamicResource Danger}"
+                                            ImageSource="icon_trash_light.png"
                                             IsVisible="{Binding CanDelete}"
                                             CommandParameter="{Binding .}"
                                             Clicked="OnActionDeleteClicked"
-                                            ToolTipProperties.Text="Удалить" />
+                                            ToolTipProperties.Text="{DynamicResource s_ui_164}" />
                                 </HorizontalStackLayout>
                             </VerticalStackLayout>
                         </Border>
@@ -1203,25 +1229,25 @@
                       Padding="4,4,4,0">
                     <Button x:Name="EmojiTabButton"
                             Grid.Column="0"
-                            Text="😊"
+                            ImageSource="icon_emoji_light.png"
                             StyleId="emoji"
                             Clicked="OnPickerTabClicked"
                             BackgroundColor="{DynamicResource Accent}"
                             TextColor="{DynamicResource AccentText}"
-                            FontSize="16"
-                            HeightRequest="34" />
+                            Padding="7"
+                            HeightRequest="36" />
                     <Button x:Name="PackTabButton"
                             Grid.Column="1"
-                            Text="🎨"
+                            ImageSource="set_palette.png"
                             StyleId="pack"
                             Clicked="OnPickerTabClicked"
                             BackgroundColor="{DynamicResource SurfaceAlt}"
                             TextColor="{DynamicResource TextSecondary}"
-                            FontSize="16"
-                            HeightRequest="34" />
+                            Padding="7"
+                            HeightRequest="36" />
                 </Grid>
 
-                <!-- Эмодзи-панель (показывается по кнопке 😊) -->
+                <!-- Панель эмодзи и стикеров -->
                 <views:EmojiPickerView x:Name="EmojiPicker"
                                        IsVisible="False"
                                        EmojiPicked="OnEmojiPicked" />
@@ -1261,19 +1287,20 @@
                                     <Grid ColumnDefinitions="36,*,32" ColumnSpacing="6" Padding="2,1">
                                         <Grid Grid.Column="0" HorizontalOptions="Center" VerticalOptions="Center">
                                             <Image Source="{Binding Preview}" Aspect="AspectFill" WidthRequest="32" HeightRequest="32" IsVisible="{Binding HasPreview}" />
-                                            <Label Text="{Binding KindEmoji}" FontSize="18" HorizontalOptions="Center" VerticalOptions="Center" IsVisible="{Binding HasNoPreview}" />
+                                            <Image Source="{Binding KindIconSource}" WidthRequest="22" HeightRequest="22" HorizontalOptions="Center" VerticalOptions="Center" IsVisible="{Binding HasNoPreview}" />
                                         </Grid>
                                         <VerticalStackLayout Grid.Column="1" Spacing="0" VerticalOptions="Center">
                                             <Label Text="{Binding FileName}" FontSize="12" TextColor="{DynamicResource TextPrimary}" LineBreakMode="TailTruncation" MaxLines="1" />
                                             <Label Text="{Binding SizeText}" FontSize="10" TextColor="{DynamicResource TextMuted}" />
                                         </VerticalStackLayout>
                                         <Button Grid.Column="2"
-                                                Text="✕"
+                                                ImageSource="icon_close_light.png"
                                                 Style="{DynamicResource IconButton}"
                                                 Clicked="OnRemoveStagedMediaClicked"
                                                 CommandParameter="{Binding Id}"
                                                 WidthRequest="30"
                                                 HeightRequest="30"
+                                                Padding="8"
                                                 VerticalOptions="Center" />
                                     </Grid>
                                 </DataTemplate>
@@ -1295,9 +1322,10 @@
                         <BindableLayout.ItemTemplate>
                             <DataTemplate>
                                 <Grid ColumnDefinitions="36,Auto,*,32" ColumnSpacing="6" Padding="4">
-                                    <Label Grid.Column="0"
-                                           Text="{Binding KindEmoji}"
-                                           FontSize="18"
+                                    <Image Grid.Column="0"
+                                           Source="{Binding KindIconSource}"
+                                           WidthRequest="22" HeightRequest="22"
+                                           HorizontalOptions="Center"
                                            VerticalOptions="Center" />
                                     <VerticalStackLayout Grid.Column="1" Spacing="0">
                                         <Label Text="{Binding FileName}"
@@ -1314,12 +1342,13 @@
                                                  HeightRequest="6"
                                                  VerticalOptions="Center" />
                                     <Button Grid.Column="3"
-                                            Text="✕"
+                                            ImageSource="icon_close_light.png"
                                             Style="{DynamicResource IconButton}"
                                             Clicked="OnCancelMediaClicked"
                                             CommandParameter="{Binding Id}"
                                             WidthRequest="32"
                                             HeightRequest="32"
+                                            Padding="8"
                                             VerticalOptions="Center" />
                                 </Grid>
                             </DataTemplate>
@@ -1344,12 +1373,13 @@
                                LineBreakMode="TailTruncation"
                                VerticalOptions="Center" />
                         <Button x:Name="CancelReplyButton"
-                                Text="✕"
+                                ImageSource="icon_close_light.png"
                                 Style="{DynamicResource IconButton}"
                                 Clicked="OnCancelReplyClicked"
                                 ToolTipProperties.Text="{DynamicResource s_ui_105}"
                                 WidthRequest="34"
                                 HeightRequest="34"
+                                Padding="8"
                                 VerticalOptions="Center" />
                     </Grid>
                 </Border>
@@ -1435,7 +1465,7 @@
             </VerticalStackLayout>
         </Border>
 
-        <!-- Меню скрепки, как в Telegram (выезжает вверх над кнопкой 📎) -->
+        <!-- Меню вложений (выезжает вверх над кнопкой скрепки) -->
         <Border Grid.Row="6"
                 x:Name="AttachMenuPanel"
                 HorizontalOptions="Start"
@@ -1458,7 +1488,7 @@
                         <TapGestureRecognizer Tapped="OnAttachMenuItemTapped" />
                     </Border.GestureRecognizers>
                     <HorizontalStackLayout Spacing="12">
-                        <Label Text="🖼" FontSize="15" VerticalOptions="Center" />
+                        <Image Source="icon_image_light.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
                         <Label Text="{DynamicResource s_ui_170}"
                                FontSize="14"
                                TextColor="{DynamicResource TextPrimary}"
@@ -1473,7 +1503,7 @@
                         <TapGestureRecognizer Tapped="OnAttachMenuItemTapped" />
                     </Border.GestureRecognizers>
                     <HorizontalStackLayout Spacing="12">
-                        <Label Text="📊" FontSize="15" VerticalOptions="Center" />
+                        <Image Source="icon_poll_light.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
                         <Label Text="{DynamicResource s_menu_poll}"
                                FontSize="14"
                                TextColor="{DynamicResource TextPrimary}"
@@ -1488,7 +1518,7 @@
                         <TapGestureRecognizer Tapped="OnAttachMenuItemTapped" />
                     </Border.GestureRecognizers>
                     <HorizontalStackLayout Spacing="12">
-                        <Label Text="📄" FontSize="15" VerticalOptions="Center" />
+                        <Image Source="icon_file_light.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
                         <Label Text="{DynamicResource s_ui_169}"
                                FontSize="14"
                                TextColor="{DynamicResource TextPrimary}"
@@ -1503,7 +1533,7 @@
                         <TapGestureRecognizer Tapped="OnAttachMenuItemTapped" />
                     </Border.GestureRecognizers>
                     <HorizontalStackLayout Spacing="12">
-                        <Label Text="🎵" FontSize="15" VerticalOptions="Center" />
+                        <Image Source="icon_music_light.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
                         <Label Text="{DynamicResource s_ui_068}"
                                FontSize="14"
                                TextColor="{DynamicResource TextPrimary}"
@@ -1518,7 +1548,7 @@
                         <TapGestureRecognizer Tapped="OnAttachMenuItemTapped" />
                     </Border.GestureRecognizers>
                     <HorizontalStackLayout Spacing="12">
-                        <Label Text="🎤" FontSize="15" VerticalOptions="Center" />
+                        <Image Source="icon_mic_light.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
                         <Label Text="{DynamicResource s_ui_022}"
                                FontSize="14"
                                TextColor="{DynamicResource TextPrimary}"
@@ -1533,7 +1563,7 @@
                         <TapGestureRecognizer Tapped="OnAttachMenuItemTapped" />
                     </Border.GestureRecognizers>
                     <HorizontalStackLayout Spacing="12">
-                        <Label Text="📹" FontSize="15" VerticalOptions="Center" />
+                        <Image Source="icon_video_light.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
                         <Label Text="{DynamicResource s_ui_012}"
                                FontSize="14"
                                TextColor="{DynamicResource TextPrimary}"
@@ -1556,9 +1586,7 @@
                 <RoundRectangle CornerRadius="10" />
             </Border.StrokeShape>
             <HorizontalStackLayout VerticalOptions="Center" Spacing="8">
-                <Label Text="📢"
-                       FontSize="15"
-                       VerticalOptions="Center" />
+                <Image Source="icon_megaphone_light.png" WidthRequest="17" HeightRequest="17" VerticalOptions="Center" />
                 <Label Text="{DynamicResource s_ui_055}"
                        FontSize="14"
                        TextColor="{DynamicResource TextPrimary}"
@@ -1579,9 +1607,7 @@
                 <RoundRectangle CornerRadius="10" />
             </Border.StrokeShape>
             <HorizontalStackLayout VerticalOptions="Center" Spacing="8">
-                <Label Text="🔒"
-                       FontSize="15"
-                       VerticalOptions="Center" />
+                <Image Source="icon_lock.png" WidthRequest="16" HeightRequest="16" VerticalOptions="Center" />
                 <Label x:Name="TopicClosedLabel"
                        Text="{DynamicResource s_ui_161}"
                        FontSize="14"
@@ -1603,9 +1629,7 @@
                 <RoundRectangle CornerRadius="10" />
             </Border.StrokeShape>
             <HorizontalStackLayout VerticalOptions="Center" Spacing="8">
-                <Label Text="⚡"
-                       FontSize="15"
-                       VerticalOptions="Center" />
+                <Image Source="icon_warning_light.png" WidthRequest="17" HeightRequest="17" VerticalOptions="Center" />
                 <Label x:Name="OfflineBannerLabel"
                        Text="{DynamicResource s_ui_084}"
                        FontSize="14"
@@ -1629,7 +1653,7 @@
             <Grid ColumnDefinitions="Auto,*,Auto"
                       ColumnSpacing="8"
                       VerticalOptions="Center">
-                    <Label Grid.Column="0" Text="🔑" FontSize="15" VerticalOptions="Center" />
+                    <Image Grid.Column="0" Source="icon_key_light.png" WidthRequest="17" HeightRequest="17" VerticalOptions="Center" />
                     <Label Grid.Column="1"
                            Text="{DynamicResource s_ui_052}"
                            FontSize="13"
@@ -1638,13 +1662,13 @@
                            VerticalOptions="Center" />
                     <Button Grid.Column="2"
                             x:Name="RequestKeyButton"
-                            Text="🔄"
-                            FontSize="16"
+                            ImageSource="icon_reload_light.png"
                             WidthRequest="40"
                             HeightRequest="40"
-                            Padding="0"
+                            Padding="10"
+                            Style="{DynamicResource IconButton}"
                             Clicked="OnRequestKeyClicked"
-                            ToolTipProperties.Text="Запросить ключ" />
+                            ToolTipProperties.Text="{DynamicResource s_ui_053}" />
                 </Grid>
         </Border>
     </Grid>

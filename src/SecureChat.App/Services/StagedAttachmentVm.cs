@@ -25,6 +25,14 @@ public sealed class StagedAttachmentVm : INotifyPropertyChanged
         _ => "📄"
     };
 
+    public string KindIconSource => ContentType switch
+    {
+        var c when c.StartsWith("image/", StringComparison.OrdinalIgnoreCase) => "icon_image_light.png",
+        var c when c.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) => "icon_music_light.png",
+        var c when c.StartsWith("video/", StringComparison.OrdinalIgnoreCase) => "icon_video_light.png",
+        _ => "icon_file_light.png"
+    };
+
     public string SizeText => FormatSize(Data.LongLength);
 
     /// <summary>Готовит лёгкую миниатюру для панели вложений.</summary>

@@ -83,9 +83,8 @@
                                 <Border.StrokeShape>
                                     <RoundRectangle CornerRadius="16" />
                                 </Border.StrokeShape>
-                                <Label x:Name="DetailAvatarLabel"
-                                       FontSize="28" FontAttributes="Bold"
-                                       TextColor="{DynamicResource AccentText}"
+                                <Image x:Name="DetailAvatarImage"
+                                       WidthRequest="34" HeightRequest="34"
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                             </Border>

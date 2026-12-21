@@ -4,7 +4,7 @@ using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Pages;
 
-/// <summary>Полноценная форма создания пространства вместо цепочки окон.</summary>
+/// <summary>Форма создания пространства: название, тип, описание и участники.</summary>
 public sealed class SpaceCreatePage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
@@ -17,10 +17,7 @@ public sealed class SpaceCreatePage : ContentPage
     };
     private readonly Picker _type = new()
     {
-        Title = Loc.T("dg_072", "Тип пространства"),
-        TextColor = (Color)Application.Current!.Resources["TextPrimary"],
-        TitleColor = (Color)Application.Current!.Resources["TextMuted"],
-        BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"]
+        Title = Loc.T("dg_072", "Тип пространства")
     };
     private readonly Entry _members = new()
     {
@@ -35,61 +32,133 @@ public sealed class SpaceCreatePage : ContentPage
         Title = groupOnly
             ? Loc.T("group_create", "Создать группу")
             : Loc.T("rs_109", "Новое пространство");
+        BackgroundColor = Res("PageBackground", Colors.Black);
+
+        _type.TextColor = Res("TextPrimary", Colors.White);
+        _type.TitleColor = Res("TextMuted", Colors.Gray);
+        _type.BackgroundColor = Res("SurfaceAlt", Colors.DimGray);
 
         var types = new[]
         {
-            (SpaceTypes.Group, Loc.T("dg_094", "👥 Группа — общий чат")),
-            (SpaceTypes.Channel, Loc.T("dg_095", "📢 Канал — объявления")),
-            (SpaceTypes.Forum, Loc.T("dg_096", "🧵 Форум — темы")),
-            (SpaceTypes.Community, Loc.T("dg_093", "🌐 Сообщество"))
+            (SpaceTypes.Group, Loc.T("dg_094", "Группа — общий чат")),
+            (SpaceTypes.Channel, Loc.T("dg_095", "Канал — объявления")),
+            (SpaceTypes.Forum, Loc.T("dg_096", "Форум — темы")),
+            (SpaceTypes.Community, Loc.T("dg_093", "Сообщество"))
         };
         foreach (var (_, label) in types) _type.Items.Add(label);
         _type.SelectedIndex = 0;
         if (groupOnly) _type.IsEnabled = false;
 
+        _create.Style = AppStyle("PrimaryButton");
+        _create.ImageSource = "icon_plus_white.png";
+        _create.ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 8);
+        _create.HeightRequest = 46;
         _create.Clicked += OnCreateClicked;
 
-        Content = new ScrollView
+        var hint = new Label
         {
-            Content = new VerticalStackLayout
+            Text = Loc.T("space_create_hint", "Пространство шифруется общим ключом. Участники добавляются по логину."),
+            FontSize = 12,
+            LineBreakMode = LineBreakMode.WordWrap
+        };
+        hint.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+        var iconTile = new Border
+        {
+            Style = AppStyle("IconTile"),
+            WidthRequest = 48,
+            HeightRequest = 48,
+            Padding = 11,
+            HorizontalOptions = LayoutOptions.Start,
+            Content = new Image
             {
-                Spacing = 12,
-                Padding = 20,
-                Children =
-                {
-                    new Label
-                    {
-                        Text = Loc.T("space_create_hint", "Пространство шифруется общим ключом. Участники добавляются по логину."),
-                        FontSize = 12,
-                        TextColor = (Color)Application.Current!.Resources["TextMuted"],
-                        LineBreakMode = LineBreakMode.WordWrap
-                    },
-                    new Label { Text = Loc.T("rs_019", "Название") },
-                    _name,
-                    new Label { Text = Loc.T("dg_072", "Тип пространства") },
-                    _type,
-                    new Label { Text = Loc.T("rs_069", "Описание") },
-                    _description,
-                    new Label { Text = Loc.T("group_members", "Логины участников через запятую") },
-                    _members,
-                    BuildPublicRow(),
-                    _create
-                }
+                Source = SpaceAvatar.IconSourceFor(groupOnly ? SpaceTypes.Group : SpaceTypes.Community),
+                WidthRequest = 24,
+                HeightRequest = 24
             }
         };
+
+        var infoCard = Card(new VerticalStackLayout
+        {
+            Spacing = 10,
+            Children = { iconTile, hint }
+        });
+
+        var mainCard = Card(new VerticalStackLayout
+        {
+            Spacing = 8,
+            Children =
+            {
+                FieldLabel(Loc.T("rs_019", "Название")),
+                _name,
+                FieldLabel(Loc.T("dg_072", "Тип пространства")),
+                _type,
+                FieldLabel(Loc.T("rs_069", "Описание")),
+                _description
+            }
+        });
+
+        var membersCard = Card(new VerticalStackLayout
+        {
+            Spacing = 8,
+            Children =
+            {
+                FieldLabel(Loc.T("group_members", "Логины участников через запятую")),
+                _members,
+                BuildPublicRow()
+            }
+        });
+
+        var content = new VerticalStackLayout
+        {
+            Spacing = 12,
+            Padding = new Thickness(16, 12, 16, 24),
+            MaximumWidthRequest = 680,
+            Children = { infoCard, mainCard, membersCard, _create }
+        };
+
+        Content = new ScrollView { Content = content };
+    }
+
+    private static Style AppStyle(string key) =>
+        (Style?)Application.Current?.Resources[key] ?? new Style(typeof(Button));
+
+    private static Color Res(string key, Color fallback) =>
+        (Color?)Application.Current?.Resources[key] ?? fallback;
+
+    private static Border Card(View content) => new()
+    {
+        Style = (Style?)Application.Current?.Resources["Card"],
+        Content = content
+    };
+
+    private static Label FieldLabel(string text)
+    {
+        var label = new Label
+        {
+            Text = text,
+            FontSize = 12,
+            FontAttributes = FontAttributes.Bold,
+            Margin = new Thickness(0, 4, 0, 0)
+        };
+        label.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+        return label;
     }
 
     private View BuildPublicRow()
     {
         var row = new Grid
         {
-            ColumnDefinitions = new ColumnDefinitionCollection { new(), new(GridLength.Auto) }
+            ColumnDefinitions = new ColumnDefinitionCollection { new(GridLength.Star), new(GridLength.Auto) },
+            Margin = new Thickness(0, 6, 0, 0)
         };
-        row.Children.Add(new Label
+        var label = new Label
         {
             Text = Loc.T("space_public", "Публичное пространство"),
             VerticalOptions = LayoutOptions.Center
-        });
+        };
+        label.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+        row.Children.Add(label);
         row.Children.Add(_isPublic);
         Grid.SetColumn(_isPublic, 1);
         return row;

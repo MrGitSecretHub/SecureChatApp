@@ -62,11 +62,11 @@ public sealed class SpaceMemberVm
     };
 
     public string CanPostText => IsMuted
-        ? "🔇 Запрет записи"
+        ? "Запрет записи"
         : CanPost ? "Может писать" : "Только чтение";
 
     public string StatusText => IsMuted
-        ? $"{OnlineStatus} · {RoleText} · {PublicTag} · 🔇"
+        ? $"{OnlineStatus} · {RoleText} · {PublicTag} · запись запрещена"
         : $"{OnlineStatus} · {RoleText} · {PublicTag}";
 
     public static SpaceMemberVm From(SpaceMemberDto source) => new()

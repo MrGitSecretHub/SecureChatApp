@@ -22,7 +22,7 @@ public partial class MentionEntryView : ContentView
         public required string Username { get; init; }
 
         public string Initial => string.Equals(Username, "all", StringComparison.OrdinalIgnoreCase)
-            ? "👥"
+            ? "@"
             : Username.Length == 0 ? "?" : Username[..1].ToUpperInvariant();
 
         public string Subtitle => string.Equals(Username, "all", StringComparison.OrdinalIgnoreCase)

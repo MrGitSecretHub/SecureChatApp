@@ -6,7 +6,7 @@
              BackgroundColor="{DynamicResource PageBackground}">
     <Grid Padding="16" RowDefinitions="Auto,*" RowSpacing="12">
         <Button Grid.Row="0"
-                Text="✕"
+                ImageSource="icon_close_light.png"
                 Style="{DynamicResource SecondaryButton}"
                 FontSize="18"
                 Padding="10"

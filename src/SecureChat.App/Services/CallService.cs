@@ -244,10 +244,10 @@ public sealed class CallService
     {
         MainThread.BeginInvokeOnMainThread(() =>
         {
+            _notifications.CancelIncomingCallNotification(callId);
             if (_active is { IsCaller: false } session &&
                 string.Equals(session.CallId, callId, StringComparison.Ordinal))
             {
-                _notifications.CancelIncomingCallNotification(callId);
                 _ = EnsurePendingIncomingPageAsync();
             }
         });
@@ -545,6 +545,11 @@ public sealed class CallService
             {
                 return;
             }
+
+            // Останавливаем фоновый рингтон/push-уведомление (если звонок
+            // пришёл через ntfy до восстановления связи), чтобы не было
+            // двойного звука при переходе на живой сигналинг.
+            _notifications.CancelIncomingCallNotification(session.CallId);
 
             if (!AppLifecycle.IsForeground)
             {

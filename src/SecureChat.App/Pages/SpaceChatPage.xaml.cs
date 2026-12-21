@@ -131,6 +131,14 @@ public partial class SpaceChatPage : ContentPage
             _ => "📄"
         };
 
+        public string KindIconSource => ContentType switch
+        {
+            var c when c.StartsWith("image/", StringComparison.OrdinalIgnoreCase) => "icon_image_light.png",
+            var c when c.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) => "icon_music_light.png",
+            var c when c.StartsWith("video/", StringComparison.OrdinalIgnoreCase) => "icon_video_light.png",
+            _ => "icon_file_light.png"
+        };
+
         public event PropertyChangedEventHandler? PropertyChanged;
         private void Notify([CallerMemberName] string? n = null) =>
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
@@ -545,7 +553,7 @@ public partial class SpaceChatPage : ContentPage
 
             // Состояние локального мута пространства (иконка в шапке).
             _isMuted = await mutedTask;
-            MuteButton.Text = _isMuted ? "🔕" : "🔔";
+            MuteButton.ImageSource = _isMuted ? "icon_mute_light.png" : "icon_bell_light.png";
 
             // @all позволяют только владелец и администраторы.
             MessageEntry.SetShowAll(_canModerate);
@@ -734,10 +742,9 @@ KeyWaitBanner.IsVisible = false;
                 : string.Format(Loc.T("rs_156"), _topicTitle);
 
             var isSection = _spaceType is SpaceTypes.Forum or SpaceTypes.Community && _topicId is not null;
-            var sectionIcon = _spaceType == SpaceTypes.Community ? "🌐" : "🧵";
             SpaceTitleLabel.Text = isSection ? _topicTitle ?? _spaceName : _spaceName;
             SpaceInfoLabel.Text = isSection
-                ? $"{sectionIcon} {_spaceName} · {string.Format(Loc.T("uc_000"), members.Count)}"
+                ? $"{_spaceName} · {string.Format(Loc.T("uc_000"), members.Count)}"
                 : string.Format(Loc.T("uc_000"), members.Count);
 
             TopicInfoCard.IsVisible = isSection;
@@ -804,7 +811,7 @@ KeyWaitBanner.IsVisible = false;
     {
         OfflineBannerLabel.Text = string.IsNullOrWhiteSpace(message)
             ? ConnectionErrors.OfflineHint
-            : $"⚡ {message}";
+            : message;
         OfflineBanner.IsVisible = true;
     }
 
@@ -1490,10 +1497,12 @@ KeyWaitBanner.IsVisible = false;
         }
 
         MentionsButton.IsVisible = _mentionTargets.Count > 0;
-        MentionsButton.Text = _mentionTargets.Count > 0 ? $"🎯 {_mentionTargets.Count}" : "🎯";
+        ToolTipProperties.SetText(
+            MentionsButton,
+            Loc.T("ui_112", "Перейти к упоминаниям и ответам вам"));
     }
 
-    /// <summary>Тап по 🎯 — прокрутка к следующему упоминанию/ответу, по кругу.</summary>
+    /// <summary>Тап по упоминаниям — прокрутка к следующему упоминанию/ответу, по кругу.</summary>
     private void OnMentionsClicked(object sender, EventArgs e)
     {
         if (_mentionTargets.Count == 0)
@@ -1800,9 +1809,9 @@ KeyWaitBanner.IsVisible = false;
     private void ApplySpacePretty(SpaceDto? space)
     {
         var type = space?.Type ?? _spaceType;
-        SpaceTypeEmoji.Text = SpaceAvatar.GlyphFor(type);
+        SpaceTypeImage.Source = SpaceAvatar.IconSourceFor(type);
         SpaceAvatarGlyph.IsVisible = false;
-        SpaceTypeEmoji.IsVisible = true;
+        SpaceTypeImage.IsVisible = true;
         SpaceAvatarImage.Source = null;
         SpaceAvatarImage.IsVisible = false;
 
@@ -1814,7 +1823,7 @@ KeyWaitBanner.IsVisible = false;
                 var bytes = Convert.FromBase64String(avatar);
                 SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
                 SpaceAvatarImage.IsVisible = true;
-                SpaceTypeEmoji.IsVisible = false;
+                SpaceTypeImage.IsVisible = false;
             }
             catch (FormatException)
             {
@@ -1830,7 +1839,7 @@ KeyWaitBanner.IsVisible = false;
     {
         _isMuted = !_isMuted;
         await _chat.SetSpaceMutedAsync(_spaceId, _isMuted);
-        MuteButton.Text = _isMuted ? "🔕" : "🔔";
+        MuteButton.ImageSource = _isMuted ? "icon_mute_light.png" : "icon_bell_light.png";
         ToolTipProperties.SetText(MuteButton, _isMuted
             ? Loc.T("rs_050", "Звук пространства выключен — включить")
             : "Звук и уведомления об упоминаниях в этом пространстве");
@@ -2469,8 +2478,8 @@ KeyWaitBanner.IsVisible = false;
         if (message is null) return string.Empty;
         if (!string.IsNullOrWhiteSpace(message.Text)) return message.Text;
         if (!string.IsNullOrWhiteSpace(message.FileName)) return message.FileName;
-        if (message.IsImage) return "🖼";
-        if (message.IsVoice) return "🎙";
+        if (message.IsImage) return Loc.T("rs_208", "Фото");
+        if (message.IsVoice) return Loc.T("rs_197", "Голосовое сообщение");
         return string.Empty;
     }
 
@@ -3729,15 +3738,7 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
-        static string Icon(string type) => type switch
-        {
-            SpaceTypes.Forum => "🧵",
-            SpaceTypes.Channel => "📢",
-            SpaceTypes.Community => "🌐",
-            _ => "👥"
-        };
-
-        var labels = spaces.Select(s => $"{Icon(s.Type)} {s.Name}").ToArray();
+        var labels = spaces.Select(s => s.Name).ToArray();
         var selected = await DisplayActionSheet(
             Loc.T("forum_switch_title", "Switch forum"),
             Loc.T("common_cancel", "Cancel"), null, labels);
@@ -3797,9 +3798,7 @@ KeyWaitBanner.IsVisible = false;
             var preview = string.IsNullOrWhiteSpace(last.Text)
                 ? string.Empty
                 : last.Text.Replace('\n', ' ').Trim();
-            var subtitle = $"💬 {topic.MessageCount}";
-            if (topic.IsPinned) subtitle = "📌 " + subtitle;
-            if (topic.IsClosed) subtitle += " · 🔒";
+            var subtitle = $"{topic.MessageCount}";
             if (preview.Length > 0) subtitle += " · " + preview;
             _allTopics.Add(new TopicVm(
                 topic.Id, topic.Title, topic.MessageCount, topic.IsClosed,
@@ -3949,9 +3948,8 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
-    /// <summary>Подпись темы в списке: у закрытой — замок.</summary>
-    private static string TopicLabel(TopicDto topic) =>
-        topic.IsClosed ? $"{topic.Title}  🔒" : topic.Title;
+    /// <summary>Подпись темы в списке выбора темы.</summary>
+    private static string TopicLabel(TopicDto topic) => topic.Title;
 
     /// <summary>Выбор темы из списка (с заголовком-вопросом).</summary>
     private async Task<TopicDto?> PickTopicAsync(IReadOnlyList<TopicDto> topics, string question)

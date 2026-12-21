@@ -58,8 +58,9 @@
                                 <Border.StrokeShape>
                                     <RoundRectangle CornerRadius="10" />
                                 </Border.StrokeShape>
-                                <Label Text="📎"
-                                       FontSize="18"
+                                <Image Source="icon_file_light.png"
+                                       WidthRequest="22"
+                                       HeightRequest="22"
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                             </Border>

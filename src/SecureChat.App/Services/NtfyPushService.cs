@@ -1,6 +1,7 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Services;
 
@@ -123,6 +124,10 @@ public sealed class NtfyPushService
                 ? msg.GetString() ?? string.Empty
                 : string.Empty;
             if (string.IsNullOrWhiteSpace(body)) return;
+
+            // Push входящего звонка обрабатывает фоновая служба Android;
+            // на Windows/в основном процессе не показываем служебный payload.
+            if (body.StartsWith(CallPushCodec.Prefix, StringComparison.Ordinal)) return;
 
             var sender = body.StartsWith("New message from ", StringComparison.Ordinal)
                 ? body["New message from ".Length..]

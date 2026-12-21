@@ -37,6 +37,7 @@ public sealed class TcpChatServer : BackgroundService
     private readonly ChatRepository _repository;
     private readonly SpaceRepository _spaces;
     private readonly IHubContext<ChatHub> _hub;
+    private readonly PresenceTracker _presence;
     private readonly PushNotificationService _push;
     private readonly JwtSettings _jwt;
     private readonly ILogger<TcpChatServer> _logger;
@@ -48,6 +49,7 @@ public sealed class TcpChatServer : BackgroundService
         SpaceRepository spaces,
         IHubContext<ChatHub> hub,
         TcpSessionRegistry sessions,
+        PresenceTracker presence,
         PushNotificationService push,
         IOptions<JwtSettings> jwtOptions,
         IConfiguration configuration,
@@ -59,6 +61,7 @@ public sealed class TcpChatServer : BackgroundService
         _spaces = spaces;
         _hub = hub;
         _sessions = sessions;
+        _presence = presence;
         _push = push;
         _jwt = jwtOptions.Value;
         _logger = logger;
@@ -464,6 +467,22 @@ public sealed class TcpChatServer : BackgroundService
                         catch (Exception ex)
                         {
                             _logger.LogWarning(ex, "Не удалось доставить сигнал звонка по SignalR");
+                        }
+
+                        try
+                        {
+                            await CallSignalPush.NotifyIfNeededAsync(
+                                _push,
+                                _presence,
+                                _sessions,
+                                target,
+                                userId,
+                                sender.Username,
+                                request.Signal);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "Не удалось отправить push звонка пользователю {UserId}", request.TargetUserId);
                         }
 
                         sent = true;

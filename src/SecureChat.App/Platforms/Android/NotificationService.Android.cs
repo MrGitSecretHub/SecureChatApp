@@ -359,6 +359,15 @@ public sealed partial class NotificationService
         {
             // ignore
         }
+
+        try
+        {
+            BackgroundCallNotifier.Cancel(callId);
+        }
+        catch
+        {
+            // ignore
+        }
     }
 
     public partial void ShowMissedCallNotification(
@@ -450,11 +459,21 @@ public sealed class CallNotificationActionReceiver : BroadcastReceiver
 
         try
         {
+            BackgroundCallNotifier.Cancel(callId);
+        }
+        catch
+        {
+            // ignore
+        }
+
+        try
+        {
             AppServices.Get<CallService>().HandleBackgroundDecline(callId);
         }
         catch
         {
-            // Если процесс уже завершился — отклонять нечего.
+            // Если процесс уже завершился — фоновая служба уже остановила
+            // рингтон и уведомление; звонящий завершит вызов по тайм-ауту.
         }
     }
 }

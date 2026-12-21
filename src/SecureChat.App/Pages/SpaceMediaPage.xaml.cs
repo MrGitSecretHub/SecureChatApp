@@ -74,7 +74,7 @@ public partial class SpaceMediaPage : ContentPage
         }
         catch (Exception ex)
         {
-            StatusLabel.Text = $"⚡ {ex.Message}";
+            StatusLabel.Text = ex.Message;
 
             if (!ConnectionErrors.IsConnectionProblem(ex.Message))
             {

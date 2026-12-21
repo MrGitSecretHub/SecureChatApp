@@ -20,9 +20,10 @@
                                 <Ellipse />
                             </Border.StrokeShape>
                             <Grid>
-                                <Label x:Name="SpaceIconLabel"
-                                       Text="👥"
-                                       FontSize="26"
+                                <Image x:Name="SpaceIconImage"
+                                       Source="icon_group_light.png"
+                                       WidthRequest="30"
+                                       HeightRequest="30"
                                        HorizontalOptions="Center"
                                        VerticalOptions="Center" />
                                 <Image x:Name="SpaceAvatarImage"

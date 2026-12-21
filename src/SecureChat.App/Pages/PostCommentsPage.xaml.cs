@@ -202,6 +202,7 @@ public partial class PostCommentsPage : ContentPage
             }
 
             EmptyLabel.IsVisible = _comments.Count == 0;
+            EmptyPanel.IsVisible = EmptyLabel.IsVisible;
             if (EmptyLabel.IsVisible)
             {
                 EmptyLabel.Text = $"Комментариев нет. Всего сообщений в пространстве: {source.Count}";
@@ -212,8 +213,9 @@ public partial class PostCommentsPage : ContentPage
             // Ошибку связи показываем тихо, без модального окна.
             if (ConnectionErrors.IsConnectionProblem(ex.Message))
             {
-                EmptyLabel.Text = $"⚡ {ex.Message}";
+                EmptyLabel.Text = ex.Message;
                 EmptyLabel.IsVisible = true;
+                EmptyPanel.IsVisible = true;
                 return;
             }
 
@@ -290,6 +292,7 @@ public partial class PostCommentsPage : ContentPage
 
             _comments.Add(CreateVm(message, payload!));
             EmptyLabel.IsVisible = false;
+            EmptyPanel.IsVisible = false;
         });
     }
 
@@ -309,6 +312,7 @@ public partial class PostCommentsPage : ContentPage
             }
 
             EmptyLabel.IsVisible = _comments.Count == 0;
+            EmptyPanel.IsVisible = EmptyLabel.IsVisible;
         });
     }
 
@@ -345,6 +349,7 @@ public partial class PostCommentsPage : ContentPage
                 }
 
                 EmptyLabel.IsVisible = false;
+                EmptyPanel.IsVisible = false;
             });
         }
         catch (Exception ex)
