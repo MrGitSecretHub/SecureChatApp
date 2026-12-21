@@ -2718,6 +2718,7 @@ KeyWaitBanner.IsVisible = false;
 
             player.Completed += (_, _) =>
                 MainThread.BeginInvokeOnMainThread(() => OnVoiceCompleted(message));
+            WireVoicePlayer(player, message);
 
             _voicePlayer = player;
             _voicePlayingMessageId = message.Id;
@@ -2803,6 +2804,65 @@ KeyWaitBanner.IsVisible = false;
         _ = view;
         _ = ratio;
 #endif
+    }
+
+    private void WireVoicePlayer(IVoicePlayer player, SpaceMessageVm message)
+    {
+        player.PlayRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (_voicePlayer != player || player.IsPlaying)
+            {
+                return;
+            }
+
+            player.Play();
+            message.IsPlaying = true;
+            StartVoiceProgressTimer(message);
+        });
+        player.PauseRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (_voicePlayer != player || !player.IsPlaying)
+            {
+                return;
+            }
+
+            player.Pause();
+            message.IsPlaying = false;
+            _voiceProgressTimer?.Stop();
+        });
+        player.NextRequested += (_, _) =>
+            MainThread.BeginInvokeOnMainThread(() => PlayNextVoice(message));
+    }
+
+    private void PlayNextVoice(SpaceMessageVm current)
+    {
+        var next = _messages
+            .SkipWhile(item => item.Id != current.Id)
+            .Skip(1)
+            .FirstOrDefault(item => item.IsVoice && item.MediaDownloaded);
+        if (next is null)
+        {
+            return;
+        }
+
+        var path = SafeMediaPath.ForMessageWithExtension(next.Id, ".m4a");
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(path);
+                await MainThread.InvokeOnMainThreadAsync(() => PlayVoiceInline(next, bytes));
+            }
+            catch
+            {
+                // Следующее сообщение могло быть удалено.
+            }
+        });
     }
 
     private void OnVoiceCompleted(SpaceMessageVm message)

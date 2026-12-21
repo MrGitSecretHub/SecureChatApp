@@ -39,7 +39,7 @@ public sealed class PushForegroundService : Service
                     this,
                     NotificationId,
                     BuildOngoing(),
-                    (int)Android.Content.PM.ForegroundService.TypeDataSync);
+                    (int)Android.Content.PM.ForegroundService.TypeSpecialUse);
             }
             else
             {

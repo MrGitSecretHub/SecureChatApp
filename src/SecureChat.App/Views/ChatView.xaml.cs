@@ -4633,6 +4633,7 @@ public partial class ChatView : ContentView
 
             player.Completed += (_, _) =>
                 MainThread.BeginInvokeOnMainThread(() => OnVoiceCompleted(message));
+            WireVoicePlayer(player, message);
 
             _voicePlayer = player;
             _voicePlayingMessageId = message.Id;
@@ -4658,6 +4659,46 @@ public partial class ChatView : ContentView
 #else
         await Task.CompletedTask;
 #endif
+    }
+
+    private void WireVoicePlayer(IVoicePlayer player, MessageVm message)
+    {
+        player.PlayRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (_voicePlayer != player || player.IsPlaying)
+            {
+                return;
+            }
+
+            player.Play();
+            message.IsPlaying = true;
+            StartVoiceProgressTimer(message);
+        });
+        player.PauseRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (_voicePlayer != player || !player.IsPlaying)
+            {
+                return;
+            }
+
+            player.Pause();
+            message.IsPlaying = false;
+            _voiceProgressTimer?.Stop();
+        });
+        player.NextRequested += (_, _) =>
+            MainThread.BeginInvokeOnMainThread(() => PlayNextVoice(message));
+    }
+
+    private void PlayNextVoice(MessageVm current)
+    {
+        var next = _messages
+            .SkipWhile(item => item.Id != current.Id)
+            .Skip(1)
+            .FirstOrDefault(item => item.IsVoice && item.MediaDownloaded);
+        if (next is not null)
+        {
+            _ = PlayVoiceAsync(next);
+        }
     }
 
     private void OnVoiceCompleted(MessageVm message)
