@@ -22,8 +22,10 @@ public partial class ChatsPage : ContentPage
     private IReadOnlyList<StoredChatFolder> _folders = Array.Empty<StoredChatFolder>();
     private bool _subscribed;
     private bool _linkSubscribed;
+    private bool _shareSubscribed;
     private readonly ToolbarItem _transfersToolbarItem;
     private bool _processingLink;
+    private bool _processingShare;
     private bool _firstLoad = true;
     private string _lastConversationsSignature = string.Empty;
     private string _lastFoldersSignature = string.Empty;
@@ -70,6 +72,12 @@ public partial class ChatsPage : ContentPage
             App.PendingLinkChanged += OnPendingLinkChanged;
         }
 
+        if (!_shareSubscribed)
+        {
+            _shareSubscribed = true;
+            App.PendingShareChanged += OnPendingShareChanged;
+        }
+
         await RefreshAsync();
         UpdateConnectionStatus(!_chatManager.IsOffline);
         RefreshUpdateBanner();
@@ -86,6 +94,7 @@ public partial class ChatsPage : ContentPage
         }
 
         await ProcessPendingLinkAsync();
+        await ProcessPendingShareAsync();
 
         // Автопроверка обновлений не чаще раза в сутки.
         _ = AppServices.Get<UpdateService>().CheckOnStartupAsync(this);
@@ -111,10 +120,70 @@ public partial class ChatsPage : ContentPage
             _linkSubscribed = false;
             App.PendingLinkChanged -= OnPendingLinkChanged;
         }
+
+        if (_shareSubscribed)
+        {
+            _shareSubscribed = false;
+            App.PendingShareChanged -= OnPendingShareChanged;
+        }
     }
 
     private void OnPendingLinkChanged() =>
         MainThread.BeginInvokeOnMainThread(() => _ = ProcessPendingLinkAsync());
+
+    private void OnPendingShareChanged() =>
+        MainThread.BeginInvokeOnMainThread(() => _ = ProcessPendingShareAsync());
+
+    private async Task ProcessPendingShareAsync()
+    {
+        if (_processingShare || !App.HasPendingShare)
+        {
+            return;
+        }
+
+        _processingShare = true;
+        try
+        {
+            var files = App.TakePendingShare();
+            if (files is null || files.Count == 0)
+            {
+                return;
+            }
+
+            var conversations = await _chatManager.GetConversationsAsync();
+            if (conversations.Count == 0)
+            {
+                await DisplayAlert(
+                    Loc.T("share_pick_chat", "Отправить в чат"),
+                    Loc.T("share_no_contacts", "Сначала добавьте контакт, затем поделитесь файлом."),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            var cancel = Loc.T("common_cancel", "Отмена");
+            var labels = conversations.Select(item => item.DisplayName).ToArray();
+            var choice = await DisplayActionSheet(
+                Loc.T("share_pick_chat", "Отправить в чат"),
+                cancel,
+                null,
+                labels);
+            if (string.IsNullOrWhiteSpace(choice) || string.Equals(choice, cancel, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var target = conversations.FirstOrDefault(item =>
+                string.Equals(item.DisplayName, choice, StringComparison.Ordinal));
+            if (target is not null)
+            {
+                await Navigation.PushAsync(new ChatPage(target.Username, sharedFiles: files));
+            }
+        }
+        finally
+        {
+            _processingShare = false;
+        }
+    }
 
     private async Task ProcessPendingLinkAsync()
     {

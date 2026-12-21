@@ -2325,6 +2325,47 @@ public partial class ChatView : ContentView
         }
     }
 
+    /// <summary>Добавляет файлы, полученные из другого приложения, в очередь вложений.</summary>
+    public async Task StageSharedFilesAsync(IReadOnlyList<SharedIncomingFile>? files)
+    {
+        if (files is null || files.Count == 0 || _username is null)
+        {
+            return;
+        }
+
+        var added = 0;
+        foreach (var file in files)
+        {
+            if (file.Bytes is not { Length: > 0 } || file.Bytes.LongLength > MediaLimits.MaxBytes)
+            {
+                continue;
+            }
+
+            var contentType = string.IsNullOrWhiteSpace(file.ContentType)
+                ? "application/octet-stream"
+                : file.ContentType;
+            var kind = contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : MessageKinds.File;
+            var entry = new StagedAttachmentVm
+            {
+                FileName = file.FileName,
+                ContentType = contentType,
+                Data = file.Bytes,
+                MessageKind = kind
+            };
+            _stagedMedia.Add(entry);
+            _ = entry.PreparePreviewAsync();
+            added++;
+        }
+
+        if (added > 0)
+        {
+            UpdateStagedMediaUi();
+            MessageEntry.FocusInput();
+        }
+    }
+
     private void UpdateStagedMediaUi()
     {
         StagedMediaPanel.IsVisible = _stagedMedia.Count > 0;

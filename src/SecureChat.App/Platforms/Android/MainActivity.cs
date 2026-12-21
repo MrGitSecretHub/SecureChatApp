@@ -1,7 +1,9 @@
+using System.Text;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.OS;
+using Android.Provider;
 using Microsoft.Maui;
 using SecureChat.App.Services;
 
@@ -24,11 +26,20 @@ namespace SecureChat.App;
     new[] { "android.intent.action.VIEW" },
     Categories = new[] { "android.intent.category.DEFAULT", "android.intent.category.BROWSABLE" },
     DataScheme = "securechat")]
+[IntentFilter(
+    new[] { Intent.ActionSend },
+    Categories = new[] { Intent.CategoryDefault },
+    DataMimeTypes = new[] { "video/*", "image/*", "audio/*", "application/*", "text/plain" })]
+[IntentFilter(
+    new[] { Intent.ActionSendMultiple },
+    Categories = new[] { Intent.CategoryDefault },
+    DataMimeTypes = new[] { "video/*", "image/*", "audio/*", "application/*", "text/plain" })]
 public class MainActivity : MauiAppCompatActivity
 {
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        HandleShareIntent(Intent);
         HandleDeepLink(Intent?.DataString);
         HandleNotificationIntent(Intent);
         HandleCallIntent(Intent);
@@ -37,6 +48,7 @@ public class MainActivity : MauiAppCompatActivity
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
+        HandleShareIntent(intent);
         HandleDeepLink(intent?.DataString);
         HandleNotificationIntent(intent);
         HandleCallIntent(intent);
@@ -55,6 +67,127 @@ public class MainActivity : MauiAppCompatActivity
         {
             // Некорректная ссылка не должна ронять приложение.
         }
+    }
+
+    private static void HandleShareIntent(Intent? intent)
+    {
+        if (intent?.Action is not (Intent.ActionSend or Intent.ActionSendMultiple))
+        {
+            return;
+        }
+
+        _ = ReadSharedFilesAsync(intent);
+    }
+
+    private static async Task ReadSharedFilesAsync(Intent intent)
+    {
+        var files = new List<SharedIncomingFile>();
+        try
+        {
+            if (string.Equals(intent.Action, Intent.ActionSendMultiple, StringComparison.Ordinal))
+            {
+                var clip = intent.ClipData;
+                if (clip is not null)
+                {
+                    for (var i = 0; i < clip.ItemCount; i++)
+                    {
+                        var uri = clip.GetItemAt(i)?.Uri;
+                        if (uri is not null)
+                        {
+                            await AddSharedUriAsync(files, uri, intent.Type);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                var uri = intent.GetParcelableExtra(Intent.ExtraStream) as Android.Net.Uri;
+                if (uri is not null)
+                {
+                    await AddSharedUriAsync(files, uri, intent.Type);
+                }
+                else
+                {
+                    var text = intent.GetStringExtra(Intent.ExtraText);
+                    if (!string.IsNullOrWhiteSpace(text) && !App.HandleIncomingLink(text))
+                    {
+                        files.Add(new SharedIncomingFile(
+                            "shared-text.txt",
+                            "text/plain",
+                            Encoding.UTF8.GetBytes(text)));
+                    }
+                }
+            }
+
+            if (files.Count > 0)
+            {
+                App.HandleIncomingShare(files);
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+        }
+    }
+
+    private static async Task AddSharedUriAsync(
+        List<SharedIncomingFile> files,
+        Android.Net.Uri uri,
+        string? fallbackType)
+    {
+        var resolver = Android.App.Application.Context.ContentResolver;
+        if (resolver is null)
+        {
+            return;
+        }
+
+        using var input = resolver.OpenInputStream(uri);
+        if (input is null)
+        {
+            return;
+        }
+
+        using var buffer = new MemoryStream();
+        await input.CopyToAsync(buffer);
+        var contentType = resolver.GetType(uri) ?? fallbackType ?? "application/octet-stream";
+        var fileName = ResolveDisplayName(resolver, uri)
+            ?? $"shared-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}{ExtensionFor(contentType)}";
+        files.Add(new SharedIncomingFile(fileName, contentType, buffer.ToArray()));
+    }
+
+    private static string? ResolveDisplayName(Android.Content.ContentResolver resolver, Android.Net.Uri uri)
+    {
+        try
+        {
+            using var cursor = resolver.Query(
+                uri, new[] { Android.Provider.OpenableColumns.DisplayName }, null, null, null);
+            if (cursor is null || !cursor.MoveToFirst())
+            {
+                return null;
+            }
+
+            var index = cursor.GetColumnIndex(Android.Provider.OpenableColumns.DisplayName);
+            if (index < 0)
+            {
+                return null;
+            }
+
+            var name = cursor.GetString(index);
+            return string.IsNullOrWhiteSpace(name) ? null : name;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string ExtensionFor(string contentType)
+    {
+        if (contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase)) return ".mp4";
+        if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return ".jpg";
+        if (contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)) return ".m4a";
+        if (contentType.Contains("pdf", StringComparison.OrdinalIgnoreCase)) return ".pdf";
+        return ".bin";
     }
 
     protected override void OnResume()
@@ -77,7 +210,6 @@ public class MainActivity : MauiAppCompatActivity
             return;
         }
 
-        // Убираем extra, чтобы повторное открытие Activity не открывало чат снова.
         intent!.RemoveExtra("open_chat");
 
         try

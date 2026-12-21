@@ -76,6 +76,42 @@ public partial class App : Application
         return (invite, username);
     }
 
+    private static readonly object ShareSync = new();
+    private static List<SharedIncomingFile>? _pendingSharedFiles;
+
+    /// <summary>Появились файлы, отправленные в SecureChat из другого приложения.</summary>
+    public static event Action? PendingShareChanged;
+
+    public static bool HasPendingShare
+    {
+        get { lock (ShareSync) return _pendingSharedFiles is { Count: > 0 }; }
+    }
+
+    public static void HandleIncomingShare(IEnumerable<SharedIncomingFile> files)
+    {
+        var list = files.Where(file => file.Bytes.Length > 0).ToList();
+        if (list.Count == 0)
+        {
+            return;
+        }
+
+        lock (ShareSync)
+        {
+            _pendingSharedFiles = list;
+        }
+        MainThread.BeginInvokeOnMainThread(() => PendingShareChanged?.Invoke());
+    }
+
+    public static IReadOnlyList<SharedIncomingFile>? TakePendingShare()
+    {
+        lock (ShareSync)
+        {
+            var result = _pendingSharedFiles;
+            _pendingSharedFiles = null;
+            return result;
+        }
+    }
+
     /// <summary>Пресеты акцентного цвета в духе Telegram / Discord / Signal.</summary>
     public static readonly (string Name, string Color)[] AccentPresets =
     {

@@ -1511,5 +1511,7 @@
   "voice_transcribe": "Yazıya çevir",
   "voice_transcribing": "Ses tanınıyor…",
   "voice_transcript_empty": "Konuşma algılanamadı",
-  "voice_transcribe_error": "Transkripsiyon kullanılamıyor: {0}"
+  "voice_transcribe_error": "Transkripsiyon kullanılamıyor: {0}",
+  "share_pick_chat": "Sohbete gönder",
+  "share_no_contacts": "Önce bir kişi ekleyin, ardından dosyayı paylaşın."
 }

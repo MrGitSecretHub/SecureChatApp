@@ -6,12 +6,17 @@ public partial class ChatPage : ContentPage
 {
     private readonly string _username;
     private readonly string? _scrollToMessageId;
+    private readonly IReadOnlyList<SharedIncomingFile>? _sharedFiles;
     private bool _closing;
 
-    public ChatPage(string username, string? scrollToMessageId = null)
+    public ChatPage(
+        string username,
+        string? scrollToMessageId = null,
+        IReadOnlyList<SharedIncomingFile>? sharedFiles = null)
     {
         _username = username;
         _scrollToMessageId = scrollToMessageId;
+        _sharedFiles = sharedFiles;
         InitializeComponent();
         Title = username;
         Chat.CloseRequested += OnCloseRequested;
@@ -26,6 +31,10 @@ public partial class ChatPage : ContentPage
         {
             CrashLog.Step($"ChatPage.OnAppearing user={_username}");
             await Chat.OpenAsync(_username, _scrollToMessageId);
+            if (_sharedFiles is { Count: > 0 })
+            {
+                await Chat.StageSharedFilesAsync(_sharedFiles);
+            }
             Title = Chat.Username ?? _username;
             CrashLog.Step("ChatPage.OpenAsync completed");
         }

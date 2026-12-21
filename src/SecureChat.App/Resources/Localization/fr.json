@@ -1511,5 +1511,7 @@
   "voice_transcribe": "Transcrire",
   "voice_transcribing": "Reconnaissance vocale…",
   "voice_transcript_empty": "Aucune parole reconnue",
-  "voice_transcribe_error": "Transcription indisponible : {0}"
+  "voice_transcribe_error": "Transcription indisponible : {0}",
+  "share_pick_chat": "Envoyer au chat",
+  "share_no_contacts": "Ajoutez d’abord un contact, puis partagez le fichier."
 }

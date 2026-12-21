@@ -1511,5 +1511,7 @@
   "voice_transcribe": "转写文字",
   "voice_transcribing": "正在识别语音…",
   "voice_transcript_empty": "未识别到语音",
-  "voice_transcribe_error": "无法转写：{0}"
+  "voice_transcribe_error": "无法转写：{0}",
+  "share_pick_chat": "发送到聊天",
+  "share_no_contacts": "请先添加联系人，再分享文件。"
 }

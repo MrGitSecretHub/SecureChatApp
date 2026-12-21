@@ -1511,5 +1511,7 @@
   "voice_transcribe": "Расшифровать",
   "voice_transcribing": "Распознавание речи…",
   "voice_transcript_empty": "Речь не распознана",
-  "voice_transcribe_error": "Расшифровка недоступна: {0}"
+  "voice_transcribe_error": "Расшифровка недоступна: {0}",
+  "share_pick_chat": "Отправить в чат",
+  "share_no_contacts": "Сначала добавьте контакт, затем поделитесь файлом."
 }
