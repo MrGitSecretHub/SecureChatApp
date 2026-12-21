@@ -167,6 +167,8 @@ public sealed class MediaController : ControllerBase
             request.RecipientId, request.SpaceId, senderId, cancellationToken);
         if (recipientError is not null) return recipientError;
 
+        CleanupExpiredUploads();
+
         var dir = UploadDirectory(mediaId);
         Directory.CreateDirectory(dir);
         var metaPath = Path.Combine(dir, "upload.json");
@@ -219,16 +221,36 @@ public sealed class MediaController : ControllerBase
         if (!string.Equals(meta.SenderId, senderId, StringComparison.Ordinal)) return Unauthorized();
         if (index < 0 || index >= meta.TotalChunks) return BadRequest();
 
-        var path = Path.Combine(UploadDirectory(mediaId), index + ".part");
-        var size = await WriteLimitedAsync(
-            Request.Body, path, UploadChunkBytes, cancellationToken);
-        if (size <= 0)
+        var dir = UploadDirectory(mediaId);
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, index + ".part");
+        var tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            try { System.IO.File.Delete(path); } catch { }
-            return StatusCode(StatusCodes.Status413PayloadTooLarge);
-        }
+            var size = await WriteLimitedAsync(
+                Request.Body, tempPath, UploadChunkBytes, cancellationToken);
+            if (size <= 0)
+            {
+                return StatusCode(StatusCodes.Status413PayloadTooLarge);
+            }
 
-        return Ok(new { index, size });
+            try
+            {
+                // Повтор чанка идемпотентен: последняя успешная запись побеждает.
+                System.IO.File.Move(tempPath, path, overwrite: true);
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return StatusCode(StatusCodes.Status409Conflict,
+                    new ApiError { Error = "Загрузка уже завершена." });
+            }
+
+            return Ok(new { index, size });
+        }
+        finally
+        {
+            TryDelete(tempPath);
+        }
     }
 
     /// <summary>Какие чанки уже received — клиент пропускает их при повторе.</summary>
@@ -416,6 +438,51 @@ public sealed class MediaController : ControllerBase
 
     private string UploadDirectory(string mediaId) =>
         Path.Combine(_repository.MediaRoot, ".uploads", mediaId);
+
+    /// <summary>Удаляет брошенные и просроченные директории докачки.</summary>
+    private void CleanupExpiredUploads()
+    {
+        var root = Path.Combine(_repository.MediaRoot, ".uploads");
+        if (!Directory.Exists(root)) return;
+
+        foreach (var dir in Directory.EnumerateDirectories(root))
+        {
+            try
+            {
+                var metaPath = Path.Combine(dir, "upload.json");
+                if (!System.IO.File.Exists(metaPath))
+                {
+                    Directory.Delete(dir, recursive: true);
+                    continue;
+                }
+
+                var meta = JsonSerializer.Deserialize<MediaUploadMeta>(
+                    System.IO.File.ReadAllText(metaPath));
+                if (meta is null ||
+                    !DateTimeOffset.TryParse(meta.ExpiresAt, out var expires) ||
+                    expires < DateTimeOffset.UtcNow)
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+            }
+            catch
+            {
+                // Битая или чужая директория не мешает новой загрузке.
+            }
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (System.IO.File.Exists(path)) System.IO.File.Delete(path);
+        }
+        catch
+        {
+            // Временный файл удалит следующая очистка.
+        }
+    }
 
     private async Task<MediaUploadMeta?> LoadUploadMetaAsync(
         string mediaId, CancellationToken cancellationToken)
