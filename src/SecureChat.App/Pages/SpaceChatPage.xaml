@@ -808,7 +808,11 @@
                                             <Label Text="{Binding PlaybackTimeText}"
                                                    FontSize="10"
                                                    TextColor="{DynamicResource TextMuted}"
-                                                   VerticalOptions="Center" />
+                                                   VerticalOptions="Center">
+                                                <Label.GestureRecognizers>
+                                                    <TapGestureRecognizer Tapped="OnVoiceTimeTapped" />
+                                                </Label.GestureRecognizers>
+                                            </Label>
                                             <Label Grid.Column="1"
                                                    Text="{Binding PlaybackDurationText}"
                                                    FontSize="10"
@@ -829,6 +833,15 @@
                                                     CommandParameter="{Binding .}"
                                                     Clicked="OnVoiceSpeedClicked" />
                                         </Grid>
+                                        <ProgressBar Progress="{Binding TransferProgress, Converter={StaticResource PercentToDoubleConverter}}"
+                                                     ProgressColor="{DynamicResource Accent}"
+                                                     BackgroundColor="{DynamicResource BorderColor}"
+                                                     HeightRequest="3"
+                                                     IsVisible="{Binding IsTransferring}" />
+                                        <Label Text="{Binding TransferProgressText}"
+                                               FontSize="10"
+                                               TextColor="{DynamicResource TextMuted}"
+                                               IsVisible="{Binding IsTransferring}" />
                                     </VerticalStackLayout>
                                     <Button Grid.Column="2"
                                             ImageSource="{Binding IsPlaying, Converter={StaticResource PausePlayConverter}}"

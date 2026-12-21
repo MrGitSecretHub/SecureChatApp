@@ -21,6 +21,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     private double _playbackProgress;
     private double _playbackPositionSeconds;
     private double _playbackDurationSeconds;
+    private bool _showRemainingTime;
     private bool _mediaDownloaded;
     private int _transferProgress = 100;
     /// <summary>Прогресс передачи вложения 0..100 (отправка или скачивание).</summary>
@@ -657,7 +658,15 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
 
     public double PlaybackDurationSeconds => _playbackDurationSeconds;
 
-    public string PlaybackTimeText => FormatPlaybackTime(_playbackPositionSeconds);
+    public string PlaybackTimeText => _showRemainingTime && _playbackDurationSeconds > 0
+        ? "-" + FormatPlaybackTime(Math.Max(0, _playbackDurationSeconds - _playbackPositionSeconds))
+        : FormatPlaybackTime(_playbackPositionSeconds);
+
+    public void TogglePlaybackTimeMode()
+    {
+        _showRemainingTime = !_showRemainingTime;
+        OnPropertyChanged(nameof(PlaybackTimeText));
+    }
 
     public string PlaybackDurationText =>
         _playbackDurationSeconds > 0 ? FormatPlaybackTime(_playbackDurationSeconds) : string.Empty;

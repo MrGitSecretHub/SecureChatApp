@@ -56,6 +56,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     private double _playbackProgress;
     private double _playbackPositionSeconds;
     private double _playbackDurationSeconds;
+    private bool _showRemainingTime;
     private bool _isDraft;
     private string? _replyToText;
     private string _deliveryStatus = string.Empty;
@@ -956,7 +957,15 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Полная длительность записи. 0, пока длительность неизвестна.</summary>
     public double PlaybackDurationSeconds => _playbackDurationSeconds;
 
-    public string PlaybackTimeText => FormatPlaybackTime(_playbackPositionSeconds);
+    public string PlaybackTimeText => _showRemainingTime && _playbackDurationSeconds > 0
+        ? "-" + FormatPlaybackTime(Math.Max(0, _playbackDurationSeconds - _playbackPositionSeconds))
+        : FormatPlaybackTime(_playbackPositionSeconds);
+
+    public void TogglePlaybackTimeMode()
+    {
+        _showRemainingTime = !_showRemainingTime;
+        Notify(nameof(PlaybackTimeText));
+    }
 
     public string PlaybackDurationText =>
         _playbackDurationSeconds > 0 ? FormatPlaybackTime(_playbackDurationSeconds) : string.Empty;

@@ -4560,6 +4560,16 @@ public partial class ChatView : ContentView
             return;
         }
 
+        await PlayVoiceAsync(message);
+#else
+        await Task.CompletedTask;
+        ShowHint(Loc.T("uc_009", "Воспроизведение голосовых на этой платформе недоступно."), isError: true);
+#endif
+    }
+
+    private async Task PlayVoiceAsync(MessageVm message)
+    {
+#if ANDROID || WINDOWS
         // Нажатие на то же сообщение — пауза или продолжение воспроизведения.
         if (_voicePlayingMessageId == message.Id && _voicePlayer != null)
         {
@@ -4578,6 +4588,7 @@ public partial class ChatView : ContentView
                     message.UpdatePlayback(0, duration);
                 }
 
+                _voicePlayer.PlaybackRate = VoicePlaybackSpeed.Current;
                 _voicePlayer.Play();
                 message.IsPlaying = true;
                 StartVoiceProgressTimer(message);
@@ -4585,7 +4596,6 @@ public partial class ChatView : ContentView
             return;
         }
 
-        // Останавливаем текущее воспроизведение (если играло другое сообщение).
         StopVoicePlayback();
 
         try
@@ -4594,17 +4604,17 @@ public partial class ChatView : ContentView
             {
                 if (!_chatManager.IsOnline)
                 {
-                    ShowHint(Loc.T("rs_104", "Нет подключения: голосовое загрузится, когда связь восстановится."), isError: true);
+                    ShowHint(Loc.T("rs_104", "Нет соединения: сообщение скачивается, повторите попытку."), isError: true);
                     return;
                 }
 
-                await _chatManager.EnsureMediaAsync(_username, message.Id, manual: true);
+                await _chatManager.EnsureMediaAsync(_username!, message.Id, manual: true);
             }
 
             var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
             if (bytes is null)
             {
-                ShowHint(Loc.T("rs_037", "Голосовое недоступно на этом устройстве."), isError: true);
+                ShowHint(Loc.T("rs_037", "Не удалось загрузить вложение."), isError: true);
                 return;
             }
 
@@ -4622,7 +4632,7 @@ public partial class ChatView : ContentView
             message.UpdatePlaybackSpeed();
 
             player.Completed += (_, _) =>
-                MainThread.BeginInvokeOnMainThread(StopVoicePlayback);
+                MainThread.BeginInvokeOnMainThread(() => OnVoiceCompleted(message));
 
             _voicePlayer = player;
             _voicePlayingMessageId = message.Id;
@@ -4647,7 +4657,26 @@ public partial class ChatView : ContentView
         }
 #else
         await Task.CompletedTask;
-        ShowHint(Loc.T("uc_009", "Воспроизведение голосовых на этой платформе недоступно."), isError: true);
+#endif
+    }
+
+    private void OnVoiceCompleted(MessageVm message)
+    {
+#if ANDROID || WINDOWS
+        if (_voicePlayingMessageId != message.Id)
+        {
+            return;
+        }
+
+        var next = _messages
+            .SkipWhile(item => item.Id != message.Id)
+            .Skip(1)
+            .FirstOrDefault(item => item.IsVoice && item.MediaDownloaded);
+        StopVoicePlayback();
+        if (next is not null)
+        {
+            _ = PlayVoiceAsync(next);
+        }
 #endif
     }
 
@@ -4729,6 +4758,11 @@ public partial class ChatView : ContentView
         _ = view;
         _ = ratio;
 #endif
+    }
+
+    private void OnVoiceTimeTapped(object? sender, TappedEventArgs e)
+    {
+        ((sender as Element)?.BindingContext as MessageVm)?.TogglePlaybackTimeMode();
     }
 
     private void OnVoiceSpeedClicked(object? sender, EventArgs e)

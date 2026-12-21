@@ -2717,7 +2717,7 @@ KeyWaitBanner.IsVisible = false;
             message.UpdatePlaybackSpeed();
 
             player.Completed += (_, _) =>
-                MainThread.BeginInvokeOnMainThread(StopVoicePlayback);
+                MainThread.BeginInvokeOnMainThread(() => OnVoiceCompleted(message));
 
             _voicePlayer = player;
             _voicePlayingMessageId = message.Id;
@@ -2803,6 +2803,50 @@ KeyWaitBanner.IsVisible = false;
         _ = view;
         _ = ratio;
 #endif
+    }
+
+    private void OnVoiceCompleted(SpaceMessageVm message)
+    {
+#if ANDROID || WINDOWS
+        if (_voicePlayingMessageId != message.Id)
+        {
+            return;
+        }
+
+        var next = _messages
+            .SkipWhile(item => item.Id != message.Id)
+            .Skip(1)
+            .FirstOrDefault(item => item.IsVoice && item.MediaDownloaded);
+        StopVoicePlayback();
+        if (next is null)
+        {
+            return;
+        }
+
+        var path = SafeMediaPath.ForMessageWithExtension(next.Id, ".m4a");
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var bytes = await File.ReadAllBytesAsync(path);
+                await MainThread.InvokeOnMainThreadAsync(() => PlayVoiceInline(next, bytes));
+            }
+            catch
+            {
+                // Следующее сообщение могло быть удалено или выгружено.
+            }
+        });
+#endif
+    }
+
+    private void OnVoiceTimeTapped(object? sender, TappedEventArgs e)
+    {
+        ((sender as Element)?.BindingContext as SpaceMessageVm)?.TogglePlaybackTimeMode();
     }
 
     private void OnVoiceSpeedClicked(object? sender, EventArgs e)

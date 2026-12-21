@@ -1109,7 +1109,11 @@
                                                         <Label Text="{Binding PlaybackTimeText}"
                                                                FontSize="11"
                                                                TextColor="{DynamicResource TextMuted}"
-                                                               VerticalOptions="Center" />
+                                                               VerticalOptions="Center">
+                                                            <Label.GestureRecognizers>
+                                                                <TapGestureRecognizer Tapped="OnVoiceTimeTapped" />
+                                                            </Label.GestureRecognizers>
+                                                        </Label>
                                                         <Label Grid.Column="1"
                                                                Text="{Binding PlaybackDurationText}"
                                                                FontSize="11"
@@ -1130,6 +1134,15 @@
                                                                 CommandParameter="{Binding .}"
                                                                 Clicked="OnVoiceSpeedClicked" />
                                                     </Grid>
+                                                    <ProgressBar Progress="{Binding MediaProgress}"
+                                                                 ProgressColor="{DynamicResource Accent}"
+                                                                 BackgroundColor="{DynamicResource BorderColor}"
+                                                                 HeightRequest="3"
+                                                                 IsVisible="{Binding IsMediaDownloading}" />
+                                                    <Label Text="{Binding MediaProgressText}"
+                                                           FontSize="10"
+                                                           TextColor="{DynamicResource TextMuted}"
+                                                           IsVisible="{Binding IsMediaDownloading}" />
                                                 </VerticalStackLayout>
                                                 <Button Grid.Column="2"
                                                         ImageSource="{Binding IsPlaying, Converter={StaticResource PausePlayConverter}}"
