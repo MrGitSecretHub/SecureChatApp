@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "Bu avatar geçmişten silinsin mi? Bu işlem geri alınamaz.",
   "avatar_delete_current": "Mevcut avatar geçmişten silinemez. Önce yeni bir avatar ayarlayın.",
   "avatar_delete_failed": "Avatar silinemedi: {0}",
-  "avatar_delete_unavailable": "Sunucu avatarları geçmişten silmeyi desteklemiyor."
+  "avatar_delete_unavailable": "Sunucu avatarları geçmişten silmeyi desteklemiyor.",
+  "voice_recording_title": "Sesli mesaj kaydet",
+  "voice_recording_pause": "Duraklat",
+  "voice_recording_resume": "Devam et",
+  "voice_recording_hint": "İptal için sola kaydırın",
+  "voice_recording_limit": "5 dakika sınırına ulaşıldı"
 }

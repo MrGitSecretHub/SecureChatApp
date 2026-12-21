@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "इस अवतार को इतिहास से हटाएँ? इसे पूर्ववत नहीं किया जा सकता।",
   "avatar_delete_current": "वर्तमान अवतार को इतिहास से नहीं हटाया जा सकता। पहले नया अवतार सेट करें।",
   "avatar_delete_failed": "अवतार नहीं हटाया जा सका: {0}",
-  "avatar_delete_unavailable": "सर्वर इतिहास से अवतार हटाने का समर्थन नहीं करता।"
+  "avatar_delete_unavailable": "सर्वर इतिहास से अवतार हटाने का समर्थन नहीं करता।",
+  "voice_recording_title": "वॉइस मैसेज रिकॉर्ड करें",
+  "voice_recording_pause": "रोकें",
+  "voice_recording_resume": "जारी रखें",
+  "voice_recording_hint": "रद्द करने के लिए बाएँ स्वाइप करें",
+  "voice_recording_limit": "5 मिनट की सीमा पहुँच गई"
 }

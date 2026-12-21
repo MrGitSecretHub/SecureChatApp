@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "从历史记录中删除此头像？此操作无法撤销。",
   "avatar_delete_current": "无法从历史记录中删除当前头像。请先设置新头像。",
   "avatar_delete_failed": "无法删除头像：{0}",
-  "avatar_delete_unavailable": "服务器不支持从历史记录中删除头像。"
+  "avatar_delete_unavailable": "服务器不支持从历史记录中删除头像。",
+  "voice_recording_title": "录制语音消息",
+  "voice_recording_pause": "暂停",
+  "voice_recording_resume": "继续",
+  "voice_recording_hint": "向左滑动取消",
+  "voice_recording_limit": "已达到 5 分钟上限"
 }

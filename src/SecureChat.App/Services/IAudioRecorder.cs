@@ -12,6 +12,15 @@ public interface IAudioRecorder
     /// <summary>Длительность последней успешно завершённой записи в мс.</summary>
     long LastDurationMs { get; }
 
+    /// <summary>Запись сейчас на паузе.</summary>
+    bool IsPaused { get; }
+
+    /// <summary>Ставит запись на паузу.</summary>
+    Task PauseAsync();
+
+    /// <summary>Продолжает запись после паузы.</summary>
+    Task ResumeAsync();
+
     /// <summary>Прерывает запись и удаляет временный файл.</summary>
     Task CancelAsync();
 }

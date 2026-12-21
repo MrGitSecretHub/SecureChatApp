@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "Eliminare questo avatar dalla cronologia? L'operazione non può essere annullata.",
   "avatar_delete_current": "L'avatar attuale non può essere eliminato dalla cronologia. Imposta prima un nuovo avatar.",
   "avatar_delete_failed": "Impossibile eliminare l'avatar: {0}",
-  "avatar_delete_unavailable": "Il server non supporta l'eliminazione degli avatar dalla cronologia."
+  "avatar_delete_unavailable": "Il server non supporta l'eliminazione degli avatar dalla cronologia.",
+  "voice_recording_title": "Registra messaggio vocale",
+  "voice_recording_pause": "Pausa",
+  "voice_recording_resume": "Riprendi",
+  "voice_recording_hint": "Scorri a sinistra per annullare",
+  "voice_recording_limit": "Limite di 5 minuti raggiunto"
 }

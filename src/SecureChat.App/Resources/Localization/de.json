@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "Diesen Avatar aus dem Verlauf löschen? Dies kann nicht rückgängig gemacht werden.",
   "avatar_delete_current": "Der aktuelle Avatar kann nicht aus dem Verlauf gelöscht werden. Legen Sie zuerst einen neuen Avatar fest.",
   "avatar_delete_failed": "Avatar konnte nicht gelöscht werden: {0}",
-  "avatar_delete_unavailable": "Der Server unterstützt das Löschen von Avataren aus dem Verlauf nicht."
+  "avatar_delete_unavailable": "Der Server unterstützt das Löschen von Avataren aus dem Verlauf nicht.",
+  "voice_recording_title": "Sprachnachricht aufnehmen",
+  "voice_recording_pause": "Pause",
+  "voice_recording_resume": "Fortsetzen",
+  "voice_recording_hint": "Nach links wischen zum Abbrechen",
+  "voice_recording_limit": "5-Minuten-Limit erreicht"
 }

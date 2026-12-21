@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "Supprimer cet avatar de l'historique ? Cette action est irréversible.",
   "avatar_delete_current": "L'avatar actuel ne peut pas être supprimé de l'historique. Définissez d'abord un nouvel avatar.",
   "avatar_delete_failed": "Impossible de supprimer l'avatar : {0}",
-  "avatar_delete_unavailable": "Le serveur ne prend pas en charge la suppression des avatars de l'historique."
+  "avatar_delete_unavailable": "Le serveur ne prend pas en charge la suppression des avatars de l'historique.",
+  "voice_recording_title": "Enregistrer un message vocal",
+  "voice_recording_pause": "Pause",
+  "voice_recording_resume": "Reprendre",
+  "voice_recording_hint": "Glissez à gauche pour annuler",
+  "voice_recording_limit": "Limite de 5 minutes atteinte"
 }

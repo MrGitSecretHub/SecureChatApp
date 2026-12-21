@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "Удалить этот аватар из истории? Отменить действие нельзя.",
   "avatar_delete_current": "Текущий аватар нельзя удалить из истории. Сначала установите новый аватар.",
   "avatar_delete_failed": "Не удалось удалить аватар: {0}",
-  "avatar_delete_unavailable": "Сервер не поддерживает удаление аватаров из истории."
+  "avatar_delete_unavailable": "Сервер не поддерживает удаление аватаров из истории.",
+  "voice_recording_title": "Запись голосового сообщения",
+  "voice_recording_pause": "Пауза",
+  "voice_recording_resume": "Продолжить",
+  "voice_recording_hint": "Свайп влево — отмена",
+  "voice_recording_limit": "Лимит 5 минут достигнут"
 }

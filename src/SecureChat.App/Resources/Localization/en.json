@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "Delete this avatar from history? This cannot be undone.",
   "avatar_delete_current": "The current avatar cannot be deleted from history. Set a new avatar first.",
   "avatar_delete_failed": "Could not delete avatar: {0}",
-  "avatar_delete_unavailable": "The server does not support deleting avatars from history."
+  "avatar_delete_unavailable": "The server does not support deleting avatars from history.",
+  "voice_recording_title": "Record voice message",
+  "voice_recording_pause": "Pause",
+  "voice_recording_resume": "Resume",
+  "voice_recording_hint": "Swipe left to cancel",
+  "voice_recording_limit": "5 minute limit reached"
 }

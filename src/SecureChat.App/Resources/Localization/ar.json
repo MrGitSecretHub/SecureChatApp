@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "حذف هذه الصورة الرمزية من السجل؟ لا يمكن التراجع عن هذا الإجراء.",
   "avatar_delete_current": "لا يمكن حذف الصورة الرمزية الحالية من السجل. عيّن صورة رمزية جديدة أولاً.",
   "avatar_delete_failed": "تعذر حذف الصورة الرمزية: {0}",
-  "avatar_delete_unavailable": "لا يدعم الخادم حذف الصور الرمزية من السجل."
+  "avatar_delete_unavailable": "لا يدعم الخادم حذف الصور الرمزية من السجل.",
+  "voice_recording_title": "تسجيل رسالة صوتية",
+  "voice_recording_pause": "إيقاف مؤقت",
+  "voice_recording_resume": "متابعة",
+  "voice_recording_hint": "اسحب لليسار للإلغاء",
+  "voice_recording_limit": "تم الوصول للحد الأقصى 5 دقائق"
 }

@@ -20,6 +20,27 @@ public sealed class AudioRecorderWindows : IAudioRecorder
     private readonly Stopwatch _stopwatch = new();
 
     public long LastDurationMs => _stopwatch.ElapsedMilliseconds;
+    public bool IsPaused { get; private set; }
+
+    public async Task PauseAsync()
+    {
+        if (_recording && !IsPaused && _capture is not null)
+        {
+            await _capture.PauseRecordAsync(default);
+            IsPaused = true;
+            _stopwatch.Stop();
+        }
+    }
+
+    public async Task ResumeAsync()
+    {
+        if (_recording && IsPaused && _capture is not null)
+        {
+            await _capture.ResumeRecordAsync();
+            IsPaused = false;
+            _stopwatch.Start();
+        }
+    }
 
     public async Task<string?> RecordAsync(CancellationToken cancellationToken = default)
     {
@@ -110,6 +131,7 @@ public sealed class AudioRecorderWindows : IAudioRecorder
     public Task CancelAsync()
     {
         _recording = false;
+        IsPaused = false;
         _stopwatch.Reset();
         try
         {

@@ -19,6 +19,29 @@ public sealed class AudioRecorderAndroid : IAudioRecorder
     private readonly Stopwatch _stopwatch = new();
 
     public long LastDurationMs => _stopwatch.ElapsedMilliseconds;
+    public bool IsPaused { get; private set; }
+
+    public Task PauseAsync()
+    {
+        if (_recording && !IsPaused)
+        {
+            try { _recorder?.Pause(); } catch { }
+            IsPaused = true;
+            _stopwatch.Stop();
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task ResumeAsync()
+    {
+        if (_recording && IsPaused)
+        {
+            try { _recorder?.Resume(); } catch { }
+            IsPaused = false;
+            _stopwatch.Start();
+        }
+        return Task.CompletedTask;
+    }
 
     public async Task<string?> RecordAsync(CancellationToken cancellationToken = default)
     {
@@ -79,6 +102,7 @@ public sealed class AudioRecorderAndroid : IAudioRecorder
     public Task CancelAsync()
     {
         _recording = false;
+        IsPaused = false;
         _stopwatch.Reset();
         try
         {

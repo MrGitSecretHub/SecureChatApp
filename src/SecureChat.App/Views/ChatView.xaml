@@ -1825,8 +1825,20 @@
                                                 Completed="OnSendClicked"
                                                 TextChanged="OnMessageTextChanged" />
 
+                        <Button x:Name="MicButton"
+                                Grid.Column="2"
+                                ImageSource="icon_mic_light.png"
+                                Style="{DynamicResource PrimaryButton}"
+                                Clicked="OnMicButtonClicked"
+                                WidthRequest="44"
+                                HeightRequest="44"
+                                CornerRadius="22"
+                                Padding="9"
+                                VerticalOptions="End"
+                                ToolTipProperties.Text="{DynamicResource s_ui_022}" />
                         <Button x:Name="SendButton"
                                 Grid.Column="2"
+                                IsVisible="False"
                                 ImageSource="icon_send_white.png"
                                 Style="{DynamicResource PrimaryButton}"
                                 Clicked="OnSendClicked"

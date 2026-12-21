@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "¿Eliminar este avatar del historial? No se puede deshacer.",
   "avatar_delete_current": "El avatar actual no se puede eliminar del historial. Primero establece un avatar nuevo.",
   "avatar_delete_failed": "No se pudo eliminar el avatar: {0}",
-  "avatar_delete_unavailable": "El servidor no admite eliminar avatares del historial."
+  "avatar_delete_unavailable": "El servidor no admite eliminar avatares del historial.",
+  "voice_recording_title": "Grabar mensaje de voz",
+  "voice_recording_pause": "Pausa",
+  "voice_recording_resume": "Continuar",
+  "voice_recording_hint": "Desliza a la izquierda para cancelar",
+  "voice_recording_limit": "Límite de 5 minutos alcanzado"
 }

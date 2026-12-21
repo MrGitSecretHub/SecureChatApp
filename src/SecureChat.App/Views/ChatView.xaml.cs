@@ -1689,6 +1689,10 @@ public partial class ChatView : ContentView
 
     private void OnMessageTextChanged(object? sender, TextChangedEventArgs e)
     {
+        var hasText = !string.IsNullOrWhiteSpace(e.NewTextValue);
+        SendButton.IsVisible = hasText;
+        MicButton.IsVisible = !hasText;
+
         AttachMenuPanel.IsVisible = false;
 
         if (_suppressDraft || _username is null)
@@ -1698,6 +1702,30 @@ public partial class ChatView : ContentView
 
         SendTypingIfNeeded();
         ScheduleDraftSave(_username, e.NewTextValue ?? string.Empty);
+    }
+
+    private async void OnMicButtonClicked(object? sender, EventArgs e)
+    {
+        var user = _username;
+        var page = HostPage;
+        if (user is null || page is null)
+        {
+            return;
+        }
+
+        var recorded = await RecordVoiceMessageAsync(page);
+        if (recorded is null)
+        {
+            return;
+        }
+
+        await SendOneAttachmentAsync(
+            user,
+            "voice.m4a",
+            recorded.Value.ContentType,
+            recorded.Value.Data,
+            MessageKinds.Voice,
+            recorded.Value.DurationMs);
     }
 
     private async Task FillMentionMembersAsync()
@@ -5421,153 +5449,13 @@ public partial class ChatView : ContentView
         }
 #endif
 
-        var cts = new CancellationTokenSource();
-        var recordingTask = _audioRecorder.RecordAsync(cts.Token);
-        var startedAt = DateTime.UtcNow;
-
-        var timerLabel = new Label
+        var recorded = await VoiceRecorderUi.ShowAsync(page, _audioRecorder);
+        if (recorded is null || !recorded.Send || string.IsNullOrEmpty(recorded.Path))
         {
-            Text = "0:00",
-            FontSize = 34,
-            FontAttributes = FontAttributes.Bold,
-            TextColor = Colors.White,
-            HorizontalOptions = LayoutOptions.Center
-        };
-
-        var statusLabel = new Label
-        {
-            Text = Loc.T("rs_053", "Идёт запись"),
-            FontSize = 13,
-            TextColor = Color.FromArgb("#B3FFFFFF"),
-            VerticalOptions = LayoutOptions.Center
-        };
-
-        var redDot = new BoxView
-        {
-            WidthRequest = 9,
-            HeightRequest = 9,
-            CornerRadius = 5,
-            Color = Res("Danger"),
-            VerticalOptions = LayoutOptions.Center
-        };
-
-        var sendButton = new Button
-        {
-            Text = Loc.T("rs_114", "Отправить"),
-            BackgroundColor = Res("Accent"),
-            TextColor = Colors.White,
-            CornerRadius = 18,
-            HeightRequest = 38,
-            FontSize = 13,
-            Padding = new Thickness(16, 0)
-        };
-
-        var cancelButton = new Button
-        {
-            Text = Loc.T("common_cancel", "Отмена"),
-            BackgroundColor = Colors.Transparent,
-            TextColor = Color.FromArgb("#B3FFFFFF"),
-            CornerRadius = 18,
-            HeightRequest = 38,
-            FontSize = 13,
-            Padding = new Thickness(16, 0)
-        };
-
-        var card = new Border
-        {
-            BackgroundColor = Res("Surface"),
-            StrokeThickness = 0,
-            Padding = new Thickness(24, 20),
-            HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 24 },
-            Content = new VerticalStackLayout
-            {
-                Spacing = 16,
-                Children =
-                {
-                    new HorizontalStackLayout
-                    {
-                        Spacing = 8,
-                        HorizontalOptions = LayoutOptions.Center,
-                        Children = { redDot, statusLabel }
-                    },
-                    timerLabel,
-                    new HorizontalStackLayout
-                    {
-                        Spacing = 8,
-                        HorizontalOptions = LayoutOptions.Center,
-                        Children = { cancelButton, sendButton }
-                    }
-                }
-            }
-        };
-
-        var recordingPage = new ContentPage
-        {
-            BackgroundColor = Color.FromArgb("#B3000000"),
-            Content = new Grid { Children = { card } }
-        };
-
-        var result = new TaskCompletionSource<bool>();
-        var finished = false;
-        var timer = Dispatcher.CreateTimer();
-        timer.Interval = TimeSpan.FromSeconds(1);
-        timer.Tick += (_, _) =>
-        {
-            var elapsed = DateTime.UtcNow - startedAt;
-            timerLabel.Text = elapsed.TotalHours >= 1
-                ? $"{(int)elapsed.TotalHours}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
-                : $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}";
-        };
-
-        void Finish(bool send)
-        {
-            if (finished)
-            {
-                return;
-            }
-
-            finished = true;
-            timer.Stop();
-            cts.Cancel();
-            result.TrySetResult(send);
-        }
-
-        sendButton.Clicked += (_, _) => Finish(true);
-        cancelButton.Clicked += (_, _) => Finish(false);
-        recordingPage.Disappearing += (_, _) => Finish(false);
-
-        timer.Start();
-        await page.Navigation.PushModalAsync(recordingPage);
-
-        var send = await result.Task;
-        if (recordingPage.Navigation.ModalStack.Contains(recordingPage))
-        {
-            await page.Navigation.PopModalAsync();
-        }
-        timer.Stop();
-
-        string? path = null;
-        try
-        {
-            path = await recordingTask;
-        }
-        catch (Exception ex) when (send)
-        {
-            ShowHint(string.Format(Loc.T("uc_057"), ex.Message), isError: true);
-        }
-        catch
-        {
-            // Отмена записи — ожидаемая ситуация.
-        }
-
-        if (!send || string.IsNullOrEmpty(path))
-        {
-            DeleteQuietly(path);
             return null;
         }
 
+        var path = recorded.Path;
         try
         {
             var data = await File.ReadAllBytesAsync(path);
@@ -5576,6 +5464,7 @@ public partial class ChatView : ContentView
         }
         catch (Exception ex)
         {
+            DeleteQuietly(path);
             ShowHint(string.Format(Loc.T("uc_040"), ex.Message), isError: true);
             return null;
         }

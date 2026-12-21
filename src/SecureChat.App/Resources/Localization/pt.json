@@ -1502,5 +1502,10 @@
   "avatar_delete_confirm": "Excluir este avatar do histórico? Não é possível desfazer.",
   "avatar_delete_current": "O avatar atual não pode ser excluído do histórico. Defina um novo avatar primeiro.",
   "avatar_delete_failed": "Não foi possível excluir o avatar: {0}",
-  "avatar_delete_unavailable": "O servidor não suporta excluir avatares do histórico."
+  "avatar_delete_unavailable": "O servidor não suporta excluir avatares do histórico.",
+  "voice_recording_title": "Gravar mensagem de voz",
+  "voice_recording_pause": "Pausar",
+  "voice_recording_resume": "Continuar",
+  "voice_recording_hint": "Deslize para a esquerda para cancelar",
+  "voice_recording_limit": "Limite de 5 minutos atingido"
 }
