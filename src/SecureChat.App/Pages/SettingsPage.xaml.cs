@@ -23,9 +23,13 @@ public partial class SettingsPage : ContentPage
     private readonly UpdateService _updates = AppServices.Get<UpdateService>();
     private bool _versionSubscribed;
 
-    private CancellationTokenSource? _profileSyncCts;
-    private readonly SemaphoreSlim _profileSyncLock = new(1, 1);
     private string _coverBase64 = string.Empty;
+
+    /// <summary>Черновик аватара: уходит на сервер только по кнопке «Сохранить».</summary>
+    private string _draftAvatarBase64 = string.Empty;
+
+    private readonly SemaphoreSlim _profileSaveLock = new(1, 1);
+
     private static readonly (string Key, string Fallback, long Ms)[] StatusDurations =
     {
         ("profile_duration_forever", "Не истекает", 0),
@@ -96,20 +100,12 @@ public partial class SettingsPage : ContentPage
         NicknameEntry.Text = _session.Nickname;
         TagEntry.Text = _session.Tag;
         BioEditor.Text = _session.Bio;
+        StatusTextEntry.Text = _session.User?.StatusText ?? string.Empty;
+        _coverBase64 = _session.User?.CoverBase64 ?? string.Empty;
 
-        var avatar = _session.AvatarBase64 ?? _session.User?.AvatarBase64;
-        if (!string.IsNullOrEmpty(avatar))
-        {
-            var base64 = avatar;
-            AvatarImage.Source = AvatarImageCache.GetOrAdd(base64, static b =>
-                SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
-        }
-        else
-        {
-            // Не показываем аватар предыдущего аккаунта.
-            AvatarImage.Source = null;
-            AvatarImageCache.Clear();
-        }
+        var avatar = _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty;
+        _draftAvatarBase64 = avatar;
+        SetAvatarPreview(_draftAvatarBase64);
 
         HideOnlineSwitch.IsToggled = _session.HideOnlineStatus;
         HideReadSwitch.IsToggled = _session.HideReadReceipts;
@@ -963,48 +959,29 @@ public partial class SettingsPage : ContentPage
         _ => string.Format(Loc.T("set_fmt_007"), bytes / (1024.0 * 1024))
     };
 
-    private void OnNicknameChanged(object sender, TextChangedEventArgs e)
-    {
-        _session.Nickname = e.NewTextValue ?? string.Empty;
-        if (_session.User is not null)
-        {
-            _session.User.Nickname = _session.Nickname;
-        }
-        ScheduleProfileSync();
-    }
-
     private static string NormalizeTag(string? value) =>
         (value ?? string.Empty).Trim().TrimStart('@').Trim();
 
-    private void OnBioChanged(object sender, TextChangedEventArgs e)
+    private void SetAvatarPreview(string? base64)
     {
-        _session.Bio = e.NewTextValue ?? string.Empty;
-        ScheduleProfileSync();
-    }
-
-    /// <summary>Отправляет публичный профиль на сервер с задержкой, чтобы не слать
-    /// запрос на каждый символ.</summary>
-    private void ScheduleProfileSync()
-    {
-        _profileSyncCts?.Cancel();
-        _profileSyncCts = new CancellationTokenSource();
-        var token = _profileSyncCts.Token;
-
-        _ = Task.Run(async () =>
+        if (string.IsNullOrWhiteSpace(base64))
         {
-            try
-            {
-                await Task.Delay(800, token);
-                await SyncProfileAsync();
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch
-            {
-                // Синхронизация профиля не критична для работы чата.
-            }
-        });
+            // Не показываем аватар предыдущего аккаунта.
+            AvatarImage.Source = null;
+            AvatarImageCache.Clear();
+            return;
+        }
+
+        var value = base64;
+        try
+        {
+            AvatarImage.Source = AvatarImageCache.GetOrAdd(value, static data =>
+                SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(data))));
+        }
+        catch (FormatException)
+        {
+            AvatarImage.Source = null;
+        }
     }
 
     private async void OnCoverClicked(object? sender, EventArgs e)
@@ -1039,7 +1016,6 @@ public partial class SettingsPage : ContentPage
 
     private async Task SaveProfileAsync()
     {
-        _profileSyncCts?.Cancel();
         var tag = NormalizeTag(TagEntry.Text);
         if (!TagPattern.IsMatch(tag) || string.Equals(tag, "all", StringComparison.OrdinalIgnoreCase))
         {
@@ -1050,9 +1026,25 @@ public partial class SettingsPage : ContentPage
             return;
         }
 
+        // Сохраняем только по явному действию пользователя. Текст в полях и
+        // выбранный аватар до этого остаются локальным черновиком и не уходят
+        // на сервер (и не транслируются другим пользователям).
+        if (!await _profileSaveLock.WaitAsync(0))
+        {
+            return;
+        }
+
+        SaveProfileButton.IsEnabled = false;
         try
         {
-            await SyncProfileAsync(throwOnError: true, tagOverride: tag);
+            await SyncProfileAsync(
+                NicknameEntry.Text?.Trim() ?? string.Empty,
+                BioEditor.Text?.Trim() ?? string.Empty,
+                _draftAvatarBase64,
+                _coverBase64,
+                tag);
+            NicknameEntry.Text = _session.Nickname;
+            BioEditor.Text = _session.Bio;
             TagEntry.Text = _session.Tag;
             await DisplayAlert(
                 Loc.T("settings_profile", "Profile"),
@@ -1076,101 +1068,88 @@ public partial class SettingsPage : ContentPage
         {
             await DisplayAlert(Loc.T("set_016", "Ошибка"), ex.Message, "OK");
         }
+        finally
+        {
+            SaveProfileButton.IsEnabled = true;
+            _profileSaveLock.Release();
+        }
     }
 
-    private async Task SyncProfileAsync(bool throwOnError = false, string? tagOverride = null)
+    private async Task SyncProfileAsync(
+        string nickname,
+        string bio,
+        string avatarBase64,
+        string coverBase64,
+        string tag)
     {
         if (!_session.IsAuthenticated || string.IsNullOrEmpty(_session.Token))
         {
             return;
         }
 
-        await _profileSyncLock.WaitAsync();
-        try
+        var durationIndex = StatusDurationPicker.SelectedIndex;
+        var expires = durationIndex > 0 && durationIndex < StatusDurations.Length
+            ? DateTimeOffset.UtcNow
+                .AddMilliseconds(StatusDurations[durationIndex].Ms)
+                .ToUnixTimeMilliseconds()
+            : 0;
+
+        var tagToSend = NormalizeTag(tag);
+        if (string.IsNullOrEmpty(tagToSend))
         {
-            var durationIndex = StatusDurationPicker.SelectedIndex;
-            var expires = durationIndex > 0 && durationIndex < StatusDurations.Length
-                ? DateTimeOffset.UtcNow
-                    .AddMilliseconds(StatusDurations[durationIndex].Ms)
-                    .ToUnixTimeMilliseconds()
-                : 0;
-
-            var tagToSend = NormalizeTag(tagOverride ?? _session.Tag);
-            if (string.IsNullOrEmpty(tagToSend))
-            {
-                tagToSend = _session.Username;
-            }
-
-            var updated = await _apiClient.UpdateProfileAsync(
-                _session.ServerUrl,
-                _session.Token!,
-                _session.Nickname,
-                _session.Bio,
-                _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty,
-                _session.StatusMessage,
-                _coverBase64,
-                StatusTextEntry.Text ?? string.Empty,
-                expires,
-                tagToSend);
-
-            if (tagOverride is not null &&
-                (string.IsNullOrWhiteSpace(updated.Tag) ||
-                 !string.Equals(updated.Tag, tagOverride, StringComparison.OrdinalIgnoreCase)))
-            {
-                throw new InvalidOperationException(Loc.T(
-                    "profile_tag_server_old",
-                    "Сервер не поддерживает смену тега. Обновите серверное приложение."));
-            }
-
-            var resolvedTag = string.IsNullOrWhiteSpace(updated.Tag)
-                ? _session.Username
-                : updated.Tag!;
-            _session.Nickname = updated.Nickname ?? string.Empty;
-            _session.Bio = updated.Bio ?? _session.Bio;
-            _session.StatusMessage = updated.StatusMessage ?? _session.StatusMessage;
-
-            if (_session.User is not null)
-            {
-                _session.User.Nickname = _session.Nickname;
-                _session.User.Tag = resolvedTag;
-                _session.User.Bio = updated.Bio ?? _session.User.Bio;
-                _session.User.StatusMessage = _session.StatusMessage;
-                _session.User.CoverBase64 = updated.CoverBase64;
-                _session.User.StatusText = updated.StatusText;
-                _session.User.StatusExpiresAtUnixMs = updated.StatusExpiresAtUnixMs;
-                _session.User.AvatarBase64 = updated.AvatarBase64;
-                _session.AvatarBase64 = updated.AvatarBase64;
-            }
-
-            if (tagOverride is not null)
-            {
-                TagEntry.Text = resolvedTag;
-            }
-
-            // Сохраняем обновлённый профиль для офлайн-восстановления.
-            await _sessionStore.SaveProfileAsync(updated);
+            tagToSend = _session.Username ?? string.Empty;
         }
-        catch (Exception ex)
+
+        var updated = await _apiClient.UpdateProfileAsync(
+            _session.ServerUrl,
+            _session.Token!,
+            nickname,
+            bio,
+            avatarBase64,
+            _session.StatusMessage,
+            coverBase64,
+            StatusTextEntry.Text ?? string.Empty,
+            expires,
+            tagToSend);
+
+        if (string.IsNullOrWhiteSpace(updated.Tag) ||
+            !string.Equals(updated.Tag, tagToSend, StringComparison.OrdinalIgnoreCase))
         {
-            if (throwOnError)
-            {
-                throw;
-            }
+            throw new InvalidOperationException(Loc.T(
+                "profile_tag_server_old",
+                "Сервер не поддерживает смену тега. Обновите серверное приложение."));
+        }
 
-            await DisplayAlert(Loc.T("set_016", "Ошибка"),
-                string.Format(Loc.T("set_fmt_009", "Не удалось сохранить: {0}"), ex.Message), "OK");
-        }
-        finally
+        var resolvedTag = updated.Tag!;
+        _session.Nickname = updated.Nickname ?? string.Empty;
+        _session.Bio = updated.Bio ?? string.Empty;
+        _session.StatusMessage = updated.StatusMessage ?? _session.StatusMessage;
+        _draftAvatarBase64 = updated.AvatarBase64 ?? string.Empty;
+        _coverBase64 = updated.CoverBase64 ?? string.Empty;
+
+        if (_session.User is not null)
         {
-            _profileSyncLock.Release();
+            _session.User.Nickname = _session.Nickname;
+            _session.User.Tag = resolvedTag;
+            _session.User.Bio = _session.Bio;
+            _session.User.StatusMessage = _session.StatusMessage;
+            _session.User.CoverBase64 = updated.CoverBase64;
+            _session.User.StatusText = updated.StatusText;
+            _session.User.StatusExpiresAtUnixMs = updated.StatusExpiresAtUnixMs;
+            _session.User.AvatarBase64 = updated.AvatarBase64;
         }
+        _session.AvatarBase64 = updated.AvatarBase64;
+        TagEntry.Text = resolvedTag;
+        SetAvatarPreview(_draftAvatarBase64);
+
+        // Сохраняем обновлённый профиль для офлайн-восстановления.
+        await _sessionStore.SaveProfileAsync(updated);
     }
+
     private async void OnAvatarClicked(object sender, EventArgs e)
     {
         try
         {
-            _profileSyncCts?.Cancel();
-
             var file = await FilePicker.Default.PickAsync(new PickOptions
             {
                 PickerTitle = Loc.T("set_029", "Выберите аватар"),
@@ -1191,11 +1170,10 @@ public partial class SettingsPage : ContentPage
                     Loc.T("set_109", "Не удалось сохранить аватар: файл слишком большой."));
             }
 
-            _session.AvatarBase64 = base64;
-            await SyncProfileAsync(throwOnError: true);
-
-            // Показываем новый аватар только после успешного сохранения.
-            AvatarImage.Source = SafeImageSource.FromStream(() => new MemoryStream(data));
+            // Только локальный предпросмотр. На сервер и другим пользователям
+            // аватар уйдёт после нажатия «Сохранить изменения».
+            _draftAvatarBase64 = base64;
+            SetAvatarPreview(base64);
         }
         catch (Exception ex)
         {

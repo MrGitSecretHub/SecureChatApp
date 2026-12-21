@@ -119,8 +119,7 @@
                         <Label Text="{DynamicResource s_set_103}" Style="{DynamicResource SectionTitle}" Margin="0" />
                         <Entry x:Name="NicknameEntry"
                                Placeholder="{DynamicResource s_set_058}"
-                               MaxLength="64"
-                               TextChanged="OnNicknameChanged" />
+                               MaxLength="64" />
                     </VerticalStackLayout>
 
                     <!-- Публичный уникальный тег @username -->
@@ -153,8 +152,7 @@
                                 Placeholder="{DynamicResource s_set_068}"
                                 PlaceholderColor="{DynamicResource TextMuted}"
                                 HeightRequest="90"
-                                AutoSize="TextChanges"
-                                TextChanged="OnBioChanged" />
+                                AutoSize="TextChanges" />
                     </VerticalStackLayout>
 
                     <!-- Статус -->
