@@ -36,6 +36,7 @@ public static class AppLockService
     private static readonly SemaphoreSlim VerifyGate = new(1, 1);
     private static bool _initialized;
     private static bool _isLocked;
+    private static bool _unlockedWithPasscode;
     private static long _backgroundAtUnixMs;
 
     public static bool IsLocked => _isLocked;
@@ -52,12 +53,65 @@ public static class AppLockService
         AppLifecycle.EnteredForeground += OnEnteredForeground;
     }
 
-    public static void MarkLocked() => _isLocked = true;
+    public static void MarkLocked()
+    {
+        _isLocked = true;
+        _unlockedWithPasscode = false;
+    }
 
     public static void MarkUnlocked()
     {
         _isLocked = false;
         _backgroundAtUnixMs = 0;
+        _unlockedWithPasscode = true;
+    }
+
+    /// <summary>
+    /// Можно ли выполнять действия из уведомлений: приложение не на экране
+    /// блокировки, а при установленном PIN-коде было явно разблокировано в этом
+    /// процессе (учитывает автоблокировку после сворачивания).
+    /// </summary>
+    public static async Task<bool> IsUnlockedForNotificationActionsAsync(SecretStore secrets)
+    {
+        if (_isLocked)
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!await PrivacyStore.HasPasscodeAsync(secrets))
+            {
+                return true;
+            }
+
+            if (!_unlockedWithPasscode)
+            {
+                return false;
+            }
+
+            // Автоблокировка могла уже истечь, пока приложение в фоне: действие
+            // из уведомления в этом случае откладываем до разблокировки.
+            if (_backgroundAtUnixMs > 0)
+            {
+                var timeoutMinutes = await PrivacyStore.GetAutoLockMinutesAsync(secrets);
+                if (timeoutMinutes >= 0)
+                {
+                    var elapsed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _backgroundAtUnixMs;
+                    if (timeoutMinutes == 0 || elapsed >= timeoutMinutes * 60_000L)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            // При ошибке чтения настроек блокировки считаем приложение закрытым.
+            return false;
+        }
     }
 
     public static TimeSpan GetLockoutRemaining()

@@ -44,6 +44,9 @@ public sealed class ChatRepository
 
     public string MediaRoot => _mediaDirectory;
 
+    /// <summary>Строка подключения к SQLite (для репозиториев, живущих в той же БД).</summary>
+    public string ConnectionString => _connectionString;
+
     public string GetMediaPath(string mediaId) =>
         Path.Combine(_mediaDirectory, mediaId + ".bin");
 
@@ -739,6 +742,29 @@ public sealed class ChatRepository
                 DELETE FROM Media WHERE SenderId = $userId OR RecipientId = $userId;
                 DELETE FROM BannedUsers WHERE UserId = $userId;
                 """);
+
+            // Серверные сессии и QR-привязки: чистим явно, даже если таблицы
+            // ещё не созданы (тесты/старая БД) или FK выключены.
+            var hasSessions = await TableExistsAsync(
+                connection, transaction, "UserSessions", cancellationToken);
+            var hasPairings = await TableExistsAsync(
+                connection, transaction, "DevicePairingRequests", cancellationToken);
+            if (hasPairings)
+            {
+                await ExecuteForUserAsync(connection, transaction, userId, cancellationToken, hasSessions
+                    ? """
+                      DELETE FROM DevicePairingRequests
+                      WHERE ApprovedByUserId = $userId
+                         OR (ApprovedSessionId IS NOT NULL AND ApprovedSessionId IN (
+                             SELECT Id FROM UserSessions WHERE UserId = $userId));
+                      """
+                    : "DELETE FROM DevicePairingRequests WHERE ApprovedByUserId = $userId;");
+            }
+            if (hasSessions)
+            {
+                await ExecuteForUserAsync(connection, transaction, userId, cancellationToken,
+                    "DELETE FROM UserSessions WHERE UserId = $userId;");
+            }
 
             bool deleted;
             await using (var deleteUser = connection.CreateCommand())

@@ -8,6 +8,7 @@ public sealed class AppSession
     public UserProfileDto? User { get; private set; }
     public IdentityKeys? Identity { get; private set; }
     public string? Token { get; private set; }
+    public string? SessionId { get; private set; }
     public string ServerUrl { get; private set; } = DefaultServerUrl;
 
     public bool IsAuthenticated =>
@@ -15,8 +16,15 @@ public sealed class AppSession
 
     public void SetIdentity(IdentityKeys identity) => Identity = identity;
 
-    /// <summary>Обновляет токен текущего устройства после смены пароля.</summary>
-    public void UpdateToken(string token) => Token = token;
+    /// <summary>Обновляет токен текущего устройства после смены пароля/отзыва сессий.</summary>
+    public void UpdateToken(string token, string? sessionId = null)
+    {
+        Token = token;
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            SessionId = sessionId;
+        }
+    }
 
     public string Username => User?.Username ?? string.Empty;
 
@@ -279,6 +287,7 @@ public sealed class AppSession
         User = auth.User;
         Identity = identity;
         Token = auth.Token;
+        SessionId = auth.SessionId;
         ServerUrl = NormalizeServerUrl(serverUrl);
         // Профиль с сервера — источник аватара и публичных данных для всех экранов.
         AvatarBase64 = auth.User?.AvatarBase64 ?? string.Empty;
@@ -297,6 +306,7 @@ public sealed class AppSession
         User = null;
         Identity = null;
         Token = null;
+        SessionId = null;
     }
 
     public static string NormalizeServerUrl(string value) => HostAddress.Normalize(value);

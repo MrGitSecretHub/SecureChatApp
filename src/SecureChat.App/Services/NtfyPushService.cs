@@ -61,6 +61,15 @@ public sealed class NtfyPushService
         {
             File.WriteAllText(
                 Path.Combine(FileSystem.AppDataDirectory, "securechat.push.topic"), topic);
+            var account = _session.Username;
+            if (!string.IsNullOrWhiteSpace(account))
+            {
+                // Аккаунт нужен фоновой службе Android для действий из уведомлений
+                // (в холодном процессе DI-сессия ещё не восстановлена).
+                File.WriteAllText(
+                    Path.Combine(FileSystem.AppDataDirectory, "securechat.push.account"),
+                    account.Trim());
+            }
         }
         catch { }
 
@@ -133,7 +142,7 @@ public sealed class NtfyPushService
                 ? body["New message from ".Length..]
                 : string.Empty;
             _notifications.ShowNotification(
-                "SecureChat", body, sender, 1, silent: false);
+                "SecureChat", body, sender, 1, silent: false, NotificationKind.GenericPush);
         }
         catch (JsonException) { }
     }

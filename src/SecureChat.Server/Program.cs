@@ -45,6 +45,9 @@ builder.Services.AddSingleton(jwtSettings);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<PasswordHasher>();
 builder.Services.AddSingleton<ChatRepository>();
+builder.Services.AddSingleton<DeviceSessionRepository>();
+builder.Services.AddSingleton<SessionValidator>();
+builder.Services.AddSingleton<LiveConnectionRegistry>();
 builder.Services.AddSingleton<SpaceRepository>();
 builder.Services.AddSingleton<StoryRepository>();
 builder.Services.AddSingleton<EnvelopeRouter>();
@@ -86,32 +89,26 @@ builder.Services
             NameClaimType = ClaimTypes.Name
         };
 
-        // Токен привязан к версии сессии пользователя: после смены пароля
-        // или «выхода со всех устройств» старые токены перестают работать.
+        // Токен привязан к версии сессии пользователя и (при наличии sid)
+        // к активной строке UserSessions: после смены пароля, logout или
+        // «выхода со всех устройств» старые токены перестают работать.
         options.Events = new JwtBearerEvents
         {
             OnTokenValidated = async context =>
             {
-                var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
-                var rawVersion = context.Principal?.FindFirstValue("token_version");
-                if (string.IsNullOrEmpty(userId) ||
-                    !int.TryParse(rawVersion, out var tokenVersion))
-                {
-                    context.Fail("Отсутствует версия сессии в токене.");
-                    return;
-                }
-
-                var repository = context.HttpContext.RequestServices
-                    .GetRequiredService<ChatRepository>();
-                var currentVersion = await repository.GetTokenVersionAsync(
-                    userId, context.HttpContext.RequestAborted);
-                if (currentVersion != tokenVersion)
+                var validator = context.HttpContext.RequestServices
+                    .GetRequiredService<SessionValidator>();
+                var result = await validator.ValidateAsync(
+                    context.Principal, context.HttpContext.RequestAborted);
+                if (!result.IsValid)
                 {
                     context.HttpContext.RequestServices
                         .GetRequiredService<ILoggerFactory>()
                         .CreateLogger("Security")
-                        .LogWarning("HTTP-токен отклонён: версия сессии отозвана ({UserId})", userId);
-                    context.Fail("Сессия отозвана.");
+                        .LogWarning(
+                            "HTTP-токен отклонён: {Reason} ({UserId})",
+                            result.Error, result.UserId);
+                    context.Fail(result.Error ?? "Сессия отозвана.");
                 }
             }
         };
@@ -135,6 +132,18 @@ builder.Services.AddRateLimiter(options =>
             }));
 
     options.AddPolicy("auth", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+
+    // Создание QR-запросов привязки устройств: отдельный лимит на IP,
+    // не пересекающийся с жёстким лимитом "auth" (опрос статуса идёт чаще).
+    options.AddPolicy("pairing-create", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             factory: _ => new FixedWindowRateLimiterOptions
@@ -310,6 +319,7 @@ app.MapControllers();
 app.MapHub<ChatHub>("/hubs/chat");
 
 await app.Services.GetRequiredService<ChatRepository>().InitializeAsync();
+await app.Services.GetRequiredService<DeviceSessionRepository>().InitializeAsync();
 await app.Services.GetRequiredService<SpaceRepository>().InitializeAsync();
 await app.Services.GetRequiredService<StoryRepository>().InitializeAsync();
 

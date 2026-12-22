@@ -13,6 +13,9 @@ public sealed class SavedSession
 
     /// <summary>Идентификатор аккаунта (для восстановления профиля без сервера).</summary>
     public string? UserId { get; set; }
+
+    /// <summary>Идентификатор серверной сессии текущего устройства.</summary>
+    public string? SessionId { get; set; }
 }
 
 /// <summary>Долговременное хранение сессии и ключей идентичности.</summary>
@@ -37,12 +40,16 @@ public sealed class SessionStore
     public Task SaveSessionAsync(SavedSession session) =>
         _secrets.SetAsync(SessionKey, ChatJson.Serialize(session));
 
-    /// <summary>Сохраняет новый токен после смены пароля.</summary>
-    public async Task UpdateSessionTokenAsync(string token)
+    /// <summary>Сохраняет новый токен (и id сессии после смены пароля/отзыва других сессий).</summary>
+    public async Task UpdateSessionTokenAsync(string token, string? sessionId = null)
     {
         var session = await LoadSessionAsync();
         if (session is null) return;
         session.Token = token;
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            session.SessionId = sessionId;
+        }
         await SaveSessionAsync(session);
     }
 

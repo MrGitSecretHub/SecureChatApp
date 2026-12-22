@@ -97,6 +97,7 @@ public partial class LoginPage : ContentPage
 
                 AppLockService.MarkUnlocked();
                 App.SetRoot(App.CreateMainPage());
+                _ = MessageNotificationActionService.TryFlushPendingAsync();
                 return;
             }
 
@@ -183,6 +184,38 @@ public partial class LoginPage : ContentPage
         {
             SetBusy(false);
         }
+    }
+
+    /// <summary>Вход на новом устройстве по QR-коду с уже авторизованного устройства.</summary>
+    private async void OnQrLoginClicked(object? sender, EventArgs e)
+    {
+        StatusLabel.IsVisible = false;
+        var server = ServerEntry.Text?.Trim() ?? string.Empty;
+        string normalizedServer;
+        try
+        {
+            normalizedServer = AppSession.NormalizeServerUrl(server);
+        }
+        catch
+        {
+            ShowStatus(Loc.T("login_000", "Адрес сервера"));
+            return;
+        }
+
+        if (!AppSession.IsValidServerUrl(normalizedServer))
+        {
+            ShowStatus(Loc.T("login_000", "Адрес сервера"));
+            return;
+        }
+        if (!InsecureHttpCheck.IsChecked &&
+            normalizedServer.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowStatus(Loc.T("login_insecure_warn",
+                "HTTP передаёт пароль и токен открытым текстом. Используйте HTTPS или поставьте галочку «Разрешить HTTP»."));
+            return;
+        }
+
+        await Navigation.PushAsync(new DevicePairingPage(normalizedServer));
     }
 
     /// <summary>Показывает одноразовый резервный код и предлагает скачать TXT.</summary>
@@ -319,6 +352,7 @@ public partial class LoginPage : ContentPage
         {
             AppLockService.MarkUnlocked();
             App.SetRoot(App.CreateMainPage());
+            _ = MessageNotificationActionService.TryFlushPendingAsync();
         }
 
         AppServices.Get<NotificationService>().EnsurePermission();

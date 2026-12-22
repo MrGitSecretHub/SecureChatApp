@@ -110,6 +110,17 @@
                     <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
                     <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
                         <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="devices" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_shield.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource sessions_title}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
                             <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="server" />
                         </Grid.GestureRecognizers>
                         <Border Grid.Column="0" Style="{DynamicResource IconTile}">

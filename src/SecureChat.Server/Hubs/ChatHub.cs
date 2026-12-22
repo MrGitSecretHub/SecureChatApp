@@ -21,6 +21,8 @@ public sealed class ChatHub : Hub
     private readonly PushNotificationService _push;
     private readonly TcpSessionRegistry _tcpSessions;
     private readonly ILogger<ChatHub> _logger;
+    private readonly SessionValidator? _sessionValidator;
+    private readonly LiveConnectionRegistry? _live;
 
     public ChatHub(
         ChatRepository repository,
@@ -29,7 +31,9 @@ public sealed class ChatHub : Hub
         PresenceTracker presence,
         PushNotificationService push,
         TcpSessionRegistry tcpSessions,
-        ILogger<ChatHub> logger)
+        ILogger<ChatHub> logger,
+        SessionValidator? sessionValidator = null,
+        LiveConnectionRegistry? liveConnections = null)
     {
         _repository = repository;
         _spaces = spaces;
@@ -38,6 +42,8 @@ public sealed class ChatHub : Hub
         _push = push;
         _tcpSessions = tcpSessions;
         _logger = logger;
+        _sessionValidator = sessionValidator;
+        _live = liveConnections;
     }
 
     public override async Task OnConnectedAsync()
@@ -60,6 +66,31 @@ public sealed class ChatHub : Hub
         {
             _logger.LogWarning("Забаненный пользователь {UserId} попытался подключиться", userId);
             Context.Abort();
+            return;
+        }
+
+        // Дополнительная проверка серверной сессии (sid) на этапе подключения:
+        // отозванная сессия не должна открывать SignalR-соединение.
+        var sessionId = JwtClaims.GetSessionId(Context.User);
+        if (_sessionValidator is not null)
+        {
+            var validation = await _sessionValidator.ValidateAsync(
+                Context.User, Context.ConnectionAborted);
+            if (!validation.IsValid)
+            {
+                _logger.LogWarning(
+                    "SignalR-подключение отклонено: {Reason} ({UserId})",
+                    validation.Error, userId);
+                Context.Abort();
+                return;
+            }
+
+            sessionId = validation.SessionId;
+        }
+
+        if (_live is not null &&
+            !_live.RegisterSignalR(userId, sessionId, Context.ConnectionId, () => Context.Abort()))
+        {
             return;
         }
 
@@ -112,6 +143,7 @@ public sealed class ChatHub : Hub
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        _live?.UnregisterSignalR(Context.ConnectionId);
         var userId = Context.UserIdentifier;
         if (!string.IsNullOrEmpty(userId))
         {

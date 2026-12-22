@@ -49,11 +49,13 @@ public sealed class AccountService
         Validate(serverUrl, username, password);
 
         var identity = IdentityKeys.Create();
+        var device = DeviceIdentity.GetInfo();
         var auth = await _apiClient.RegisterAsync(
             serverUrl,
             username.Trim(),
             password,
-            identity);
+            identity,
+            device);
 
         await _sessionStore.SaveIdentityAsync(username, identity);
 
@@ -64,7 +66,8 @@ public sealed class AccountService
             Token = auth.Token,
             ServerUrl = _session.ServerUrl,
             Username = auth.User.Username,
-            UserId = auth.User.Id
+            UserId = auth.User.Id,
+            SessionId = auth.SessionId
         });
 
         // Копия ключей на сервере нужна для входа с других устройств.
@@ -90,7 +93,8 @@ public sealed class AccountService
     {
         Validate(serverUrl, username, password);
 
-        var auth = await _apiClient.LoginAsync(serverUrl, username.Trim(), password);
+        var auth = await _apiClient.LoginAsync(
+            serverUrl, username.Trim(), password, DeviceIdentity.GetInfo());
         var identity = await _sessionStore.LoadIdentityAsync(auth.User.Username);
 
         if (identity is null)
@@ -152,7 +156,8 @@ public sealed class AccountService
             Token = auth.Token,
             ServerUrl = _session.ServerUrl,
             Username = auth.User.Username,
-            UserId = auth.User.Id
+            UserId = auth.User.Id,
+            SessionId = auth.SessionId
         });
 
         // Сервер может выдать код для старого аккаунта — сохраняем и отдаём в UI.
@@ -244,7 +249,12 @@ public sealed class AccountService
                 timeout.Token);
 
             _session.SignIn(
-                new Core.Contracts.AuthResponse { Token = saved.Token, User = profile },
+                new Core.Contracts.AuthResponse
+                {
+                    Token = saved.Token,
+                    User = profile,
+                    SessionId = saved.SessionId
+                },
                 identity,
                 saved.ServerUrl);
 
@@ -271,7 +281,12 @@ public sealed class AccountService
 
             await _sessionStore.SaveProfileAsync(cached);
             _session.SignIn(
-                new Core.Contracts.AuthResponse { Token = saved.Token, User = cached },
+                new Core.Contracts.AuthResponse
+                {
+                    Token = saved.Token,
+                    User = cached,
+                    SessionId = saved.SessionId
+                },
                 identity,
                 saved.ServerUrl);
             _session.RestoredOffline = true;
@@ -383,17 +398,17 @@ public sealed class AccountService
             throw new ArgumentException("Новый пароль должен отличаться от текущего.");
         }
 
-        var newToken = await _apiClient.ChangePasswordAsync(
+        var changed = await _apiClient.ChangePasswordAsync(
             _session.ServerUrl,
             RequireToken(),
             _session.Username,
             currentPassword,
             newPassword);
 
-        // Сервер отозвал старые сессии: сохраняем токен новой версии,
+        // Сервер отозвал старые сессии: сохраняем токен/сессию новой версии,
         // иначе перезапись бэкапов упадёт с 401.
-        _session.UpdateToken(newToken);
-        await _sessionStore.UpdateSessionTokenAsync(newToken);
+        _session.UpdateToken(changed.Token, changed.SessionId);
+        await _sessionStore.UpdateSessionTokenAsync(changed.Token, changed.SessionId);
 
         // Бэкапы шифруются паролем — после его смены их нужно перезаписать.
         try
@@ -442,6 +457,21 @@ public sealed class AccountService
 
     public async Task LogoutAsync()
     {
+        // Отзываем именно текущую сессию на сервере; офлайн-выход всё равно
+        // очищает локальную сессию. Другие устройства продолжат работать.
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_session.Token))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                await _apiClient.LogoutAsync(_session.ServerUrl, _session.Token, timeout.Token);
+            }
+        }
+        catch
+        {
+            // Сервер недоступен — локальный выход важнее.
+        }
+
         await _sessionStore.ClearSessionAsync();
         _session.SignOut();
     }

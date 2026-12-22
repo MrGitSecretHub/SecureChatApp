@@ -40,6 +40,8 @@ public sealed class TcpChatServer : BackgroundService
     private readonly PresenceTracker _presence;
     private readonly PushNotificationService _push;
     private readonly JwtSettings _jwt;
+    private readonly SessionValidator _sessionValidator;
+    private readonly LiveConnectionRegistry? _live;
     private readonly ILogger<TcpChatServer> _logger;
     private readonly X509Certificate2? _serverCertificate;
 
@@ -54,7 +56,10 @@ public sealed class TcpChatServer : BackgroundService
         IOptions<JwtSettings> jwtOptions,
         IConfiguration configuration,
         IHostEnvironment environment,
-        ILogger<TcpChatServer> logger)
+        ILogger<TcpChatServer> logger,
+        DeviceSessionRepository? deviceSessions = null,
+        SessionValidator? sessionValidator = null,
+        LiveConnectionRegistry? liveConnections = null)
     {
         _router = router;
         _repository = repository;
@@ -65,6 +70,12 @@ public sealed class TcpChatServer : BackgroundService
         _push = push;
         _jwt = jwtOptions.Value;
         _logger = logger;
+        _live = liveConnections;
+        // Fallback для прямого создания в тестах без DI.
+        var sessionsRepository = deviceSessions ?? new DeviceSessionRepository(
+            repository.ConnectionString,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DeviceSessionRepository>.Instance);
+        _sessionValidator = sessionValidator ?? new SessionValidator(repository, sessionsRepository);
 
         var port = configuration.GetValue("Tcp:Port", 5444);
         var bindAddress = configuration.GetValue<string>("Tcp:BindAddress", "0.0.0.0");
@@ -162,7 +173,15 @@ public sealed class TcpChatServer : BackgroundService
                 return;
             }
 
+            var sessionId = JwtClaims.GetSessionId(principal);
+            session.UserId = userId;
+            session.SessionId = sessionId;
             _sessions.Add(userId, session);
+            if (_live is not null && !_live.RegisterTcp(userId, sessionId, session))
+            {
+                // Сессия уже отозвана (гонка с revoke) — соединение закрыто.
+                return;
+            }
 
             await WriteFrameAsync(
                 stream,
@@ -219,9 +238,9 @@ public sealed class TcpChatServer : BackgroundService
                 await HandleFrameAsync(frame, principal, stoppingToken);
             }
         }
-        catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException)
+        catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
         {
-            // Соединение закрыто клиентом.
+            // Соединение закрыто клиентом или принудительно оборвано (отзыв сессии).
         }
         catch (Exception ex)
         {
@@ -231,6 +250,7 @@ public sealed class TcpChatServer : BackgroundService
         {
             if (session is not null)
             {
+                _live?.UnregisterTcp(session.Id);
                 if (!string.IsNullOrEmpty(userId))
                 {
                     _sessions.Remove(userId, session.Id);
@@ -1356,20 +1376,14 @@ public sealed class TcpChatServer : BackgroundService
 
             var principal = handler.ValidateToken(frame.Token, parameters, out _);
 
-            // HTTP-путь проверяет token_version в JwtBearerEvents — TCP должен
-            // отзывать сессии так же после смены пароля и revoke-all.
-            var userId = principal.FindFirstValue(ClaimTypes.NameIdentifier);
-            var rawVersion = principal.FindFirstValue("token_version");
-            if (string.IsNullOrEmpty(userId) ||
-                !int.TryParse(rawVersion, out var tokenVersion))
+            // HTTP-путь проверяет token_version и сессию через SessionValidator —
+            // TCP должен отзывать сессии так же после смены пароля, logout и revoke-all.
+            var validation = await _sessionValidator.ValidateAsync(principal, cancellationToken);
+            if (!validation.IsValid)
             {
-                return null;
-            }
-
-            var currentVersion = await _repository.GetTokenVersionAsync(userId, cancellationToken);
-            if (currentVersion != tokenVersion)
-            {
-                _logger.LogWarning("TCP-токен отклонён: версия сессии отозвана ({UserId})", userId);
+                _logger.LogWarning(
+                    "TCP-токен отклонён: {Reason} ({UserId})",
+                    validation.Error, validation.UserId);
                 return null;
             }
 
@@ -1471,6 +1485,29 @@ public sealed class TcpSession : IDisposable
 
     public Guid Id { get; } = Guid.NewGuid();
 
+    /// <summary>Пользователь, авторизованный в этом TCP-соединении.</summary>
+    public string? UserId { get; set; }
+
+    /// <summary>Серверная сессия (sid) авторизованного токена, если есть.</summary>
+    public string? SessionId { get; set; }
+
+    /// <summary>Соединение было принудительно оборвано (отзыв сессии).</summary>
+    public bool IsAborted { get; private set; }
+
+    /// <summary>Немедленно закрывает сокет, чтобы read-loop завершился.</summary>
+    public void Abort()
+    {
+        IsAborted = true;
+        try
+        {
+            _client.Close();
+        }
+        catch
+        {
+            // Соединение могло уже закрыться.
+        }
+    }
+
     public static byte[] Serialize(TcpFrame frame) =>
         JsonSerializer.SerializeToUtf8Bytes(frame, TcpChatServer.FrameJsonOptions);
 
@@ -1497,6 +1534,7 @@ public sealed class TcpSession : IDisposable
 
     public void Dispose()
     {
+        IsAborted = true;
         try
         {
             _client.Close();
@@ -1506,7 +1544,15 @@ public sealed class TcpSession : IDisposable
             // Игнорируем ошибки закрытия.
         }
 
-        _stream.Dispose();
+        try
+        {
+            _stream.Dispose();
+        }
+        catch
+        {
+            // Поток мог быть уже закрыт после Abort.
+        }
+
         _client.Dispose();
         _writeLock.Dispose();
     }

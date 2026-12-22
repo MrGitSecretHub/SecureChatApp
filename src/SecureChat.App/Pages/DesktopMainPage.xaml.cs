@@ -213,6 +213,12 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             OnTransfersChanged();
         }
         await ProcessPendingLinkAsync();
+        _ = MessageNotificationActionService.TryFlushPendingAsync();
+        var pendingNotification = AppServices.Get<NotificationService>().ConsumePendingUsername();
+        if (!string.IsNullOrWhiteSpace(pendingNotification))
+        {
+            await OpenChatAsync(pendingNotification);
+        }
 
         if (!_versionSubscribed)
         {
@@ -1376,7 +1382,8 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 : Loc.T("rs_110", "Новое сообщение");
             if (_session.NotificationsEnabled)
             {
-                _notifications.ShowNotification(username, preview, username, 0, silent: false);
+                _notifications.ShowNotification(
+                    username, preview, username, 0, silent: false, NotificationKind.PrivateChat);
                 ShowInAppToast(username, preview);
             }
         });
@@ -1611,6 +1618,10 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             {
                 return;
             }
+
+            // Чат уже открывается по параметру; не оставляем его в очереди
+            // холодного запуска, иначе он откроется повторно при следующем OnAppearing.
+            AppServices.Get<NotificationService>().ConsumePendingUsername();
 
             if (!_pageVisible)
             {

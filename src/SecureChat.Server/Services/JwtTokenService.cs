@@ -11,18 +11,31 @@ public sealed class JwtTokenService
 
     public JwtTokenService(JwtSettings settings) => _settings = settings;
 
-    public string CreateToken(UserRecord user)
+    /// <summary>
+    /// Создаёт JWT пользователя. Если передан sessionId, добавляет claim "sid"
+    /// с идентификатором серверной сессии (UserSessions.Id).
+    /// </summary>
+    public string CreateToken(UserRecord user, string? sessionId = null)
     {
-        var claims = new[]
+        var claims = new List<Claim>
         {
-            new Claim(JwtRegisteredClaimNames.Sub, user.Id),
-            new Claim(ClaimTypes.NameIdentifier, user.Id),
-            new Claim(ClaimTypes.Name, user.Username),
-            new Claim("username", user.Username),
-            new Claim("token_version", user.TokenVersion.ToString(
+            new(JwtRegisteredClaimNames.Sub, user.Id),
+            new(ClaimTypes.NameIdentifier, user.Id),
+            new(ClaimTypes.Name, user.Username),
+            new("username", user.Username),
+            new(JwtClaims.TokenVersionClaim, user.TokenVersion.ToString(
                 System.Globalization.CultureInfo.InvariantCulture))
         };
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            claims.Add(new Claim(JwtClaims.SessionIdClaim, sessionId.Trim()));
+        }
 
+        return CreateTokenCore(claims);
+    }
+
+    private string CreateTokenCore(IEnumerable<Claim> claims)
+    {
         var credentials = new SigningCredentials(
             new SymmetricSecurityKey(_settings.KeyBytes),
             SecurityAlgorithms.HmacSha256);

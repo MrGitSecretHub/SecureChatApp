@@ -62,6 +62,7 @@ public sealed class ApiException : Exception
         string username,
         string password,
         Core.Crypto.IdentityKeys identity,
+        DeviceInfoDto? device = null,
         CancellationToken cancellationToken = default)
     {
         var request = new RegisterRequest
@@ -69,7 +70,8 @@ public sealed class ApiException : Exception
             Username = username,
             AuthSecret = Core.Crypto.AuthSecret.Derive(password, username),
             EncryptionPublicKey = identity.EncryptionPublicKey,
-            SigningPublicKey = identity.SigningPublicKey
+            SigningPublicKey = identity.SigningPublicKey,
+            Device = device
         };
 
         using var response = await _http.PostAsJsonAsync(
@@ -84,12 +86,14 @@ public sealed class ApiException : Exception
         string serverUrl,
         string username,
         string password,
+        DeviceInfoDto? device = null,
         CancellationToken cancellationToken = default)
     {
         var request = new LoginRequest
         {
             Username = username,
-            AuthSecret = Core.Crypto.AuthSecret.Derive(password, username)
+            AuthSecret = Core.Crypto.AuthSecret.Derive(password, username),
+            Device = device
         };
 
         using var response = await _http.PostAsJsonAsync(
@@ -148,7 +152,7 @@ public sealed class ApiException : Exception
         return result.RecoveryCode;
     }
 
-    public async Task<string> ChangePasswordAsync(
+    public async Task<ChangePasswordResponse> ChangePasswordAsync(
         string serverUrl,
         string token,
         string username,
@@ -172,8 +176,7 @@ public sealed class ApiException : Exception
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
 
         using var response = await _http.SendAsync(message, cancellationToken);
-        var result = await ReadAsync<ChangePasswordResponse>(response, cancellationToken);
-        return result.Token;
+        return await ReadAsync<ChangePasswordResponse>(response, cancellationToken);
     }
 
     /// <summary>Выход со всех устройств: сервер увеличивает версию сессии.</summary>
@@ -928,6 +931,161 @@ public sealed class ApiException : Exception
             HttpMethod.Delete, BuildUri(serverUrl, "api/users/me/history"));
         Authorize(request, token);
         using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    // ================================================================
+    // УСТРОЙСТВА, СЕССИИ И QR-ПРИВЯЗКА
+    // ================================================================
+
+    public async Task LogoutAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, BuildUri(serverUrl, "api/auth/logout"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public async Task<SessionListResponse> GetSessionsAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/auth/sessions"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<SessionListResponse>(response, cancellationToken);
+    }
+
+    public async Task RevokeSessionAsync(
+        string serverUrl,
+        string token,
+        string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BuildUri(serverUrl, $"api/auth/sessions/{Uri.EscapeDataString(sessionId)}"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public async Task<RevokeOtherSessionsResponse> RevokeOtherSessionsAsync(
+        string serverUrl,
+        string token,
+        DeviceInfoDto? device = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, BuildUri(serverUrl, "api/auth/sessions/revoke-others"))
+        {
+            Content = JsonContent.Create(device)
+        };
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<RevokeOtherSessionsResponse>(response, cancellationToken);
+    }
+
+    public async Task<DevicePairingCreateResponse> CreateDevicePairingAsync(
+        string serverUrl,
+        DevicePairingCreateRequest requestBody,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.PostAsJsonAsync(
+            BuildUri(serverUrl, "api/device-pairing/requests"),
+            requestBody,
+            cancellationToken);
+        return await ReadAsync<DevicePairingCreateResponse>(response, cancellationToken);
+    }
+
+    public async Task<DevicePairingInfoDto> GetDevicePairingInfoAsync(
+        string serverUrl,
+        string token,
+        string pairingId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}/info"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<DevicePairingInfoDto>(response, cancellationToken);
+    }
+
+    public async Task<DevicePairingApproveResponse> ApproveDevicePairingAsync(
+        string serverUrl,
+        string token,
+        string pairingId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}/approve"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<DevicePairingApproveResponse>(response, cancellationToken);
+    }
+
+    public async Task UploadDevicePairingBundleAsync(
+        string serverUrl,
+        string token,
+        string pairingId,
+        string identityFingerprint,
+        DevicePairingBundleRequest bundle,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}/bundle"))
+        {
+            Content = JsonContent.Create(bundle)
+        };
+        Authorize(request, token);
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", identityFingerprint);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    /// <summary>Опрос статуса привязки новым устройством; null — запрос не найден/истёк.</summary>
+    public async Task<DevicePairingStatusResponse?> GetDevicePairingStatusAsync(
+        string serverUrl,
+        string pairingId,
+        string pollSecretBase64,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}"));
+        request.Headers.TryAddWithoutValidation("X-Pairing-Secret", pollSecretBase64);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            return null;
+        }
+        return await ReadAsync<DevicePairingStatusResponse>(response, cancellationToken);
+    }
+
+    public async Task CancelDevicePairingAsync(
+        string serverUrl,
+        string pairingId,
+        string pollSecretBase64,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}"));
+        request.Headers.TryAddWithoutValidation("X-Pairing-Secret", pollSecretBase64);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            return;
+        }
         await EnsureSuccessAsync(response, cancellationToken);
     }
 

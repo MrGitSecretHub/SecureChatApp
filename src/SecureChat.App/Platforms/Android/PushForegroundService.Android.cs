@@ -7,6 +7,7 @@ using Android.Content;
 using Android.OS;
 using AndroidX.Core.App;
 using SecureChat.Core.Contracts;
+using SecureChat.Core.Notifications;
 
 namespace SecureChat.App.Services;
 
@@ -161,11 +162,35 @@ public sealed class PushForegroundService : Service
                 ApplicationContext!.FilesDir!.AbsolutePath, "securechat.last.local.notify");
             if (!File.Exists(path)) return false;
             var raw = File.ReadAllText(path).Trim();
-            File.Delete(path);
-            if (!long.TryParse(raw, out var at)) return false;
-            return DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at < 10_000;
+            if (!long.TryParse(raw, out var at))
+            {
+                File.Delete(path);
+                return false;
+            }
+
+            var age = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - at;
+            // Не удаляем свежий маркер сразу: иначе при нескольких локальных
+            // уведомлениях подряд второй push успевал показать дубль.
+            if (age >= 0 && age < 10_000) return true;
+            if (age >= 10_000)
+            {
+                File.Delete(path);
+            }
+
+            return false;
         }
         catch { return false; }
+    }
+
+    private string ReadAccount()
+    {
+        try
+        {
+            var path = System.IO.Path.Combine(
+                ApplicationContext!.FilesDir!.AbsolutePath, "securechat.push.account");
+            return File.Exists(path) ? File.ReadAllText(path).Trim() : string.Empty;
+        }
+        catch { return string.Empty; }
     }
 
     private void ShowMessageNotification(string json)
@@ -195,15 +220,31 @@ public sealed class PushForegroundService : Service
 
             if (WasLocalNotificationShownRecently()) return;
 
-            var notification = new NotificationCompat.Builder(this, ChannelId)
-                .SetSmallIcon(Resource.Drawable.ic_notification)
-                .SetContentTitle("SecureChat")
-                .SetContentText(body)
-                .SetPriority((int)NotificationPriority.High)
-                .SetAutoCancel(true)
-                .Build();
-            var manager = (NotificationManager?)GetSystemService(NotificationService);
-            manager?.Notify(NotificationId + 1, notification);
+            // Push не содержит текста сообщения — только «New message from <username>».
+            // Для такого отправителя показываем полноценное уведомление с действиями;
+            // в холодном процессе они сохранят отложенное действие в SecretStore.
+            var kind = NotificationKind.GenericPush;
+            var sender = string.Empty;
+            const string senderPrefix = "New message from ";
+            if (body.StartsWith(senderPrefix, StringComparison.Ordinal))
+            {
+                var candidate = MessageNotificationActions.NormalizeUsername(body[senderPrefix.Length..]);
+                if (MessageNotificationActions.IsValidUsername(candidate))
+                {
+                    sender = candidate;
+                    kind = NotificationKind.PrivateChat;
+                }
+            }
+
+            SecureChat.App.Services.NotificationService.ShowAndroidNotification(
+                this,
+                "SecureChat",
+                body,
+                sender,
+                1,
+                silent: false,
+                kind,
+                accountOverride: ReadAccount());
         }
         catch (JsonException) { }
     }

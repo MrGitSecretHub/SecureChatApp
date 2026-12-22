@@ -89,6 +89,11 @@
                                 Style="{DynamicResource GhostButton}"
                                 Clicked="OnRecoverByCodeClicked" />
 
+                        <Button x:Name="QrLoginButton"
+                                Text="{DynamicResource s_login_qr}"
+                                Style="{DynamicResource GhostButton}"
+                                Clicked="OnQrLoginClicked" />
+
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="10" Margin="0,8,0,0">
                             <Button x:Name="LoginButton"
                                     Text="{DynamicResource s_login_signin}"

@@ -19,9 +19,12 @@ public static class MauiProgram
         builder.Services.AddSingleton<StoryService>();
         builder.Services.AddSingleton<LocalizationService>();
         builder.Services.AddSingleton<SessionStore>();
+        builder.Services.AddSingleton<SessionManagementService>();
+        builder.Services.AddSingleton<DevicePairingService>();
         builder.Services.AddSingleton<KeyBackupService>();
         builder.Services.AddSingleton<HistorySyncService>();
         builder.Services.AddSingleton<NotificationService>();
+        builder.Services.AddSingleton<MessageNotificationActionService>();
         builder.Services.AddSingleton<NotificationRulesService>();
         builder.Services.AddSingleton<NtfyPushService>();
         builder.Services.AddSingleton<SoundService>();

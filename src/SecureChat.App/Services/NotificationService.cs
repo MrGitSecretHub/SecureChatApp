@@ -1,5 +1,14 @@
 namespace SecureChat.App.Services;
 
+/// <summary>Тип системного уведомления: от него зависит набор доступных действий.</summary>
+public enum NotificationKind
+{
+    PrivateChat,
+    SpaceMention,
+    GenericPush,
+    Call
+}
+
 /// <summary>
 /// Системные уведомления о новых сообщениях. На Windows используются
 /// AppNotification (Windows App SDK), на остальных платформах — заглушка.
@@ -21,7 +30,14 @@ public sealed partial class NotificationService
         string body,
         string username,
         int unreadCount,
-        bool silent);
+        bool silent,
+        NotificationKind kind = NotificationKind.PrivateChat);
+
+    /// <summary>Убирает уведомление конкретного чата (например, после действия из него).</summary>
+    public partial void DismissMessageNotification(string username);
+
+    /// <summary>Убирает все уведомления о сообщениях (при выходе из аккаунта/очистке).</summary>
+    public partial void ClearMessageNotifications();
 
     public partial void ActivateWindow();
 

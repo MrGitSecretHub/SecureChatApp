@@ -30,4 +30,5 @@ public sealed class RegenerateRecoveryResponse
 public sealed class ChangePasswordResponse
 {
     public required string Token { get; set; }
+    public string? SessionId { get; set; }
 }

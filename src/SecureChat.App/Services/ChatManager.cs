@@ -119,6 +119,9 @@ public sealed class ChatManager
     /// <summary>Есть ли сейчас соединение с сервером. В офлайн-режиме false.</summary>
     public bool IsOnline => _chatService.IsConnected;
 
+    /// <summary>Локальное хранилище и подписки чата уже запущены (StartAsync выполнен).</summary>
+    public bool IsStarted => _started;
+
     /// <summary>Приложение работает без сервера: показана локальная история.</summary>
     public bool IsOffline { get; private set; }
 
@@ -1127,6 +1130,37 @@ public sealed class ChatManager
         await _localStore.MarkReadAsync(username);
         ConversationsChanged?.Invoke();
         await SendReadReceiptsAsync(username);
+    }
+
+    /// <summary>
+    /// Отмечает переписку прочитанной по действию из уведомления: локальный
+    /// счётчик непрочитанных, квитанции отправителю и обновление списка чатов
+    /// без изменения активного (_activeChat) чата.
+    /// </summary>
+    public async Task<bool> MarkConversationReadAsync(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        var normalized = username.Trim();
+        if (string.Equals(normalized, SelfChatUsername, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(normalized, _session.Username, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var conversation = await _localStore.GetConversationAsync(normalized);
+        if (conversation is null)
+        {
+            return false;
+        }
+
+        await _localStore.MarkReadAsync(conversation.Username);
+        ConversationsChanged?.Invoke();
+        await SendReadReceiptsAsync(conversation.Username);
+        return true;
     }
 
     public void CloseChat(string username)
@@ -2327,6 +2361,15 @@ public sealed class ChatManager
     {
         _activeChat = null;
         _started = false;
+        try
+        {
+            // При выходе из аккаунта отложенные действия из уведомлений больше не нужны.
+            await MessageNotificationActionService.ClearPendingIfAvailableAsync();
+        }
+        catch
+        {
+            // ignore
+        }
 
         CancellationTokenSource? cts;
         lock (_reconnectSync)

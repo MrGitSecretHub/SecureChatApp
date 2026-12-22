@@ -601,6 +601,9 @@
                     <Button Text="{DynamicResource s_recovery_regenerate}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnRegenerateRecoveryCodeClicked" />
+                    <Button Text="{DynamicResource sessions_title}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnSessionsClicked" />
                     <Button Text="{DynamicResource s_auth_revoke_all}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnRevokeAllClicked" />

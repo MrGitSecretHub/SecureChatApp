@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 using Microsoft.Maui;
 using Microsoft.UI.Dispatching;
 using Microsoft.Windows.AppLifecycle;
+using Microsoft.Windows.AppNotifications;
+using SecureChat.App.Services;
 using Windows.ApplicationModel.Activation;
 
 namespace SecureChat.App.WinUI;
@@ -68,6 +70,15 @@ public partial class App : MauiWinUIApplication
     {
         try
         {
+            if (args.Kind == ExtendedActivationKind.AppNotification &&
+                args.Data is AppNotificationActivatedEventArgs notificationArgs)
+            {
+                // Приложение могло запуститься по клику на toast до готовности
+                // DI/сессии — NotificationService обработает или поставит в очередь.
+                NotificationService.BufferActivation(notificationArgs, bringToFront);
+                return;
+            }
+
             if (args.Data is IProtocolActivatedEventArgs protocol)
             {
                 HandleIncomingUri(protocol.Uri?.ToString(), bringToFront);

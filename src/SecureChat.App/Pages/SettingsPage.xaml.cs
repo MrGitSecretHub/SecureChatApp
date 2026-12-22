@@ -1685,6 +1685,11 @@ public partial class SettingsPage : ContentPage
         }
     }
 
+    private async void OnSessionsClicked(object sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new SessionsPage());
+    }
+
     private async void OnRevokeAllClicked(object sender, EventArgs e)
     {
         var confirmed = await DisplayAlert(

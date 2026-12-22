@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging.Abstractions;
 using SecureChat.Core.Contracts;
 using SecureChat.Core.Crypto;
 using SecureChat.Server.Data;
@@ -25,19 +26,28 @@ public sealed class AuthController : ControllerBase
     private readonly JwtTokenService _tokens;
     private readonly LoginGuard _guard;
     private readonly ILogger<AuthController> _logger;
+    private readonly DeviceSessionRepository _sessions;
+    private readonly LiveConnectionRegistry? _live;
 
     public AuthController(
         ChatRepository repository,
         PasswordHasher hasher,
         JwtTokenService tokens,
         LoginGuard guard,
-        ILogger<AuthController> logger)
+        ILogger<AuthController> logger,
+        DeviceSessionRepository? deviceSessions = null,
+        LiveConnectionRegistry? liveConnections = null)
     {
         _repository = repository;
         _hasher = hasher;
         _tokens = tokens;
         _guard = guard;
         _logger = logger;
+        // Fallback-репозиторий для прямого создания контроллера в тестах без DI.
+        _sessions = deviceSessions ?? new DeviceSessionRepository(
+            repository.ConnectionString,
+            NullLogger<DeviceSessionRepository>.Instance);
+        _live = liveConnections;
     }
 
     private IActionResult? CheckLocked(string key)
@@ -117,11 +127,17 @@ public sealed class AuthController : ControllerBase
 
         _logger.LogInformation("Зарегистрирован пользователь {Username}", username);
 
+        // Новая серверная сессия устройства; повторный вход с тем же DeviceId
+        // всегда создаёт новую строку (не воскрешает отозванные).
+        var device = DeviceInfoNormalizer.Normalize(request.Device);
+        var session = await _sessions.CreateSessionAsync(user.Id, device, cancellationToken: cancellationToken);
+
         return Ok(new AuthResponse
         {
-            Token = _tokens.CreateToken(user),
+            Token = _tokens.CreateToken(user, session.Id),
             User = ToProfile(user),
-            RecoveryCode = recoveryCode
+            RecoveryCode = recoveryCode,
+            SessionId = session.Id
         });
     }
 
@@ -171,11 +187,16 @@ public sealed class AuthController : ControllerBase
         // Старые аккаунты могли не иметь сид-кода: выдаём при первом входе.
         var recoveryCode = await EnsureRecoveryCodeAsync(user, cancellationToken);
 
+        // Каждый вход создаёт новую сессию устройства.
+        var device = DeviceInfoNormalizer.Normalize(request.Device);
+        var session = await _sessions.CreateSessionAsync(user.Id, device, cancellationToken: cancellationToken);
+
         return Ok(new AuthResponse
         {
-            Token = _tokens.CreateToken(user),
+            Token = _tokens.CreateToken(user, session.Id),
             User = ToProfile(user),
-            RecoveryCode = recoveryCode
+            RecoveryCode = recoveryCode,
+            SessionId = session.Id
         });
     }
 
@@ -220,6 +241,10 @@ public sealed class AuthController : ControllerBase
         var (hash, salt) = _hasher.Hash(request.NewAuthSecret);
         await _repository.UpdateUserPasswordAsync(user.Id, hash, salt, cancellationToken);
         await _repository.IncrementTokenVersionAsync(user.Id, cancellationToken);
+
+        // Сброс пароля завершает все активные сессии и отменяет выданные
+        // подтверждения привязки новых устройств.
+        await RevokeEverythingAsync(user.Id, "password-reset", cancellationToken);
 
         // Код одноразовый: после успешного сброса выдаём новый.
         var newCode = await EnsureRecoveryCodeAsync(user, cancellationToken, forceNew: true);
@@ -315,20 +340,35 @@ public sealed class AuthController : ControllerBase
             });
         }
 
+        // Текущее устройство получает токен новой версии: остальные сессии
+        // отозваны, а бэкапы можно сразу перезаписать новым паролем.
         var (hash, salt) = _hasher.Hash(request.NewAuthSecret);
         if (!await _repository.UpdateUserPasswordAsync(user.Id, hash, salt, cancellationToken))
         {
             return NotFound();
         }
-        await _repository.IncrementTokenVersionAsync(user.Id, cancellationToken);
 
-        // Текущее устройство получает токен новой версии: остальные сессии
-        // отозваны, а бэкапы можно сразу перезаписать новым паролем.
+        var currentSessionId = JwtClaims.GetSessionId(User);
+        var currentSession = currentSessionId is null
+            ? null
+            : await _sessions.GetSessionAsync(currentSessionId, cancellationToken);
+
+        await _repository.IncrementTokenVersionAsync(user.Id, cancellationToken);
+        await RevokeEverythingAsync(user.Id, "password-change", cancellationToken);
+
+        // Вместо отозванной текущей сессии создаём новую с тем же устройством.
+        var device = DeviceInfoNormalizer.FromSession(currentSession);
+        var freshSession = await _sessions.CreateSessionAsync(user.Id, device, cancellationToken: cancellationToken);
+
         var updated = await _repository.GetUserByIdAsync(userId, cancellationToken) ?? user;
-        var token = _tokens.CreateToken(updated);
+        var token = _tokens.CreateToken(updated, freshSession.Id);
 
         _logger.LogInformation("Пользователь {Username} сменил пароль", user.Username);
-        return Ok(new ChangePasswordResponse { Token = token });
+        return Ok(new ChangePasswordResponse
+        {
+            Token = token,
+            SessionId = freshSession.Id
+        });
     }
 
     /// <summary>Отзывает все токены пользователя (выход со всех устройств).</summary>
@@ -344,11 +384,36 @@ public sealed class AuthController : ControllerBase
 
         if (await _repository.IncrementTokenVersionAsync(userId, cancellationToken))
         {
+            await RevokeEverythingAsync(userId, "revoke-all", cancellationToken);
             _logger.LogInformation("Все сессии отозваны пользователем {UserId}", userId);
             return NoContent();
         }
 
         return NotFound();
+    }
+
+    /// <summary>
+    /// Выход на текущем устройстве: отзывает только текущую серверную сессию
+    /// и обрывает её живые соединения. Легаси-токен без sid — no-op.
+    /// </summary>
+    [HttpPost("logout")]
+    [Authorize]
+    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized();
+        }
+
+        var sessionId = JwtClaims.GetSessionId(User);
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            await _sessions.RevokeSessionAsync(userId, sessionId, "logout", cancellationToken);
+            _live?.AbortSession(sessionId);
+        }
+
+        return NoContent();
     }
 
     /// <summary>Удаляет аккаунт и все связанные данные без возможности восстановления.</summary>
@@ -381,8 +446,26 @@ public sealed class AuthController : ControllerBase
             return NotFound();
         }
 
+        // Явно чистим сессии и привязки (не полагаемся на FK/каскады).
+        await _sessions.DeleteAllForUserAsync(user.Id, cancellationToken);
+        _live?.AbortUser(user.Id);
+
         _logger.LogInformation("Аккаунт {Username} удалён", user.Username);
         return NoContent();
+    }
+
+    /// <summary>
+    /// Отзывает все активные сессии, отменяет привязки устройств пользователя
+    /// и обрывает все его живые соединения (SignalR/TCP).
+    /// </summary>
+    private async Task RevokeEverythingAsync(
+        string userId,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        await _sessions.RevokeAllSessionsAsync(userId, reason, cancellationToken: cancellationToken);
+        await _sessions.CancelPairingsForUserAsync(userId, cancellationToken);
+        _live?.AbortUser(userId);
     }
 
     [HttpGet("me")]

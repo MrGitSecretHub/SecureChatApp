@@ -179,6 +179,12 @@ public partial class SettingsHubPage : ContentPage
             return;
         }
 
+        if (string.Equals(section, "devices", StringComparison.OrdinalIgnoreCase))
+        {
+            await Navigation.PushAsync(new SessionsPage());
+            return;
+        }
+
         await Navigation.PushAsync(new SettingsPage(section));
     }
 }

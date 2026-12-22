@@ -227,6 +227,7 @@ public partial class LockPage : ContentPage
         StopLockoutTimer();
         AppLockService.MarkUnlocked();
         App.SetRoot(App.CreateMainPage());
+        _ = SecureChat.App.Services.MessageNotificationActionService.TryFlushPendingAsync();
     }
 
     private void RefreshLockoutState()

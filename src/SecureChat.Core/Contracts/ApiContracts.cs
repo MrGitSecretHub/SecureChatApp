@@ -6,12 +6,14 @@ public sealed class RegisterRequest
     public required string AuthSecret { get; set; }
     public required string EncryptionPublicKey { get; set; }
     public required string SigningPublicKey { get; set; }
+    public DeviceInfoDto? Device { get; set; }
 }
 
 public sealed class LoginRequest
 {
     public required string Username { get; set; }
     public required string AuthSecret { get; set; }
+    public DeviceInfoDto? Device { get; set; }
 }
 
 /// <summary>Смена пароля аккаунта: текущий и новый auth-secret.</summary>
@@ -37,6 +39,9 @@ public sealed class AuthResponse
     /// сохраните его, без него сброс пароля невозможен.
     /// </summary>
     public string? RecoveryCode { get; set; }
+
+    /// <summary>Идентификатор созданной серверной сессии (для управления устройствами).</summary>
+    public string? SessionId { get; set; }
 }
 
 public sealed class UserProfileDto
