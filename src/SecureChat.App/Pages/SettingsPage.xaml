@@ -230,7 +230,7 @@
                                    TextColor="{DynamicResource TextPrimary}"
                                    Keyboard="Url"
                                    TextChanged="OnTcpTunnelChanged" />
-                            <Entry x:Name="TcpPortEntry"
+                            <Entry x:Name="TcpPortEntry" Grid.Column="1"
                                    Placeholder="{DynamicResource s_set_181}"
                                    TextColor="{DynamicResource TextPrimary}"
                                    Keyboard="Numeric"
@@ -270,7 +270,7 @@
                             <Label Text="{DynamicResource s_set_126}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button x:Name="ShowFingerprintButton"
+                        <Button x:Name="ShowFingerprintButton" Grid.Column="1"
                                 Text="{DynamicResource s_set_118}"
                                 Style="{DynamicResource SecondaryButton}"
                                 Clicked="OnShowFingerprintClicked" />
@@ -283,7 +283,7 @@
                             <Label Text="{DynamicResource s_set_155}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="HideOnlineSwitch"
+                        <Switch x:Name="HideOnlineSwitch" Grid.Column="1"
                                 Toggled="OnHideOnlineToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -296,7 +296,7 @@
                             <Label Text="{DynamicResource s_set_156}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="HideReadSwitch"
+                        <Switch x:Name="HideReadSwitch" Grid.Column="1"
                                 Toggled="OnHideReadToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -309,7 +309,7 @@
                             <Label Text="{DynamicResource s_set_154}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="TypingSwitch"
+                        <Switch x:Name="TypingSwitch" Grid.Column="1"
                                 Toggled="OnTypingToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -322,7 +322,7 @@
                             <Label Text="{DynamicResource s_set_033}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="PreviewSwitch"
+                        <Switch x:Name="PreviewSwitch" Grid.Column="1"
                                 Toggled="OnPreviewToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -335,7 +335,7 @@
                             <Label Text="{DynamicResource s_set_067}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="SoundsSwitch"
+                        <Switch x:Name="SoundsSwitch" Grid.Column="1"
                                 Toggled="OnSoundsToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -348,7 +348,7 @@
                             <Label Text="{DynamicResource s_set_146}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button x:Name="RingtoneButton"
+                        <Button x:Name="RingtoneButton" Grid.Column="1"
                                 Text="{DynamicResource s_set_145}"
                                 Style="{DynamicResource SecondaryButton}"
                                 MinimumWidthRequest="150"
@@ -363,7 +363,7 @@
                             <Label Text="{DynamicResource s_set_158}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="ContactsOnlySwitch"
+                        <Switch x:Name="ContactsOnlySwitch" Grid.Column="1"
                                 Toggled="OnContactsOnlyToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -376,7 +376,7 @@
                             <Label x:Name="LinkPreviewHintLabel"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="LinkPreviewSwitch"
+                        <Switch x:Name="LinkPreviewSwitch" Grid.Column="1"
                                 Toggled="OnLinkPreviewToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -389,7 +389,7 @@
                                 <Label Text="{DynamicResource dnd_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
                                 <Label Text="{DynamicResource dnd_hint}" Style="{DynamicResource Caption}" />
                             </VerticalStackLayout>
-                            <Switch x:Name="DndEnabledSwitch"
+                            <Switch x:Name="DndEnabledSwitch" Grid.Column="1"
                                     Toggled="OnDndEnabledToggled"
                                     HorizontalOptions="End"
                                     VerticalOptions="Center" />
@@ -417,7 +417,7 @@
                                     <Label Text="{DynamicResource dnd_allow_priority}" Style="{DynamicResource SectionTitle}" Margin="0" />
                                     <Label Text="{DynamicResource dnd_allow_priority_hint}" Style="{DynamicResource Caption}" />
                                 </VerticalStackLayout>
-                                <Switch x:Name="DndAllowPrioritySwitch"
+                                <Switch x:Name="DndAllowPrioritySwitch" Grid.Column="1"
                                         Toggled="OnDndOptionToggled"
                                         HorizontalOptions="End"
                                         VerticalOptions="Center" />
@@ -427,7 +427,7 @@
                                     <Label Text="{DynamicResource dnd_auto_reply}" Style="{DynamicResource SectionTitle}" Margin="0" />
                                     <Label Text="{DynamicResource dnd_auto_reply_hint}" Style="{DynamicResource Caption}" />
                                 </VerticalStackLayout>
-                                <Switch x:Name="DndAutoReplySwitch"
+                                <Switch x:Name="DndAutoReplySwitch" Grid.Column="1"
                                         Toggled="OnDndOptionToggled"
                                         HorizontalOptions="End"
                                         VerticalOptions="Center" />
@@ -447,7 +447,7 @@
                                    Text="{DynamicResource s_set_044}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button x:Name="ChangePasswordButton"
+                        <Button x:Name="ChangePasswordButton" Grid.Column="1"
                                 Text="{DynamicResource s_set_060}"
                                 Style="{DynamicResource SecondaryButton}"
                                 Clicked="OnChangePasswordClicked" />
@@ -466,7 +466,7 @@
                             <Label Text="{DynamicResource call_ringtone_hint}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button x:Name="CallRingtoneButton"
+                        <Button x:Name="CallRingtoneButton" Grid.Column="1"
                                 Text="{DynamicResource call_ringtone_classic}"
                                 Style="{DynamicResource SecondaryButton}"
                                 Clicked="OnCallRingtoneClicked" />
@@ -738,7 +738,7 @@
                             <Label Text="{DynamicResource s_set_093}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="AutoNightSwitch"
+                        <Switch x:Name="AutoNightSwitch" Grid.Column="1"
                                 Toggled="OnAutoNightToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -788,7 +788,7 @@
                             <Label Text="{DynamicResource s_set_119}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="AvatarsSwitch"
+                        <Switch x:Name="AvatarsSwitch" Grid.Column="1"
                                 Toggled="OnAvatarsToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -801,7 +801,7 @@
                             <Label Text="{DynamicResource s_set_120}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="TimestampsSwitch"
+                        <Switch x:Name="TimestampsSwitch" Grid.Column="1"
                                 Toggled="OnTimestampsToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -814,7 +814,7 @@
                             <Label Text="{DynamicResource s_set_015}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="CompactSidebarSwitch"
+                        <Switch x:Name="CompactSidebarSwitch" Grid.Column="1"
                                 Toggled="OnCompactSidebarToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -896,7 +896,7 @@
                             <Label Text="{DynamicResource s_set_122}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="WallpaperDimSwitch"
+                        <Switch x:Name="WallpaperDimSwitch" Grid.Column="1"
                                 Toggled="OnWallpaperDimToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -972,7 +972,7 @@
                             <Label Text="{DynamicResource s_perf_low_res_hint}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="LowResourceSwitch"
+                        <Switch x:Name="LowResourceSwitch" Grid.Column="1"
                                 Toggled="OnLowResourceToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -987,7 +987,7 @@
                     <Label Text="{DynamicResource translate_settings_title}" Style="{DynamicResource H2}" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <Label Text="{DynamicResource translate_auto}" VerticalOptions="Center" />
-                        <Switch x:Name="TranslateAutoSwitch"
+                        <Switch x:Name="TranslateAutoSwitch" Grid.Column="1"
                                 Toggled="OnTranslateAutoToggled"
                                 HorizontalOptions="End" />
                     </Grid>
@@ -1000,7 +1000,7 @@
                             Clicked="OnNeverTranslateClicked" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <Label Text="{DynamicResource translate_show_original}" VerticalOptions="Center" />
-                        <Switch x:Name="TranslateShowOriginalSwitch"
+                        <Switch x:Name="TranslateShowOriginalSwitch" Grid.Column="1"
                                 Toggled="OnTranslateShowOriginalToggled"
                                 HorizontalOptions="End" />
                     </Grid>
