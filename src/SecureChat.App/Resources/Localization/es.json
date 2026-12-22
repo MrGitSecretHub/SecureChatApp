@@ -1516,5 +1516,6 @@
   "share_no_contacts": "Añade un contacto primero y luego comparte el archivo.",
   "deeplink_invalid": "El enlace no es válido o no es compatible.",
   "deeplink_chat_unavailable": "El chat o el espacio no está disponible.",
-  "pinned_show_all": "Mostrar todo"
+  "pinned_show_all": "Mostrar todo",
+  "media_summary": "{0} fotos · {1} vídeos · {2} archivos · {3} audio"
 }

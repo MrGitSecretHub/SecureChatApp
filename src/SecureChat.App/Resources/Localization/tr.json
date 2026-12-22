@@ -1516,5 +1516,6 @@
   "share_no_contacts": "Önce bir kişi ekleyin, ardından dosyayı paylaşın.",
   "deeplink_invalid": "Bağlantı geçersiz veya desteklenmiyor.",
   "deeplink_chat_unavailable": "Sohbet veya alan kullanılamıyor.",
-  "pinned_show_all": "Tümünü göster"
+  "pinned_show_all": "Tümünü göster",
+  "media_summary": "{0} fotoğraf · {1} video · {2} dosya · {3} ses"
 }

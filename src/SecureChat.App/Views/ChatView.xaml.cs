@@ -31,6 +31,7 @@ public partial class ChatView : ContentView
     private const string ProfileTab = "profile";
     private const string MediaTab = "media";
     private const string PinnedTab = "pinned";
+    private string _mediaFilter = "all";
 
     private static readonly string[] ReactionEmojis = { "👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏" };
 
@@ -1171,7 +1172,6 @@ public partial class ChatView : ContentView
         PinnedPreviewIcon.Source = selected?.PinnedIconSource ?? "icon_pin_light.png";
         PinnedPreviewIcon.IsVisible = !(selected?.HasPinnedPreview ?? false);
         PinnedShowAllButton.IsVisible = pinned.Count > 1;
-        PinnedCountLabel.Text = counter;
         PinnedEmptyLabel.IsVisible = !hasPinned;
         RebuildPinnedSegments(pinned);
 
@@ -1185,11 +1185,44 @@ public partial class ChatView : ContentView
 
     private void RefreshMediaPanel()
     {
-        // Медиа и файлы: сгруппированы по датам, как в Telegram.
+        var all = _messages.Reverse()
+            .Where(IsMediaPanelItem)
+            .ToList();
+
+        var photos = 0;
+        var videos = 0;
+        var files = 0;
+        var audio = 0;
+        foreach (var item in all)
+        {
+            switch (MediaPanelCategory(item))
+            {
+                case "photo": photos++; break;
+                case "video": videos++; break;
+                case "audio": audio++; break;
+                default: files++; break;
+            }
+        }
+
+        MediaFilterAllButton.Text = $"{Loc.T("chats_all", "Все")} · {all.Count}";
+        MediaFilterPhotoButton.Text = $"{Loc.T("media_type_photos", "Фото")} · {photos}";
+        MediaFilterVideoButton.Text = $"{Loc.T("media_type_videos", "Видео")} · {videos}";
+        MediaFilterFileButton.Text = $"{Loc.T("media_type_files", "Файлы")} · {files}";
+        MediaFilterAudioButton.Text = $"{Loc.T("media_type_voice", "Голосовые")} · {audio}";
+        UpdateMediaFilterButtons();
+
+        InfoPanelSubtitle.Text = string.Format(
+            Loc.T("media_summary", "{0} фото · {1} видео · {2} файлов · {3} аудио"),
+            photos,
+            videos,
+            files,
+            audio);
+
         _mediaItems.Clear();
-        var mediaCount = 0;
+        var shown = all.Where(item => _mediaFilter == "all" || MediaPanelCategory(item) == _mediaFilter);
         DateTime? currentDate = null;
-        foreach (var item in _messages.Reverse().Where(item => item.IsImage || item.IsFile))
+        var count = 0;
+        foreach (var item in shown)
         {
             var date = item.LocalDate;
             if (currentDate != date)
@@ -1199,10 +1232,64 @@ public partial class ChatView : ContentView
             }
 
             _mediaItems.Add(MediaListItemVm.Item(item));
-            mediaCount++;
+            count++;
         }
 
-        MediaEmptyLabel.IsVisible = mediaCount == 0;
+        MediaEmptyLabel.IsVisible = count == 0;
+    }
+
+    private static bool IsMediaPanelItem(MessageVm item) =>
+        item.IsImage || item.IsFile || item.IsVoice ||
+        item.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+
+    private static string MediaPanelCategory(MessageVm item)
+    {
+        if (item.IsVoice || item.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+            return "audio";
+        if (item.IsVideoMedia || item.ContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+            return "video";
+        if (item.IsImage || item.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            return "photo";
+        return "file";
+    }
+
+    private void OnMediaFilterClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { ClassId: { Length: > 0 } filter })
+        {
+            return;
+        }
+
+        _mediaFilter = filter;
+        RefreshMediaPanel();
+    }
+
+    private void UpdateMediaFilterButtons()
+    {
+        var buttons = new[]
+        {
+            MediaFilterAllButton,
+            MediaFilterPhotoButton,
+            MediaFilterVideoButton,
+            MediaFilterFileButton,
+            MediaFilterAudioButton
+        };
+        foreach (var button in buttons)
+        {
+            var active = string.Equals(button.ClassId, _mediaFilter, StringComparison.Ordinal);
+            if (active)
+            {
+                button.SetDynamicResource(Button.BackgroundColorProperty, "AccentSoft");
+                button.SetDynamicResource(Button.TextColorProperty, "Accent");
+                button.FontAttributes = FontAttributes.Bold;
+            }
+            else
+            {
+                button.BackgroundColor = Colors.Transparent;
+                button.SetDynamicResource(Button.TextColorProperty, "TextMuted");
+                button.FontAttributes = FontAttributes.None;
+            }
+        }
     }
 
     /// <summary>Заголовок группы медиа: «Сегодня», «Вчера» или дата.</summary>
@@ -3495,10 +3582,11 @@ public partial class ChatView : ContentView
         PinnedSection.IsVisible = tab == PinnedTab;
         InfoPanelTitle.Text = tab switch
         {
-            ProfileTab => "Профиль",
-            MediaTab => "Медиа и файлы",
-            _ => "Закреплённые"
+            ProfileTab => Loc.T("settings_profile", "Профиль"),
+            MediaTab => Loc.T("ui_063", "Медиа и файлы"),
+            _ => Loc.T("ui_042", "Закреплённые сообщения")
         };
+        UpdateInfoTabButtons(tab);
 
         // Панель могла быть закрыта, пока приходили сообщения.
         if (!InfoPanel.IsVisible)
@@ -3506,9 +3594,44 @@ public partial class ChatView : ContentView
             RefreshMediaPanel();
         }
         RefreshSidePanels();
+        InfoPanelSubtitle.Text = tab switch
+        {
+            ProfileTab => _conversation?.PublicTag ?? string.Empty,
+            MediaTab => InfoPanelSubtitle.Text,
+            _ => GetPinned().Count > 0
+                ? $"{GetPinned().Count} · {Loc.T("ui_042", "Закреплённые сообщения")}"
+                : string.Empty
+        };
 
         var distance = InfoPanel.WidthRequest > 0 ? InfoPanel.WidthRequest : 320;
         _ = UiMotion.DrawerToggleAsync(InfoPanel, InfoPanelScrim, true, distance);
+    }
+
+    private void UpdateInfoTabButtons(string activeTab)
+    {
+        var tabs = new (string Key, Button Button)[]
+        {
+            (ProfileTab, ProfileTabButton),
+            (MediaTab, MediaTabButton),
+            (PinnedTab, PinnedTabButton)
+        };
+        foreach (var (key, button) in tabs)
+        {
+            var active = string.Equals(key, activeTab, StringComparison.Ordinal);
+            if (active)
+            {
+                button.SetDynamicResource(Button.BackgroundColorProperty, "AccentSoft");
+                button.Opacity = 1;
+                button.Scale = 1.04;
+            }
+            else
+            {
+                button.BackgroundColor = Colors.Transparent;
+                button.Opacity = 0.65;
+                button.Scale = 1;
+            }
+        }
+        ExportTabButton.Opacity = 0.65;
     }
 
     private void OnSettingsClicked(object sender, EventArgs e) => SettingsRequested?.Invoke();

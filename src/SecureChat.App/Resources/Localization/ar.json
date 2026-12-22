@@ -1516,5 +1516,6 @@
   "share_no_contacts": "أضف جهة اتصال أولاً ثم شارك الملف.",
   "deeplink_invalid": "الرابط غير صالح أو غير مدعوم.",
   "deeplink_chat_unavailable": "الدردشة أو المساحة غير متاحة.",
-  "pinned_show_all": "عرض الكل"
+  "pinned_show_all": "عرض الكل",
+  "media_summary": "{0} صور · {1} فيديو · {2} ملفات · {3} صوت"
 }

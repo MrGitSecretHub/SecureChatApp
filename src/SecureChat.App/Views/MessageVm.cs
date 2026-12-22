@@ -1301,13 +1301,15 @@ public sealed class MessageVm : INotifyPropertyChanged
     public ImageSource? PinnedPreviewSource => IsViewOnceHidden ? null : (_thumbnailSource ?? _imageSource);
     public bool HasPinnedPreview => PinnedPreviewSource is not null;
     public bool HasPinnedIcon => !HasPinnedPreview;
-    public string PinnedIconSource => IsImage
+    public string MediaIconSource => IsImage
         ? "icon_image_light.png"
         : IsVideoMedia
             ? "icon_video_light.png"
             : IsVoice || ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
                 ? "icon_mic_light.png"
                 : "icon_file_light.png";
+
+    public string PinnedIconSource => MediaIconSource;
     public string PinnedPreviewText =>
         !string.IsNullOrWhiteSpace(DisplayText) ? DisplayText : MediaTypeText;
 

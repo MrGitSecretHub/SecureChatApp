@@ -1516,5 +1516,6 @@
   "share_no_contacts": "请先添加联系人，再分享文件。",
   "deeplink_invalid": "链接无效或不受支持。",
   "deeplink_chat_unavailable": "聊天或空间不可用。",
-  "pinned_show_all": "查看全部"
+  "pinned_show_all": "查看全部",
+  "media_summary": "{0} 张照片 · {1} 个视频 · {2} 个文件 · {3} 段音频"
 }

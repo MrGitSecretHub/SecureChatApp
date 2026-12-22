@@ -1516,5 +1516,6 @@
   "share_no_contacts": "पहले संपर्क जोड़ें, फिर फ़ाइल साझा करें।",
   "deeplink_invalid": "लिंक अमान्य या असमर्थित है।",
   "deeplink_chat_unavailable": "चैट या स्पेस उपलब्ध नहीं है।",
-  "pinned_show_all": "सभी दिखाएँ"
+  "pinned_show_all": "सभी दिखाएँ",
+  "media_summary": "{0} फ़ोटो · {1} वीडियो · {2} फ़ाइलें · {3} ऑडियो"
 }

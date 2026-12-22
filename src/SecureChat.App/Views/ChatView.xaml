@@ -1966,20 +1966,29 @@
             <Grid RowDefinitions="Auto,*,Auto">
 
                 <Grid Grid.Row="0"
-                      ColumnDefinitions="*,Auto"
+                      RowDefinitions="Auto,Auto"
                       Padding="14,10"
                       BackgroundColor="{DynamicResource SurfaceAlt}">
-                    <Label x:Name="InfoPanelTitle"
-                           FontSize="15"
-                           FontAttributes="Bold"
-                           TextColor="{DynamicResource TextPrimary}"
-                           VerticalOptions="Center" />
-                    <Button Grid.Column="1"
-                            ImageSource="icon_close_light.png"
-                            Style="{DynamicResource IconButton}"
-                            Padding="8"
-                            Clicked="OnCloseInfoPanelClicked"
-                            ToolTipProperties.Text="{DynamicResource s_ui_043}" />
+                    <Grid Grid.Row="0"
+                          ColumnDefinitions="*,Auto">
+                        <Label x:Name="InfoPanelTitle"
+                               FontSize="15"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                        <Button Grid.Column="1"
+                                ImageSource="icon_close_light.png"
+                                Style="{DynamicResource IconButton}"
+                                Padding="8"
+                                Clicked="OnCloseInfoPanelClicked"
+                                ToolTipProperties.Text="{DynamicResource common_close}" />
+                    </Grid>
+                    <Label Grid.Row="1"
+                           x:Name="InfoPanelSubtitle"
+                           FontSize="11"
+                           TextColor="{DynamicResource TextMuted}"
+                           LineBreakMode="TailTruncation"
+                           Margin="0,2,0,0" />
                 </Grid>
 
                 <!-- ПРОФИЛЬ СОБЕСЕДНИКА -->
@@ -2093,10 +2102,64 @@
                       x:Name="MediaSection"
                       IsVisible="False"
                       RowDefinitions="Auto,*,Auto">
-                    <Label Grid.Row="0"
-                           Text="{DynamicResource s_ui_063}"
-                           Style="{DynamicResource SectionTitle}"
-                           Margin="16,12,16,6" />
+                    <ScrollView Grid.Row="0"
+                                Orientation="Horizontal"
+                                HorizontalScrollBarVisibility="Never"
+                                Padding="12,8,12,6"
+                                HeightRequest="44">
+                        <HorizontalStackLayout x:Name="MediaFiltersRow" Spacing="6">
+                            <Button x:Name="MediaFilterAllButton"
+                                    ClassId="all"
+                                    Text="{DynamicResource chats_all}"
+                                    FontSize="11"
+                                    Padding="10,0"
+                                    HeightRequest="28"
+                                    CornerRadius="14"
+                                    MinimumWidthRequest="0"
+                                    MinimumHeightRequest="0"
+                                    Clicked="OnMediaFilterClicked" />
+                            <Button x:Name="MediaFilterPhotoButton"
+                                    ClassId="photo"
+                                    Text="{DynamicResource media_type_photos}"
+                                    FontSize="11"
+                                    Padding="10,0"
+                                    HeightRequest="28"
+                                    CornerRadius="14"
+                                    MinimumWidthRequest="0"
+                                    MinimumHeightRequest="0"
+                                    Clicked="OnMediaFilterClicked" />
+                            <Button x:Name="MediaFilterVideoButton"
+                                    ClassId="video"
+                                    Text="{DynamicResource media_type_videos}"
+                                    FontSize="11"
+                                    Padding="10,0"
+                                    HeightRequest="28"
+                                    CornerRadius="14"
+                                    MinimumWidthRequest="0"
+                                    MinimumHeightRequest="0"
+                                    Clicked="OnMediaFilterClicked" />
+                            <Button x:Name="MediaFilterFileButton"
+                                    ClassId="file"
+                                    Text="{DynamicResource media_type_files}"
+                                    FontSize="11"
+                                    Padding="10,0"
+                                    HeightRequest="28"
+                                    CornerRadius="14"
+                                    MinimumWidthRequest="0"
+                                    MinimumHeightRequest="0"
+                                    Clicked="OnMediaFilterClicked" />
+                            <Button x:Name="MediaFilterAudioButton"
+                                    ClassId="audio"
+                                    Text="{DynamicResource media_type_voice}"
+                                    FontSize="11"
+                                    Padding="10,0"
+                                    HeightRequest="28"
+                                    CornerRadius="14"
+                                    MinimumWidthRequest="0"
+                                    MinimumHeightRequest="0"
+                                    Clicked="OnMediaFilterClicked" />
+                        </HorizontalStackLayout>
+                    </ScrollView>
                     <CollectionView Grid.Row="1"
                                     x:Name="MediaItemsView"
                                     SelectionMode="None"
@@ -2104,28 +2167,27 @@
                         <CollectionView.ItemTemplate>
                             <DataTemplate x:DataType="views:MediaListItemVm">
                                 <VerticalStackLayout Spacing="0">
-
                                     <!-- Заголовок группы по дате -->
                                     <Border IsVisible="{Binding IsHeader}"
                                             BackgroundColor="Transparent"
-                                            Padding="12,12,12,4">
+                                            Padding="12,10,12,4">
                                         <Label Text="{Binding Title}"
-                                               FontSize="12"
+                                               FontSize="11"
                                                FontAttributes="Bold"
                                                TextColor="{DynamicResource TextMuted}" />
                                     </Border>
 
-                                    <!-- Само вложение -->
+                                    <!-- Вложение -->
                                     <Grid IsVisible="{Binding IsItem}"
                                           Padding="12,4"
-                                          ColumnDefinitions="44,*"
+                                          ColumnDefinitions="46,*"
                                           ColumnSpacing="10">
                                         <Grid.GestureRecognizers>
                                             <TapGestureRecognizer Tapped="OnMediaItemTapped" />
                                         </Grid.GestureRecognizers>
                                         <Border Grid.Column="0"
-                                                WidthRequest="44"
-                                                HeightRequest="44"
+                                                WidthRequest="46"
+                                                HeightRequest="46"
                                                 BackgroundColor="{DynamicResource SurfaceAlt}"
                                                 StrokeThickness="0"
                                                 VerticalOptions="Center">
@@ -2133,13 +2195,14 @@
                                                 <RoundRectangle CornerRadius="10" />
                                             </Border.StrokeShape>
                                             <Grid>
-                                                <Image Source="{Binding Message.ImageSource}"
+                                                <Image Source="{Binding Message.PinnedPreviewSource}"
                                                        Aspect="AspectFill"
-                                                       IsVisible="{Binding Message.IsImageReady}" />
-                                                <Label Text="{Binding Message.MediaIcon}"
-                                                       FontSize="20"
-                                                       VerticalTextAlignment="Center"
-                                                       HorizontalTextAlignment="Center"
+                                                       IsVisible="{Binding Message.HasPinnedPreview}" />
+                                                <Image Source="{Binding Message.MediaIconSource}"
+                                                       WidthRequest="20"
+                                                       HeightRequest="20"
+                                                       HorizontalOptions="Center"
+                                                       VerticalOptions="Center"
                                                        IsVisible="{Binding Message.ShowMediaIcon}" />
                                             </Grid>
                                         </Border>
@@ -2171,7 +2234,7 @@
                     </CollectionView>
                     <Label Grid.Row="2"
                            x:Name="MediaEmptyLabel"
-                           Text="{DynamicResource s_ui_082}"
+                           Text="{DynamicResource ui_082}"
                            FontSize="12"
                            TextColor="{DynamicResource TextMuted}"
                            Margin="16"
@@ -2182,58 +2245,8 @@
                 <Grid Grid.Row="1"
                       x:Name="PinnedSection"
                       IsVisible="False"
-                      RowDefinitions="Auto,Auto,Auto,*,Auto">
-                    <Label Grid.Row="0"
-                           Text="{DynamicResource s_ui_042}"
-                           Style="{DynamicResource SectionTitle}"
-                           Margin="16,12,16,6" />
-                    <Grid Grid.Row="1"
-                          ColumnDefinitions="*,Auto,Auto,*"
-                          ColumnSpacing="4"
-                          Margin="16,0,16,6">
-                        <Border Grid.Column="0"
-                                BackgroundColor="{DynamicResource Surface}"
-                                Stroke="{DynamicResource Accent}"
-                                StrokeThickness="1"
-                                Padding="6,2"
-                                VerticalOptions="Center">
-                            <Border.StrokeShape>
-                                <RoundRectangle CornerRadius="12" />
-                            </Border.StrokeShape>
-                            <HorizontalStackLayout Spacing="3">
-                                <Image Source="icon_pin_light.png"
-                                       WidthRequest="11"
-                                       HeightRequest="11"
-                                       VerticalOptions="Center" />
-                                <Label x:Name="PinnedCountLabel"
-                                       FontSize="11"
-                                       FontAttributes="Bold"
-                                       TextColor="{DynamicResource Accent}"
-                                       VerticalOptions="Center" />
-                            </HorizontalStackLayout>
-                        </Border>
-                        <Button Grid.Column="1"
-                                Text="↑"
-                                FontSize="13"
-                                WidthRequest="24" Padding="0" MinimumWidthRequest="0" MinimumHeightRequest="0"
-                                HeightRequest="24"
-                                BackgroundColor="{DynamicResource Accent}"
-                                TextColor="White"
-                                CornerRadius="6"
-                                Clicked="OnPinnedUpClicked"
-                                ToolTipProperties.Text="{DynamicResource s_ui_132}" />
-                        <Button Grid.Column="2"
-                                Text="↓"
-                                FontSize="13"
-                                WidthRequest="24" Padding="0" MinimumWidthRequest="0" MinimumHeightRequest="0"
-                                HeightRequest="24"
-                                BackgroundColor="{DynamicResource Accent}"
-                                TextColor="White"
-                                CornerRadius="6"
-                                Clicked="OnPinnedDownClicked"
-                                ToolTipProperties.Text="{DynamicResource s_ui_149}" />
-                    </Grid>
-                    <CollectionView Grid.Row="2"
+                      RowDefinitions="*,Auto">
+                    <CollectionView Grid.Row="0"
                                     x:Name="PinnedItemsView"
                                     SelectionMode="None"
                                     BackgroundColor="Transparent">
@@ -2303,7 +2316,7 @@
                             </DataTemplate>
                         </CollectionView.ItemTemplate>
                     </CollectionView>
-                    <Label Grid.Row="3"
+                    <Label Grid.Row="1"
                            x:Name="PinnedEmptyLabel"
                            Text="{DynamicResource s_ui_083}"
                            FontSize="12"
@@ -2337,6 +2350,7 @@
                             Clicked="OnPinnedTabClicked"
                             ToolTipProperties.Text="{DynamicResource s_ui_042}" />
                     <Button Grid.Column="3"
+                            x:Name="ExportTabButton"
                             ImageSource="icon_file_light.png"
                             Style="{DynamicResource IconButton}"
                             Clicked="OnExportChatClicked"
