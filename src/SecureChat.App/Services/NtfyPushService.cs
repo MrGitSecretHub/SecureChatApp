@@ -141,6 +141,11 @@ public sealed class NtfyPushService
             var sender = body.StartsWith("New message from ", StringComparison.Ordinal)
                 ? body["New message from ".Length..]
                 : string.Empty;
+            if (!string.IsNullOrWhiteSpace(sender) &&
+                DndScheduleService.IsSuppressedFor(sender))
+            {
+                return;
+            }
             _notifications.ShowNotification(
                 "SecureChat", body, sender, 1, silent: false, NotificationKind.GenericPush);
         }

@@ -1398,7 +1398,7 @@
                         <VerticalStackLayout BindableLayout.ItemsSource="{Binding StagedMedia}" Spacing="4">
                             <BindableLayout.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid ColumnDefinitions="36,*,32" ColumnSpacing="6" Padding="2,1">
+                                    <Grid ColumnDefinitions="36,*,32,32" ColumnSpacing="6" Padding="2,1">
                                         <Grid Grid.Column="0" HorizontalOptions="Center" VerticalOptions="Center">
                                             <Image Source="{Binding Preview}" Aspect="AspectFill" WidthRequest="32" HeightRequest="32" IsVisible="{Binding HasPreview}" />
                                             <Image Source="{Binding KindIconSource}" WidthRequest="22" HeightRequest="22" HorizontalOptions="Center" VerticalOptions="Center" IsVisible="{Binding HasNoPreview}" />
@@ -1408,6 +1408,16 @@
                                             <Label Text="{Binding SizeText}" FontSize="10" TextColor="{DynamicResource TextMuted}" />
                                         </VerticalStackLayout>
                                         <Button Grid.Column="2"
+                                                ImageSource="icon_edit_light.png"
+                                                Style="{DynamicResource IconButton}"
+                                                Clicked="OnEditStagedMediaClicked"
+                                                CommandParameter="{Binding Id}"
+                                                IsVisible="{Binding CanEditImage}"
+                                                WidthRequest="30"
+                                                HeightRequest="30"
+                                                Padding="7"
+                                                VerticalOptions="Center" />
+                                        <Button Grid.Column="3"
                                                 ImageSource="icon_close_light.png"
                                                 Style="{DynamicResource IconButton}"
                                                 Clicked="OnRemoveStagedMediaClicked"

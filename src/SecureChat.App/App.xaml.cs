@@ -219,6 +219,18 @@ public partial class App : Application
                 return;
             }
 
+            // Расписание «Не беспокоить»: без звука/уведомлений; при настроенном
+            // автоответе один раз за окно отвечаем собеседнику (не на голоса опросов).
+            if (DndScheduleService.IsSuppressedFor(username))
+            {
+                if (DndScheduleService.ShouldAutoReply(username) &&
+                    !string.Equals(message.Kind, SecureChat.Core.Contracts.MessageKinds.PollVote, StringComparison.Ordinal))
+                {
+                    _ = DndScheduleService.MaybeSendAutoReplyAsync(username, message.Text);
+                }
+                return;
+            }
+
             // Ключевые слова: уведомляем только если сообщение им соответствует.
             if (!AppServices.Get<NotificationRulesService>()
                     .ShouldNotify(username, message.Text))

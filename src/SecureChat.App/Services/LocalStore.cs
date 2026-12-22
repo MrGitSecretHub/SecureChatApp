@@ -78,15 +78,26 @@ public sealed class StoredConversation
     /// <summary>Публичный уникальный тег (@username) для упоминаний и поиска.</summary>
     public string Tag { get; set; } = string.Empty;
 
-    /// <summary>Имя для показа в списках/шапке: ник, иначе @тег, иначе логин.</summary>
+    /// <summary>Локальное имя контакта: видно только на этом устройстве, не синхронизируется.</summary>
+    public string LocalAlias { get; set; } = string.Empty;
+
+    /// <summary>Локальная заметка о контакте: хранится только на этом устройстве.</summary>
+    public string LocalNote { get; set; } = string.Empty;
+
+    /// <summary>Контакт отмечен звёздочкой в локальном списке контактов.</summary>
+    public bool IsFavorite { get; set; }
+
+    /// <summary>Имя для показа в списках/шапке: локальное имя, иначе ник, иначе @тег, иначе логин.</summary>
     [JsonIgnore]
     public string DisplayName => string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
         ? Username
-        : !string.IsNullOrWhiteSpace(Nickname)
-            ? Nickname
-            : !string.IsNullOrWhiteSpace(Tag)
-                ? "@" + Tag
-                : Username;
+        : !string.IsNullOrWhiteSpace(LocalAlias)
+            ? LocalAlias
+            : !string.IsNullOrWhiteSpace(Nickname)
+                ? Nickname
+                : !string.IsNullOrWhiteSpace(Tag)
+                    ? "@" + Tag
+                    : Username;
 
     /// <summary>Публичный тег с @ (с fallback на логин для старых записей).</summary>
     [JsonIgnore]
@@ -307,6 +318,12 @@ public sealed class LocalStore
 
     /// <summary>Статус исходящего сообщения, которое ждёт восстановления сети.</summary>
     public const string QueuedStatus = "В очереди";
+
+    /// <summary>Максимальная длина локального имени контакта.</summary>
+    public const int LocalAliasMaxLength = 64;
+
+    /// <summary>Максимальная длина локальной заметки о контакте.</summary>
+    public const int LocalNoteMaxLength = 2000;
 
     private readonly SecretStore _secrets;
     private readonly SemaphoreSlim _lock = new(1, 1);
@@ -554,6 +571,134 @@ public sealed class LocalStore
 
             conversation.IsMuted = muted;
             await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Нормализует локальное имя контакта: обрезает пробелы и ограничивает длину.</summary>
+    public static string NormalizeLocalAlias(string? alias)
+    {
+        if (string.IsNullOrWhiteSpace(alias))
+        {
+            return string.Empty;
+        }
+
+        var normalized = alias.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+        var builder = new StringBuilder(normalized.Length);
+        var previousSpace = false;
+        foreach (var ch in normalized)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!previousSpace)
+                {
+                    builder.Append(' ');
+                }
+                previousSpace = true;
+            }
+            else
+            {
+                builder.Append(ch);
+                previousSpace = false;
+            }
+        }
+
+        var result = builder.ToString().Trim();
+        return result.Length <= LocalAliasMaxLength
+            ? result
+            : result[..LocalAliasMaxLength].TrimEnd();
+    }
+
+    /// <summary>Нормализует локальную заметку: обрезает края и ограничивает длину.</summary>
+    public static string NormalizeLocalNote(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+        {
+            return string.Empty;
+        }
+
+        var normalized = note.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        return normalized.Length <= LocalNoteMaxLength
+            ? normalized
+            : normalized[..LocalNoteMaxLength].TrimEnd();
+    }
+
+    /// <summary>Локальное имя контакта (пустая строка очищает).</summary>
+    public async Task<bool> SetConversationAliasAsync(string username, string? alias)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            var normalized = NormalizeLocalAlias(alias);
+            if (!string.Equals(conversation.LocalAlias ?? string.Empty, normalized, StringComparison.Ordinal))
+            {
+                conversation.LocalAlias = normalized;
+                await SaveAsync();
+            }
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Локальная заметка о контакте (пустая строка очищает).</summary>
+    public async Task<bool> SetConversationNoteAsync(string username, string? note)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            var normalized = NormalizeLocalNote(note);
+            if (!string.Equals(conversation.LocalNote ?? string.Empty, normalized, StringComparison.Ordinal))
+            {
+                conversation.LocalNote = normalized;
+                await SaveAsync();
+            }
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Отметка контакта «в избранном» в локальном списке контактов.</summary>
+    public async Task<bool> SetConversationFavoriteAsync(string username, bool favorite)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            if (conversation.IsFavorite != favorite)
+            {
+                conversation.IsFavorite = favorite;
+                await SaveAsync();
+            }
             return true;
         }
         finally
@@ -3232,6 +3377,17 @@ public sealed class LocalStore
                 if (string.IsNullOrWhiteSpace(local.Bio)) local.Bio = incoming.Bio;
                 if (string.IsNullOrWhiteSpace(local.Nickname)) local.Nickname = incoming.Nickname;
                 if (string.IsNullOrWhiteSpace(local.Tag)) local.Tag = incoming.Tag;
+                if (string.IsNullOrWhiteSpace(local.LocalAlias) &&
+                    !string.IsNullOrWhiteSpace(incoming.LocalAlias))
+                {
+                    local.LocalAlias = NormalizeLocalAlias(incoming.LocalAlias);
+                }
+                if (string.IsNullOrWhiteSpace(local.LocalNote) &&
+                    !string.IsNullOrWhiteSpace(incoming.LocalNote))
+                {
+                    local.LocalNote = NormalizeLocalNote(incoming.LocalNote);
+                }
+                local.IsFavorite |= incoming.IsFavorite;
                 if (string.IsNullOrWhiteSpace(local.Fingerprint)) local.Fingerprint = incoming.Fingerprint;
                 if (string.IsNullOrWhiteSpace(local.EncryptionPublicKey))
                 {
@@ -3659,7 +3815,10 @@ public sealed class LocalStore
         IsHidden = source.IsHidden,
         IsProtected = source.IsProtected,
         IsMuted = source.IsMuted,
-        TtlMinutes = source.TtlMinutes
+        TtlMinutes = source.TtlMinutes,
+        LocalAlias = source.LocalAlias ?? string.Empty,
+        LocalNote = source.LocalNote ?? string.Empty,
+        IsFavorite = source.IsFavorite
     };
 
     private static StoredMessage CloneMessage(StoredMessage source) => new()

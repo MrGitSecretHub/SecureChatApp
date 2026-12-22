@@ -236,6 +236,11 @@ public sealed class PushForegroundService : Service
                 }
             }
 
+            if (DndScheduleService.IsSuppressedFromMarker(sender))
+            {
+                return;
+            }
+
             SecureChat.App.Services.NotificationService.ShowAndroidNotification(
                 this,
                 "SecureChat",

@@ -51,19 +51,36 @@ public partial class ContactsPage : ContentPage
         }
 
         var conversations = await _chatManager.GetConversationsAsync();
-        _contacts.Clear();
-        foreach (var conversation in conversations.OrderBy(
-                     item => item.Username,
-                     StringComparer.OrdinalIgnoreCase))
-        {
-            _contacts.Add(new ContactVm
+        var rows = conversations
+            .Select(conversation =>
             {
-                Username = conversation.Username,
-                Nickname = conversation.Nickname,
-                Tag = conversation.Tag,
-                Fingerprint = conversation.Fingerprint,
-                KeysChanged = conversation.KeysChanged
-            });
+                var isSelf = string.Equals(
+                    conversation.Username,
+                    ChatManager.SelfChatUsername,
+                    StringComparison.OrdinalIgnoreCase);
+                return new ContactVm
+                {
+                    Username = conversation.Username,
+                    UserId = conversation.UserId ?? string.Empty,
+                    Nickname = conversation.Nickname ?? string.Empty,
+                    Tag = conversation.Tag ?? string.Empty,
+                    LocalAlias = isSelf
+                        ? string.Empty
+                        : LocalStore.NormalizeLocalAlias(conversation.LocalAlias),
+                    LocalNote = isSelf ? string.Empty : conversation.LocalNote ?? string.Empty,
+                    IsFavorite = !isSelf && conversation.IsFavorite,
+                    Fingerprint = conversation.Fingerprint ?? string.Empty,
+                    KeysChanged = conversation.KeysChanged
+                };
+            })
+            .OrderByDescending(item => item.IsFavorite)
+            .ThenBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        _contacts.Clear();
+        foreach (var row in rows)
+        {
+            _contacts.Add(row);
         }
     }
 
@@ -277,13 +294,129 @@ public partial class ContactsPage : ContentPage
 
         await Navigation.PushAsync(new ChatPage(contact.Username));
     }
+
+    private async void OnToggleFavoriteClicked(object sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: ContactVm contact } button || contact.IsSelf)
+        {
+            return;
+        }
+
+        button.IsEnabled = false;
+        try
+        {
+            var updated = await _chatManager.SetContactFavoriteAsync(
+                contact.Username,
+                !contact.IsFavorite);
+            if (updated)
+            {
+                await RefreshAsync();
+            }
+            else
+            {
+                await DisplayAlert(
+                    Loc.T("contact_favorite_action", "Избранное"),
+                    Loc.T("contact_favorite_failed", "Не удалось изменить избранное."),
+                    "OK");
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            await DisplayAlert(
+                Loc.T("contact_favorite_action", "Избранное"),
+                ex.Message,
+                "OK");
+        }
+        finally
+        {
+            button.IsEnabled = true;
+        }
+    }
+
+    private async void OnEditContactClicked(object sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: ContactVm contact } || contact.IsSelf)
+        {
+            return;
+        }
+
+        await Navigation.PushAsync(new ContactEditPage(contact.Username));
+    }
+
+    private async void OnCallContactClicked(object sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: ContactVm contact })
+        {
+            return;
+        }
+
+        var username = contact.Username?.Trim() ?? string.Empty;
+        if (contact.IsSelf ||
+            string.IsNullOrWhiteSpace(username) ||
+            string.Equals(username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(contact.UserId) ||
+            _chatManager.IsConversationHidden(username))
+        {
+            await DisplayAlert(
+                Loc.T("contact_call_action", "Позвонить"),
+                Loc.T("call_self_unavailable", "Звонки доступны только в личных чатах."),
+                "OK");
+            return;
+        }
+
+        if (!_chatManager.IsOnline)
+        {
+            await DisplayAlert(
+                Loc.T("contact_call_action", "Позвонить"),
+                Loc.T("call_no_connection", "Нет соединения с сервером."),
+                "OK");
+            return;
+        }
+
+        if (!await CallPermissions.EnsureAsync(false))
+        {
+            await DisplayAlert(
+                Loc.T("contact_call_action", "Позвонить"),
+                Loc.T("call_permission_denied", "Нужен доступ к микрофону и камере."),
+                "OK");
+            return;
+        }
+
+        try
+        {
+            var started = await AppServices.Get<CallService>().StartCallAsync(
+                username,
+                contact.UserId,
+                video: false);
+            if (!started)
+            {
+                await DisplayAlert(
+                    Loc.T("contact_call_action", "Позвонить"),
+                    Loc.T("call_no_connection", "Нет соединения с сервером."),
+                    "OK");
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            await DisplayAlert(
+                Loc.T("contact_call_action", "Позвонить"),
+                ex.Message,
+                "OK");
+        }
+    }
 }
 
 public sealed class ContactVm
 {
     public required string Username { get; init; }
+    public string UserId { get; init; } = string.Empty;
     public string Nickname { get; init; } = string.Empty;
     public string Tag { get; init; } = string.Empty;
+    public string LocalAlias { get; init; } = string.Empty;
+    public string LocalNote { get; init; } = string.Empty;
+    public bool IsFavorite { get; init; }
     public required string Fingerprint { get; init; }
     public bool KeysChanged { get; init; }
     public Color AvatarColor => SecureChat.App.Views.ContactAvatar.ColorFor(Username);
@@ -294,11 +427,60 @@ public sealed class ContactVm
 
     public string PublicTag => "@" + (string.IsNullOrWhiteSpace(Tag) ? Username : Tag);
 
-    public string DisplayName => string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
+    public bool IsSelf => string.Equals(
+        Username,
+        ChatManager.SelfChatUsername,
+        StringComparison.OrdinalIgnoreCase);
+
+    public bool IsNotSelf => !IsSelf;
+
+    public bool ShowNote => !string.IsNullOrWhiteSpace(LocalNote);
+
+    public string NotePreview
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(LocalNote))
+            {
+                return string.Empty;
+            }
+
+            var singleLine = string.Join(
+                " ",
+                LocalNote
+                    .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(part => part.Trim())
+                    .Where(part => part.Length > 0));
+            return singleLine.Length <= 120 ? singleLine : singleLine[..119].TrimEnd() + "…";
+        }
+    }
+
+    public string FavoriteGlyph => IsFavorite ? "★" : "☆";
+
+    public Color FavoriteColor => IsFavorite
+        ? Res("Accent", Color.FromArgb("#2F81F7"))
+        : Res("TextMuted", Color.FromArgb("#8C9BAA"));
+
+    public string FavoriteActionLabel => IsFavorite
+        ? Loc.T("contact_favorite_remove", "Убрать из избранного")
+        : Loc.T("contact_favorite_add", "В избранное");
+
+    public string EditActionLabel => Loc.T("contact_edit_action", "Изменить контакт");
+
+    public string CallActionLabel => Loc.T("contact_call_action", "Позвонить");
+
+    public string DisplayName => IsSelf
         ? Username
-        : !string.IsNullOrWhiteSpace(Nickname)
-            ? Nickname
-            : PublicTag;
+        : !string.IsNullOrWhiteSpace(LocalAlias)
+            ? LocalAlias
+            : !string.IsNullOrWhiteSpace(Nickname)
+                ? Nickname
+                : PublicTag;
+
+    private static Color Res(string key, Color fallback) =>
+        Application.Current?.Resources.TryGetValue(key, out var value) == true && value is Color color
+            ? color
+            : fallback;
 
     /// <summary>Короткий отпечаток для компактной строки списка; полный — в чате/профиле.</summary>
     public string FingerprintShort

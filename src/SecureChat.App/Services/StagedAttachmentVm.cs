@@ -6,11 +6,17 @@ namespace SecureChat.App.Services;
 /// <summary>Вложение, выбранное для отправки, но ещё не отправленное (ждёт подпись).</summary>
 public sealed class StagedAttachmentVm : INotifyPropertyChanged
 {
-    public string Id { get; } = Guid.NewGuid().ToString("N");
+    public string Id { get; init; } = Guid.NewGuid().ToString("N");
     public required string FileName { get; init; }
     public required string ContentType { get; init; }
     public required byte[] Data { get; init; }
     public string? MessageKind { get; init; }
+
+    /// <summary>Изображение уже отредактировано — не пережимать при отправке.</summary>
+    public bool SkipCompression { get; init; }
+
+    /// <summary>Редактировать можно только растровые изображения, не GIF.</summary>
+    public bool CanEditImage => ImageEditProcessor.IsEditableImage(ContentType, FileName);
 
     private ImageSource? _preview;
     public ImageSource? Preview => _preview;

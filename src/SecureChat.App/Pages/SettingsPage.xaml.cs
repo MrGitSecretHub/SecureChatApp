@@ -118,6 +118,7 @@ public partial class SettingsPage : ContentPage
         UpdateLinkPreviewHint();
         RefreshBlockedList();
         LowResourceSwitch.IsToggled = _session.LowResourceMode;
+        LoadDndUi();
 
         // Повторные открытия настроек не пересобирают все пикеры, плитки тем
         // и списки — это было главной причиной задержки при переходе.
@@ -1963,6 +1964,59 @@ public partial class SettingsPage : ContentPage
         BlockedPicker.Title = _session.BlockedUsernames.Count == 0
             ? Loc.T("set_160", "Список пуст")
             : Loc.T("set_030", "Выберите пользователя");
+    }
+
+    private void LoadDndUi()
+    {
+        var settings = DndScheduleService.Load();
+        DndEnabledSwitch.IsToggled = settings.Enabled;
+        DndOptionsPanel.IsVisible = settings.Enabled;
+        var start = Math.Clamp(settings.StartMinutes, 0, 1439);
+        var end = Math.Clamp(settings.EndMinutes, 0, 1439);
+        DndStartPicker.Time = TimeSpan.FromMinutes(start);
+        DndEndPicker.Time = TimeSpan.FromMinutes(end);
+        DndAllowPrioritySwitch.IsToggled = settings.AllowPriority;
+        DndAutoReplySwitch.IsToggled = settings.AutoReplyEnabled;
+        DndAutoReplyEntry.Text = settings.AutoReplyText;
+    }
+
+    private void OnDndEnabledToggled(object? sender, ToggledEventArgs e)
+    {
+        if (_initializing) return;
+        PersistDndUi();
+    }
+
+    private void OnDndOptionToggled(object? sender, ToggledEventArgs e)
+    {
+        if (_initializing) return;
+        PersistDndUi();
+    }
+
+    private void OnDndTimeChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (_initializing || e.PropertyName != TimePicker.TimeProperty.PropertyName) return;
+        PersistDndUi();
+    }
+
+    private void OnDndAutoReplyUnfocused(object? sender, FocusEventArgs e)
+    {
+        if (_initializing) return;
+        PersistDndUi();
+    }
+
+    private void PersistDndUi()
+    {
+        var settings = new DndSettings
+        {
+            Enabled = DndEnabledSwitch.IsToggled,
+            StartMinutes = Math.Clamp((int)DndStartPicker.Time.TotalMinutes, 0, 1439),
+            EndMinutes = Math.Clamp((int)DndEndPicker.Time.TotalMinutes, 0, 1439),
+            AllowPriority = DndAllowPrioritySwitch.IsToggled,
+            AutoReplyEnabled = DndAutoReplySwitch.IsToggled,
+            AutoReplyText = DndAutoReplyEntry.Text?.Trim() ?? string.Empty
+        };
+        DndScheduleService.Save(settings);
+        DndOptionsPanel.IsVisible = settings.Enabled;
     }
 
     private Task SavePrivacyAsync() =>

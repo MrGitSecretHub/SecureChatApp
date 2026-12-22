@@ -24,6 +24,9 @@ public sealed class ConversationVm : INotifyPropertyChanged
     private bool _isProtected;
     private string _nickname = string.Empty;
     private string _tag = string.Empty;
+    private string _localAlias = string.Empty;
+    private string _localNote = string.Empty;
+    private bool _isFavorite;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -179,14 +182,48 @@ public sealed class ConversationVm : INotifyPropertyChanged
         }
     }
 
-    /// <summary>Имя в списке чатов: ник, иначе @тег, иначе логин.</summary>
+    /// <summary>Локальное имя контакта (видно только на этом устройстве).</summary>
+    public string LocalAlias
+    {
+        get => _localAlias;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(_localAlias, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _localAlias = next;
+            Notify(nameof(LocalAlias));
+            Notify(nameof(DisplayName));
+        }
+    }
+
+    /// <summary>Локальная заметка о контакте (видна только на этом устройстве).</summary>
+    public string LocalNote
+    {
+        get => _localNote;
+        set => Set(ref _localNote, value ?? string.Empty, nameof(LocalNote));
+    }
+
+    /// <summary>Контакт отмечен звёздочкой в локальном списке контактов.</summary>
+    public bool IsFavorite
+    {
+        get => _isFavorite;
+        set => Set(ref _isFavorite, value, nameof(IsFavorite));
+    }
+
+    /// <summary>Имя в списке чатов: локальное имя, иначе ник, иначе @тег, иначе логин.</summary>
     public string DisplayName => string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
         ? Username
-        : !string.IsNullOrWhiteSpace(_nickname)
-            ? _nickname
-            : !string.IsNullOrWhiteSpace(_tag)
-                ? "@" + _tag
-                : Username;
+        : !string.IsNullOrWhiteSpace(_localAlias)
+            ? _localAlias
+            : !string.IsNullOrWhiteSpace(_nickname)
+                ? _nickname
+                : !string.IsNullOrWhiteSpace(_tag)
+                    ? "@" + _tag
+                    : Username;
 
     /// <summary>Публичный тег с @ (fallback на логин).</summary>
     public string PublicTag => "@" + (string.IsNullOrWhiteSpace(_tag) ? Username : _tag);
@@ -243,6 +280,9 @@ public sealed class ConversationVm : INotifyPropertyChanged
         IsProtected = source.IsProtected,
         Nickname = source.Nickname,
         Tag = source.Tag,
+        LocalAlias = source.LocalAlias,
+        LocalNote = source.LocalNote,
+        IsFavorite = source.IsFavorite,
         AvatarColor = ContactAvatar.ColorFor(source.Username),
         Initial = string.IsNullOrWhiteSpace(source.Username)
             ? "?"
@@ -286,6 +326,9 @@ public sealed class ConversationVm : INotifyPropertyChanged
         IsMuted = source.IsMuted;
         Nickname = source.Nickname;
         Tag = source.Tag;
+        LocalAlias = source.LocalAlias;
+        LocalNote = source.LocalNote;
+        IsFavorite = source.IsFavorite;
     }
 
     private void Set<T>(ref T field, T value, string property)

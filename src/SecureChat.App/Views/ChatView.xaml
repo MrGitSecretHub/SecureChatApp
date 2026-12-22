@@ -1639,7 +1639,7 @@
                         <VerticalStackLayout BindableLayout.ItemsSource="{Binding StagedMedia}" Spacing="4">
                             <BindableLayout.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid ColumnDefinitions="36,*,32" ColumnSpacing="6" Padding="2,1">
+                                    <Grid ColumnDefinitions="36,*,32,32" ColumnSpacing="6" Padding="2,1">
                                         <Grid Grid.Column="0" HorizontalOptions="Center" VerticalOptions="Center">
                                             <Image Source="{Binding Preview}" Aspect="AspectFill" WidthRequest="32" HeightRequest="32" IsVisible="{Binding HasPreview}" />
                                             <Image Source="{Binding KindIconSource}" WidthRequest="22" HeightRequest="22" HorizontalOptions="Center" VerticalOptions="Center" IsVisible="{Binding HasNoPreview}" />
@@ -1649,6 +1649,16 @@
                                             <Label Text="{Binding SizeText}" FontSize="10" TextColor="{DynamicResource TextMuted}" />
                                         </VerticalStackLayout>
                                         <Button Grid.Column="2"
+                                                ImageSource="icon_edit_light.png"
+                                                Style="{DynamicResource IconButton}"
+                                                Clicked="OnEditStagedMediaClicked"
+                                                CommandParameter="{Binding Id}"
+                                                IsVisible="{Binding CanEditImage}"
+                                                WidthRequest="30"
+                                                HeightRequest="30"
+                                                Padding="7"
+                                                VerticalOptions="Center" />
+                                        <Button Grid.Column="3"
                                                 ImageSource="icon_close_light.png"
                                                 Style="{DynamicResource IconButton}"
                                                 Clicked="OnRemoveStagedMediaClicked"
@@ -2046,6 +2056,22 @@
                                    FontSize="12"
                                    TextColor="{DynamicResource TextMuted}"
                                    HorizontalTextAlignment="Center" />
+                            <HorizontalStackLayout Spacing="8"
+                                                   HorizontalOptions="Center"
+                                                   Margin="0,8,0,0">
+                                <Button x:Name="ProfileFavoriteButton"
+                                        Text="☆ Избранное"
+                                        Style="{DynamicResource GhostButton}"
+                                        FontSize="12"
+                                        Padding="10,6"
+                                        Clicked="OnProfileFavoriteClicked" />
+                                <Button x:Name="ProfileEditContactButton"
+                                        Text="{DynamicResource contact_edit_action}"
+                                        Style="{DynamicResource GhostButton}"
+                                        FontSize="12"
+                                        Padding="10,6"
+                                        Clicked="OnProfileEditContactClicked" />
+                            </HorizontalStackLayout>
                         </VerticalStackLayout>
 
                         <!-- Быстрые действия -->
@@ -2139,6 +2165,25 @@
                             <Label Text="{DynamicResource set_052}"
                                    FontSize="11"
                                    TextColor="{DynamicResource TextMuted}" />
+                            <Border x:Name="ProfileLocalNoteBorder"
+                                    IsVisible="False"
+                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                    StrokeThickness="0"
+                                    Padding="10,8"
+                                    Margin="0,8,0,0">
+                                <Border.StrokeShape>
+                                    <RoundRectangle CornerRadius="10" />
+                                </Border.StrokeShape>
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{DynamicResource contact_note_label}"
+                                           FontSize="10"
+                                           TextColor="{DynamicResource TextMuted}" />
+                                    <Label x:Name="ProfileLocalNoteLabel"
+                                           FontSize="13"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           LineBreakMode="WordWrap" />
+                                </VerticalStackLayout>
+                            </Border>
                         </VerticalStackLayout>
                         <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" />
 

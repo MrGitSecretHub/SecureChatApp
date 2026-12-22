@@ -382,6 +382,63 @@
                                 VerticalOptions="Center" />
                     </Grid>
 
+                    <!-- Расписание «Не беспокоить» -->
+                    <VerticalStackLayout Spacing="8">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <VerticalStackLayout Spacing="2">
+                                <Label Text="{DynamicResource dnd_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                                <Label Text="{DynamicResource dnd_hint}" Style="{DynamicResource Caption}" />
+                            </VerticalStackLayout>
+                            <Switch x:Name="DndEnabledSwitch"
+                                    Toggled="OnDndEnabledToggled"
+                                    HorizontalOptions="End"
+                                    VerticalOptions="Center" />
+                        </Grid>
+                        <VerticalStackLayout x:Name="DndOptionsPanel"
+                                             IsVisible="False"
+                                             Spacing="8"
+                                             Margin="0,2,0,4">
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{DynamicResource dnd_start}" Style="{DynamicResource Caption}" />
+                                    <TimePicker x:Name="DndStartPicker"
+                                                Format="HH:mm"
+                                                PropertyChanged="OnDndTimeChanged" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                    <Label Text="{DynamicResource dnd_end}" Style="{DynamicResource Caption}" />
+                                    <TimePicker x:Name="DndEndPicker"
+                                                Format="HH:mm"
+                                                PropertyChanged="OnDndTimeChanged" />
+                                </VerticalStackLayout>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{DynamicResource dnd_allow_priority}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                                    <Label Text="{DynamicResource dnd_allow_priority_hint}" Style="{DynamicResource Caption}" />
+                                </VerticalStackLayout>
+                                <Switch x:Name="DndAllowPrioritySwitch"
+                                        Toggled="OnDndOptionToggled"
+                                        HorizontalOptions="End"
+                                        VerticalOptions="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{DynamicResource dnd_auto_reply}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                                    <Label Text="{DynamicResource dnd_auto_reply_hint}" Style="{DynamicResource Caption}" />
+                                </VerticalStackLayout>
+                                <Switch x:Name="DndAutoReplySwitch"
+                                        Toggled="OnDndOptionToggled"
+                                        HorizontalOptions="End"
+                                        VerticalOptions="Center" />
+                            </Grid>
+                            <Entry x:Name="DndAutoReplyEntry"
+                                   Placeholder="{DynamicResource dnd_auto_reply_placeholder}"
+                                   MaxLength="500"
+                                   Unfocused="OnDndAutoReplyUnfocused" />
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+
                     <!-- Код-пароль приложения -->
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Spacing="2">

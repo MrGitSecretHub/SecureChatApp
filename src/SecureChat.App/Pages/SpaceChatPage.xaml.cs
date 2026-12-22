@@ -107,6 +107,9 @@ public partial class SpaceChatPage : ContentPage
         public string? MessageKind { get; set; }
         public long DurationMs { get; set; }
 
+        /// <summary>Изображение уже отредактировано — не пережимать перед отправкой.</summary>
+        public bool SkipCompression { get; set; }
+
         /// <summary>Подпись к медиа-сообщению пространства.</summary>
         public string? Caption { get; set; }
 
@@ -2641,54 +2644,74 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
+        var usernames = await ForwardPickerPage.ShowAsync(
+            Navigation,
+            title: Loc.T("dg_047", "Переслать в:"));
+        if (usernames.Count == 0)
+        {
+            return;
+        }
+
         var conversations = (await _chat.GetConversationsAsync())
             .Where(c => !string.IsNullOrWhiteSpace(c.Username))
             .ToList();
-        if (conversations.Count == 0)
-        {
-            await DisplayAlert(Loc.T("dg_047", "Переслать в:"),
-                Loc.T("rs_101", "Нет других чатов для пересылки."), "OK");
-            return;
-        }
 
-        var choice = await DisplayActionSheet(
-            Loc.T("dg_047", "Переслать в:"),
-            Loc.T("common_cancel", "Отмена"),
-            null,
-            conversations.Select(c => c.Username).ToArray());
-        if (string.IsNullOrWhiteSpace(choice) || choice == Loc.T("common_cancel", "Отмена"))
-        {
-            return;
-        }
-
-        var target = conversations.FirstOrDefault(c =>
-            string.Equals(c.Username, choice, StringComparison.OrdinalIgnoreCase));
-        if (target is null) return;
-
+        var origin = !string.IsNullOrWhiteSpace(message.AuthorText)
+            ? message.AuthorText
+            : message.Sender;
+        var text = !string.IsNullOrWhiteSpace(message.Text)
+            ? message.Text
+            : MessagePreview(message);
+        var sentTo = new List<string>();
+        string? error = null;
         try
         {
-            var origin = !string.IsNullOrWhiteSpace(message.AuthorText)
-                ? message.AuthorText
-                : message.Sender;
-            var text = !string.IsNullOrWhiteSpace(message.Text)
-                ? message.Text
-                : MessagePreview(message);
+            foreach (var username in usernames)
+            {
+                var target = conversations.FirstOrDefault(c =>
+                    string.Equals(c.Username, username, StringComparison.OrdinalIgnoreCase));
+                if (target is null)
+                {
+                    continue;
+                }
 
-            await _chat.SendMessageToUserAsync(
-                target.UserId,
-                target.Username,
-                text,
-                target.EncryptionPublicKey,
-                isForwarded: true,
-                forwardedFrom: origin);
-
-            foreach (var m in _messages) m.IsSelected = false;
-            await DisplayAlert(Loc.T("dg_047", "Переслать в:"),
-                string.Format(Loc.T("rs_125"), target.Username), "OK");
+                try
+                {
+                    await _chat.SendMessageToUserAsync(
+                        target.UserId,
+                        target.Username,
+                        text,
+                        target.EncryptionPublicKey,
+                        isForwarded: true,
+                        forwardedFrom: origin);
+                    sentTo.Add(target.DisplayName);
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                }
+            }
         }
         catch (Exception ex)
         {
-            await this.ShowErrorAsync(ex);
+            error = ex.Message;
+        }
+
+        if (sentTo.Count == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(error))
+            {
+                await DisplayAlert(Loc.T("dg_047", "Переслать в:"), error, "OK");
+            }
+            return;
+        }
+
+        foreach (var m in _messages) m.IsSelected = false;
+        await DisplayAlert(Loc.T("dg_047", "Переслать в:"),
+            string.Format(Loc.T("rs_125"), string.Join(", ", sentTo)), "OK");
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            await DisplayAlert(Loc.T("dg_047", "Переслать в:"), error, "OK");
         }
     }
 
@@ -3370,21 +3393,19 @@ KeyWaitBanner.IsVisible = false;
         byte[] data,
         string? kind,
         string? caption = null,
-        long durationMs = 0)
+        long durationMs = 0,
+        bool skipCompression = false)
     {
-        var prepared = kind is null
-            ? MediaCompression.CompressImage(data, contentType)
-            : (Data: data, ContentType: contentType);
-
         _pendingMedia.Add(new PendingMediaItem
         {
             SpaceId = _spaceId,
             TopicId = _topicId,
             FileName = fileName,
-            Data = prepared.Data,
-            ContentType = prepared.ContentType,
+            Data = data,
+            ContentType = contentType,
             MessageKind = kind,
             DurationMs = durationMs,
+            SkipCompression = skipCompression,
             Caption = caption
         });
     }
@@ -3423,6 +3444,16 @@ KeyWaitBanner.IsVisible = false;
 
                 try
                 {
+                    if (!item.SkipCompression && item.MessageKind is null)
+                    {
+                        var rawData = item.Data;
+                        var rawContentType = item.ContentType;
+                        var prepared = await Task.Run(
+                            () => MediaCompression.CompressImage(rawData, rawContentType));
+                        item.Data = prepared.Data;
+                        item.ContentType = prepared.ContentType;
+                    }
+
                     var sent = await _spaces.SendMediaAsync(
                         item.SpaceId,
                         item.TopicId,
@@ -3578,6 +3609,76 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
+    private async void OnEditStagedMediaClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string id } || _sendingAttachment)
+        {
+            return;
+        }
+
+        var item = _stagedMedia.FirstOrDefault(entry => entry.Id == id);
+        if (item is null || !item.CanEditImage)
+        {
+            return;
+        }
+
+        INavigation? navigation;
+        try
+        {
+            navigation = Navigation;
+        }
+        catch
+        {
+            navigation = null;
+        }
+
+        if (navigation is null)
+        {
+            await ShowHintAsync(
+                Loc.T("image_editor_unavailable", "Редактор фото недоступен на этом устройстве."),
+                isError: true);
+            return;
+        }
+
+        ImageEditResult? result;
+        try
+        {
+            result = await ImageEditorPage.ShowAsync(navigation, item.Data, item.FileName, item.ContentType);
+        }
+        catch
+        {
+            await ShowHintAsync(
+                Loc.T("image_editor_unavailable", "Редактор фото недоступен на этом устройстве."),
+                isError: true);
+            return;
+        }
+
+        if (result is null || result.Data.Length == 0)
+        {
+            return;
+        }
+
+        var index = _stagedMedia.IndexOf(item);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var replacement = new StagedAttachmentVm
+        {
+            Id = item.Id,
+            FileName = result.FileName,
+            ContentType = result.ContentType,
+            Data = result.Data,
+            MessageKind = item.MessageKind,
+            SkipCompression = true
+        };
+        _stagedMedia[index] = replacement;
+        _ = replacement.PreparePreviewAsync();
+        UpdateStagedMediaUi();
+        MessageEntry.FocusInput();
+    }
+
     private async Task SendStagedAttachmentsAsync(
         IReadOnlyList<StagedAttachmentVm> staged,
         string caption)
@@ -3596,7 +3697,8 @@ KeyWaitBanner.IsVisible = false;
                 item.ContentType,
                 item.Data,
                 item.MessageKind,
-                index == 0 || CaptionAllItems ? normalizedCaption : null);
+                index == 0 || CaptionAllItems ? normalizedCaption : null,
+                skipCompression: item.SkipCompression);
             index++;
         }
 

@@ -647,6 +647,54 @@ public sealed class ChatManager
     public Task<StoredConversation?> GetConversationAsync(string username) =>
         _localStore.GetConversationAsync(username);
 
+    /// <summary>Локальное имя контакта (только на этом устройстве); пустая строка очищает.</summary>
+    public async Task<bool> SetContactAliasAsync(string username, string? alias)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        var updated = await _localStore.SetConversationAliasAsync(username, alias);
+        if (updated)
+        {
+            ConversationsChanged?.Invoke();
+        }
+        return updated;
+    }
+
+    /// <summary>Локальная заметка о контакте (только на этом устройстве); пустая строка очищает.</summary>
+    public async Task<bool> SetContactNoteAsync(string username, string? note)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        var updated = await _localStore.SetConversationNoteAsync(username, note);
+        if (updated)
+        {
+            ConversationsChanged?.Invoke();
+        }
+        return updated;
+    }
+
+    /// <summary>Отметка контакта «в избранном» в локальном списке контактов.</summary>
+    public async Task<bool> SetContactFavoriteAsync(string username, bool favorite)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        var updated = await _localStore.SetConversationFavoriteAsync(username, favorite);
+        if (updated)
+        {
+            ConversationsChanged?.Invoke();
+        }
+        return updated;
+    }
+
     /// <summary>Глобальный поиск по локальной истории сообщений.</summary>
     public Task<IReadOnlyList<StoredMessageSearchResult>> SearchMessagesAsync(
         string query,

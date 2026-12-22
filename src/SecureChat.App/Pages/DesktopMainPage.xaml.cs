@@ -640,6 +640,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
               .Append(item.IsArchived ? '1' : '0').Append(':')
               .Append(item.LastMessage?.Length ?? 0).Append(':')
               .Append(item.Nickname).Append(':')
+              .Append(item.LocalAlias).Append(':')
+              .Append(item.LocalNote?.Length ?? 0).Append(':')
+              .Append(item.IsFavorite ? '1' : '0').Append(':')
               .Append(item.Tag).Append(':')
               .Append(item.AvatarBase64?.Length ?? 0).Append('|');
         }
@@ -1350,7 +1353,8 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     {
         if (_disposed || message.IsMine ||
             _chatManager.IsConversationHidden(username) ||
-            _chatManager.IsConversationMuted(username))
+            _chatManager.IsConversationMuted(username) ||
+            DndScheduleService.IsSuppressedFor(username))
         {
             return;
         }

@@ -664,6 +664,9 @@ public partial class ChatsPage : ContentPage
               .Append(item.IsMuted ? '1' : '0').Append(':')
               .Append(item.LastMessage?.Length ?? 0).Append(':')
               .Append(item.Nickname).Append(':')
+              .Append(item.LocalAlias).Append(':')
+              .Append(item.LocalNote?.Length ?? 0).Append(':')
+              .Append(item.IsFavorite ? '1' : '0').Append(':')
               .Append(item.Tag).Append(':')
               .Append(item.AvatarBase64?.Length ?? 0).Append('|');
         }

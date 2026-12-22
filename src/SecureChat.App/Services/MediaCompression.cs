@@ -16,8 +16,13 @@ public static class MediaCompression
     public static (byte[] Data, string ContentType) CompressImage(byte[] data, string contentType)
     {
         if (data.Length < 400 * 1024 ||
-            !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
+            contentType.Contains("gif", StringComparison.OrdinalIgnoreCase) ||
+            contentType.Contains("webp", StringComparison.OrdinalIgnoreCase) ||
+            IsGifBytes(data))
         {
+            // GIF (в том числе анимированные) и WebP не пережимаем во избежание
+            // склеивания кадров и несоответствия байтов заявленному ContentType.
             return (data, contentType);
         }
 
@@ -38,8 +43,7 @@ public static class MediaCompression
             using var resized = image.Resize(targetW, targetH, ResizeMode.Fit);
             using var target = new MemoryStream();
 
-            var keepPng = contentType.Contains("png", StringComparison.OrdinalIgnoreCase) ||
-                          contentType.Contains("webp", StringComparison.OrdinalIgnoreCase);
+            var keepPng = contentType.Contains("png", StringComparison.OrdinalIgnoreCase);
             resized.Save(target, keepPng ? ImageFormat.Png : ImageFormat.Jpeg, keepPng ? 100 : 85);
 
             var result = target.ToArray();
@@ -55,6 +59,17 @@ public static class MediaCompression
             // Не удалось пережать (формат без кодека) — отправляем оригинал.
             return (data, contentType);
         }
+    }
+
+    private static bool IsGifBytes(byte[] data)
+    {
+        return data.Length >= 6 &&
+               data[0] == (byte)'G' &&
+               data[1] == (byte)'I' &&
+               data[2] == (byte)'F' &&
+               data[3] == (byte)'8' &&
+               (data[4] == (byte)'7' || data[4] == (byte)'9') &&
+               data[5] == (byte)'a';
     }
 
     /// <summary>
