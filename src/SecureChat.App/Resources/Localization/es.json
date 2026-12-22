@@ -1515,5 +1515,6 @@
   "share_pick_chat": "Enviar al chat",
   "share_no_contacts": "Añade un contacto primero y luego comparte el archivo.",
   "deeplink_invalid": "El enlace no es válido o no es compatible.",
-  "deeplink_chat_unavailable": "El chat o el espacio no está disponible."
+  "deeplink_chat_unavailable": "El chat o el espacio no está disponible.",
+  "pinned_show_all": "Mostrar todo"
 }

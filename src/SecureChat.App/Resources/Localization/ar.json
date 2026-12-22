@@ -1515,5 +1515,6 @@
   "share_pick_chat": "إرسال إلى الدردشة",
   "share_no_contacts": "أضف جهة اتصال أولاً ثم شارك الملف.",
   "deeplink_invalid": "الرابط غير صالح أو غير مدعوم.",
-  "deeplink_chat_unavailable": "الدردشة أو المساحة غير متاحة."
+  "deeplink_chat_unavailable": "الدردشة أو المساحة غير متاحة.",
+  "pinned_show_all": "عرض الكل"
 }

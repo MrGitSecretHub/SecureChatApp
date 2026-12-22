@@ -1515,5 +1515,6 @@
   "share_pick_chat": "Sohbete gönder",
   "share_no_contacts": "Önce bir kişi ekleyin, ardından dosyayı paylaşın.",
   "deeplink_invalid": "Bağlantı geçersiz veya desteklenmiyor.",
-  "deeplink_chat_unavailable": "Sohbet veya alan kullanılamıyor."
+  "deeplink_chat_unavailable": "Sohbet veya alan kullanılamıyor.",
+  "pinned_show_all": "Tümünü göster"
 }

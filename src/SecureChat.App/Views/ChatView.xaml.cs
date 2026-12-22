@@ -1158,12 +1158,22 @@ public partial class ChatView : ContentView
         }
 
         var hasPinned = pinned.Count > 0;
-        var counter = hasPinned ? PinnedCounterText(_pinnedIndex, pinned.Count) : string.Empty;
+        var selected = hasPinned ? pinned[_pinnedIndex] : null;
+        var counter = hasPinned ? $"{_pinnedIndex + 1} / {pinned.Count}" : string.Empty;
         PinnedSectionInline.IsVisible = hasPinned;
         PinnedCountLabelInline.Text = counter;
-        PinnedLabelInline.Text = hasPinned ? Shorten(pinned[_pinnedIndex].DisplayText, 80) : string.Empty;
+        PinnedAuthorInline.Text = selected?.PinnedAuthorText ?? string.Empty;
+        PinnedLabelInline.Text = selected is null
+            ? string.Empty
+            : Shorten(selected.PinnedPreviewText, 80);
+        PinnedPreviewImage.Source = selected?.PinnedPreviewSource;
+        PinnedPreviewImage.IsVisible = selected?.HasPinnedPreview ?? false;
+        PinnedPreviewIcon.Source = selected?.PinnedIconSource ?? "icon_pin_light.png";
+        PinnedPreviewIcon.IsVisible = !(selected?.HasPinnedPreview ?? false);
+        PinnedShowAllButton.IsVisible = pinned.Count > 1;
         PinnedCountLabel.Text = counter;
         PinnedEmptyLabel.IsVisible = !hasPinned;
+        RebuildPinnedSegments(pinned);
 
         // Медиа-коллекция нужна только при открытой боковой панели:
         // не пересобираем её на каждое сообщение в скрытом состоянии.
@@ -1215,7 +1225,65 @@ public partial class ChatView : ContentView
     }
 
     private static string PinnedCounterText(int index, int count) =>
-        count >= 4 ? "4+" : $"{index + 1}-{count}";
+        count > 0 ? $"{index + 1} / {count}" : string.Empty;
+
+    private void RebuildPinnedSegments(IReadOnlyList<MessageVm> pinned)
+    {
+        PinnedBarSegments.Children.Clear();
+        if (pinned.Count == 0)
+        {
+            return;
+        }
+
+        var accent = Application.Current?.Resources["Accent"] as Color
+            ?? Color.FromArgb("#F87171");
+        var shown = Math.Min(pinned.Count, 5);
+        var segmentHeight = pinned.Count <= 4 ? 8d : 5d;
+        for (var i = 0; i < shown; i++)
+        {
+            var active = i == _pinnedIndex;
+            var segment = new BoxView
+            {
+                WidthRequest = 3,
+                HeightRequest = segmentHeight,
+                CornerRadius = 2,
+                Color = active ? accent : accent.WithAlpha(0.35f),
+                BindingContext = i
+            };
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += OnPinnedSegmentTapped;
+            segment.GestureRecognizers.Add(tap);
+            PinnedBarSegments.Children.Add(segment);
+        }
+    }
+
+    private void OnPinnedSegmentTapped(object? sender, TappedEventArgs e)
+    {
+        if ((sender as View)?.BindingContext is not int index)
+        {
+            return;
+        }
+
+        var pinned = GetPinned();
+        if (index < 0 || index >= pinned.Count)
+        {
+            return;
+        }
+
+        _pinnedIndex = index;
+        RefreshSidePanels();
+        ScrollToMessage(pinned[index]);
+    }
+
+    private void OnPinnedShowAllClicked(object? sender, EventArgs e) => ShowInfoTab(PinnedTab);
+
+    private async void OnUnpinPinnedItemClicked(object? sender, EventArgs e)
+    {
+        if (GetMessage(sender) is { } message)
+        {
+            await TogglePinAsync(message);
+        }
+    }
 
     private async Task LoadImagesAsync(IReadOnlyList<MessageVm> items, string user)
     {

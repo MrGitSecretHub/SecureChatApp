@@ -1297,6 +1297,20 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public string PinnedAuthorText => IsMine ? Loc.T("rs_028", "Вы") : _senderDisplay;
 
+    /// <summary>Миниатюра для панели закреплённого сообщения.</summary>
+    public ImageSource? PinnedPreviewSource => IsViewOnceHidden ? null : (_thumbnailSource ?? _imageSource);
+    public bool HasPinnedPreview => PinnedPreviewSource is not null;
+    public bool HasPinnedIcon => !HasPinnedPreview;
+    public string PinnedIconSource => IsImage
+        ? "icon_image_light.png"
+        : IsVideoMedia
+            ? "icon_video_light.png"
+            : IsVoice || ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
+                ? "icon_mic_light.png"
+                : "icon_file_light.png";
+    public string PinnedPreviewText =>
+        !string.IsNullOrWhiteSpace(DisplayText) ? DisplayText : MediaTypeText;
+
     public void SetImage(ImageSource? source)
     {
         if (IsViewOnceHidden)

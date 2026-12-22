@@ -1515,5 +1515,6 @@
   "share_pick_chat": "发送到聊天",
   "share_no_contacts": "请先添加联系人，再分享文件。",
   "deeplink_invalid": "链接无效或不受支持。",
-  "deeplink_chat_unavailable": "聊天或空间不可用。"
+  "deeplink_chat_unavailable": "聊天或空间不可用。",
+  "pinned_show_all": "查看全部"
 }

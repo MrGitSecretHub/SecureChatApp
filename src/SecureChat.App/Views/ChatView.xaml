@@ -252,95 +252,115 @@
                 </Border>
             </VerticalStackLayout>
 
-            <!-- ЗАКРЕПЛЁННЫЕ СООБЩЕНИЯ: один компактный виджет -->
+            <!-- ЗАКРЕПЛЁННЫЕ СООБЩЕНИЯ: панель в стиле Telegram Desktop -->
             <Border Grid.Row="1"
                     x:Name="PinnedSectionInline"
                     IsVisible="False"
-                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                    BackgroundColor="{DynamicResource Surface}"
                     StrokeThickness="0"
-                    Margin="12,6,12,4"
-                    Padding="0,6,6,6">
-                <Border.StrokeShape>
-                    <RoundRectangle CornerRadius="8" />
-                </Border.StrokeShape>
+                    Margin="0"
+                    Padding="0">
                 <Border.GestureRecognizers>
                     <TapGestureRecognizer Tapped="OnPinnedBannerTapped" />
                 </Border.GestureRecognizers>
-                <Grid ColumnDefinitions="Auto,*,Auto"
-                      ColumnSpacing="8">
-                    <BoxView Grid.Column="0"
-                             WidthRequest="3"
-                             CornerRadius="2"
-                             BackgroundColor="{DynamicResource Accent}"
-                             VerticalOptions="Fill" />
-                    <VerticalStackLayout Grid.Column="1"
-                                         Spacing="1"
-                                         VerticalOptions="Center">
-                        <HorizontalStackLayout Spacing="6">
-                            <Label Text="{DynamicResource s_ui_040}"
-                                   FontSize="11"
-                                   FontAttributes="Bold"
-                                   TextColor="{DynamicResource Accent}"
-                                   VerticalOptions="Center" />
-                            <Border BackgroundColor="{DynamicResource Surface}"
-                                    StrokeThickness="0"
-                                    Padding="5,0"
-                                    VerticalOptions="Center">
-                                <Border.StrokeShape>
-                                    <RoundRectangle CornerRadius="8" />
-                                </Border.StrokeShape>
-                                <Label x:Name="PinnedCountLabelInline"
-                                       FontSize="9"
+                <VerticalStackLayout Spacing="0">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto"
+                          ColumnSpacing="8"
+                          Padding="14,7,10,7">
+                        <VerticalStackLayout Grid.Column="0"
+                                             x:Name="PinnedBarSegments"
+                                             WidthRequest="3"
+                                             Spacing="2"
+                                             VerticalOptions="Center" />
+                        <Border Grid.Column="1"
+                                WidthRequest="38"
+                                HeightRequest="38"
+                                Padding="0"
+                                BackgroundColor="{DynamicResource SurfaceAlt}"
+                                StrokeThickness="0">
+                            <Border.StrokeShape>
+                                <RoundRectangle CornerRadius="8" />
+                            </Border.StrokeShape>
+                            <Grid>
+                                <Image x:Name="PinnedPreviewImage"
+                                       Aspect="AspectFill"
+                                       IsVisible="False" />
+                                <Image x:Name="PinnedPreviewIcon"
+                                       Source="icon_pin_light.png"
+                                       WidthRequest="18"
+                                       HeightRequest="18"
+                                       HorizontalOptions="Center"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                        </Border>
+                        <VerticalStackLayout Grid.Column="2"
+                                             Spacing="1"
+                                             VerticalOptions="Center">
+                            <HorizontalStackLayout Spacing="6">
+                                <Label Text="{DynamicResource s_ui_040}"
+                                       FontSize="11"
                                        FontAttributes="Bold"
                                        TextColor="{DynamicResource Accent}"
                                        VerticalOptions="Center" />
-                            </Border>
-                        </HorizontalStackLayout>
-                        <Label x:Name="PinnedLabelInline"
-                               FontSize="12"
-                               TextColor="{DynamicResource TextPrimary}"
-                               LineBreakMode="TailTruncation"
-                               MaxLines="1" />
-                    </VerticalStackLayout>
-                    <HorizontalStackLayout Grid.Column="2"
-                                           Spacing="2"
-                                           VerticalOptions="Center">
-                        <Button Text="↑"
-                                FontSize="13"
-                                WidthRequest="26"
-                                HeightRequest="26"
-                                Padding="0"
-                                MinimumWidthRequest="0"
-                                MinimumHeightRequest="0"
-                                BackgroundColor="Transparent"
+                                <Border BackgroundColor="{DynamicResource AccentSoft}"
+                                        StrokeThickness="0"
+                                        Padding="6,0"
+                                        VerticalOptions="Center">
+                                    <Border.StrokeShape>
+                                        <RoundRectangle CornerRadius="8" />
+                                    </Border.StrokeShape>
+                                    <Label x:Name="PinnedCountLabelInline"
+                                           FontSize="10"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource Accent}"
+                                           VerticalOptions="Center" />
+                                </Border>
+                            </HorizontalStackLayout>
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                <Label x:Name="PinnedAuthorInline"
+                                       FontSize="11"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       LineBreakMode="TailTruncation"
+                                       VerticalOptions="Center" />
+                                <Label Grid.Column="1"
+                                       x:Name="PinnedLabelInline"
+                                       FontSize="11"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       LineBreakMode="TailTruncation"
+                                       VerticalOptions="Center" />
+                            </Grid>
+                        </VerticalStackLayout>
+                        <Button Grid.Column="3"
+                                x:Name="PinnedShowAllButton"
+                                Text="{DynamicResource pinned_show_all}"
+                                FontSize="11"
                                 TextColor="{DynamicResource Accent}"
-                                CornerRadius="6"
-                                Clicked="OnPinnedUpClicked"
-                                ToolTipProperties.Text="{DynamicResource s_ui_132}" />
-                        <Button Text="↓"
-                                FontSize="13"
-                                WidthRequest="26"
-                                HeightRequest="26"
-                                Padding="0"
+                                BackgroundColor="{DynamicResource AccentSoft}"
+                                Padding="10,0"
+                                HeightRequest="28"
+                                CornerRadius="14"
+                                MinimumWidthRequest="0"
+                                MinimumHeightRequest="0"
+                                VerticalOptions="Center"
+                                IsVisible="False"
+                                Clicked="OnPinnedShowAllClicked" />
+                        <Button Grid.Column="4"
+                                ImageSource="icon_close_light.png"
+                                WidthRequest="28"
+                                HeightRequest="28"
+                                Padding="7"
                                 MinimumWidthRequest="0"
                                 MinimumHeightRequest="0"
                                 BackgroundColor="Transparent"
-                                TextColor="{DynamicResource Accent}"
-                                CornerRadius="6"
-                                Clicked="OnPinnedDownClicked"
-                                ToolTipProperties.Text="{DynamicResource s_ui_149}" />
-                        <Button ImageSource="icon_close_light.png"
-                                WidthRequest="26"
-                                HeightRequest="26"
-                                Padding="6"
-                                MinimumWidthRequest="0"
-                                MinimumHeightRequest="0"
-                                BackgroundColor="Transparent"
-                                CornerRadius="6"
+                                CornerRadius="14"
+                                VerticalOptions="Center"
                                 Clicked="OnUnpinBannerClicked"
                                 ToolTipProperties.Text="{DynamicResource s_ui_096}" />
-                    </HorizontalStackLayout>
-                </Grid>
+                    </Grid>
+                    <BoxView HeightRequest="1"
+                             BackgroundColor="{DynamicResource BorderColor}" />
+                </VerticalStackLayout>
             </Border>
 
             <!-- Сообщения -->
@@ -2229,21 +2249,56 @@
                                     <Border.StrokeShape>
                                         <RoundRectangle CornerRadius="10" />
                                     </Border.StrokeShape>
-                                    <VerticalStackLayout Spacing="3">
-                                        <Label Text="{Binding DisplayText}"
-                                               FontSize="13"
-                                               TextColor="{DynamicResource TextPrimary}"
-                                               LineBreakMode="TailTruncation"
-                                               MaxLines="3" />
-                                        <Label Text="{Binding PinnedAuthorText}"
-                                               FontSize="11"
-                                               FontAttributes="Bold"
-                                               TextColor="{DynamicResource Accent}"
-                                               Margin="0,2,0,0" />
-                                        <Label Text="{Binding TimeText}"
-                                               FontSize="11"
-                                               TextColor="{DynamicResource TextMuted}" />
-                                    </VerticalStackLayout>
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                        <Border Grid.Column="0"
+                                                WidthRequest="44"
+                                                HeightRequest="44"
+                                                Padding="0"
+                                                BackgroundColor="{DynamicResource Surface}"
+                                                StrokeThickness="0"
+                                                VerticalOptions="Center">
+                                            <Border.StrokeShape>
+                                                <RoundRectangle CornerRadius="8" />
+                                            </Border.StrokeShape>
+                                            <Grid>
+                                                <Image Source="{Binding PinnedPreviewSource}"
+                                                       Aspect="AspectFill"
+                                                       IsVisible="{Binding HasPinnedPreview}" />
+                                                <Image Source="{Binding PinnedIconSource}"
+                                                       WidthRequest="20"
+                                                       HeightRequest="20"
+                                                       HorizontalOptions="Center"
+                                                       VerticalOptions="Center"
+                                                       IsVisible="{Binding HasPinnedIcon}" />
+                                            </Grid>
+                                        </Border>
+                                        <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
+                                            <Label Text="{Binding PinnedAuthorText}"
+                                                   FontSize="11"
+                                                   FontAttributes="Bold"
+                                                   TextColor="{DynamicResource Accent}"
+                                                   LineBreakMode="TailTruncation" />
+                                            <Label Text="{Binding PinnedPreviewText}"
+                                                   FontSize="13"
+                                                   TextColor="{DynamicResource TextPrimary}"
+                                                   LineBreakMode="TailTruncation"
+                                                   MaxLines="3" />
+                                            <Label Text="{Binding TimeText}"
+                                                   FontSize="10"
+                                                   TextColor="{DynamicResource TextMuted}" />
+                                        </VerticalStackLayout>
+                                        <Button Grid.Column="2"
+                                                ImageSource="icon_close_light.png"
+                                                WidthRequest="28"
+                                                HeightRequest="28"
+                                                Padding="7"
+                                                BackgroundColor="Transparent"
+                                                CornerRadius="14"
+                                                CommandParameter="{Binding .}"
+                                                Clicked="OnUnpinPinnedItemClicked"
+                                                ToolTipProperties.Text="{DynamicResource s_ui_096}"
+                                                VerticalOptions="Center" />
+                                    </Grid>
                                 </Border>
                             </DataTemplate>
                         </CollectionView.ItemTemplate>

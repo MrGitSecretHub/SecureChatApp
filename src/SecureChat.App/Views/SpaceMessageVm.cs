@@ -485,6 +485,36 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     /// <summary>Анимированный GIF: рисуется через GifWebView, кадры идут сами.</summary>
     public bool IsAnimatedGif { get; private set; }
 
+    /// <summary>Миниатюра и подпись для панели закреплённого сообщения.</summary>
+    public ImageSource? PinnedPreviewSource => ImageSource;
+    public bool HasPinnedPreview => PinnedPreviewSource is not null;
+    public bool HasPinnedIcon => !HasPinnedPreview;
+    public string PinnedIconSource => IsVoice ||
+        (Media?.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) ?? false)
+            ? "icon_mic_light.png"
+            : (Media?.ContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ?? false)
+                ? "icon_video_light.png"
+                : IsImage ? "icon_image_light.png" : "icon_file_light.png";
+    public string PinnedPreviewText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Text)) return Text;
+            var media = Media;
+            if (media is null) return string.Empty;
+            if (IsVoice || media.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+                return Loc.T("rs_197", "Голосовое сообщение");
+            if (media.ContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+                return Loc.T("media_type_videos", "Видео");
+            if (media.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                return Loc.T("rs_055", "Изображение");
+            return string.IsNullOrWhiteSpace(media.FileName)
+                ? Loc.T("ui_169", "Файл")
+                : media.FileName;
+        }
+    }
+    public string PinnedAuthorText => IsMine ? Loc.T("rs_028", "Вы") : SenderUsername;
+
     /// <summary>Обычная статичная картинка (не GIF).</summary>
     public bool IsStaticImage => IsImage && !IsAnimatedGif;
 

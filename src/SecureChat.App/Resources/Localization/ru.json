@@ -1515,5 +1515,6 @@
   "share_pick_chat": "Отправить в чат",
   "share_no_contacts": "Сначала добавьте контакт, затем поделитесь файлом.",
   "deeplink_invalid": "Ссылка недействительна или не поддерживается.",
-  "deeplink_chat_unavailable": "Чат или пространство недоступно."
+  "deeplink_chat_unavailable": "Чат или пространство недоступно.",
+  "pinned_show_all": "Показать все"
 }

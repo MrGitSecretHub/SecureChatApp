@@ -1005,23 +1005,106 @@ KeyWaitBanner.IsVisible = false;
 
     private void UpdatePinnedBanner()
     {
-        _pinnedMessage = _messages.FirstOrDefault(item => item.IsPinned);
+        var pinned = _messages
+            .Where(item => item.IsPinned)
+            .OrderByDescending(item => item.SentAtUnixMs)
+            .ToList();
+        _pinnedMessage = pinned.FirstOrDefault();
+        var index = _pinnedMessage is null ? -1 : pinned.FindIndex(item => item.Id == _pinnedMessage.Id);
         PinnedBanner.IsVisible = _pinnedMessage is not null;
+        SpacePinnedShowAllButton.IsVisible = pinned.Count > 1;
 
         if (_pinnedMessage is null)
         {
             PinnedLabel.Text = string.Empty;
             PinnedAuthorLabel.Text = string.Empty;
+            PinnedCountLabel.Text = string.Empty;
+            PinnedPreviewImage.Source = null;
+            PinnedPreviewImage.IsVisible = false;
+            PinnedPreviewIcon.Source = "icon_pin_light.png";
+            PinnedPreviewIcon.IsVisible = true;
         }
         else
         {
-            PinnedLabel.Text = string.IsNullOrEmpty(_pinnedMessage.ReplyToText)
-                ? _pinnedMessage.Text
-                : $"↪ {_pinnedMessage.ReplyToText}";
-            PinnedAuthorLabel.Text = string.Format(Loc.T("uc_070"), _pinnedMessage.Sender);
+            var text = _pinnedMessage.PinnedPreviewText;
+            PinnedLabel.Text = text.Length > 80 ? text[..80] + "…" : text;
+            PinnedAuthorLabel.Text = _pinnedMessage.PinnedAuthorText;
+            PinnedCountLabel.Text = $"{index + 1} / {pinned.Count}";
+            PinnedPreviewImage.Source = _pinnedMessage.PinnedPreviewSource;
+            PinnedPreviewImage.IsVisible = _pinnedMessage.HasPinnedPreview;
+            PinnedPreviewIcon.Source = _pinnedMessage.PinnedIconSource;
+            PinnedPreviewIcon.IsVisible = !_pinnedMessage.HasPinnedPreview;
         }
 
+        RebuildSpacePinnedSegments(pinned, index);
         RefreshPinnedItems();
+    }
+
+    private void RebuildSpacePinnedSegments(
+        IReadOnlyList<SpaceMessageVm> pinned,
+        int activeIndex)
+    {
+        SpacePinnedBarSegments.Children.Clear();
+        if (pinned.Count == 0)
+        {
+            return;
+        }
+
+        var accent = Application.Current?.Resources["Accent"] as Color
+            ?? Color.FromArgb("#F87171");
+        var shown = Math.Min(pinned.Count, 5);
+        var height = pinned.Count <= 4 ? 8d : 5d;
+        for (var i = 0; i < shown; i++)
+        {
+            var segment = new BoxView
+            {
+                WidthRequest = 3,
+                HeightRequest = height,
+                CornerRadius = 2,
+                Color = i == activeIndex ? accent : accent.WithAlpha(0.35f),
+                BindingContext = i
+            };
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += OnSpacePinnedSegmentTapped;
+            segment.GestureRecognizers.Add(tap);
+            SpacePinnedBarSegments.Children.Add(segment);
+        }
+    }
+
+    private void OnSpacePinnedSegmentTapped(object? sender, TappedEventArgs e)
+    {
+        if ((sender as View)?.BindingContext is not int index)
+        {
+            return;
+        }
+
+        var pinned = _messages.Where(item => item.IsPinned).ToList();
+        if (index < 0 || index >= pinned.Count)
+        {
+            return;
+        }
+
+        _pinnedMessage = pinned[index];
+        UpdatePinnedBanner();
+        _ = ScrollToPinnedMessageAsync(pinned[index]);
+    }
+
+    private void OnSpacePinnedShowAllClicked(object? sender, EventArgs e)
+    {
+        PinnedSectionInline.IsVisible = !PinnedSectionInline.IsVisible;
+        RefreshPinnedItems();
+    }
+
+    private void OnSpacePinnedItemTapped(object? sender, TappedEventArgs e)
+    {
+        if ((sender as Element)?.BindingContext is not SpaceMessageVm message)
+        {
+            return;
+        }
+
+        _pinnedMessage = message;
+        UpdatePinnedBanner();
+        _ = ScrollToPinnedMessageAsync(message);
     }
 
     private void RefreshPinnedItems()
@@ -1039,16 +1122,11 @@ KeyWaitBanner.IsVisible = false;
         _currentPinnedIndex = _pinnedItems.Count > 0 ? 0 : -1;
 
         var count = _pinnedItems.Count;
-        var countText = count switch
+        PinnedCountLabelInline.Text = count > 0 ? $"1 / {count}" : string.Empty;
+        if (count == 0)
         {
-            0 => string.Empty,
-            1 => "1-1",
-            2 => "2-2",
-            3 => "3-3",
-            _ => "4+"
-        };
-        PinnedCountLabelInline.Text = countText;
-        PinnedSectionInline.IsVisible = count > 0;
+            PinnedSectionInline.IsVisible = false;
+        }
     }
 
     /// <summary>Событие пространства, пришедшее по TCP вместо SignalR.</summary>
@@ -3874,6 +3952,7 @@ KeyWaitBanner.IsVisible = false;
                 PinnedBanner.IsVisible = false;
                 _pinnedMessage.IsPinned = false;
                 _pinnedMessage = null;
+                UpdatePinnedBanner();
             }
         }
         catch (Exception ex)
