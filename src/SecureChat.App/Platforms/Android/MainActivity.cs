@@ -12,7 +12,7 @@ namespace SecureChat.App;
 [Activity(
     Theme = "@style/Maui.SplashTheme",
     MainLauncher = true,
-    LaunchMode = LaunchMode.SingleTop,
+    LaunchMode = LaunchMode.SingleTask,
     Exported = true,
     SupportsPictureInPicture = true,
     ConfigurationChanges =
@@ -39,6 +39,18 @@ namespace SecureChat.App;
     DataHost = "*",
     DataPathPrefix = "/u/")]
 [IntentFilter(
+    new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "http",
+    DataHost = "*",
+    DataPathPrefix = "/invite/")]
+[IntentFilter(
+    new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "http",
+    DataHost = "*",
+    DataPathPrefix = "/u/")]
+[IntentFilter(
     new[] { Intent.ActionSend },
     Categories = new[] { Intent.CategoryDefault },
     DataMimeTypes = new[] { "video/*", "image/*", "audio/*", "application/*", "text/plain" })]
@@ -60,6 +72,7 @@ public class MainActivity : MauiAppCompatActivity
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
+        SetIntent(intent, null);
         HandleShareIntent(intent);
         HandleDeepLink(intent?.DataString);
         HandleNotificationIntent(intent);
