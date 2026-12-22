@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} Sprachnachrichten",
   "bookmarks_count": "{0} gespeicherte Nachrichten",
   "my_notes": "Meine Notizen",
-  "bookmarks_empty": "Keine gespeicherten Nachrichten."
+  "bookmarks_empty": "Keine gespeicherten Nachrichten.",
+  "call_participants": "Teilnehmer: {0}"
 }

@@ -69,6 +69,26 @@ public partial class CallPage : ContentPage
     private int _acceptRetryCount;
     private IDispatcherTimer? _acceptRetryTimer;
 
+    // Состояние нативного оверлея активного звонка (обновляется из JS uiState).
+    private bool _nativeUiEnabled = true;
+    private bool _callGroup;
+    private bool _callVideo;
+    private bool _callMuted;
+    private bool _callCamOff;
+    private bool _callSpeakerOn = true;
+    private bool _callSpeakerAvailable;
+    private bool _callScreenActive;
+    private bool _callScreenPending;
+    private bool _callScreenAvailable;
+    private bool _callRemoteHasVideo;
+    private bool _callPipActive;
+    private bool _callLocalSpeaking;
+    private bool _callRemoteSpeaking;
+    private long _callConnectedAtMs;
+    private string _callConnectionState = "connecting";
+    private int _callParticipantCount = 2;
+    private bool _reactionPanelBuilt;
+
     internal WebView? CallWebViewControl => _callWebView;
 
     private void StartRinging()
@@ -125,6 +145,12 @@ public partial class CallPage : ContentPage
             : Loc.T("call_outgoing", "Вызов…");
         IncomingActions.IsVisible = isIncoming;
         CancelButtonContainer.IsVisible = !isIncoming;
+        _callGroup = session.IsGroup;
+        _callVideo = session.IsVideo;
+        _callParticipantCount = session.IsGroup ? Math.Max(1, session.Invitees.Count + 1) : 2;
+        _callScreenAvailable = DeviceInfo.Platform == DevicePlatform.Android;
+        BuildNativeReactionPanel();
+        InitializeNativeOverlayTexts();
         if (session.IsGroup)
         {
             var self = _appSession.User;
@@ -300,6 +326,7 @@ public partial class CallPage : ContentPage
 
     private void OnTimeoutTick(object? sender, EventArgs e)
     {
+        UpdateNativeCallTimer();
         if (_accepted || _started || _ended)
         {
             _timeoutTimer?.Stop();
@@ -835,6 +862,182 @@ public partial class CallPage : ContentPage
         }
     }
 
+    private void InitializeNativeOverlayTexts()
+    {
+        var title = _session.IsGroup ? _session.GroupTitle : _session.PeerUsername;
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = _session.IsGroup ? Loc.T("call_group", "Групповой звонок") : _session.PeerUsername;
+        }
+        var initial = string.IsNullOrWhiteSpace(title) ? "?" : title[..1].ToUpperInvariant();
+        NativeNameLabel.Text = title;
+        NativePlaceholderName.Text = title;
+        NativeAvatarLabel.Text = initial;
+        NativePlaceholderAvatar.Text = initial;
+        NativePlaceholderStatus.Text = Loc.T("call_connecting", "Соединение…");
+        NativeStatusLabel.Text = Loc.T("call_connecting", "Соединение…");
+        NativeTimerLabel.Text = "00:00";
+        NativeParticipantsLabel.IsVisible = _callGroup;
+        NativeParticipantsLabel.Text = string.Format(Loc.T("call_participants", "Участники: {0}"), _callParticipantCount);
+    }
+
+    private void BuildNativeReactionPanel()
+    {
+        if (_reactionPanelBuilt)
+        {
+            return;
+        }
+        _reactionPanelBuilt = true;
+        foreach (var emoji in AllowedReactions)
+        {
+            var button = new Button
+            {
+                Text = emoji,
+                FontSize = 19,
+                WidthRequest = 40,
+                HeightRequest = 40,
+                Padding = 0,
+                BackgroundColor = Colors.Transparent,
+                CornerRadius = 20,
+                MinimumWidthRequest = 0,
+                MinimumHeightRequest = 0
+            };
+            button.Clicked += OnNativeReactionClicked;
+            NativeReactionButtons.Children.Add(button);
+        }
+    }
+
+    private void OnNativeReactionButtonClicked(object? sender, EventArgs e) =>
+        NativeReactionPanel.IsVisible = !NativeReactionPanel.IsVisible;
+
+    private async void OnNativeReactionClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { Text: { Length: > 0 } emoji })
+        {
+            return;
+        }
+        NativeReactionPanel.IsVisible = false;
+        await SendWebCommandAsync(new { type = "command", name = "react", emoji });
+    }
+
+    private async void OnNativeCallCommandClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string command } || string.IsNullOrWhiteSpace(command))
+        {
+            return;
+        }
+        NativeReactionPanel.IsVisible = false;
+        await SendWebCommandAsync(new { type = "command", name = command });
+    }
+
+    private static bool TryReadBool(JsonElement root, string name, bool fallback)
+    {
+        return root.TryGetProperty(name, out var element) &&
+               (element.ValueKind == JsonValueKind.True || element.ValueKind == JsonValueKind.False)
+            ? element.GetBoolean()
+            : fallback;
+    }
+
+    private static long TryReadLong(JsonElement root, string name, long fallback)
+    {
+        if (!root.TryGetProperty(name, out var element))
+        {
+            return fallback;
+        }
+        if (element.ValueKind == JsonValueKind.Number && element.TryGetInt64(out var number))
+        {
+            return number;
+        }
+        return fallback;
+    }
+
+    private void ApplyNativeCallState(JsonElement root)
+    {
+        if (!_nativeUiEnabled)
+        {
+            return;
+        }
+
+        _callGroup = TryReadBool(root, "group", _callGroup);
+        _callVideo = TryReadBool(root, "video", _callVideo);
+        _callMuted = TryReadBool(root, "muted", _callMuted);
+        _callCamOff = TryReadBool(root, "camOff", _callCamOff);
+        _callSpeakerOn = TryReadBool(root, "speakerOn", _callSpeakerOn);
+        _callSpeakerAvailable = TryReadBool(root, "speakerAvailable", _callSpeakerAvailable);
+        _callScreenActive = TryReadBool(root, "screenActive", _callScreenActive);
+        _callScreenPending = TryReadBool(root, "screenPending", _callScreenPending);
+        _callScreenAvailable = TryReadBool(root, "screenShareAvailable", _callScreenAvailable);
+        _callRemoteHasVideo = TryReadBool(root, "remoteHasVideo", _callRemoteHasVideo);
+        _callPipActive = TryReadBool(root, "pipActive", _callPipActive);
+        _callLocalSpeaking = TryReadBool(root, "localSpeaking", _callLocalSpeaking);
+        _callRemoteSpeaking = TryReadBool(root, "remoteSpeaking", _callRemoteSpeaking);
+        _callConnectedAtMs = TryReadLong(root, "connectedAt", _callConnectedAtMs);
+        _callParticipantCount = (int)TryReadLong(root, "participantCount", _callParticipantCount);
+        if (root.TryGetProperty("connectionState", out var connection) &&
+            connection.ValueKind == JsonValueKind.String)
+        {
+            _callConnectionState = connection.GetString() ?? _callConnectionState;
+        }
+
+        InCallOverlay.IsVisible = !_ended && !_closed;
+        UpdateNativeCallUi();
+    }
+
+    private void UpdateNativeCallUi()
+    {
+        if (InCallOverlay is null)
+        {
+            return;
+        }
+
+        var status = _callConnectionState switch
+        {
+            "connected" => Loc.T("call_connected", "Соединено"),
+            "disconnected" => Loc.T("call_reconnecting", "Переподключение…"),
+            "failed" => Loc.T("call_failed", "Ошибка звонка."),
+            "closed" => Loc.T("call_end", "Звонок завершён"),
+            _ => Loc.T("call_connecting", "Соединение…")
+        };
+        NativeStatusLabel.Text = status;
+        NativePlaceholderStatus.Text = status;
+        NativePlaceholder.IsVisible = !_callGroup && !_callRemoteHasVideo;
+        NativeParticipantsLabel.IsVisible = _callGroup;
+        NativeParticipantsLabel.Text = string.Format(Loc.T("call_participants", "Участники: {0}"), _callParticipantCount);
+        NativeSpeakerButton.IsVisible = _callSpeakerAvailable;
+        NativeCameraButton.IsVisible = !_callScreenActive;
+        NativeFlipButton.IsVisible = _callVideo && !_callScreenActive;
+        NativeScreenButton.IsVisible = _callVideo && _callScreenAvailable;
+        NativeMuteButton.Opacity = _callMuted ? 0.55 : 1;
+        NativeSpeakerButton.Opacity = _callSpeakerOn ? 1 : 0.55;
+        NativeCameraButton.Opacity = _callVideo && _callCamOff ? 0.55 : 1;
+        NativeScreenButton.Opacity = _callScreenPending ? 0.55 : 1;
+        NativeScreenButton.BackgroundColor = _callScreenActive
+            ? Color.FromArgb("#2563EB")
+            : Color.FromArgb("#33FFFFFF");
+        NativePlaceholder.Opacity = _callRemoteSpeaking ? 0.88 : 1;
+        UpdateNativeCallTimer();
+    }
+
+    private void UpdateNativeCallTimer()
+    {
+        if (NativeTimerLabel is null)
+        {
+            return;
+        }
+
+        if (_callConnectedAtMs <= 0)
+        {
+            NativeTimerLabel.Text = "00:00";
+            return;
+        }
+
+        var seconds = Math.Max(0, (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _callConnectedAtMs) / 1000);
+        var total = (int)Math.Min(seconds, int.MaxValue);
+        NativeTimerLabel.Text = total >= 3600
+            ? $"{total / 3600}:{(total / 60) % 60:00}:{total % 60:00}"
+            : $"{total / 60:00}:{total % 60:00}";
+    }
+
     private async Task StartWebRtcAsync(bool isCaller)
     {
         if (_started || _closed)
@@ -898,6 +1101,9 @@ public partial class CallPage : ContentPage
                 };
                 RootGrid.Children.Insert(0, _callWebView);
                 PreCallPanel.IsVisible = false;
+                InCallOverlay.IsVisible = _nativeUiEnabled;
+                InitializeNativeOverlayTexts();
+                UpdateNativeCallUi();
             });
 
             await EnsureWebViewPreparedAsync();
@@ -923,6 +1129,8 @@ public partial class CallPage : ContentPage
             {
                 type = "init",
                 video = _session.IsVideo,
+                nativeUi = _nativeUiEnabled,
+                nativeScreenShare = DeviceInfo.Platform == DevicePlatform.Android,
                 isCaller,
                 peerName = _session.PeerUsername,
                 speakerAvailable = DeviceInfo.Platform == DevicePlatform.Android,
@@ -1036,6 +1244,9 @@ public partial class CallPage : ContentPage
                 };
                 RootGrid.Children.Insert(0, _callWebView);
                 PreCallPanel.IsVisible = false;
+                InCallOverlay.IsVisible = _nativeUiEnabled;
+                InitializeNativeOverlayTexts();
+                UpdateNativeCallUi();
             });
 
             await EnsureWebViewPreparedAsync();
@@ -1060,6 +1271,8 @@ public partial class CallPage : ContentPage
             {
                 type = "initGroup",
                 video = _session.IsVideo,
+                nativeUi = _nativeUiEnabled,
+                nativeScreenShare = DeviceInfo.Platform == DevicePlatform.Android,
                 selfId = self?.Id ?? string.Empty,
                 selfName = self?.Username ?? _session.PeerUsername,
                 groupTitle = _session.GroupTitle,
@@ -1113,6 +1326,34 @@ public partial class CallPage : ContentPage
                 case "ready":
                     _webReady.TrySetResult(true);
                     break;
+
+                case "uiState":
+                    ApplyNativeCallState(root);
+                    break;
+
+                case "screenFrameAck":
+                    AckNativeScreenShare();
+                    break;
+
+                case "screenShare":
+                {
+                    var action = root.TryGetProperty("action", out var actionElement)
+                        ? actionElement.GetString()
+                        : null;
+                    if (string.Equals(action, "start", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var started = await StartNativeScreenShareAsync();
+                        if (!started)
+                        {
+                            await SendWebCommandAsync(new { type = "screenShareError" });
+                        }
+                    }
+                    else
+                    {
+                        StopNativeScreenShare();
+                    }
+                    break;
+                }
 
                 case "localDescription":
                 {
@@ -1362,6 +1603,8 @@ public partial class CallPage : ContentPage
         PreCallPanel.IsVisible = true;
         IncomingActions.IsVisible = false;
         CancelButtonContainer.IsVisible = false;
+        InCallOverlay.IsVisible = false;
+        NativeReactionPanel.IsVisible = false;
         if (_callWebView is not null)
         {
             _callWebView.IsVisible = false;
@@ -1439,6 +1682,16 @@ public partial class CallPage : ContentPage
             ExitCallPip();
         }
 
+        try
+        {
+            StopNativeScreenShare();
+        }
+        catch
+        {
+            // Проекция уже остановлена.
+        }
+        InCallOverlay.IsVisible = false;
+        NativeReactionPanel.IsVisible = false;
         ResetCallAudioRouting();
         if (_webViewPrepared)
         {
@@ -1489,6 +1742,21 @@ public partial class CallPage : ContentPage
     private partial void ResetCallAudioRouting();
     private partial bool EnterCallPip();
     private partial bool ExitCallPip();
+    private partial Task<bool> StartNativeScreenShareAsync();
+    private partial void StopNativeScreenShare();
+    private partial void AckNativeScreenShare();
+
+    internal void NotifyNativeScreenReady(int width, int height) =>
+        MainThread.BeginInvokeOnMainThread(() =>
+            _ = SendWebCommandAsync(new { type = "screenShareReady", width, height }));
+
+    internal void NotifyNativeScreenStopped() =>
+        MainThread.BeginInvokeOnMainThread(() =>
+            _ = SendWebCommandAsync(new { type = "screenShareStopped" }));
+
+    internal void NotifyNativeScreenError() =>
+        MainThread.BeginInvokeOnMainThread(() =>
+            _ = SendWebCommandAsync(new { type = "screenShareError" }));
 }
 
 public static class CallPermissions

@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} messages vocaux",
   "bookmarks_count": "{0} messages enregistrés",
   "my_notes": "Mes notes",
-  "bookmarks_empty": "Aucun message enregistré."
+  "bookmarks_empty": "Aucun message enregistré.",
+  "call_participants": "Participants : {0}"
 }

@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} 条语音消息",
   "bookmarks_count": "{0} 条已保存消息",
   "my_notes": "我的笔记",
-  "bookmarks_empty": "没有已保存的消息。"
+  "bookmarks_empty": "没有已保存的消息。",
+  "call_participants": "参与者：{0}"
 }

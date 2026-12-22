@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} mensajes de voz",
   "bookmarks_count": "{0} mensajes guardados",
   "my_notes": "Mis notas",
-  "bookmarks_empty": "No hay mensajes guardados."
+  "bookmarks_empty": "No hay mensajes guardados.",
+  "call_participants": "Participantes: {0}"
 }

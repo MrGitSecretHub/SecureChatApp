@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} sesli mesaj",
   "bookmarks_count": "{0} kaydedilmiş mesaj",
   "my_notes": "Notlarım",
-  "bookmarks_empty": "Kaydedilmiş mesaj yok."
+  "bookmarks_empty": "Kaydedilmiş mesaj yok.",
+  "call_participants": "Katılımcılar: {0}"
 }

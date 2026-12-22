@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} رسائل صوتية",
   "bookmarks_count": "{0} رسائل محفوظة",
   "my_notes": "ملاحظاتي",
-  "bookmarks_empty": "لا توجد رسائل محفوظة."
+  "bookmarks_empty": "لا توجد رسائل محفوظة.",
+  "call_participants": "المشاركون: {0}"
 }

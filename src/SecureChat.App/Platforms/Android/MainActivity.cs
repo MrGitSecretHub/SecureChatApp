@@ -273,5 +273,9 @@ public class MainActivity : MauiAppCompatActivity
         {
             VoiceTranscriberAndroid.Complete(resultCode, data);
         }
+        else if (requestCode == AndroidScreenShare.RequestCode)
+        {
+            AndroidScreenShare.Complete(resultCode, data);
+        }
     }
 }

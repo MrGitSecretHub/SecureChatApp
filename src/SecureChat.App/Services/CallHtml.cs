@@ -102,6 +102,8 @@ public static class CallHtml
   #placeholder.speaking #avatar { box-shadow: 0 0 0 4px #22C55E, 0 0 34px rgba(34,197,94,.5); }
   #muteBtn.speaking .circle { box-shadow: 0 0 0 2px #22C55E, 0 0 12px rgba(34,197,94,.6); }
   audio { display: none; }
+body.native-ui #topbar, body.native-ui #controls, body.native-ui #placeholder, body.native-ui #reactionPanel, body.native-ui #shade-top, body.native-ui #shade-bottom, body.native-ui #groupIcon { display: none !important; }
+body.native-ui { background: #000 !important; }
 </style>
 </head>
 <body>
@@ -210,7 +212,16 @@ public static class CallHtml
 
   let screenStream = null;
   let screenActive = false;
-  const canScreenShare = !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+  let nativeUi = false;
+  let nativeScreenShare = false;
+  let nativeScreenPending = false;
+  let nativeScreenCanvas = null;
+  let nativeScreenCtx = null;
+  let nativeScreenImage = null;
+  let nativeScreenTrack = null;
+  let lastUiState = '';
+  const hasGetDisplayMedia = !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+  function canScreenShareNow() { return hasGetDisplayMedia || nativeScreenShare; }
 
   const $ = (id) => document.getElementById(id);
 
@@ -223,6 +234,34 @@ public static class CallHtml
         window.SecureChatCall.postMessage(text);
       }
     } catch (e) { }
+  }
+
+  function sendUiState(force) {
+    if (!nativeUi) return;
+    const state = {
+      type: 'uiState',
+      group: false,
+      video: videoCall,
+      muted: muted,
+      camOff: camOff,
+      speakerOn: speakerOn,
+      speakerAvailable: speakerAvailable,
+      screenActive: screenActive,
+      screenPending: nativeScreenPending,
+      screenShare: nativeScreenShare,
+      screenShareAvailable: canScreenShareNow(),
+      remoteHasVideo: remoteHasVideo,
+      pipActive: pipActive,
+      connectedAt: connectedAt,
+      localSpeaking: localSpeaking,
+      remoteSpeaking: remoteSpeaking,
+      connectionState: pc ? pc.connectionState : 'new',
+      participantCount: 2
+    };
+    const signature = JSON.stringify(state);
+    if (!force && signature === lastUiState) return;
+    lastUiState = signature;
+    sendToApp(state);
   }
 
   function setStatus(text) {
@@ -270,7 +309,7 @@ public static class CallHtml
     flip.title = labels.flip || 'Flip camera';
 
     const screen = $('screenBtn');
-    screen.style.display = videoCall && canScreenShare ? '' : 'none';
+    screen.style.display = videoCall && canScreenShareNow() ? '' : 'none';
     screen.classList.toggle('active', screenActive);
     screen.title = screenActive ? (labels.screenStop || 'Stop sharing') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
@@ -292,6 +331,7 @@ public static class CallHtml
       $('remote').style.display = 'none';
     }
     applySpeakingUi();
+    sendUiState();
   }
 
   function updateTimer() {
@@ -308,6 +348,7 @@ public static class CallHtml
     $('timer').style.display = '';
     updateTimer();
     timerHandle = setInterval(updateTimer, 1000);
+    sendUiState(true);
   }
 
   function stopTimer() {
@@ -403,6 +444,7 @@ public static class CallHtml
     $('avatarSmall').classList.toggle('speaking', remoteSpeaking);
     $('local').classList.toggle('speaking', localSpeaking && !muted);
     $('muteBtn').classList.toggle('speaking', localSpeaking && !muted);
+    sendUiState();
   }
 
   function updateSpeaking() {
@@ -551,6 +593,10 @@ public static class CallHtml
 
     if (msg.type === 'init') {
       config = msg;
+      nativeUi = !!msg.nativeUi;
+      nativeScreenShare = !!msg.nativeScreenShare;
+      nativeScreenPending = false;
+      document.body.classList.toggle('native-ui', nativeUi);
       videoCall = !!msg.video;
       labels = msg.labels || {};
       speakerAvailable = !!msg.speakerAvailable;
@@ -572,6 +618,41 @@ public static class CallHtml
       $('avatarSmall').textContent = initial;
       applyLabels();
       await start();
+      return;
+    }
+
+    if (msg.type === 'command') {
+      ensureAudioContext();
+      const name = msg.name || '';
+      const btnId = name === 'mute' ? 'muteBtn'
+        : name === 'speaker' ? 'speakerBtn'
+        : name === 'camera' ? 'camBtn'
+        : name === 'flip' ? 'flipBtn'
+        : name === 'screenShare' ? 'screenBtn'
+        : name === 'reaction' ? 'reactionBtn'
+        : name === 'pip' ? 'pipBtn'
+        : name === 'hangup' ? 'endBtn' : '';
+      if (btnId) { const el = $(btnId); if (el) el.click(); }
+      if (name === 'react' && msg.emoji) {
+        const btn = document.querySelector('.react-btn[data-emoji="' + String(msg.emoji).replace(/"/g, '') + '"]');
+        if (btn) btn.click();
+      }
+      return;
+    }
+
+    if (msg.type === 'screenShareReady') {
+      await beginNativeScreenShare(msg.width, msg.height);
+      return;
+    }
+
+    if (msg.type === 'screenShareError') {
+      nativeScreenPending = false;
+      updateControls();
+      return;
+    }
+
+    if (msg.type === 'screenShareStopped') {
+      await stopScreenShare(false);
       return;
     }
 
@@ -662,7 +743,13 @@ public static class CallHtml
   }
 
   async function startScreenShare() {
-    if (!videoCall || screenActive || !canScreenShare || !pc) return;
+    if (!videoCall || screenActive || nativeScreenPending || !canScreenShareNow() || !pc) return;
+    if (nativeScreenShare) {
+      nativeScreenPending = true;
+      updateControls();
+      sendToApp({ type: 'screenShare', action: 'start' });
+      return;
+    }
     try {
       screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       const screenTrack = screenStream.getVideoTracks()[0];
@@ -690,11 +777,86 @@ public static class CallHtml
     }
   }
 
-  async function stopScreenShare() {
-    if (!screenActive) return;
+  async function beginNativeScreenShare(width, height) {
+    if (!nativeScreenShare || !pc || screenActive) { sendToApp({ type: 'screenShareError' }); return; }
+    try {
+      const w = Math.max(160, Math.floor(width) || 720);
+      const h = Math.max(120, Math.floor(height) || 720);
+      nativeScreenCanvas = nativeScreenCanvas || document.createElement('canvas');
+      nativeScreenCanvas.width = w;
+      nativeScreenCanvas.height = h;
+      nativeScreenCanvas.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0.01;pointer-events:none;';
+      if (!nativeScreenCanvas.parentNode) document.body.appendChild(nativeScreenCanvas);
+      nativeScreenCtx = nativeScreenCanvas.getContext('2d', { alpha: false });
+      screenStream = nativeScreenCanvas.captureStream(0);
+      const screenTrack = screenStream.getVideoTracks()[0];
+      if (screenTrack.contentHint !== undefined) screenTrack.contentHint = 'detail';
+      nativeScreenTrack = screenTrack;
+      const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video')
+        || pc.getSenders().find(s => s.track === null);
+      if (sender) {
+        await sender.replaceTrack(screenTrack);
+      } else {
+        pc.addTrack(screenTrack, screenStream);
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendToApp({
+          type: 'localDescription',
+          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+        });
+      }
+      screenActive = true;
+      nativeScreenPending = false;
+      updateControls();
+      sendUiState(true);
+    } catch (err) {
+      screenActive = false;
+      nativeScreenPending = false;
+      nativeScreenCanvas = null;
+      nativeScreenCtx = null;
+      nativeScreenTrack = null;
+      try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
+      screenStream = null;
+      sendToApp({ type: 'screenShareError' });
+      updateControls();
+    }
+  }
+
+  window.__scNativeScreenFrame = function (b64, w, h) {
+    if (!nativeScreenCanvas || !nativeScreenCtx || !nativeScreenTrack) {
+      sendToApp({ type: 'screenFrameAck' });
+      return;
+    }
+    if (nativeScreenCanvas.width !== w || nativeScreenCanvas.height !== h) {
+      nativeScreenCanvas.width = w;
+      nativeScreenCanvas.height = h;
+    }
+    const img = nativeScreenImage || (nativeScreenImage = new Image());
+    img.onload = function () {
+      try {
+        nativeScreenCtx.drawImage(img, 0, 0, nativeScreenCanvas.width, nativeScreenCanvas.height);
+        if (nativeScreenTrack.requestFrame) nativeScreenTrack.requestFrame();
+      } catch (e) { }
+      sendToApp({ type: 'screenFrameAck' });
+    };
+    img.onerror = function () { sendToApp({ type: 'screenFrameAck' }); };
+    img.src = 'data:image/jpeg;base64,' + b64;
+  };
+
+  async function stopScreenShare(notifyNative) {
+    if (!screenActive && !nativeScreenPending) return;
+    const wasNative = nativeScreenShare;
     screenActive = false;
+    nativeScreenPending = false;
+    if (wasNative && notifyNative !== false) {
+      sendToApp({ type: 'screenShare', action: 'stop' });
+    }
     try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
     screenStream = null;
+    nativeScreenTrack = null;
+    nativeScreenCanvas = null;
+    nativeScreenCtx = null;
+    nativeScreenImage = null;
     const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
     if (pc && cameraTrack) {
       const sender = pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
@@ -714,6 +876,11 @@ public static class CallHtml
     } catch (e) { }
     screenStream = null;
     screenActive = false;
+    nativeScreenPending = false;
+    nativeScreenTrack = null;
+    nativeScreenCanvas = null;
+    nativeScreenCtx = null;
+    nativeScreenImage = null;
     try {
       if (pc) {
         pc.ontrack = null;
@@ -778,7 +945,7 @@ public static class CallHtml
   });
 
   $('screenBtn').addEventListener('click', async () => {
-    if (screenActive) await stopScreenShare();
+    if (screenActive || nativeScreenPending) await stopScreenShare();
     else await startScreenShare();
   });
 
@@ -915,6 +1082,8 @@ public static class CallHtml
     14% { opacity: 1; transform: translateY(0) scale(1.15); }
     100% { opacity: 0; transform: translateY(-200px) scale(1.02); }
   }
+body.native-ui #topbar, body.native-ui #controls, body.native-ui #placeholder, body.native-ui #reactionPanel, body.native-ui #shade-top, body.native-ui #shade-bottom, body.native-ui #groupIcon { display: none !important; }
+body.native-ui { background: #000 !important; }
 </style>
 </head>
 <body>
@@ -997,6 +1166,16 @@ public static class CallHtml
   let pipActive = false;
   let screenStream = null;
   let screenActive = false;
+  let nativeUi = false;
+  let nativeScreenShare = false;
+  let nativeScreenPending = false;
+  let nativeScreenCanvas = null;
+  let nativeScreenCtx = null;
+  let nativeScreenImage = null;
+  let nativeScreenTrack = null;
+  let lastUiState = '';
+  const hasGetDisplayMedia = !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
+  function canScreenShareNow() { return hasGetDisplayMedia || nativeScreenShare; }
   let started = false;
   let connectedAt = 0;
   let timerHandle = null;
@@ -1011,14 +1190,44 @@ public static class CallHtml
   const SPEAK_OFF = 0.008;
   const SPEAK_HOLD_MS = 500;
 
-  const canScreenShare = !!(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function');
-
   function sendToApp(obj) {
     try {
       const text = JSON.stringify(obj);
       if (window.chrome && window.chrome.webview) window.chrome.webview.postMessage(text);
       else if (window.SecureChatCall && window.SecureChatCall.postMessage) window.SecureChatCall.postMessage(text);
     } catch (e) { }
+  }
+
+  function sendUiState(force) {
+    if (!nativeUi) return;
+    let anyRemoteSpeaking = false;
+    for (const peer of peerMap.values()) {
+      if (peer.speaking) { anyRemoteSpeaking = true; break; }
+    }
+    const state = {
+      type: 'uiState',
+      group: true,
+      video: videoCall,
+      muted: muted,
+      camOff: camOff,
+      speakerOn: speakerOn,
+      speakerAvailable: speakerAvailable,
+      screenActive: screenActive,
+      screenPending: nativeScreenPending,
+      screenShare: nativeScreenShare,
+      screenShareAvailable: canScreenShareNow(),
+      remoteHasVideo: true,
+      pipActive: pipActive,
+      connectedAt: connectedAt,
+      localSpeaking: localSpeaking,
+      remoteSpeaking: anyRemoteSpeaking,
+      connectionState: peerMap.size ? (Array.from(peerMap.values()).some(p => p.pc && p.pc.connectionState === 'connected') ? 'connected' : 'connecting') : 'connecting',
+      participantCount: peerMap.size + 1
+    };
+    const signature = JSON.stringify(state);
+    if (!force && signature === lastUiState) return;
+    lastUiState = signature;
+    sendToApp(state);
   }
 
   function sendGroupSignal(to, payload) {
@@ -1031,6 +1240,7 @@ public static class CallHtml
 
   function updateCount() {
     $('count').textContent = '👥 ' + (peerMap.size + 1);
+    sendUiState();
   }
 
   function setLabel(id, text) {
@@ -1070,7 +1280,7 @@ public static class CallHtml
     flip.title = labels.flip || 'Flip camera';
 
     const screen = $('screenBtn');
-    screen.style.display = videoCall && canScreenShare ? '' : 'none';
+    screen.style.display = videoCall && canScreenShareNow() ? '' : 'none';
     screen.classList.toggle('active', screenActive);
     screen.title = screenActive ? (labels.screenStop || 'Stop share') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
@@ -1088,6 +1298,7 @@ public static class CallHtml
       localVideo.style.transform = screenActive || facing === 'environment' ? 'none' : 'scaleX(-1)';
     }
     if (localTile) localTile.classList.toggle('speaking', localSpeaking && !muted);
+    sendUiState();
   }
 
   function updateConnectionStatus() {
@@ -1106,6 +1317,7 @@ public static class CallHtml
     } else {
       setStatus(labels.connecting || 'Соединение…');
     }
+    sendUiState();
   }
 
   function updateTimer() {
@@ -1122,6 +1334,7 @@ public static class CallHtml
     $('timer').style.display = '';
     updateTimer();
     timerHandle = setInterval(updateTimer, 1000);
+    sendUiState(true);
   }
 
   function stopTimer() {
@@ -1240,6 +1453,7 @@ public static class CallHtml
         if (peer.tile) peer.tile.classList.toggle('speaking', peer.speaking);
       }
     }
+    sendUiState();
   }
 
   function startSpeakingLoop() {
@@ -1450,7 +1664,13 @@ public static class CallHtml
   }
 
   async function startScreenShare() {
-    if (!videoCall || screenActive || !canScreenShare) return;
+    if (!videoCall || screenActive || nativeScreenPending || !canScreenShareNow()) return;
+    if (nativeScreenShare) {
+      nativeScreenPending = true;
+      updateControls();
+      sendToApp({ type: 'screenShare', action: 'start' });
+      return;
+    }
     try {
       screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       const screenTrack = screenStream.getVideoTracks()[0];
@@ -1473,18 +1693,89 @@ public static class CallHtml
     }
   }
 
-  async function stopScreenShare() {
-    if (!screenActive) return;
+  async function beginNativeScreenShare(width, height) {
+    if (!nativeScreenShare || screenActive) { sendToApp({ type: 'screenShareError' }); return; }
+    try {
+      const w = Math.max(160, Math.floor(width) || 720);
+      const h = Math.max(120, Math.floor(height) || 720);
+      nativeScreenCanvas = nativeScreenCanvas || document.createElement('canvas');
+      nativeScreenCanvas.width = w;
+      nativeScreenCanvas.height = h;
+      nativeScreenCanvas.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0.01;pointer-events:none;';
+      if (!nativeScreenCanvas.parentNode) document.body.appendChild(nativeScreenCanvas);
+      nativeScreenCtx = nativeScreenCanvas.getContext('2d', { alpha: false });
+      screenStream = nativeScreenCanvas.captureStream(0);
+      const screenTrack = screenStream.getVideoTracks()[0];
+      if (screenTrack.contentHint !== undefined) screenTrack.contentHint = 'detail';
+      nativeScreenTrack = screenTrack;
+      for (const peer of peerMap.values()) {
+        const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
+          || peer.pc.getSenders().find(s => s.track === null);
+        if (sender) await sender.replaceTrack(screenTrack);
+      }
+      screenActive = true;
+      nativeScreenPending = false;
+      if (localVideo) {
+        localVideo.srcObject = screenStream;
+        localVideo.style.transform = 'none';
+      }
+      updateControls();
+      sendUiState(true);
+    } catch (err) {
+      screenActive = false;
+      nativeScreenPending = false;
+      nativeScreenCanvas = null;
+      nativeScreenCtx = null;
+      nativeScreenTrack = null;
+      try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
+      screenStream = null;
+      sendToApp({ type: 'screenShareError' });
+      updateControls();
+    }
+  }
+
+  window.__scNativeScreenFrame = function (b64, w, h) {
+    if (!nativeScreenCanvas || !nativeScreenCtx || !nativeScreenTrack) {
+      sendToApp({ type: 'screenFrameAck' });
+      return;
+    }
+    if (nativeScreenCanvas.width !== w || nativeScreenCanvas.height !== h) {
+      nativeScreenCanvas.width = w;
+      nativeScreenCanvas.height = h;
+    }
+    const img = nativeScreenImage || (nativeScreenImage = new Image());
+    img.onload = function () {
+      try {
+        nativeScreenCtx.drawImage(img, 0, 0, nativeScreenCanvas.width, nativeScreenCanvas.height);
+        if (nativeScreenTrack.requestFrame) nativeScreenTrack.requestFrame();
+      } catch (e) { }
+      sendToApp({ type: 'screenFrameAck' });
+    };
+    img.onerror = function () { sendToApp({ type: 'screenFrameAck' }); };
+    img.src = 'data:image/jpeg;base64,' + b64;
+  };
+
+  async function stopScreenShare(notifyNative) {
+    if (!screenActive && !nativeScreenPending) return;
+    const wasNative = nativeScreenShare;
     screenActive = false;
+    nativeScreenPending = false;
+    if (wasNative && notifyNative !== false) {
+      sendToApp({ type: 'screenShare', action: 'stop' });
+    }
     try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
     screenStream = null;
+    nativeScreenTrack = null;
+    nativeScreenCanvas = null;
+    nativeScreenCtx = null;
+    nativeScreenImage = null;
     const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
     for (const peer of peerMap.values()) {
       const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
       if (sender && cameraTrack) await sender.replaceTrack(cameraTrack);
     }
     if (localVideo) localVideo.srcObject = localStream;
-    applyLabels();
+    updateControls();
   }
 
   function showReaction(emoji) {
@@ -1501,6 +1792,11 @@ public static class CallHtml
   function closeAllMedia() {
     stopTimer();
     stopSpeakingLoop();
+    nativeScreenPending = false;
+    nativeScreenTrack = null;
+    nativeScreenCanvas = null;
+    nativeScreenCtx = null;
+    nativeScreenImage = null;
     try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
     for (const id of Array.from(peerMap.keys())) removePeer(id);
     try { localStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
@@ -1517,6 +1813,10 @@ public static class CallHtml
 
     if (msg.type === 'initGroup') {
       config = msg;
+      nativeUi = !!msg.nativeUi;
+      nativeScreenShare = !!msg.nativeScreenShare;
+      nativeScreenPending = false;
+      document.body.classList.toggle('native-ui', nativeUi);
       videoCall = !!msg.video;
       labels = msg.labels || {};
       selfId = msg.selfId || '';
@@ -1556,6 +1856,41 @@ public static class CallHtml
 
     if (!config || !started) {
       pending.push(msg);
+      return;
+    }
+
+    if (msg.type === 'command') {
+      ensureAudioContext();
+      const name = msg.name || '';
+      const btnId = name === 'mute' ? 'muteBtn'
+        : name === 'speaker' ? 'speakerBtn'
+        : name === 'camera' ? 'camBtn'
+        : name === 'flip' ? 'flipBtn'
+        : name === 'screenShare' ? 'screenBtn'
+        : name === 'reaction' ? 'reactionBtn'
+        : name === 'pip' ? 'pipBtn'
+        : name === 'hangup' ? 'endBtn' : '';
+      if (btnId) { const el = $(btnId); if (el) el.click(); }
+      if (name === 'react' && msg.emoji) {
+        const btn = document.querySelector('.react-btn[data-emoji="' + String(msg.emoji).replace(/"/g, '') + '"]');
+        if (btn) btn.click();
+      }
+      return;
+    }
+
+    if (msg.type === 'screenShareReady') {
+      await beginNativeScreenShare(msg.width, msg.height);
+      return;
+    }
+
+    if (msg.type === 'screenShareError') {
+      nativeScreenPending = false;
+      updateControls();
+      return;
+    }
+
+    if (msg.type === 'screenShareStopped') {
+      await stopScreenShare(false);
       return;
     }
 
@@ -1692,7 +2027,7 @@ public static class CallHtml
   });
 
   $('screenBtn').addEventListener('click', async () => {
-    if (screenActive) await stopScreenShare();
+    if (screenActive || nativeScreenPending) await stopScreenShare();
     else await startScreenShare();
   });
 

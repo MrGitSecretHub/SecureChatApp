@@ -1,4 +1,5 @@
-﻿using Microsoft.UI.Windowing;
+﻿using System.Text.Json;
+using Microsoft.UI.Windowing;
 using Microsoft.Web.WebView2.Core;
 using Windows.Graphics;
 
@@ -9,6 +10,17 @@ public partial class CallPage
     private CoreWebView2? _windowsCore;
     private AppWindowPresenter? _previousPresenter;
     private SizeInt32 _previousWindowSize;
+
+    // На Windows демонстрация экрана идёт через WebRTC getDisplayMedia, нативный захват не нужен.
+    private partial Task<bool> StartNativeScreenShareAsync() => Task.FromResult(false);
+
+    private partial void StopNativeScreenShare()
+    {
+    }
+
+    private partial void AckNativeScreenShare()
+    {
+    }
 
     private partial async Task PrepareWebViewPlatformAsync()
     {
@@ -64,15 +76,36 @@ public partial class CallPage
     }
 
     private partial Task SendWebCommandRawAsync(string json) =>
-        MainThread.InvokeOnMainThreadAsync(() =>
+        MainThread.InvokeOnMainThreadAsync(async () =>
         {
             try
             {
-                _windowsCore?.PostWebMessageAsJson(json);
+                var core = _windowsCore;
+                if (core is null)
+                {
+                    return;
+                }
+
+                // getDisplayMedia в WebView2 требует пользовательского жеста:
+                // нативную кнопку «Экран» выполняем через DevTools с userGesture=true.
+                if (json.Contains("\"name\":\"screenShare\"", StringComparison.Ordinal))
+                {
+                    var expression = $"window.callBridge && window.callBridge({json})";
+                    var parameters = JsonSerializer.Serialize(new
+                    {
+                        expression,
+                        userGesture = true,
+                        awaitPromise = false
+                    });
+                    await core.CallDevToolsProtocolMethodAsync("Runtime.evaluate", parameters);
+                    return;
+                }
+
+                core.PostWebMessageAsJson(json);
             }
             catch
             {
-                // WebView2 уже закрыт.
+                // WebView2 уже закрыт или команда недоступна.
             }
         });
 

@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} голосовых сообщений",
   "bookmarks_count": "{0} сохранённых сообщений",
   "my_notes": "Мои заметки",
-  "bookmarks_empty": "Нет сохранённых сообщений."
+  "bookmarks_empty": "Нет сохранённых сообщений.",
+  "call_participants": "Участники: {0}"
 }

@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} mensagens de voz",
   "bookmarks_count": "{0} mensagens salvas",
   "my_notes": "Minhas notas",
-  "bookmarks_empty": "Nenhuma mensagem salva."
+  "bookmarks_empty": "Nenhuma mensagem salva.",
+  "call_participants": "Participantes: {0}"
 }

@@ -1,10 +1,55 @@
-﻿using Android.Webkit;
+﻿using System.Globalization;
+using Android.Webkit;
 using Java.Interop;
+using SecureChat.App.Services;
 
 namespace SecureChat.App.Pages;
 
 public partial class CallPage
 {
+    private partial Task<bool> StartNativeScreenShareAsync() => AndroidScreenShare.StartAsync(this);
+
+    private partial void StopNativeScreenShare() => AndroidScreenShare.Stop(this);
+
+    private partial void AckNativeScreenShare() => AndroidScreenShare.Ack(this);
+
+    /// <summary>Отправляет JPEG-кадр (base64) в JS; backpressure снимается только по ack из JS.</summary>
+    internal void SendNativeScreenFrame(string base64Jpeg, int width, int height)
+    {
+        if (string.IsNullOrEmpty(base64Jpeg))
+        {
+            return;
+        }
+
+        // base64 состоит только из A-Za-z0-9+/=, поэтому безопасен в одинарных кавычках.
+        var js = "window.__scNativeScreenFrame&&window.__scNativeScreenFrame('"
+            + base64Jpeg
+            + "',"
+            + width.ToString(CultureInfo.InvariantCulture)
+            + ","
+            + height.ToString(CultureInfo.InvariantCulture)
+            + ");";
+
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            try
+            {
+                if (CallWebViewControl?.Handler?.PlatformView is Android.Webkit.WebView webView)
+                {
+                    webView.EvaluateJavascript(js, null);
+                    return;
+                }
+            }
+            catch
+            {
+                // WebView уже уничтожен — ниже освобождаем backpressure.
+            }
+
+            // Кадр не доставлен: не держим «один кадр в полёте» вечно.
+            AndroidScreenShare.Ack(this);
+        });
+    }
+
     private partial Task PrepareWebViewPlatformAsync() =>
         MainThread.InvokeOnMainThreadAsync(async () =>
         {
@@ -47,6 +92,15 @@ public partial class CallPage
 
     private partial void CleanupWebViewPlatform()
     {
+        try
+        {
+            StopNativeScreenShare();
+        }
+        catch
+        {
+            // Захват экрана уже остановлен.
+        }
+
         try
         {
             if (CallWebViewControl?.Handler?.PlatformView is Android.Webkit.WebView webView)

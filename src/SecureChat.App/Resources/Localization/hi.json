@@ -1523,5 +1523,6 @@
   "profile_voice_count": "{0} वॉइस मैसेज",
   "bookmarks_count": "{0} सहेजे गए संदेश",
   "my_notes": "मेरे नोट्स",
-  "bookmarks_empty": "कोई सहेजा गया संदेश नहीं।"
+  "bookmarks_empty": "कोई सहेजा गया संदेश नहीं।",
+  "call_participants": "प्रतिभागी: {0}"
 }

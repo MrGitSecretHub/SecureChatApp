@@ -134,5 +134,182 @@
                        HorizontalTextAlignment="Center" />
             </VerticalStackLayout>
         </VerticalStackLayout>
+
+        <!-- Нативные элементы управления активным звонком поверх видеоповерхности WebView -->
+        <Grid x:Name="InCallOverlay"
+              IsVisible="False"
+              RowDefinitions="Auto,*,Auto"
+              BackgroundColor="Transparent">
+            <Grid Grid.Row="0"
+                  ColumnDefinitions="Auto,*,Auto"
+                  ColumnSpacing="10"
+                  Padding="14,10,14,10"
+                  BackgroundColor="#660B1220">
+                <Border Grid.Column="0"
+                        WidthRequest="38"
+                        HeightRequest="38"
+                        BackgroundColor="{DynamicResource Accent}"
+                        StrokeThickness="0"
+                        VerticalOptions="Center">
+                    <Border.StrokeShape>
+                        <Ellipse />
+                    </Border.StrokeShape>
+                    <Label x:Name="NativeAvatarLabel"
+                           FontSize="16"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource AccentText}"
+                           HorizontalTextAlignment="Center"
+                           VerticalTextAlignment="Center" />
+                </Border>
+                <VerticalStackLayout Grid.Column="1" Spacing="0" VerticalOptions="Center">
+                    <Label x:Name="NativeNameLabel"
+                           FontSize="15"
+                           FontAttributes="Bold"
+                           TextColor="White"
+                           LineBreakMode="TailTruncation"
+                           MaxLines="1" />
+                    <Label x:Name="NativeStatusLabel"
+                           FontSize="11"
+                           TextColor="#CCFFFFFF"
+                           LineBreakMode="TailTruncation"
+                           MaxLines="1" />
+                </VerticalStackLayout>
+                <VerticalStackLayout Grid.Column="2" Spacing="0" VerticalOptions="Center">
+                    <Label x:Name="NativeTimerLabel"
+                           FontSize="13"
+                           FontAttributes="Bold"
+                           TextColor="White"
+                           HorizontalTextAlignment="End" />
+                    <Label x:Name="NativeParticipantsLabel"
+                           FontSize="10"
+                           TextColor="#B3FFFFFF"
+                           HorizontalTextAlignment="End"
+                           IsVisible="False" />
+                </VerticalStackLayout>
+            </Grid>
+
+            <VerticalStackLayout Grid.Row="1"
+                                 x:Name="NativePlaceholder"
+                                 VerticalOptions="Center"
+                                 HorizontalOptions="Center"
+                                 Spacing="10"
+                                 Margin="24,0,24,0">
+                <Border WidthRequest="112"
+                        HeightRequest="112"
+                        BackgroundColor="{DynamicResource Accent}"
+                        StrokeThickness="0"
+                        HorizontalOptions="Center">
+                    <Border.StrokeShape>
+                        <Ellipse />
+                    </Border.StrokeShape>
+                    <Label x:Name="NativePlaceholderAvatar"
+                           FontSize="44"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource AccentText}"
+                           HorizontalTextAlignment="Center"
+                           VerticalTextAlignment="Center" />
+                </Border>
+                <Label x:Name="NativePlaceholderName"
+                       FontSize="22"
+                       FontAttributes="Bold"
+                       TextColor="White"
+                       HorizontalTextAlignment="Center"
+                       LineBreakMode="TailTruncation"
+                       MaxLines="2" />
+                <Label x:Name="NativePlaceholderStatus"
+                       FontSize="13"
+                       TextColor="#CCFFFFFF"
+                       HorizontalTextAlignment="Center" />
+            </VerticalStackLayout>
+
+            <Border Grid.Row="2"
+                    BackgroundColor="#880B1220"
+                    StrokeThickness="0"
+                    Padding="10,8,12,14">
+                <VerticalStackLayout Spacing="8">
+                    <Border x:Name="NativeReactionPanel"
+                            IsVisible="False"
+                            HorizontalOptions="Center"
+                            BackgroundColor="#DD17212B"
+                            Stroke="{DynamicResource BorderColor}"
+                            StrokeThickness="1"
+                            Padding="8,6">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="18" />
+                        </Border.StrokeShape>
+                        <HorizontalStackLayout x:Name="NativeReactionButtons" Spacing="2" />
+                    </Border>
+                    <ScrollView Orientation="Horizontal"
+                                HorizontalScrollBarVisibility="Never"
+                                HorizontalOptions="Fill">
+                        <HorizontalStackLayout Spacing="10" HorizontalOptions="Center">
+                            <Button x:Name="NativeMuteButton"
+                                    ImageSource="icon_mic_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="11"
+                                    CommandParameter="mute"
+                                    Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeSpeakerButton"
+                                    ImageSource="icon_megaphone_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="11"
+                                    CommandParameter="speaker"
+                                    Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeCameraButton"
+                                    ImageSource="icon_video_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="10"
+                                    CommandParameter="camera"
+                                    Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeFlipButton"
+                                    ImageSource="icon_reload_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="11"
+                                    CommandParameter="flip"
+                                    Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeScreenButton"
+                                    ImageSource="icon_image_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="10"
+                                    CommandParameter="screenShare"
+                                    Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeReactionButton"
+                                    ImageSource="icon_emoji_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="9"
+                                    Clicked="OnNativeReactionButtonClicked" />
+                            <Button x:Name="NativePipButton"
+                                    ImageSource="icon_external_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="11"
+                                    CommandParameter="pip"
+                                    Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeEndButton"
+                                    ImageSource="icon_call_end_white.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="{DynamicResource Danger}"
+                                    WidthRequest="50" HeightRequest="50"
+                                    CornerRadius="25" Padding="13"
+                                    CommandParameter="hangup"
+                                    Clicked="OnNativeCallCommandClicked" />
+                        </HorizontalStackLayout>
+                    </ScrollView>
+                </VerticalStackLayout>
+            </Border>
+        </Grid>
     </Grid>
 </ContentPage>
