@@ -1517,5 +1517,11 @@
   "deeplink_invalid": "الرابط غير صالح أو غير مدعوم.",
   "deeplink_chat_unavailable": "الدردشة أو المساحة غير متاحة.",
   "pinned_show_all": "عرض الكل",
-  "media_summary": "{0} صور · {1} فيديو · {2} ملفات · {3} صوت"
+  "media_summary": "{0} صور · {1} فيديو · {2} ملفات · {3} صوت",
+  "profile_photos_count": "{0} صور",
+  "profile_links_count": "{0} روابط",
+  "profile_voice_count": "{0} رسائل صوتية",
+  "bookmarks_count": "{0} رسائل محفوظة",
+  "my_notes": "ملاحظاتي",
+  "bookmarks_empty": "لا توجد رسائل محفوظة."
 }

@@ -1517,5 +1517,11 @@
   "deeplink_invalid": "Ссылка недействительна или не поддерживается.",
   "deeplink_chat_unavailable": "Чат или пространство недоступно.",
   "pinned_show_all": "Показать все",
-  "media_summary": "{0} фото · {1} видео · {2} файлов · {3} аудио"
+  "media_summary": "{0} фото · {1} видео · {2} файлов · {3} аудио",
+  "profile_photos_count": "{0} фотографий",
+  "profile_links_count": "{0} ссылок",
+  "profile_voice_count": "{0} голосовых сообщений",
+  "bookmarks_count": "{0} сохранённых сообщений",
+  "my_notes": "Мои заметки",
+  "bookmarks_empty": "Нет сохранённых сообщений."
 }

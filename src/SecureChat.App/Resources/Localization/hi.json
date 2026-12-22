@@ -1517,5 +1517,11 @@
   "deeplink_invalid": "लिंक अमान्य या असमर्थित है।",
   "deeplink_chat_unavailable": "चैट या स्पेस उपलब्ध नहीं है।",
   "pinned_show_all": "सभी दिखाएँ",
-  "media_summary": "{0} फ़ोटो · {1} वीडियो · {2} फ़ाइलें · {3} ऑडियो"
+  "media_summary": "{0} फ़ोटो · {1} वीडियो · {2} फ़ाइलें · {3} ऑडियो",
+  "profile_photos_count": "{0} फ़ोटो",
+  "profile_links_count": "{0} लिंक",
+  "profile_voice_count": "{0} वॉइस मैसेज",
+  "bookmarks_count": "{0} सहेजे गए संदेश",
+  "my_notes": "मेरे नोट्स",
+  "bookmarks_empty": "कोई सहेजा गया संदेश नहीं।"
 }

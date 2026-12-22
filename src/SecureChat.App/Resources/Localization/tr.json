@@ -1517,5 +1517,11 @@
   "deeplink_invalid": "Bağlantı geçersiz veya desteklenmiyor.",
   "deeplink_chat_unavailable": "Sohbet veya alan kullanılamıyor.",
   "pinned_show_all": "Tümünü göster",
-  "media_summary": "{0} fotoğraf · {1} video · {2} dosya · {3} ses"
+  "media_summary": "{0} fotoğraf · {1} video · {2} dosya · {3} ses",
+  "profile_photos_count": "{0} fotoğraf",
+  "profile_links_count": "{0} bağlantı",
+  "profile_voice_count": "{0} sesli mesaj",
+  "bookmarks_count": "{0} kaydedilmiş mesaj",
+  "my_notes": "Notlarım",
+  "bookmarks_empty": "Kaydedilmiş mesaj yok."
 }

@@ -1517,5 +1517,11 @@
   "deeplink_invalid": "Der Link ist ungültig oder wird nicht unterstützt.",
   "deeplink_chat_unavailable": "Der Chat oder der Raum ist nicht verfügbar.",
   "pinned_show_all": "Alle anzeigen",
-  "media_summary": "{0} Fotos · {1} Videos · {2} Dateien · {3} Audio"
+  "media_summary": "{0} Fotos · {1} Videos · {2} Dateien · {3} Audio",
+  "profile_photos_count": "{0} Fotos",
+  "profile_links_count": "{0} Links",
+  "profile_voice_count": "{0} Sprachnachrichten",
+  "bookmarks_count": "{0} gespeicherte Nachrichten",
+  "my_notes": "Meine Notizen",
+  "bookmarks_empty": "Keine gespeicherten Nachrichten."
 }

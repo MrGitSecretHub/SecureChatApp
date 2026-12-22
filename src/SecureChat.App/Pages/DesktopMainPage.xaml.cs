@@ -705,7 +705,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     // ОТКРЫТИЕ / ЗАКРЫТИЕ ЧАТА
     // ================================================================
 
-    public async Task OpenChatAsync(string username)
+    public async Task OpenChatAsync(string username, string? scrollToMessageId = null)
     {
         if (_disposed || !_session.IsAuthenticated)
         {
@@ -716,7 +716,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         {
             _selectedUsername = username;
 
-            await ChatHost.OpenAsync(username);
+            await ChatHost.OpenAsync(username, scrollToMessageId);
 
             EmptyState.IsVisible = false;
             ChatHost.Opacity = 0;

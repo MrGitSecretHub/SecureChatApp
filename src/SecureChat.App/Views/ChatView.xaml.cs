@@ -1236,6 +1236,7 @@ public partial class ChatView : ContentView
         }
 
         MediaEmptyLabel.IsVisible = count == 0;
+        UpdateProfileStats();
     }
 
     private static bool IsMediaPanelItem(MessageVm item) =>
@@ -1778,10 +1779,125 @@ public partial class ChatView : ContentView
         ProfileStatus.Text = _conversation.OnlineStatus;
         ProfileBio.IsVisible = !string.IsNullOrWhiteSpace(_conversation.Bio);
         ProfileBio.Text = _conversation.Bio;
+        ProfileAboutLabel.IsVisible = ProfileBio.IsVisible;
+        ProfileTagLabel.Text = _conversation.PublicTag;
         ProfileFingerprint.Text = _conversation.Fingerprint;
         ProfileUserId.Text = _conversation.UserId;
         ProfileCreated.Text = "—";
+        UpdateProfileStats();
+        UpdateProfileActions();
         _ = LoadProfileAvatarHistoryAsync();
+    }
+
+    private void UpdateProfileStats()
+    {
+        if (_conversation is null)
+        {
+            return;
+        }
+
+        var photos = _messages.Count(item => MediaPanelCategory(item) == "photo");
+        var links = _messages.Count(item => item.HasUrls);
+        var voice = _messages.Count(item => MediaPanelCategory(item) == "audio");
+        ProfilePhotosLabel.Text = string.Format(
+            Loc.T("profile_photos_count", "{0} фотографий"), photos);
+        ProfileLinksLabel.Text = string.Format(
+            Loc.T("profile_links_count", "{0} ссылок"), links);
+        ProfileVoiceLabel.Text = string.Format(
+            Loc.T("profile_voice_count", "{0} голосовых сообщений"), voice);
+    }
+
+    private void UpdateProfileActions()
+    {
+        if (_conversation is null)
+        {
+            return;
+        }
+
+        var muted = _conversation.IsMuted;
+        ProfileSoundIcon.Source = muted ? "icon_mute_light.png" : "icon_bell_light.png";
+        ProfileSoundLabel.Text = Loc.T(muted ? "rs_211" : "rs_049", muted ? "Без звука" : "Звук");
+
+        var blocked = _session.IsBlocked(_conversation.Username);
+        ProfileBlockButton.Text = Loc.T(blocked ? "set_130" : "set_040", blocked ? "Разблокировать" : "Заблокировать");
+        ProfileBlockButton.IsVisible = !string.Equals(
+            _conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async void OnProfileChatCardTapped(object? sender, TappedEventArgs e)
+    {
+        CloseInfoPanel();
+        MessageEntry.FocusInput();
+    }
+
+    private async void OnProfileSoundCardTapped(object? sender, TappedEventArgs e)
+    {
+        if (_username is null || _conversation is null)
+        {
+            return;
+        }
+
+        var next = !_conversation.IsMuted;
+        if (await _chatManager.SetConversationMutedAsync(_username, next))
+        {
+            _conversation.IsMuted = next;
+            UpdateProfileActions();
+            ShowHint(Loc.T(next ? "rs_211" : "rs_049", next ? "Без звука" : "Звук"), isError: false);
+        }
+    }
+
+    private void OnProfileSearchCardTapped(object? sender, TappedEventArgs e)
+    {
+        CloseInfoPanel();
+        MessageSearchBar.IsVisible = true;
+        MessageSearchBar.Focus();
+    }
+
+    private async void OnProfileBlockClicked(object? sender, EventArgs e)
+    {
+        if (_conversation is null)
+        {
+            return;
+        }
+
+        var name = _conversation.Username;
+        if (string.Equals(name, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var blocked = _session.IsBlocked(name);
+        if (!blocked)
+        {
+            var host = HostPage;
+            if (host is null)
+            {
+                return;
+            }
+
+            var ok = await host.DisplayAlert(
+                Loc.T("set_018", "Блокировка"),
+                Loc.T("set_157", "Сообщения от заблокированных пользователей не будут приниматься"),
+                Loc.T("set_040", "Заблокировать"),
+                Loc.T("common_cancel", "Отмена"));
+            if (!ok)
+            {
+                return;
+            }
+        }
+
+        if (blocked)
+        {
+            _session.BlockedUsernames.RemoveAll(item =>
+                string.Equals(item, name, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (!_session.IsBlocked(name))
+        {
+            _session.BlockedUsernames.Add(name);
+        }
+
+        await PrivacyStore.SaveAsync(_session, AppServices.Get<SecretStore>());
+        UpdateProfileActions();
     }
 
     private async Task LoadProfileAvatarHistoryAsync()

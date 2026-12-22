@@ -1517,5 +1517,11 @@
   "deeplink_invalid": "链接无效或不受支持。",
   "deeplink_chat_unavailable": "聊天或空间不可用。",
   "pinned_show_all": "查看全部",
-  "media_summary": "{0} 张照片 · {1} 个视频 · {2} 个文件 · {3} 段音频"
+  "media_summary": "{0} 张照片 · {1} 个视频 · {2} 个文件 · {3} 段音频",
+  "profile_photos_count": "{0} 张照片",
+  "profile_links_count": "{0} 个链接",
+  "profile_voice_count": "{0} 条语音消息",
+  "bookmarks_count": "{0} 条已保存消息",
+  "my_notes": "我的笔记",
+  "bookmarks_empty": "没有已保存的消息。"
 }

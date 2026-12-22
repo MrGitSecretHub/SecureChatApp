@@ -1995,19 +1995,22 @@
                 <ScrollView Grid.Row="1"
                             x:Name="ProfileSection"
                             IsVisible="False">
-                    <VerticalStackLayout Padding="16"
-                                         Spacing="14">
-                        <VerticalStackLayout Spacing="4" HorizontalOptions="Center">
-                            <Border WidthRequest="84"
-                                    HeightRequest="84"
+                    <VerticalStackLayout Spacing="0" Padding="0,0,0,20">
+
+                        <!-- Шапка профиля -->
+                        <VerticalStackLayout Padding="20,16,20,12"
+                                             Spacing="4"
+                                             HorizontalOptions="Center">
+                            <Border WidthRequest="96"
+                                    HeightRequest="96"
                                     BackgroundColor="{DynamicResource Accent}"
                                     StrokeThickness="0">
                                 <Border.StrokeShape>
                                     <Ellipse />
                                 </Border.StrokeShape>
                                 <Image x:Name="ProfileAvatar"
-                                       WidthRequest="84"
-                                       HeightRequest="84"
+                                       WidthRequest="96"
+                                       HeightRequest="96"
                                        Aspect="AspectFill">
                                     <Image.GestureRecognizers>
                                         <TapGestureRecognizer Tapped="OnAvatarTapped" />
@@ -2033,31 +2036,155 @@
                                         IsVisible="False"
                                         Clicked="OnProfileAvatarNextClicked" />
                             </HorizontalStackLayout>
+                            <Label x:Name="ProfileName"
+                                   FontSize="20"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}"
+                                   HorizontalTextAlignment="Center"
+                                   Margin="0,4,0,0" />
+                            <Label x:Name="ProfileStatus"
+                                   FontSize="12"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   HorizontalTextAlignment="Center" />
                         </VerticalStackLayout>
 
-                        <Label x:Name="ProfileName"
-                               FontSize="19"
-                               FontAttributes="Bold"
-                               TextColor="{DynamicResource TextPrimary}"
-                               HorizontalTextAlignment="Center" />
+                        <!-- Быстрые действия -->
+                        <Grid ColumnDefinitions="*,*,*"
+                              ColumnSpacing="8"
+                              Padding="12,0,12,12">
+                            <Border Grid.Column="0"
+                                    HeightRequest="68"
+                                    Padding="4"
+                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                    StrokeThickness="0">
+                                <Border.StrokeShape>
+                                    <RoundRectangle CornerRadius="12" />
+                                </Border.StrokeShape>
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnProfileChatCardTapped" />
+                                </Border.GestureRecognizers>
+                                <VerticalStackLayout Spacing="4" VerticalOptions="Center">
+                                    <Image Source="nav_chat_active.png"
+                                           WidthRequest="20" HeightRequest="20"
+                                           HorizontalOptions="Center" />
+                                    <Label Text="{DynamicResource ui_172}"
+                                           FontSize="11"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           HorizontalTextAlignment="Center" />
+                                </VerticalStackLayout>
+                            </Border>
+                            <Border Grid.Column="1"
+                                    HeightRequest="68"
+                                    Padding="4"
+                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                    StrokeThickness="0">
+                                <Border.StrokeShape>
+                                    <RoundRectangle CornerRadius="12" />
+                                </Border.StrokeShape>
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnProfileSoundCardTapped" />
+                                </Border.GestureRecognizers>
+                                <VerticalStackLayout Spacing="4" VerticalOptions="Center">
+                                    <Image x:Name="ProfileSoundIcon"
+                                           Source="icon_bell_light.png"
+                                           WidthRequest="20" HeightRequest="20"
+                                           HorizontalOptions="Center" />
+                                    <Label x:Name="ProfileSoundLabel"
+                                           Text="{DynamicResource rs_049}"
+                                           FontSize="11"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           HorizontalTextAlignment="Center" />
+                                </VerticalStackLayout>
+                            </Border>
+                            <Border Grid.Column="2"
+                                    HeightRequest="68"
+                                    Padding="4"
+                                    BackgroundColor="{DynamicResource SurfaceAlt}"
+                                    StrokeThickness="0">
+                                <Border.StrokeShape>
+                                    <RoundRectangle CornerRadius="12" />
+                                </Border.StrokeShape>
+                                <Border.GestureRecognizers>
+                                    <TapGestureRecognizer Tapped="OnProfileSearchCardTapped" />
+                                </Border.GestureRecognizers>
+                                <VerticalStackLayout Spacing="4" VerticalOptions="Center">
+                                    <Image Source="icon_search_light.png"
+                                           WidthRequest="20" HeightRequest="20"
+                                           HorizontalOptions="Center" />
+                                    <Label Text="{DynamicResource common_search}"
+                                           FontSize="11"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           HorizontalTextAlignment="Center" />
+                                </VerticalStackLayout>
+                            </Border>
+                        </Grid>
+                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" />
 
-                        <Label x:Name="ProfileStatus"
-                               FontSize="12"
-                               TextColor="{DynamicResource TextMuted}"
-                               HorizontalTextAlignment="Center" />
+                        <!-- Био и тег -->
+                        <VerticalStackLayout Padding="16,12" Spacing="4">
+                            <Label x:Name="ProfileBio"
+                                   FontSize="14"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource TextPrimary}"
+                                   LineBreakMode="WordWrap" />
+                            <Label x:Name="ProfileAboutLabel"
+                                   Text="{DynamicResource set_094}"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   IsVisible="False" />
+                            <Label x:Name="ProfileTagLabel"
+                                   FontSize="13"
+                                   TextColor="{DynamicResource Accent}"
+                                   LineBreakMode="TailTruncation" />
+                            <Label Text="{DynamicResource set_052}"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}" />
+                        </VerticalStackLayout>
+                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" />
 
-                        <Label x:Name="ProfileBio"
-                               FontSize="13"
-                               TextColor="{DynamicResource TextSecondary}"
-                               LineBreakMode="WordWrap" />
+                        <!-- Сводка по контенту -->
+                        <VerticalStackLayout Padding="16,8" Spacing="6">
+                            <HorizontalStackLayout Spacing="10">
+                                <Image Source="icon_image_light.png"
+                                       WidthRequest="18" HeightRequest="18"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="ProfilePhotosLabel"
+                                       FontSize="13"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout Spacing="10">
+                                <Image Source="icon_link_light.png"
+                                       WidthRequest="18" HeightRequest="18"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="ProfileLinksLabel"
+                                       FontSize="13"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+                            <HorizontalStackLayout Spacing="10">
+                                <Image Source="icon_mic_light.png"
+                                       WidthRequest="18" HeightRequest="18"
+                                       VerticalOptions="Center" />
+                                <Label x:Name="ProfileVoiceLabel"
+                                       FontSize="13"
+                                       TextColor="{DynamicResource TextPrimary}"
+                                       VerticalOptions="Center" />
+                            </HorizontalStackLayout>
+                        </VerticalStackLayout>
+                        <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" />
 
-                        <BoxView HeightRequest="1"
-                                 BackgroundColor="{DynamicResource BorderColor}" />
-
-                        <VerticalStackLayout Spacing="4">
-                            <Label Text="Отпечаток ключа"
-                                   Style="{DynamicResource SectionTitle}"
-                                   Margin="0" />
+                        <!-- Безопасность и блокировка -->
+                        <VerticalStackLayout Padding="16,12" Spacing="8">
+                            <Label Text="{DynamicResource ui_049}"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}" />
+                            <Label x:Name="ProfileCreated"
+                                   FontSize="12"
+                                   TextColor="{DynamicResource TextSecondary}" />
+                            <Label Text="{DynamicResource set_104}"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}" />
                             <Label x:Name="ProfileFingerprint"
                                    FontSize="11"
                                    FontFamily="{DynamicResource FontFamilyMono}"
@@ -2073,26 +2200,23 @@
                                         Style="{DynamicResource SecondaryButton}"
                                         Clicked="OnShareFingerprintClicked" />
                             </HorizontalStackLayout>
-                        </VerticalStackLayout>
-
-                        <VerticalStackLayout Spacing="4">
-                            <Label Text="{DynamicResource s_ui_049}"
-                                   Style="{DynamicResource SectionTitle}"
-                                   Margin="0" />
+                            <Label Text="{DynamicResource ui_049}"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}" />
                             <Label x:Name="ProfileUserId"
                                    FontSize="11"
                                    FontFamily="{DynamicResource FontFamilyMono}"
                                    TextColor="{DynamicResource TextMuted}"
                                    LineBreakMode="CharacterWrap" />
-                        </VerticalStackLayout>
-
-                        <VerticalStackLayout Spacing="4">
-                            <Label Text="{DynamicResource s_ui_004}"
-                                   Style="{DynamicResource SectionTitle}"
-                                   Margin="0" />
-                            <Label x:Name="ProfileCreated"
-                                   FontSize="12"
-                                   TextColor="{DynamicResource TextSecondary}" />
+                            <Button x:Name="ProfileBlockButton"
+                                    Text="{DynamicResource set_040}"
+                                    ImageSource="icon_warning_light.png"
+                                    FontSize="13"
+                                    TextColor="{DynamicResource Danger}"
+                                    BackgroundColor="Transparent"
+                                    HorizontalOptions="Start"
+                                    Padding="0,6"
+                                    Clicked="OnProfileBlockClicked" />
                         </VerticalStackLayout>
                     </VerticalStackLayout>
                 </ScrollView>

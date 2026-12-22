@@ -1517,5 +1517,11 @@
   "deeplink_invalid": "Le lien est invalide ou non pris en charge.",
   "deeplink_chat_unavailable": "Le chat ou l’espace n’est pas disponible.",
   "pinned_show_all": "Tout afficher",
-  "media_summary": "{0} photos · {1} vidéos · {2} fichiers · {3} audio"
+  "media_summary": "{0} photos · {1} vidéos · {2} fichiers · {3} audio",
+  "profile_photos_count": "{0} photos",
+  "profile_links_count": "{0} liens",
+  "profile_voice_count": "{0} messages vocaux",
+  "bookmarks_count": "{0} messages enregistrés",
+  "my_notes": "Mes notes",
+  "bookmarks_empty": "Aucun message enregistré."
 }
