@@ -32,6 +32,8 @@ public partial class ChatView : ContentView
     private const string MediaTab = "media";
     private const string PinnedTab = "pinned";
     private string _mediaFilter = "all";
+    private string _mediaQuery = string.Empty;
+    private bool _mediaGridMode;
 
     private static readonly string[] ReactionEmojis = { "👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏" };
 
@@ -228,11 +230,7 @@ public partial class ChatView : ContentView
     }
 
 #if ANDROID || WINDOWS
-    private IVoicePlayer? _voicePlayer;
-    private string? _voicePlayingMessageId;
-    private string? _voiceProgressMessageId;
-    private string? _voiceOnceCleanupMessageId;
-    private System.Timers.Timer? _voiceProgressTimer;
+    private readonly VoicePlaybackService _voicePlayback = AppServices.Get<VoicePlaybackService>();
 #endif
 
     public ChatView()
@@ -254,6 +252,9 @@ public partial class ChatView : ContentView
     private void OnViewLoaded(object? sender, EventArgs e)
     {
         _session.AppearanceChanged += OnAppearanceChanged;
+        _voicePlayback.StateChanged += OnGlobalVoiceStateChanged;
+        OnGlobalVoiceStateChanged(this, _voicePlayback.State);
+        AppServices.Get<VoiceMiniPlayer>().AttachTo(RootLayout);
         ApplyWallpaper();
         UpdateScreenshotProtection();
 #if WINDOWS
@@ -265,6 +266,8 @@ public partial class ChatView : ContentView
     {
         SetScreenshotProtection(false);
         _session.AppearanceChanged -= OnAppearanceChanged;
+        _voicePlayback.StateChanged -= OnGlobalVoiceStateChanged;
+        AppServices.Get<VoiceMiniPlayer>().DetachFrom(RootLayout);
 #if WINDOWS
         // Чат закрыт — файлы, брошенные в окно, больше не должны уходить сюда.
         // Если чат ещё открыт, приём остаётся включённым.
@@ -835,7 +838,6 @@ public partial class ChatView : ContentView
     {
         SetScreenshotProtection(false);
         HideChatLoading();
-        StopVoicePlayback();
 
         if (_username is not null)
         {
@@ -1219,7 +1221,12 @@ public partial class ChatView : ContentView
             audio);
 
         _mediaItems.Clear();
-        var shown = all.Where(item => _mediaFilter == "all" || MediaPanelCategory(item) == _mediaFilter);
+        var shown = all.Where(item =>
+            (_mediaFilter == "all" || MediaPanelCategory(item) == _mediaFilter) &&
+            (string.IsNullOrWhiteSpace(_mediaQuery) ||
+             item.FileName.Contains(_mediaQuery, StringComparison.OrdinalIgnoreCase) ||
+             item.DisplayText.Contains(_mediaQuery, StringComparison.OrdinalIgnoreCase) ||
+             item.MediaTypeText.Contains(_mediaQuery, StringComparison.OrdinalIgnoreCase)));
         DateTime? currentDate = null;
         var count = 0;
         foreach (var item in shown)
@@ -1262,6 +1269,26 @@ public partial class ChatView : ContentView
         }
 
         _mediaFilter = filter;
+        RefreshMediaPanel();
+    }
+
+    private void OnMediaSearchChanged(object? sender, TextChangedEventArgs e)
+    {
+        _mediaQuery = (e.NewTextValue ?? string.Empty).Trim();
+        RefreshMediaPanel();
+    }
+
+    private void OnMediaLayoutToggleClicked(object? sender, EventArgs e)
+    {
+        _mediaGridMode = !_mediaGridMode;
+        MediaItemsView.ItemsLayout = _mediaGridMode
+            ? new GridItemsLayout(2, ItemsLayoutOrientation.Vertical)
+            {
+                HorizontalItemSpacing = 4,
+                VerticalItemSpacing = 2
+            }
+            : new LinearItemsLayout(ItemsLayoutOrientation.Vertical);
+        MediaLayoutButton.Text = _mediaGridMode ? "☰" : "▦";
         RefreshMediaPanel();
     }
 
@@ -4902,216 +4929,90 @@ public partial class ChatView : ContentView
 
     private async void OnPlayVoiceClicked(object sender, EventArgs e)
     {
-#if ANDROID || WINDOWS
-        if (GetMessage(sender) is not { } message || string.IsNullOrEmpty(_username))
+        if (GetMessage(sender) is not { } message)
         {
             return;
         }
 
-        await PlayVoiceAsync(message);
-#else
-        await Task.CompletedTask;
-        ShowHint(Loc.T("uc_009", "Воспроизведение голосовых на этой платформе недоступно."), isError: true);
-#endif
+        var queue = BuildVoiceQueue();
+        await _voicePlayback.PlayAsync(queue, message.Id);
     }
 
-    private async Task PlayVoiceAsync(MessageVm message)
+    private List<VoicePlaybackItem> BuildVoiceQueue()
     {
-#if ANDROID || WINDOWS
-        // Нажатие на то же сообщение — пауза или продолжение воспроизведения.
-        if (_voicePlayingMessageId == message.Id && _voicePlayer != null)
+        var user = _username;
+        var queue = new List<VoicePlaybackItem>();
+        foreach (var message in _messages.Where(item => item.IsVoice).ToList())
         {
-            if (_voicePlayer.IsPlaying)
-            {
-                _voicePlayer.Pause();
-                message.IsPlaying = false;
-                _voiceProgressTimer?.Stop();
-            }
-            else
-            {
-                var duration = _voicePlayer.DurationSeconds;
-                if (duration > 0 && _voicePlayer.PositionSeconds >= duration - 0.25)
+            var current = message;
+            var peer = user;
+            queue.Add(new VoicePlaybackItem(
+                current.Id,
+                _conversation?.DisplayName ?? peer ?? "SecureChat",
+                current.PinnedPreviewText,
+                async () =>
                 {
-                    _voicePlayer.SeekSeconds(0);
-                    message.UpdatePlayback(0, duration);
-                }
-
-                _voicePlayer.PlaybackRate = VoicePlaybackSpeed.Current;
-                _voicePlayer.Play();
-                message.IsPlaying = true;
-                StartVoiceProgressTimer(message);
-            }
-            return;
-        }
-
-        StopVoicePlayback();
-
-        try
-        {
-            if (!message.MediaDownloaded)
-            {
-                if (!_chatManager.IsOnline)
-                {
-                    ShowHint(Loc.T("rs_104", "Нет соединения: сообщение скачивается, повторите попытку."), isError: true);
-                    return;
-                }
-
-                await _chatManager.EnsureMediaAsync(_username!, message.Id, manual: true);
-            }
-
-            var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
-            if (bytes is null)
-            {
-                ShowHint(Loc.T("rs_037", "Не удалось загрузить вложение."), isError: true);
-                return;
-            }
-
-            var path = message.IsOnce
-                ? SafeMediaPath.ForViewOnceWithExtension(message.Id, ".m4a")
-                : SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
-            await File.WriteAllBytesAsync(path, bytes);
-
-            var player = CreateVoicePlayer()
-                ?? throw new InvalidOperationException(Loc.T("rs_023", "Воспроизведение не поддерживается на этой платформе."));
-
-            await player.OpenAsync(path);
-            player.PlaybackRate = VoicePlaybackSpeed.Current;
-            message.UpdatePlayback(0, player.DurationSeconds);
-            message.UpdatePlaybackSpeed();
-
-            player.Completed += (_, _) =>
-                MainThread.BeginInvokeOnMainThread(() => OnVoiceCompleted(message));
-            WireVoicePlayer(player, message);
-
-            _voicePlayer = player;
-            _voicePlayingMessageId = message.Id;
-            _voiceProgressMessageId = message.Id;
-            if (message.IsOnce)
-            {
-                _voiceOnceCleanupMessageId = message.Id;
-            }
-
-            message.IsPlaying = true;
-            player.Play();
-            StartVoiceProgressTimer(message);
-
-            if (message.IsOnce && !message.IsMine)
-            {
-                await _chatManager.ConsumeViewOnceAsync(message.Id);
-            }
-        }
-        catch (Exception ex)
-        {
-            ShowHint(string.Format(Loc.T("uc_023"), ex.Message), isError: true);
-        }
-#else
-        await Task.CompletedTask;
-#endif
-    }
-
-    private void WireVoicePlayer(IVoicePlayer player, MessageVm message)
-    {
-        player.PlayRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
-        {
-            if (_voicePlayer != player || player.IsPlaying)
-            {
-                return;
-            }
-
-            player.Play();
-            message.IsPlaying = true;
-            StartVoiceProgressTimer(message);
-        });
-        player.PauseRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
-        {
-            if (_voicePlayer != player || !player.IsPlaying)
-            {
-                return;
-            }
-
-            player.Pause();
-            message.IsPlaying = false;
-            _voiceProgressTimer?.Stop();
-        });
-        player.NextRequested += (_, _) =>
-            MainThread.BeginInvokeOnMainThread(() => PlayNextVoice(message));
-    }
-
-    private void PlayNextVoice(MessageVm current)
-    {
-        var next = _messages
-            .SkipWhile(item => item.Id != current.Id)
-            .Skip(1)
-            .FirstOrDefault(item => item.IsVoice && item.MediaDownloaded);
-        if (next is not null)
-        {
-            _ = PlayVoiceAsync(next);
-        }
-    }
-
-    private void OnVoiceCompleted(MessageVm message)
-    {
-#if ANDROID || WINDOWS
-        if (_voicePlayingMessageId != message.Id)
-        {
-            return;
-        }
-
-        var next = _messages
-            .SkipWhile(item => item.Id != message.Id)
-            .Skip(1)
-            .FirstOrDefault(item => item.IsVoice && item.MediaDownloaded);
-        StopVoicePlayback();
-        if (next is not null)
-        {
-            _ = PlayVoiceAsync(next);
-        }
-#endif
-    }
-
-    private static IVoicePlayer? CreateVoicePlayer()
-    {
-#if ANDROID
-        return new VoicePlayerAndroid();
-#elif WINDOWS
-        return new VoicePlayerWindows();
-#else
-        return null;
-#endif
-    }
-
-#if ANDROID || WINDOWS
-    private void StartVoiceProgressTimer(MessageVm message)
-    {
-        _voiceProgressTimer?.Stop();
-        _voiceProgressTimer = new System.Timers.Timer(250);
-        _voiceProgressTimer.Elapsed += (_, _) =>
-        {
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                var player = _voicePlayer;
-                if (player is null || _voicePlayingMessageId != message.Id)
-                {
-                    return;
-                }
-
-                try
-                {
-                    var duration = player.DurationSeconds;
-                    if (duration > 0)
+                    if (string.IsNullOrWhiteSpace(peer))
                     {
-                        message.UpdatePlayback(player.PositionSeconds, duration);
+                        return null;
                     }
-                }
-                catch
+
+                    var bytes = await _chatManager.GetLocalMediaAsync(current.Id);
+                    if (bytes is null)
+                    {
+                        if (!_chatManager.IsOnline)
+                        {
+                            ShowHint(Loc.T("rs_104", "Нет соединения: сообщение скачивается, повторите попытку."), isError: true);
+                            return null;
+                        }
+
+                        await _chatManager.EnsureMediaAsync(peer, current.Id, manual: true);
+                        bytes = await _chatManager.GetLocalMediaAsync(current.Id);
+                    }
+
+                    if (bytes is null)
+                    {
+                        ShowHint(Loc.T("rs_037", "Не удалось загрузить вложение."), isError: true);
+                        return null;
+                    }
+
+                    var path = current.IsOnce
+                        ? SafeMediaPath.ForViewOnceWithExtension(current.Id, ".m4a")
+                        : SafeMediaPath.ForMessageWithExtension(current.Id, ".m4a");
+                    await File.WriteAllBytesAsync(path, bytes);
+                    if (current.IsOnce && !current.IsMine)
+                    {
+                        await _chatManager.ConsumeViewOnceAsync(current.Id);
+                    }
+                    return path;
+                },
+                () =>
                 {
-                    // Плеер мог быть освобождён между тиками таймера.
-                }
-            });
-        };
-        _voiceProgressTimer.Start();
+                    if (current.IsOnce)
+                    {
+                        SafeMediaPath.DeleteViewOnceCopies(current.Id);
+                    }
+                }));
+        }
+        return queue;
     }
-#endif
+
+    private void OnGlobalVoiceStateChanged(object? sender, VoicePlaybackState state)
+    {
+        if (string.IsNullOrWhiteSpace(state.ItemId))
+        {
+            return;
+        }
+
+        var message = _messages.FirstOrDefault(item => item.Id == state.ItemId);
+        if (message is null)
+        {
+            return;
+        }
+
+        message.IsPlaying = state.IsPlaying;
+        message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
+    }
 
     private void OnVoiceProgressTapped(object sender, TappedEventArgs e)
     {
@@ -5126,27 +5027,15 @@ public partial class ChatView : ContentView
 
     private void SeekVoice(View? view, double ratio)
     {
-#if ANDROID || WINDOWS
         if (view?.BindingContext is not MessageVm message ||
-            _voicePlayer is null ||
-            _voicePlayingMessageId != message.Id)
+            !string.Equals(_voicePlayback.State.ItemId, message.Id, StringComparison.Ordinal))
         {
             return;
         }
 
-        var duration = _voicePlayer.DurationSeconds;
-        if (duration <= 0)
-        {
-            return;
-        }
-
-        var position = Math.Clamp(ratio, 0, 1) * duration;
-        _voicePlayer.SeekSeconds(position);
-        message.UpdatePlayback(position, duration);
-#else
-        _ = view;
-        _ = ratio;
-#endif
+        _voicePlayback.SeekRatio(ratio);
+        var state = _voicePlayback.State;
+        message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
     }
 
     private async void OnTranscribeVoiceClicked(object? sender, EventArgs e)
@@ -5212,13 +5101,8 @@ public partial class ChatView : ContentView
     private void OnVoiceSpeedClicked(object? sender, EventArgs e)
     {
         var message = (sender as Element)?.BindingContext as MessageVm;
-        var rate = VoicePlaybackSpeed.Next();
-        if (_voicePlayer is not null &&
-            message is not null &&
-            _voicePlayingMessageId == message.Id)
-        {
-            _voicePlayer.PlaybackRate = rate;
-        }
+        _ = VoicePlaybackSpeed.Next();
+        _voicePlayback.ApplySpeed();
         message?.UpdatePlaybackSpeed();
     }
 
@@ -5274,42 +5158,6 @@ public partial class ChatView : ContentView
         catch (Exception ex)
         {
             ShowHint(string.Format(Loc.T("rs_083"), ex.Message), isError: true);
-        }
-    }
-
-    private void StopVoicePlayback()
-    {
-        var onceCleanupId = _voiceOnceCleanupMessageId;
-        _voiceOnceCleanupMessageId = null;
-#if ANDROID || WINDOWS
-        if (_voicePlayer != null)
-        {
-            try
-            {
-                _voicePlayer.Release();
-            }
-            catch
-            {
-                // Игнорируем
-            }
-            _voicePlayer = null;
-        }
-        _voicePlayingMessageId = null;
-
-        // Сбрасываем состояние воспроизведения на сообщении
-        if (_voiceProgressMessageId != null)
-        {
-            var msg = _messages.FirstOrDefault(m => m.Id == _voiceProgressMessageId);
-            msg?.ResetPlayback();
-            _voiceProgressMessageId = null;
-        }
-
-        _voiceProgressTimer?.Stop();
-        _voiceProgressTimer = null;
-#endif
-        if (!string.IsNullOrEmpty(onceCleanupId))
-        {
-            SafeMediaPath.DeleteViewOnceCopies(onceCleanupId);
         }
     }
 

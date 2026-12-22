@@ -188,6 +188,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         base.OnAppearing();
 
         _pageVisible = true;
+        AppServices.Get<VoiceMiniPlayer>().AttachTo(MainRoot);
         UpdateHeader();
         EnsureWindowHooks();
         await RefreshAsync();
@@ -310,6 +311,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     {
         base.OnDisappearing();
         _pageVisible = false;
+        AppServices.Get<VoiceMiniPlayer>().DetachFrom(MainRoot);
 
         if (_linkSubscribed)
         {

@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\SecureChat.Core\SecureChat.Core.csproj" />
+    <Compile Include="..\..\src\SecureChat.App\Services\DeepLink.cs" Link="DeepLink.cs" />
   </ItemGroup>
 
 </Project>

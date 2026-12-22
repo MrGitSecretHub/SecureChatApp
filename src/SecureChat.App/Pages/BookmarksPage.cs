@@ -25,6 +25,7 @@ public sealed class BookmarksPage : ContentPage
     private readonly ObservableCollection<Row> _rows = new();
     private readonly List<Button> _filterButtons = new();
     private string _filter = "all";
+    private string _query = string.Empty;
 
     private readonly Label _countLabel;
     private readonly HorizontalStackLayout _filterBar;
@@ -141,6 +142,18 @@ public sealed class BookmarksPage : ContentPage
         };
         notesCard.GestureRecognizers.Add(notesTap);
 
+        var searchBar = new SearchBar
+        {
+            Placeholder = Loc.T("common_search", "Поиск"),
+            FontSize = 12,
+            Margin = new Thickness(12, 6, 12, 0)
+        };
+        searchBar.TextChanged += (_, e) =>
+        {
+            _query = (e.NewTextValue ?? string.Empty).Trim();
+            ApplyFilter();
+        };
+
         _filterBar = new HorizontalStackLayout
         {
             Spacing = 6,
@@ -189,7 +202,7 @@ public sealed class BookmarksPage : ContentPage
         Content = new VerticalStackLayout
         {
             Spacing = 0,
-            Children = { header, notesCard, _filterBar, _list }
+            Children = { header, notesCard, searchBar, _filterBar, _list }
         };
     }
 
@@ -269,14 +282,19 @@ public sealed class BookmarksPage : ContentPage
         };
         grid.Add(avatarBorder, 0, 0);
         grid.Add(text, 1, 0);
-        grid.Add(new Image
+        var remove = new Button
         {
-            Source = "icon_chevron_right.png",
-            WidthRequest = 16,
-            HeightRequest = 16,
-            Opacity = 0.6,
+            ImageSource = "icon_close_light.png",
+            WidthRequest = 28,
+            HeightRequest = 28,
+            Padding = 7,
+            BackgroundColor = Colors.Transparent,
+            CornerRadius = 14,
             VerticalOptions = LayoutOptions.Center
-        }, 2, 0);
+        };
+        remove.SetBinding(Button.CommandParameterProperty, ".");
+        remove.Clicked += OnRemoveBookmarkClicked;
+        grid.Add(remove, 2, 0);
 
         return new Border
         {
@@ -396,9 +414,34 @@ public sealed class BookmarksPage : ContentPage
     private void ApplyFilter()
     {
         _rows.Clear();
-        foreach (var row in _allRows.Where(item => _filter == "all" || item.Category == _filter))
+        foreach (var row in _allRows.Where(item =>
+                     (_filter == "all" || item.Category == _filter) &&
+                     (string.IsNullOrWhiteSpace(_query) ||
+                      item.Preview.Contains(_query, StringComparison.OrdinalIgnoreCase) ||
+                      item.DisplayName.Contains(_query, StringComparison.OrdinalIgnoreCase) ||
+                      item.Username.Contains(_query, StringComparison.OrdinalIgnoreCase))))
         {
             _rows.Add(row);
+        }
+    }
+
+    private async void OnRemoveBookmarkClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: Row row })
+        {
+            return;
+        }
+
+        var store = AppServices.Get<LocalStore>();
+        if (await store.ToggleBookmarkAsync(row.Username, row.Message.MessageId) == false)
+        {
+            _allRows.Remove(row);
+            _rows.Remove(row);
+            _countLabel.Text = string.Format(
+                Loc.T("bookmarks_count", "{0} сохранённых сообщений"),
+                _allRows.Count);
+            UpdateFilterLabels();
+            ApplyFilter();
         }
     }
 

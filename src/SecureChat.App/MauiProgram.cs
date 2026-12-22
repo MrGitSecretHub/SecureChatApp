@@ -3,6 +3,7 @@ using SecureChat.App.Pages;
 using ZXing.Net.Maui.Controls;
 using SecureChat.App.Scheduling;
 using SecureChat.App.Services;
+using SecureChat.App.Views;
 
 namespace SecureChat.App;
 
@@ -28,6 +29,8 @@ public static class MauiProgram
         builder.Services.AddSingleton<WallpaperService>();
         builder.Services.AddSingleton<MediaSaveService>();
         builder.Services.AddSingleton<ImageClipboardService>();
+        builder.Services.AddSingleton<VoicePlaybackService>();
+        builder.Services.AddSingleton<VoiceMiniPlayer>();
 #if WINDOWS
         builder.Services.AddSingleton<IVoiceTranscriber, VoiceTranscriberWindows>();
 #elif ANDROID

@@ -147,10 +147,7 @@ public partial class SpaceChatPage : ContentPage
     }
 
 #if ANDROID || WINDOWS
-    private IVoicePlayer? _voicePlayer;
-    private string? _voicePlayingMessageId;
-    private string? _voiceProgressMessageId;
-    private System.Timers.Timer? _voiceProgressTimer;
+    private readonly VoicePlaybackService _voicePlayback = AppServices.Get<VoicePlaybackService>();
 #endif
 
     public SpaceChatPage(
@@ -215,6 +212,12 @@ public partial class SpaceChatPage : ContentPage
     {
         base.OnAppearing();
         _spaces.Subscribe();
+        if (Content is Grid miniHost)
+        {
+            AppServices.Get<VoiceMiniPlayer>().AttachTo(miniHost);
+        }
+        _voicePlayback.StateChanged += OnGlobalVoiceStateChanged;
+        OnGlobalVoiceStateChanged(this, _voicePlayback.State);
         _spaces.SpaceMessageReceived += OnSpaceMessageReceived;
         _spaces.SpaceMessageUpdated += OnSpaceMessageUpdated;
         _spaces.SpaceMessageDeleted += OnSpaceMessageDeleted;
@@ -285,8 +288,12 @@ public partial class SpaceChatPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        if (Content is Grid miniHost)
+        {
+            AppServices.Get<VoiceMiniPlayer>().DetachFrom(miniHost);
+        }
+        _voicePlayback.StateChanged -= OnGlobalVoiceStateChanged;
         CancelSendLongPress();
-        StopVoicePlayback();
         StopKeyRetryTimer();
         StopSpaceRefreshTimer();
         _spaces.SpaceMessageReceived -= OnSpaceMessageReceived;
@@ -2761,7 +2768,7 @@ KeyWaitBanner.IsVisible = false;
 
             if (message.IsVoice)
             {
-                await PlayVoiceInline(message, bytes);
+                await _voicePlayback.PlayAsync(BuildVoiceQueue(), message.Id);
                 return;
             }
 
@@ -2799,78 +2806,6 @@ KeyWaitBanner.IsVisible = false;
 #endif
     }
 
-    private async Task PlayVoiceInline(SpaceMessageVm message, byte[] bytes)
-    {
-        StopVoicePlayback();
-
-        var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
-        await File.WriteAllBytesAsync(path, bytes);
-
-#if ANDROID || WINDOWS
-        try
-        {
-            var player = CreateVoicePlayer()
-                ?? throw new InvalidOperationException(Loc.T("rs_023", "Воспроизведение не поддерживается на этой платформе."));
-
-            await player.OpenAsync(path);
-            player.PlaybackRate = VoicePlaybackSpeed.Current;
-            message.UpdatePlayback(0, player.DurationSeconds);
-            message.UpdatePlaybackSpeed();
-
-            player.Completed += (_, _) =>
-                MainThread.BeginInvokeOnMainThread(() => OnVoiceCompleted(message));
-            WireVoicePlayer(player, message);
-
-            _voicePlayer = player;
-            _voicePlayingMessageId = message.Id;
-            _voiceProgressMessageId = message.Id;
-            message.IsPlaying = true;
-            player.Play();
-            StartVoiceProgressTimer(message);
-        }
-        catch (Exception ex)
-        {
-            await DisplayAlert(Loc.T("common_error", "Ошибка"), string.Format(Loc.T("uc_023"), ex.Message), "OK");
-        }
-#else
-        await Task.CompletedTask;
-        await DisplayAlert(Loc.T("common_error", "Ошибка"), Loc.T("uc_009", "Воспроизведение голосовых на этой платформе недоступно."), "OK");
-#endif
-    }
-
-#if ANDROID || WINDOWS
-    private void StartVoiceProgressTimer(SpaceMessageVm message)
-    {
-        _voiceProgressTimer?.Stop();
-        _voiceProgressTimer = new System.Timers.Timer(250);
-        _voiceProgressTimer.Elapsed += (_, _) =>
-        {
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                var player = _voicePlayer;
-                if (player is null || _voicePlayingMessageId != message.Id)
-                {
-                    return;
-                }
-
-                try
-                {
-                    var duration = player.DurationSeconds;
-                    if (duration > 0)
-                    {
-                        message.UpdatePlayback(player.PositionSeconds, duration);
-                    }
-                }
-                catch
-                {
-                    // Плеер мог быть освобождён между тиками таймера.
-                }
-            });
-        };
-        _voiceProgressTimer.Start();
-    }
-#endif
-
     private void OnVoiceProgressTapped(object sender, TappedEventArgs e)
     {
         if (sender is View view && e.GetPosition(view) is { } point)
@@ -2884,125 +2819,67 @@ KeyWaitBanner.IsVisible = false;
 
     private void SeekVoice(View? view, double ratio)
     {
-#if ANDROID || WINDOWS
         if (view?.BindingContext is not SpaceMessageVm message ||
-            _voicePlayer is null ||
-            _voicePlayingMessageId != message.Id)
+            !string.Equals(_voicePlayback.State.ItemId, message.Id, StringComparison.Ordinal))
         {
             return;
         }
 
-        var duration = _voicePlayer.DurationSeconds;
-        if (duration <= 0)
-        {
-            return;
-        }
-
-        var position = Math.Clamp(ratio, 0, 1) * duration;
-        _voicePlayer.SeekSeconds(position);
-        message.UpdatePlayback(position, duration);
-#else
-        _ = view;
-        _ = ratio;
-#endif
+        _voicePlayback.SeekRatio(ratio);
+        var state = _voicePlayback.State;
+        message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
     }
 
-    private void WireVoicePlayer(IVoicePlayer player, SpaceMessageVm message)
+    private void OnGlobalVoiceStateChanged(object? sender, VoicePlaybackState state)
     {
-        player.PlayRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
+        if (string.IsNullOrWhiteSpace(state.ItemId))
         {
-            if (_voicePlayer != player || player.IsPlaying)
-            {
-                return;
-            }
+            return;
+        }
 
-            player.Play();
-            message.IsPlaying = true;
-            StartVoiceProgressTimer(message);
-        });
-        player.PauseRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
+        var message = _messages.FirstOrDefault(item => item.Id == state.ItemId);
+        if (message is null)
         {
-            if (_voicePlayer != player || !player.IsPlaying)
-            {
-                return;
-            }
+            return;
+        }
 
-            player.Pause();
-            message.IsPlaying = false;
-            _voiceProgressTimer?.Stop();
-        });
-        player.NextRequested += (_, _) =>
-            MainThread.BeginInvokeOnMainThread(() => PlayNextVoice(message));
+        message.IsPlaying = state.IsPlaying;
+        message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
     }
 
-    private void PlayNextVoice(SpaceMessageVm current)
+    private List<VoicePlaybackItem> BuildVoiceQueue()
     {
-        var next = _messages
-            .SkipWhile(item => item.Id != current.Id)
-            .Skip(1)
-            .FirstOrDefault(item => item.IsVoice && item.MediaDownloaded);
-        if (next is null)
+        var queue = new List<VoicePlaybackItem>();
+        foreach (var message in _messages.Where(item => item.IsVoice).ToList())
         {
-            return;
+            var current = message;
+            queue.Add(new VoicePlaybackItem(
+                current.Id,
+                _spaceName,
+                current.PinnedPreviewText,
+                async () =>
+                {
+                    var path = SafeMediaPath.ForMessageWithExtension(current.Id, ".m4a");
+                    if (File.Exists(path))
+                    {
+                        return path;
+                    }
+
+                    if (current.Media is null)
+                    {
+                        await DisplayAlert(
+                            Loc.T("common_error", "Ошибка"),
+                            Loc.T("uc_003", "Аудиофайл голосового сообщения не найден."),
+                            Loc.T("common_ok", "OK"));
+                        return null;
+                    }
+
+                    var bytes = await _spaces.DownloadMediaAsync(current.Media);
+                    await File.WriteAllBytesAsync(path, bytes);
+                    return path;
+                }));
         }
-
-        var path = SafeMediaPath.ForMessageWithExtension(next.Id, ".m4a");
-        if (!File.Exists(path))
-        {
-            return;
-        }
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var bytes = await File.ReadAllBytesAsync(path);
-                await MainThread.InvokeOnMainThreadAsync(() => PlayVoiceInline(next, bytes));
-            }
-            catch
-            {
-                // Следующее сообщение могло быть удалено.
-            }
-        });
-    }
-
-    private void OnVoiceCompleted(SpaceMessageVm message)
-    {
-#if ANDROID || WINDOWS
-        if (_voicePlayingMessageId != message.Id)
-        {
-            return;
-        }
-
-        var next = _messages
-            .SkipWhile(item => item.Id != message.Id)
-            .Skip(1)
-            .FirstOrDefault(item => item.IsVoice && item.MediaDownloaded);
-        StopVoicePlayback();
-        if (next is null)
-        {
-            return;
-        }
-
-        var path = SafeMediaPath.ForMessageWithExtension(next.Id, ".m4a");
-        if (!File.Exists(path))
-        {
-            return;
-        }
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var bytes = await File.ReadAllBytesAsync(path);
-                await MainThread.InvokeOnMainThreadAsync(() => PlayVoiceInline(next, bytes));
-            }
-            catch
-            {
-                // Следующее сообщение могло быть удалено или выгружено.
-            }
-        });
-#endif
+        return queue;
     }
 
     private async void OnTranscribeVoiceClicked(object? sender, EventArgs e)
@@ -3068,105 +2945,19 @@ KeyWaitBanner.IsVisible = false;
     private void OnVoiceSpeedClicked(object? sender, EventArgs e)
     {
         var message = (sender as Element)?.BindingContext as SpaceMessageVm;
-        var rate = VoicePlaybackSpeed.Next();
-        if (_voicePlayer is not null &&
-            message is not null &&
-            _voicePlayingMessageId == message.Id)
-        {
-            _voicePlayer.PlaybackRate = rate;
-        }
+        _ = VoicePlaybackSpeed.Next();
+        _voicePlayback.ApplySpeed();
         message?.UpdatePlaybackSpeed();
-    }
-
-    private void StopVoicePlayback()
-    {
-#if ANDROID || WINDOWS
-        if (_voicePlayer != null)
-        {
-            try
-            {
-                _voicePlayer.Release();
-            }
-            catch
-            {
-                // Игнорируем
-            }
-            _voicePlayer = null;
-        }
-        _voicePlayingMessageId = null;
-
-        if (_voiceProgressMessageId != null)
-        {
-            var msg = _messages.FirstOrDefault(m => m.Id == _voiceProgressMessageId);
-            msg?.ResetPlayback();
-            _voiceProgressMessageId = null;
-        }
-
-        _voiceProgressTimer?.Stop();
-        _voiceProgressTimer = null;
-#endif
     }
 
     private async void OnPlayVoiceClicked(object sender, EventArgs e)
     {
-#if ANDROID || WINDOWS
         if (sender is not Button { CommandParameter: SpaceMessageVm message })
         {
             return;
         }
 
-        // Нажатие на то же сообщение — пауза или продолжение воспроизведения.
-        if (_voicePlayingMessageId == message.Id && _voicePlayer != null)
-        {
-            if (_voicePlayer.IsPlaying)
-            {
-                _voicePlayer.Pause();
-                message.IsPlaying = false;
-                _voiceProgressTimer?.Stop();
-            }
-            else
-            {
-                var duration = _voicePlayer.DurationSeconds;
-                if (duration > 0 && _voicePlayer.PositionSeconds >= duration - 0.25)
-                {
-                    _voicePlayer.SeekSeconds(0);
-                    message.UpdatePlayback(0, duration);
-                }
-
-                _voicePlayer.Play();
-                message.IsPlaying = true;
-                StartVoiceProgressTimer(message);
-            }
-            return;
-        }
-
-        StopVoicePlayback();
-
-        var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
-        try
-        {
-            if (!File.Exists(path))
-            {
-                if (message.Media is null)
-                {
-                    await DisplayAlert(Loc.T("common_error", "Ошибка"), Loc.T("uc_003", "Аудиофайл голосового сообщения не найден."), "OK");
-                    return;
-                }
-
-                var bytes = await _spaces.DownloadMediaAsync(message.Media);
-                await File.WriteAllBytesAsync(path, bytes);
-            }
-
-            await PlayVoiceInline(message, await File.ReadAllBytesAsync(path));
-        }
-        catch (Exception ex)
-        {
-            await DisplayAlert(Loc.T("common_error", "Ошибка"), string.Format(Loc.T("uc_023"), ex.Message), "OK");
-        }
-#else
-        await Task.CompletedTask;
-        await DisplayAlert(Loc.T("common_error", "Ошибка"), Loc.T("uc_009", "Воспроизведение голосовых на этой платформе недоступно."), "OK");
-#endif
+        await _voicePlayback.PlayAsync(BuildVoiceQueue(), message.Id);
     }
 
     private void OnMessageTextChanged(object? sender, TextChangedEventArgs e)

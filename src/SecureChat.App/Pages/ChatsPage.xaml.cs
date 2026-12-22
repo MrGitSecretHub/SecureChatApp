@@ -53,6 +53,7 @@ public partial class ChatsPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        AppServices.Get<VoiceMiniPlayer>().AttachTo(ChatsRoot);
         _ = RefreshStoriesStripAsync();
         _ = RefreshContactAvatarsAsync();
 
@@ -103,6 +104,7 @@ public partial class ChatsPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        AppServices.Get<VoiceMiniPlayer>().DetachFrom(ChatsRoot);
         _refreshDebounceCts?.Cancel();
 
         if (_subscribed)

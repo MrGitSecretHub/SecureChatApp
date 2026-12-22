@@ -4,7 +4,8 @@
              x:Class="SecureChat.App.Pages.ChatsPage"
              Shell.NavBarIsVisible="False"
              Title="{DynamicResource s_chats_title}">
-    <Grid Padding="{OnPlatform Android='10,28,10,0', WinUI='10,8,10,0'}"
+    <Grid x:Name="ChatsRoot"
+          Padding="{OnPlatform Android='10,28,10,0', WinUI='10,8,10,0'}"
           RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="6">
 
         <!-- Современная шапка -->

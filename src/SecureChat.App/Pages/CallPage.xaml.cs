@@ -145,6 +145,7 @@ public partial class CallPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
+        DeviceDisplay.Current.KeepScreenOn = true;
         if (_appearedOnce)
         {
             return;
@@ -170,6 +171,7 @@ public partial class CallPage : ContentPage
 
     private void OnPageUnloaded(object? sender, EventArgs e)
     {
+        DeviceDisplay.Current.KeepScreenOn = false;
         if (_closed)
         {
             return;

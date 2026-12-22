@@ -149,12 +149,16 @@ public static class DeepLink
             return false;
         }
 
-        var segments = uri.Segments
-            .Where(s => s.Length > 1)
-            .Select(s => s[1..].TrimEnd('/'))
-            .Where(s => s.Length > 0)
+        // Для securechat://11/... хост URI — это первый сегмент пути ("11" или "space").
+        var segments = new List<string>();
+        if (!string.IsNullOrWhiteSpace(uri.Host))
+        {
+            segments.Add(Uri.UnescapeDataString(uri.Host));
+        }
+        segments.AddRange(uri.AbsolutePath
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
             .Select(Uri.UnescapeDataString)
-            .ToList();
+            .Where(s => s.Length > 0));
 
         if (segments.Count < 2)
         {
@@ -172,7 +176,11 @@ public static class DeepLink
         // space/<id>/<msgId> без topicId: третий сегмент — messageId, а не topicId.
         string? topicId = null;
         string? messageId = null;
-        if (segments.Count >= 3)
+        if (chatKind == "11" && segments.Count >= 3)
+        {
+            messageId = segments[2];
+        }
+        else if (segments.Count >= 3)
         {
             if (chatKind == "space" && segments.Count == 3)
             {
