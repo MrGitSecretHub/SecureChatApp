@@ -1513,5 +1513,7 @@
   "voice_transcript_empty": "未识别到语音",
   "voice_transcribe_error": "无法转写：{0}",
   "share_pick_chat": "发送到聊天",
-  "share_no_contacts": "请先添加联系人，再分享文件。"
+  "share_no_contacts": "请先添加联系人，再分享文件。",
+  "deeplink_invalid": "链接无效或不受支持。",
+  "deeplink_chat_unavailable": "聊天或空间不可用。"
 }

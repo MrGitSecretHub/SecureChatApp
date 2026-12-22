@@ -27,6 +27,18 @@ namespace SecureChat.App;
     Categories = new[] { "android.intent.category.DEFAULT", "android.intent.category.BROWSABLE" },
     DataScheme = "securechat")]
 [IntentFilter(
+    new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "https",
+    DataHost = "*",
+    DataPathPrefix = "/invite/")]
+[IntentFilter(
+    new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "https",
+    DataHost = "*",
+    DataPathPrefix = "/u/")]
+[IntentFilter(
     new[] { Intent.ActionSend },
     Categories = new[] { Intent.CategoryDefault },
     DataMimeTypes = new[] { "video/*", "image/*", "audio/*", "application/*", "text/plain" })]

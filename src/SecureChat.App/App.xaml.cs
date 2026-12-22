@@ -29,13 +29,23 @@ public partial class App : Application
     private const string CustomThemesKey = "ui.customThemes";
     private const string ActiveCustomThemeKey = "ui.activeCustomTheme";
 
+    public sealed record PendingLinkData(
+        string? InviteToken,
+        string? Username,
+        DeepLinkTarget? Target,
+        string? InvalidRaw);
+
     public static string? PendingInviteToken { get; private set; }
     public static string? PendingChatUsername { get; private set; }
+    public static DeepLinkTarget? PendingTarget { get; private set; }
+    public static string? PendingInvalidLink { get; private set; }
     public static event Action? PendingLinkChanged;
 
     public static bool HasPendingLink =>
         !string.IsNullOrWhiteSpace(PendingInviteToken) ||
-        !string.IsNullOrWhiteSpace(PendingChatUsername);
+        !string.IsNullOrWhiteSpace(PendingChatUsername) ||
+        PendingTarget is not null ||
+        !string.IsNullOrWhiteSpace(PendingInvalidLink);
 
     /// <summary>Разбирает входящую ссылку securechat:// или https://.../invite|u/...</summary>
     public static bool HandleIncomingLink(string? raw)
@@ -45,35 +55,51 @@ public partial class App : Application
             return false;
         }
 
-        var changed = false;
-        if (DeepLink.TryParseInviteToken(raw, out var token))
-        {
-            PendingInviteToken = token;
-            PendingChatUsername = null;
-            changed = true;
-        }
-        else if (DeepLink.TryParseUserLink(raw, out var username))
-        {
-            PendingChatUsername = username;
-            PendingInviteToken = null;
-            changed = true;
-        }
-
-        if (changed)
-        {
-            MainThread.BeginInvokeOnMainThread(() => PendingLinkChanged?.Invoke());
-        }
-
-        return changed;
-    }
-
-    public static (string? InviteToken, string? Username) TakePendingLink()
-    {
-        var invite = PendingInviteToken;
-        var username = PendingChatUsername;
+        var text = raw.Trim();
         PendingInviteToken = null;
         PendingChatUsername = null;
-        return (invite, username);
+        PendingTarget = null;
+        PendingInvalidLink = null;
+
+        if (DeepLink.TryParseInviteToken(text, out var token))
+        {
+            PendingInviteToken = token;
+        }
+        else if (DeepLink.TryParseUserLink(text, out var username))
+        {
+            PendingChatUsername = username;
+        }
+        else if (Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
+                 DeepLink.TryParse(uri, out var target) &&
+                 target is not null)
+        {
+            PendingTarget = target;
+        }
+        else if (text.StartsWith("securechat://", StringComparison.OrdinalIgnoreCase))
+        {
+            PendingInvalidLink = text;
+        }
+        else
+        {
+            return false;
+        }
+
+        MainThread.BeginInvokeOnMainThread(() => PendingLinkChanged?.Invoke());
+        return true;
+    }
+
+    public static PendingLinkData? TakePendingLink()
+    {
+        var data = new PendingLinkData(
+            PendingInviteToken,
+            PendingChatUsername,
+            PendingTarget,
+            PendingInvalidLink);
+        PendingInviteToken = null;
+        PendingChatUsername = null;
+        PendingTarget = null;
+        PendingInvalidLink = null;
+        return data;
     }
 
     private static readonly object ShareSync = new();

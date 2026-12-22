@@ -49,6 +49,7 @@ public partial class SpaceChatPage : ContentPage
     private bool _signMessages;
     private bool _silentPosting;
     private string? _topicId;
+    private string? _scrollToMessageId;
     private string? _loadedTopicId;
     private string? _topicTitle;
 
@@ -152,7 +153,13 @@ public partial class SpaceChatPage : ContentPage
     private System.Timers.Timer? _voiceProgressTimer;
 #endif
 
-    public SpaceChatPage(string spaceId, string name, string type, bool canPost = true)
+    public SpaceChatPage(
+        string spaceId,
+        string name,
+        string type,
+        bool canPost = true,
+        string? topicId = null,
+        string? scrollToMessageId = null)
     {
         InitializeComponent();
         BindingContext = this;
@@ -168,6 +175,8 @@ public partial class SpaceChatPage : ContentPage
         _spaceName = name;
         _spaceType = type;
         _canPost = canPost;
+        _topicId = topicId;
+        _scrollToMessageId = scrollToMessageId;
 
         Title = name;
         SpaceTitleLabel.Text = name;
@@ -694,6 +703,20 @@ KeyWaitBanner.IsVisible = false;
                 _messages.Add(item);
             }
             ScrollSpaceToBottomDeferred();
+            if (!string.IsNullOrWhiteSpace(_scrollToMessageId))
+            {
+                var target = _messages.FirstOrDefault(item => item.Id == _scrollToMessageId);
+                if (target is not null)
+                {
+                    MessagesView.ScrollTo(target, position: ScrollToPosition.Center, animate: false);
+                    foreach (var item in _messages)
+                    {
+                        item.IsSelected = false;
+                    }
+                    target.IsSelected = true;
+                    _scrollToMessageId = null;
+                }
+            }
 
             // Прогреваем только последние сообщения: остальные подгрузятся
             // при прокрутке, иначе открытие канала запускало сотни загрузок.

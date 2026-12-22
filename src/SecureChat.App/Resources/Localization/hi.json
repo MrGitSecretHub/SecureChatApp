@@ -1513,5 +1513,7 @@
   "voice_transcript_empty": "कोई वाक्य पहचाना नहीं गया",
   "voice_transcribe_error": "प्रतिलेख उपलब्ध नहीं: {0}",
   "share_pick_chat": "चैट में भेजें",
-  "share_no_contacts": "पहले संपर्क जोड़ें, फिर फ़ाइल साझा करें।"
+  "share_no_contacts": "पहले संपर्क जोड़ें, फिर फ़ाइल साझा करें।",
+  "deeplink_invalid": "लिंक अमान्य या असमर्थित है।",
+  "deeplink_chat_unavailable": "चैट या स्पेस उपलब्ध नहीं है।"
 }

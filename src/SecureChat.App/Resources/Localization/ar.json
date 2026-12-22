@@ -1513,5 +1513,7 @@
   "voice_transcript_empty": "لم يتم التعرف على كلام",
   "voice_transcribe_error": "النسخ غير متاح: {0}",
   "share_pick_chat": "إرسال إلى الدردشة",
-  "share_no_contacts": "أضف جهة اتصال أولاً ثم شارك الملف."
+  "share_no_contacts": "أضف جهة اتصال أولاً ثم شارك الملف.",
+  "deeplink_invalid": "الرابط غير صالح أو غير مدعوم.",
+  "deeplink_chat_unavailable": "الدردشة أو المساحة غير متاحة."
 }

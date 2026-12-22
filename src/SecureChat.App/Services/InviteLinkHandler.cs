@@ -15,63 +15,48 @@ public static class InviteLinkHandler
             return;
         }
 
-        var (inviteToken, username) = App.TakePendingLink();
+        var link = App.TakePendingLink();
+        if (link is null)
+        {
+            return;
+        }
+
         try
         {
-            if (!string.IsNullOrWhiteSpace(username))
+            if (!string.IsNullOrWhiteSpace(link.InvalidRaw))
+            {
+                await host.DisplayAlert(
+                    Loc.T("rs_135", "Приглашение"),
+                    Loc.T("deeplink_invalid", "Ссылка недействительна или не поддерживается."),
+                    "OK");
+                return;
+            }
+
+            if (link.Target is { } target)
+            {
+                await OpenTargetAsync(host, spaces, target);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(link.Username))
             {
                 if (openChat is not null)
                 {
-                    await openChat(username);
+                    await openChat(link.Username);
                 }
                 else
                 {
-                    await host.Navigation.PushAsync(new ChatPage(username));
+                    await host.Navigation.PushAsync(new ChatPage(link.Username));
                 }
                 return;
             }
 
-            if (string.IsNullOrWhiteSpace(inviteToken))
+            if (string.IsNullOrWhiteSpace(link.InviteToken))
             {
                 return;
             }
 
-            var info = await spaces.GetInviteInfoAsync(inviteToken);
-            if (info is null || info.RevokedAtUnixMs > 0)
-            {
-                await host.DisplayAlert(
-                    Loc.T("rs_135", "Приглашение"),
-                    Loc.T("invite_invalid", "Приглашение недействительно или отозвано."),
-                    "OK");
-                return;
-            }
-
-            var confirmed = await host.DisplayAlert(
-                Loc.T("rs_135", "Приглашение"),
-                string.Format(Loc.T("invite_join_confirm", "Вступить в «{0}»?"), info.SpaceName),
-                Loc.T("dg_014", "Вступить"),
-                Loc.T("common_cancel", "Отмена"));
-            if (!confirmed)
-            {
-                return;
-            }
-
-            var result = await spaces.JoinByInviteAsync(inviteToken);
-            if (result.Success && result.Space is { } space)
-            {
-                await host.DisplayAlert(
-                    Loc.T("rs_135", "Приглашение"),
-                    string.Format(Loc.T("dg_016", "Вы вступили в «{0}»."), space.Name),
-                    "OK");
-                await host.Navigation.PushAsync(new SpaceChatPage(
-                    space.Id, space.Name, space.Type, space.CanPost));
-                return;
-            }
-
-            await host.DisplayAlert(
-                Loc.T("rs_135", "Приглашение"),
-                Loc.T("invite_invalid", "Приглашение недействительно или отозвано."),
-                "OK");
+            await JoinByInviteAsync(host, spaces, link.InviteToken);
         }
         catch (Exception ex)
         {
@@ -80,5 +65,79 @@ public static class InviteLinkHandler
                 ex.Message,
                 "OK");
         }
+    }
+
+    private static async Task OpenTargetAsync(
+        Page host,
+        SpaceService spaces,
+        DeepLinkTarget target)
+    {
+        if (string.Equals(target.ChatKind, "11", StringComparison.Ordinal))
+        {
+            await host.Navigation.PushAsync(new ChatPage(target.ChatId, target.MessageId));
+            return;
+        }
+
+        var space = (await spaces.ListAsync()).FirstOrDefault(item =>
+            string.Equals(item.Id, target.ChatId, StringComparison.Ordinal));
+        if (space is null)
+        {
+            await host.DisplayAlert(
+                Loc.T("rs_135", "Приглашение"),
+                Loc.T("deeplink_chat_unavailable", "Чат или пространство недоступно."),
+                "OK");
+            return;
+        }
+
+        await host.Navigation.PushAsync(new SpaceChatPage(
+            space.Id,
+            space.Name,
+            space.Type,
+            space.CanPost,
+            target.TopicId,
+            target.MessageId));
+    }
+
+    private static async Task JoinByInviteAsync(
+        Page host,
+        SpaceService spaces,
+        string inviteToken)
+    {
+        var info = await spaces.GetInviteInfoAsync(inviteToken);
+        if (info is null || info.RevokedAtUnixMs > 0)
+        {
+            await host.DisplayAlert(
+                Loc.T("rs_135", "Приглашение"),
+                Loc.T("invite_invalid", "Приглашение недействительно или отозвано."),
+                "OK");
+            return;
+        }
+
+        var confirmed = await host.DisplayAlert(
+            Loc.T("rs_135", "Приглашение"),
+            string.Format(Loc.T("invite_join_confirm", "Вступить в «{0}»?"), info.SpaceName),
+            Loc.T("dg_014", "Вступить"),
+            Loc.T("common_cancel", "Отмена"));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        var result = await spaces.JoinByInviteAsync(inviteToken);
+        if (result.Success && result.Space is { } space)
+        {
+            await host.DisplayAlert(
+                Loc.T("rs_135", "Приглашение"),
+                string.Format(Loc.T("dg_016", "Вы вступили в «{0}»."), space.Name),
+                "OK");
+            await host.Navigation.PushAsync(new SpaceChatPage(
+                space.Id, space.Name, space.Type, space.CanPost));
+            return;
+        }
+
+        await host.DisplayAlert(
+            Loc.T("rs_135", "Приглашение"),
+            Loc.T("invite_invalid", "Приглашение недействительно или отозвано."),
+            "OK");
     }
 }

@@ -1513,5 +1513,7 @@
   "voice_transcript_empty": "No speech recognized",
   "voice_transcribe_error": "Transcription unavailable: {0}",
   "share_pick_chat": "Send to chat",
-  "share_no_contacts": "Add a contact first, then share the file."
+  "share_no_contacts": "Add a contact first, then share the file.",
+  "deeplink_invalid": "The link is invalid or not supported.",
+  "deeplink_chat_unavailable": "The chat or space is unavailable."
 }
