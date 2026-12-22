@@ -58,6 +58,8 @@ public partial class SpaceChatPage : ContentPage
     private IDispatcherTimer? _spaceRefreshTimer;
     private bool _currentTopicClosed;
     private SpaceMessageVm? _pinnedMessage;
+    private bool _pinnedNavigated;
+    private string _spacePinnedSignature = string.Empty;
     private string? _myUserId;
     private bool _canModerate;
     private bool _isMuted;
@@ -1010,14 +1012,40 @@ KeyWaitBanner.IsVisible = false;
     /// <summary>Тап по ссылке в тексте сообщения пространства.</summary>
     private void OnMessageLinkTapped(SpaceMessageVm message, string url) => _ = OpenSpaceLinkAsync(url);
 
-    private void UpdatePinnedBanner()
-    {
-        var pinned = _messages
-            .Where(item => item.IsPinned)
+    private List<SpaceMessageVm> GetSpacePinned() =>
+        _messages.Where(item => item.IsPinned)
             .OrderByDescending(item => item.SentAtUnixMs)
             .ToList();
-        _pinnedMessage = pinned.FirstOrDefault();
-        var index = _pinnedMessage is null ? -1 : pinned.FindIndex(item => item.Id == _pinnedMessage.Id);
+
+    private void UpdatePinnedBanner()
+    {
+        var pinned = GetSpacePinned();
+        var signature = string.Join("|", pinned.Select(item => item.Id));
+        if (!string.Equals(signature, _spacePinnedSignature, StringComparison.Ordinal))
+        {
+            _spacePinnedSignature = signature;
+            _pinnedMessage = null;
+            _pinnedNavigated = false;
+        }
+
+        if (_pinnedMessage is null)
+        {
+            _pinnedMessage = pinned.FirstOrDefault();
+        }
+        var index = _pinnedMessage is null
+            ? -1
+            : pinned.FindIndex(item => item.Id == _pinnedMessage.Id);
+        if (index < 0)
+        {
+            _pinnedMessage = pinned.FirstOrDefault();
+            index = _pinnedMessage is null ? -1 : 0;
+        }
+        _currentPinnedIndex = index;
+        if (index >= 0)
+        {
+            _pinnedMessage = pinned[index];
+        }
+
         PinnedBanner.IsVisible = _pinnedMessage is not null;
         SpacePinnedShowAllButton.IsVisible = pinned.Count > 1;
 
@@ -1085,13 +1113,15 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
-        var pinned = _messages.Where(item => item.IsPinned).ToList();
+        var pinned = GetSpacePinned();
         if (index < 0 || index >= pinned.Count)
         {
             return;
         }
 
         _pinnedMessage = pinned[index];
+        _currentPinnedIndex = index;
+        _pinnedNavigated = true;
         UpdatePinnedBanner();
         _ = ScrollToPinnedMessageAsync(pinned[index]);
     }
@@ -1109,27 +1139,36 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
-        _pinnedMessage = message;
+        var pinned = GetSpacePinned();
+        _pinnedMessage = pinned.FirstOrDefault(item => item.Id == message.Id) ?? message;
+        _currentPinnedIndex = Math.Max(0, pinned.FindIndex(item => item.Id == message.Id));
+        _pinnedNavigated = true;
         UpdatePinnedBanner();
-        _ = ScrollToPinnedMessageAsync(message);
+        _ = ScrollToPinnedMessageAsync(_pinnedMessage);
     }
 
     private void RefreshPinnedItems()
     {
         _pinnedItems.Clear();
-
-        foreach (var item in _messages.Reverse())
+        var pinned = GetSpacePinned();
+        foreach (var item in pinned)
         {
-            if (item.IsPinned)
-            {
-                _pinnedItems.Add(item);
-            }
+            _pinnedItems.Add(item);
         }
 
-        _currentPinnedIndex = _pinnedItems.Count > 0 ? 0 : -1;
+        if (_pinnedItems.Count == 0)
+        {
+            _currentPinnedIndex = -1;
+        }
+        else
+        {
+            _currentPinnedIndex = Math.Clamp(_currentPinnedIndex, 0, _pinnedItems.Count - 1);
+        }
 
         var count = _pinnedItems.Count;
-        PinnedCountLabelInline.Text = count > 0 ? $"1 / {count}" : string.Empty;
+        PinnedCountLabelInline.Text = count > 0
+            ? $"{_currentPinnedIndex + 1} / {count}"
+            : string.Empty;
         if (count == 0)
         {
             PinnedSectionInline.IsVisible = false;
@@ -2161,53 +2200,63 @@ KeyWaitBanner.IsVisible = false;
 
     private void OnPinnedBannerTapped(object sender, EventArgs e)
     {
-        if (_pinnedMessage is null)
+        var pinned = GetSpacePinned();
+        if (pinned.Count == 0)
         {
             return;
         }
 
-        MainThread.BeginInvokeOnMainThread(() =>
+        if (!_pinnedNavigated)
         {
-            var target = _messages.FirstOrDefault(item => item.Id == _pinnedMessage!.Id)
-                ?? _pinnedMessage;
+            // Первый тап — к самому свежему закрепу.
+            _currentPinnedIndex = 0;
+            _pinnedMessage = pinned[0];
+            _pinnedNavigated = true;
+        }
+        else if (pinned.Count > 1)
+        {
+            // Каждый следующий — к предыдущему (более старому), затем по кругу.
+            _currentPinnedIndex = (_currentPinnedIndex + 1) % pinned.Count;
+            _pinnedMessage = pinned[_currentPinnedIndex];
+        }
+        else
+        {
+            _currentPinnedIndex = 0;
+            _pinnedMessage = pinned[0];
+        }
 
-            try
-            {
-                MessagesView.ScrollTo(target, position: ScrollToPosition.Center, animate: true);
-                foreach (var item in _messages)
-                {
-                    item.IsSelected = false;
-                }
-
-                target.IsSelected = true;
-            }
-            catch
-            {
-                // Сообщение может быть ещё не отрисовано.
-            }
-        });
+        UpdatePinnedBanner();
+        _ = ScrollToPinnedMessageAsync(_pinnedMessage);
     }
 
     private async void OnPinnedUpClicked(object sender, EventArgs e)
     {
-        if (_pinnedItems.Count == 0)
+        var pinned = GetSpacePinned();
+        if (pinned.Count == 0)
         {
             return;
         }
 
-        _currentPinnedIndex = (_currentPinnedIndex + 1) % _pinnedItems.Count;
-        await ScrollToPinnedMessageAsync(_pinnedItems[_currentPinnedIndex]);
+        _currentPinnedIndex = (_currentPinnedIndex + 1) % pinned.Count;
+        _pinnedMessage = pinned[_currentPinnedIndex];
+        _pinnedNavigated = true;
+        UpdatePinnedBanner();
+        await ScrollToPinnedMessageAsync(_pinnedMessage);
     }
 
     private async void OnPinnedDownClicked(object sender, EventArgs e)
     {
-        if (_pinnedItems.Count == 0)
+        var pinned = GetSpacePinned();
+        if (pinned.Count == 0)
         {
             return;
         }
 
-        _currentPinnedIndex = (_currentPinnedIndex - 1 + _pinnedItems.Count) % _pinnedItems.Count;
-        await ScrollToPinnedMessageAsync(_pinnedItems[_currentPinnedIndex]);
+        _currentPinnedIndex = (_currentPinnedIndex - 1 + pinned.Count) % pinned.Count;
+        _pinnedMessage = pinned[_currentPinnedIndex];
+        _pinnedNavigated = true;
+        UpdatePinnedBanner();
+        await ScrollToPinnedMessageAsync(_pinnedMessage);
     }
 
     private async Task ScrollToPinnedMessageAsync(SpaceMessageVm item)

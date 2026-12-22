@@ -75,6 +75,8 @@ public partial class ChatView : ContentView
     private bool _suppressDraft;
     private MessageVm? _selected;
     private int _pinnedIndex;
+    private bool _pinnedNavigated;
+    private string _pinnedSignature = string.Empty;
     private string _messageQuery = string.Empty;
     private DateTime _lastTypingSentUtc = DateTime.MinValue;
     private CancellationTokenSource? _sendLongPressCts;
@@ -851,6 +853,8 @@ public partial class ChatView : ContentView
         _conversation = null;
         _selected = null;
         _pinnedIndex = 0;
+        _pinnedNavigated = false;
+        _pinnedSignature = string.Empty;
         _messageQuery = string.Empty;
         _messages.Clear();
         HideScrollToBottom();
@@ -1152,6 +1156,13 @@ public partial class ChatView : ContentView
     private void RefreshSidePanels()
     {
         var pinned = GetPinned();
+        var signature = string.Join("|", pinned.Select(item => item.Id));
+        if (!string.Equals(signature, _pinnedSignature, StringComparison.Ordinal))
+        {
+            _pinnedSignature = signature;
+            _pinnedIndex = 0;
+            _pinnedNavigated = false;
+        }
         _pinnedIndex = Math.Clamp(_pinnedIndex, 0, Math.Max(0, pinned.Count - 1));
 
         _pinnedItems.Clear();
@@ -5183,19 +5194,48 @@ public partial class ChatView : ContentView
 
     private void OnPinnedItemTapped(object sender, TappedEventArgs e)
     {
-        if (GetMessage(sender) is { } message)
+        if (GetMessage(sender) is not { } message)
         {
-            ScrollToMessage(message);
+            return;
         }
+
+        var pinned = GetPinned();
+        var index = pinned.FindIndex(item => item.Id == message.Id);
+        if (index >= 0)
+        {
+            _pinnedIndex = index;
+            _pinnedNavigated = true;
+            RefreshSidePanels();
+        }
+        ScrollToMessage(message);
     }
 
     private void OnPinnedBannerTapped(object sender, TappedEventArgs e)
     {
         var pinned = GetPinned();
-        if (pinned.Count > 0)
+        if (pinned.Count == 0)
         {
-            ScrollToMessage(pinned[Math.Clamp(_pinnedIndex, 0, pinned.Count - 1)]);
+            return;
         }
+
+        if (!_pinnedNavigated)
+        {
+            // Первый тап — всегда к самому свежему закреплённому сообщению.
+            _pinnedIndex = 0;
+            _pinnedNavigated = true;
+        }
+        else if (pinned.Count > 1)
+        {
+            // Дальше — к предыдущему закрепу, после самого старого снова к свежему.
+            _pinnedIndex = (_pinnedIndex + 1) % pinned.Count;
+        }
+        else
+        {
+            _pinnedIndex = 0;
+        }
+
+        RefreshSidePanels();
+        ScrollToMessage(pinned[_pinnedIndex]);
     }
 
     private void OnPinnedUpClicked(object sender, EventArgs e) => MovePinned(-1);
@@ -5211,6 +5251,7 @@ public partial class ChatView : ContentView
         }
 
         _pinnedIndex = Math.Clamp(_pinnedIndex + delta, 0, pinned.Count - 1);
+        _pinnedNavigated = true;
         RefreshSidePanels();
         ScrollToMessage(pinned[_pinnedIndex]);
     }
