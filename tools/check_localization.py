@@ -10,7 +10,7 @@ import sys
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
 LOCALES = BASE / "src" / "SecureChat.App" / "Resources" / "Localization"
-LANGS = ["ru", "en", "es", "de", "fr", "tr", "ar", "zh", "hi", "pt", "it"]
+LANGS = ["ru", "en"]
 TOKEN = re.compile(r"\{[^{}]*\}")
 
 errors = []

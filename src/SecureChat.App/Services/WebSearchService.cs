@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace SecureChat.App.Services;
@@ -6,30 +7,29 @@ namespace SecureChat.App.Services;
 public sealed record WebSearchResult(string Title, string Url, string Snippet);
 
 /// <summary>
-/// Бесплатный поиск через DuckDuckGo Lite без API-ключа.
-/// Результаты передаются модели как контекст — источники остаются видимыми.
+/// Поиск для ИИ-ассистента в российском сегменте: сначала Яндекс,
+/// при недоступности/отсутствии результатов — Википедия (ru.wikipedia.org).
+/// Сервер не участвует, запрос уходит напрямую с устройства.
 /// </summary>
 public sealed class WebSearchService
 {
     private static readonly HttpClient Http = CreateClient();
 
-    private static readonly Regex LinkRegex = new(
-        @"class=['""]result-link['""]>(?<title>.*?)</a>",
-        RegexOptions.Compiled | RegexOptions.Singleline);
+    private static readonly Regex YandexLinkRegex = new(
+        "<a[^>]+href=\"(?<href>https?://[^\"]+)\"[^>]*>(?<title>.*?)</a>",
+        RegexOptions.Compiled | RegexOptions.Singleline | RegexOptions.IgnoreCase);
 
-    private static readonly Regex HrefRegex = new(
-        @"href=""(?<href>[^""]+)""[^>]*class=['""]result-link['""]",
-        RegexOptions.Compiled | RegexOptions.Singleline);
-
-    private static readonly Regex SnippetRegex = new(
-        @"class=['""]result-snippet['""]>(?<text>.*?)</td>",
+    private static readonly Regex TagRegex = new(
+        "<[^>]+>",
         RegexOptions.Compiled | RegexOptions.Singleline);
 
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(
-            "Mozilla/5.0 (compatible; SecureChatAI/1.0)");
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/122.0 Safari/537.36 RTCH/3.20.2");
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("ru-RU,ru;q=0.9,en;q=0.5");
         return client;
     }
 
@@ -42,29 +42,47 @@ public sealed class WebSearchService
             return Array.Empty<WebSearchResult>();
         }
 
+        var yandex = await SearchYandexAsync(query.Trim(), cancellationToken);
+        if (yandex.Count > 0)
+        {
+            return yandex;
+        }
+
+        return await SearchWikipediaRuAsync(query.Trim(), cancellationToken);
+    }
+
+    private static async Task<IReadOnlyList<WebSearchResult>> SearchYandexAsync(
+        string query,
+        CancellationToken cancellationToken)
+    {
         try
         {
-            var url = "https://lite.duckduckgo.com/lite/?q=" + Uri.EscapeDataString(query.Trim());
+            var url = "https://yandex.ru/search/?text=" + Uri.EscapeDataString(query) + "&lr=213";
             var html = await Http.GetStringAsync(url, cancellationToken);
-
-            var hrefs = HrefRegex.Matches(html)
-                .Select(match => DecodeRedirect(match.Groups["href"].Value))
-                .ToList();
-            var titles = LinkRegex.Matches(html)
-                .Select(match => Clean(match.Groups["title"].Value))
-                .ToList();
-            var snippets = SnippetRegex.Matches(html)
-                .Select(match => Clean(match.Groups["text"].Value))
-                .ToList();
-
             var results = new List<WebSearchResult>();
-            for (var index = 0; index < Math.Min(5, hrefs.Count); index++)
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (Match match in YandexLinkRegex.Matches(html))
             {
-                results.Add(new WebSearchResult(
-                    index < titles.Count ? titles[index] : "Результат поиска",
-                    hrefs[index],
-                    index < snippets.Count ? snippets[index] : string.Empty));
+                var href = WebUtility.HtmlDecode(match.Groups["href"].Value);
+                if (!Uri.TryCreate(href, UriKind.Absolute, out var uri) ||
+                    (uri.Host.EndsWith("yandex.ru", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.EndsWith("yandex.com", StringComparison.OrdinalIgnoreCase) ||
+                     uri.Host.EndsWith("yastatic.net", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                var title = Clean(match.Groups["title"].Value);
+                if (string.IsNullOrWhiteSpace(title) || !seen.Add(uri.AbsoluteUri))
+                {
+                    continue;
+                }
+
+                results.Add(new WebSearchResult(title, uri.AbsoluteUri, "Яндекс: " + uri.Host));
+                if (results.Count >= 5) break;
             }
+
             return results;
         }
         catch
@@ -73,30 +91,51 @@ public sealed class WebSearchService
         }
     }
 
-    private static string DecodeRedirect(string href)
+    private static async Task<IReadOnlyList<WebSearchResult>> SearchWikipediaRuAsync(
+        string query,
+        CancellationToken cancellationToken)
     {
-        var marker = "uddg=";
-        var position = href.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-        if (position < 0) return href;
-
-        var raw = href[(position + marker.Length)..];
-        var ampersand = raw.IndexOf('&');
-        if (ampersand >= 0) raw = raw[..ampersand];
         try
         {
-            return Uri.UnescapeDataString(raw);
+            var url = "https://ru.wikipedia.org/w/api.php?action=query&generator=search" +
+                      "&gsrsearch=" + Uri.EscapeDataString(query) +
+                      "&gsrlimit=5&prop=extracts&exintro=1&explaintext=1&exsentences=2" +
+                      "&format=json&utf8=1";
+            var json = await Http.GetStringAsync(url, cancellationToken);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("query", out var q) ||
+                !q.TryGetProperty("pages", out var pages) ||
+                pages.ValueKind != JsonValueKind.Object)
+            {
+                return Array.Empty<WebSearchResult>();
+            }
+
+            var list = new List<(int Index, WebSearchResult Result)>();
+            foreach (var page in pages.EnumerateObject())
+            {
+                var value = page.Value;
+                var title = value.TryGetProperty("title", out var t) ? t.GetString() ?? string.Empty : string.Empty;
+                if (string.IsNullOrWhiteSpace(title)) continue;
+                var index = value.TryGetProperty("index", out var idx) && idx.TryGetInt32(out var n) ? n : int.MaxValue;
+                var extract = value.TryGetProperty("extract", out var ex) ? ex.GetString() ?? string.Empty : string.Empty;
+                var snippet = Clean(extract);
+                var pageUrl = "https://ru.wikipedia.org/wiki/" + Uri.EscapeDataString(title.Replace(' ', '_'));
+                list.Add((index, new WebSearchResult(Clean(title), pageUrl, snippet)));
+            }
+
+            return list.OrderBy(item => item.Index).Select(item => item.Result).Take(5).ToList();
         }
         catch
         {
-            return href;
+            return Array.Empty<WebSearchResult>();
         }
     }
 
     private static string Clean(string value)
     {
-        var decoded = WebUtility.HtmlDecode(value);
-        decoded = Regex.Replace(decoded, "<[^>]+>", string.Empty);
+        var decoded = WebUtility.HtmlDecode(value ?? string.Empty);
+        decoded = TagRegex.Replace(decoded, string.Empty);
         decoded = decoded.Replace("\r", " ").Replace("\n", " ").Trim();
-        return decoded.Length > 320 ? decoded[..320] + "…" : decoded;
+        return decoded.Length > 320 ? decoded[..320] + "." : decoded;
     }
 }

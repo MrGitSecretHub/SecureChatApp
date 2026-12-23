@@ -1656,5 +1656,6 @@
   "poll_quiz_incorrect": "Incorrect",
   "poll_vote_to_see": "Vote to see the results.",
   "poll_results_hidden": "Only the poll author can see the results.",
-  "poll_vote_failed": "Could not send the vote."
+  "poll_vote_failed": "Could not send the vote.",
+  "ai_model_manual": "Model (or enter manually)"
 }

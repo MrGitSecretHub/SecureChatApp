@@ -6,6 +6,7 @@ public sealed class AiSettingsService
     private const string ApiKeyEntry = "ai.apiKey";
     private const string ProviderKey = "ai.provider";
     private const string ModelKey = "ai.model";
+    private const string BaseUrlPrefix = "ai.baseUrl.";
 
     private readonly SecretStore _secrets;
 
@@ -18,11 +19,39 @@ public sealed class AiSettingsService
     }
 
     public AiProvider Provider => AiProviders.Get(ProviderCode);
-    public string BaseUrl => Provider.BaseUrl;
+
+    public string BaseUrl
+    {
+        get
+        {
+            var custom = Preferences.Get(BaseUrlPrefix + Provider.Code, string.Empty);
+            return string.IsNullOrWhiteSpace(custom) ? Provider.BaseUrl : custom.Trim();
+        }
+    }
+
+    public Task SetBaseUrlAsync(string? value, string? providerCode = null)
+    {
+        var code = AiProviders.Get(providerCode ?? ProviderCode).Code;
+        var key = BaseUrlPrefix + code;
+        var normalized = value?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(normalized))
+        {
+            Preferences.Remove(key);
+        }
+        else
+        {
+            Preferences.Set(key, normalized);
+        }
+        return Task.CompletedTask;
+    }
 
     public string Model
     {
-        get => Preferences.Get(ModelKey, string.Empty);
+        get
+        {
+            var saved = Preferences.Get(ModelKey, string.Empty);
+            return string.IsNullOrWhiteSpace(saved) ? Provider.DefaultModel : saved.Trim();
+        }
         set => Preferences.Set(ModelKey, value?.Trim() ?? string.Empty);
     }
 

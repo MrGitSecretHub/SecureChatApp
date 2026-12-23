@@ -34,16 +34,7 @@ public sealed class LocalizationService
     public static readonly IReadOnlyList<(string Code, string Name)> Languages = new[]
     {
         ("ru", "Русский"),
-        ("en", "English"),
-        ("es", "Español"),
-        ("de", "Deutsch"),
-        ("fr", "Français"),
-        ("tr", "Türkçe"),
-        ("ar", "العربية"),
-        ("zh", "中文"),
-        ("hi", "हिन्दी"),
-        ("pt", "Português"),
-        ("it", "Italiano")
+        ("en", "English")
     };
 
     public event Action? LanguageChanged;

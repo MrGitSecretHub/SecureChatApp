@@ -7,7 +7,7 @@ namespace SecureChat.App.Pages;
 /// стартовый экран, явные состояния загрузки/ошибки и нормализация URL.</summary>
 public partial class BrowserPage : ContentPage
 {
-    private const string SearchPrefix = "https://duckduckgo.com/?q=";
+    private const string SearchPrefix = "https://yandex.ru/search/?text=";
 
     private sealed class BrowserTab
     {
