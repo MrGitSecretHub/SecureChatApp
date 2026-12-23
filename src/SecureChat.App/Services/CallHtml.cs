@@ -717,18 +717,43 @@ body.native-ui { background: #000 !important; }
       videoCall = true;
       camOff = false;
       if (pc) {
-        pc.addTrack(track, localStream);
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        sendToApp({
-          type: 'localDescription',
-          description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
-        });
+        const sender = pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+        if (sender) {
+          await sender.replaceTrack(track);
+        } else {
+          pc.addTrack(track, localStream);
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          sendToApp({
+            type: 'localDescription',
+            description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+          });
+        }
       }
       updateControls();
     } catch (err) {
+      camOff = false;
+      updateControls();
       sendToApp({ type: 'error', message: String(err && err.message || err) });
     }
+  }
+
+  async function stopLocalVideo() {
+    camOff = true;
+    const tracks = localStream ? localStream.getVideoTracks().slice() : [];
+    for (const track of tracks) {
+      try {
+        localStream.removeTrack(track);
+        track.stop();
+      } catch (e) { }
+    }
+    if (pc) {
+      const sender = pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+      if (sender) {
+        try { await sender.replaceTrack(null); } catch (e) { }
+      }
+    }
+    updateControls();
   }
 
   function showReaction(emoji) {
@@ -861,7 +886,7 @@ body.native-ui { background: #000 !important; }
     if (pc && cameraTrack) {
       const sender = pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
       if (sender) {
-        try { await sender.replaceTrack(cameraTrack); } catch (e) { }
+        try { await sender.replaceTrack(cameraTrack || null); } catch (e) { }
       }
     }
     updateControls();
@@ -911,14 +936,11 @@ body.native-ui { background: #000 !important; }
 
   $('camBtn').addEventListener('click', async () => {
     if (!localStream) return;
-    if (!videoCall) {
+    if (!videoCall || camOff) {
       await startLocalVideo();
       return;
     }
-
-    camOff = !camOff;
-    localStream.getVideoTracks().forEach(t => { t.enabled = !camOff; });
-    updateControls();
+    await stopLocalVideo();
   });
 
   $('flipBtn').addEventListener('click', async () => {
@@ -1654,13 +1676,39 @@ body.native-ui { background: #000 !important; }
       camOff = false;
       if (localVideo) localVideo.srcObject = localStream;
       for (const peer of peerMap.values()) {
-        peer.pc.addTrack(track, localStream);
-        await makeOffer(peer);
+        const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+        if (sender) {
+          await sender.replaceTrack(track);
+        } else {
+          peer.pc.addTrack(track, localStream);
+          await makeOffer(peer);
+        }
       }
       updateControls();
     } catch (err) {
+      camOff = false;
+      updateControls();
       sendToApp({ type: 'error', message: String(err && err.message || err) });
     }
+  }
+
+  async function stopLocalVideo() {
+    camOff = true;
+    const tracks = localStream ? localStream.getVideoTracks().slice() : [];
+    for (const track of tracks) {
+      try {
+        localStream.removeTrack(track);
+        track.stop();
+      } catch (e) { }
+    }
+    for (const peer of peerMap.values()) {
+      const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+      if (sender) {
+        try { await sender.replaceTrack(null); } catch (e) { }
+      }
+    }
+    if (localVideo) localVideo.srcObject = localStream;
+    updateControls();
   }
 
   async function startScreenShare() {
@@ -1772,7 +1820,7 @@ body.native-ui { background: #000 !important; }
     const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
     for (const peer of peerMap.values()) {
       const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
-      if (sender && cameraTrack) await sender.replaceTrack(cameraTrack);
+      if (sender) await sender.replaceTrack(cameraTrack || null);
     }
     if (localVideo) localVideo.srcObject = localStream;
     updateControls();
@@ -1992,14 +2040,11 @@ body.native-ui { background: #000 !important; }
 
   $('camBtn').addEventListener('click', async () => {
     if (!localStream) return;
-    if (!videoCall) {
+    if (!videoCall || camOff) {
       await startLocalVideo();
       return;
     }
-
-    camOff = !camOff;
-    localStream.getVideoTracks().forEach(t => { t.enabled = !camOff; });
-    updateControls();
+    await stopLocalVideo();
   });
 
   $('flipBtn').addEventListener('click', async () => {
