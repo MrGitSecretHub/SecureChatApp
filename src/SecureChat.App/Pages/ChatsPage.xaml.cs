@@ -354,6 +354,7 @@ public partial class ChatsPage : ContentPage
         }
 
         var rules = AppServices.Get<NotificationRulesService>();
+        var pinAction = vm.IsPinned ? Loc.T("chat_unpin", "📌 Открепить чат") : Loc.T("chat_pin", "📌 Закрепить чат");
         var archiveAction = vm.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать");
         var muteAction = vm.IsMuted ? Loc.T("rs_217", "🔔 Включить звук") : Loc.T("rs_211", "🔇 Без звука");
         var keywordsAction = Loc.T("notif_keywords", "🔑 Ключевые слова");
@@ -365,10 +366,15 @@ public partial class ChatsPage : ContentPage
             : Loc.T("chat_protect_on", "🛡 Сделать защищённым");
         var hideAction = Loc.T("chat_hide", "🙈 Скрыть чат");
         var choice = await DisplayActionSheet(vm.DisplayName, "Отмена", null,
-            archiveAction, muteAction, protectAction, hideAction, keywordsAction, priorityAction,
+            pinAction, archiveAction, muteAction, protectAction, hideAction, keywordsAction, priorityAction,
             Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
 
-        if (choice == archiveAction)
+        if (choice == pinAction)
+        {
+            await _chatManager.SetConversationPinnedAsync(vm.Username, !vm.IsPinned);
+            await RefreshAsync();
+        }
+        else if (choice == archiveAction)
         {
             await ArchiveConversationAsync(vm.Username, !vm.IsArchived);
         }
@@ -667,6 +673,7 @@ public partial class ChatsPage : ContentPage
               .Append(item.LocalAlias).Append(':')
               .Append(item.LocalNote?.Length ?? 0).Append(':')
               .Append(item.IsFavorite ? '1' : '0').Append(':')
+              .Append(item.IsPinned ? '1' : '0').Append(':')
               .Append(item.Tag).Append(':')
               .Append(item.AvatarBase64?.Length ?? 0).Append('|');
         }

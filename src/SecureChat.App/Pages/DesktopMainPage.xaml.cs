@@ -643,6 +643,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
               .Append(item.LocalAlias).Append(':')
               .Append(item.LocalNote?.Length ?? 0).Append(':')
               .Append(item.IsFavorite ? '1' : '0').Append(':')
+              .Append(item.IsPinned ? '1' : '0').Append(':')
               .Append(item.Tag).Append(':')
               .Append(item.AvatarBase64?.Length ?? 0).Append('|');
         }
@@ -1034,6 +1035,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             return;
         }
 
+        var pinAction = vm.IsPinned ? Loc.T("chat_unpin", "📌 Открепить чат") : Loc.T("chat_pin", "📌 Закрепить чат");
         var archiveAction = vm.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать");
         var muteAction = vm.IsMuted ? Loc.T("rs_217", "🔔 Включить звук") : Loc.T("rs_211", "🔇 Без звука");
         var protectAction = vm.IsProtected
@@ -1041,10 +1043,15 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             : Loc.T("chat_protect_on", "🛡 Сделать защищённым");
         var hideAction = Loc.T("chat_hide", "🙈 Скрыть чат");
         var choice = await DisplayActionSheet(vm.DisplayName, "Отмена", null,
-            archiveAction, muteAction, protectAction, hideAction,
+            pinAction, archiveAction, muteAction, protectAction, hideAction,
             Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
 
-        if (choice == archiveAction)
+        if (choice == pinAction)
+        {
+            await _chatManager.SetConversationPinnedAsync(vm.Username, !vm.IsPinned);
+            await RefreshAsync();
+        }
+        else if (choice == archiveAction)
         {
             await _chatManager.ArchiveConversationAsync(vm.Username, !vm.IsArchived);
             await RefreshAsync();

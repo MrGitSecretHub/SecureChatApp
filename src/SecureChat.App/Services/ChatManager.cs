@@ -914,6 +914,19 @@ public sealed class ChatManager
         }
     }
 
+    public async Task<bool> SetConversationPinnedAsync(string username, bool pinned)
+    {
+        var result = await _localStore.SetConversationPinnedAsync(username, pinned);
+        if (result) ConversationsChanged?.Invoke();
+        return result;
+    }
+
+    public Task<IReadOnlyList<string>> GetPinnedSpaceIdsAsync() =>
+        _localStore.GetPinnedSpaceIdsAsync();
+
+    public Task SetSpacePinnedAsync(string spaceId, bool pinned) =>
+        _localStore.SetSpacePinnedAsync(spaceId, pinned);
+
     public async Task<bool> SetConversationMutedAsync(string username, bool muted)
     {
         if (string.Equals(username, SelfChatUsername, StringComparison.OrdinalIgnoreCase))

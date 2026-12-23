@@ -27,6 +27,7 @@ public sealed class ConversationVm : INotifyPropertyChanged
     private string _localAlias = string.Empty;
     private string _localNote = string.Empty;
     private bool _isFavorite;
+    private bool _isPinned;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -214,8 +215,14 @@ public sealed class ConversationVm : INotifyPropertyChanged
         set => Set(ref _isFavorite, value, nameof(IsFavorite));
     }
 
+    public bool IsPinned
+    {
+        get => _isPinned;
+        set => Set(ref _isPinned, value, nameof(IsPinned));
+    }
+
     /// <summary>Имя в списке чатов: локальное имя, иначе ник, иначе @тег, иначе логин.</summary>
-    public string DisplayName => string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
+    public string DisplayName => (IsPinned ? "📌 " : string.Empty) + (string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
         ? Username
         : !string.IsNullOrWhiteSpace(_localAlias)
             ? _localAlias
@@ -223,7 +230,7 @@ public sealed class ConversationVm : INotifyPropertyChanged
                 ? _nickname
                 : !string.IsNullOrWhiteSpace(_tag)
                     ? "@" + _tag
-                    : Username;
+                    : Username);
 
     /// <summary>Публичный тег с @ (fallback на логин).</summary>
     public string PublicTag => "@" + (string.IsNullOrWhiteSpace(_tag) ? Username : _tag);

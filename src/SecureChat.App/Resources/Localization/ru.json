@@ -1667,5 +1667,7 @@
   "search_yandex_title": "Яндекс Поиск API (веб-поиск ИИ)",
   "search_yandex_hint": "Необязательно: официальный XML API Яндекса. Без ключа используется поиск Яндекс HTML и Википедия.",
   "search_yandex_login": "Логин Яндекс Поиск API",
-  "search_yandex_key": "Ключ Яндекс Поиск API"
+  "search_yandex_key": "Ключ Яндекс Поиск API",
+  "chat_pin": "📌 Закрепить чат",
+  "chat_unpin": "📌 Открепить чат"
 }

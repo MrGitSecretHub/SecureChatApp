@@ -1667,5 +1667,7 @@
   "search_yandex_title": "Yandex Search API (AI web search)",
   "search_yandex_hint": "Optional: official Yandex XML API. Without a key, Yandex HTML search and Wikipedia are used.",
   "search_yandex_login": "Yandex Search API login",
-  "search_yandex_key": "Yandex Search API key"
+  "search_yandex_key": "Yandex Search API key",
+  "chat_pin": "📌 Pin chat",
+  "chat_unpin": "📌 Unpin chat"
 }

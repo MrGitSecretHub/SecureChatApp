@@ -33,6 +33,8 @@ public sealed class ContactMetaEntryDto
     public long AliasUpdatedAtUnixMs { get; set; }
     public long NoteUpdatedAtUnixMs { get; set; }
     public long FavoriteUpdatedAtUnixMs { get; set; }
+    public bool IsPinned { get; set; }
+    public long PinnedUpdatedAtUnixMs { get; set; }
 }
 
 public sealed class ContactMetaSyncPayload
