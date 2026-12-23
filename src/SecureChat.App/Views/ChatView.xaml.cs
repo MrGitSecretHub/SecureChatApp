@@ -1101,7 +1101,7 @@ public partial class ChatView : ContentView
         }
     }
 
-    private void InsertSorted(MessageVm message)
+    private int InsertSorted(MessageVm message)
     {
         var index = _messages.Count;
         while (index > 0 && _messages[index - 1].SentAtUnixMs > message.SentAtUnixMs)
@@ -1110,6 +1110,7 @@ public partial class ChatView : ContentView
         }
 
         _messages.Insert(index, message);
+        return index;
     }
 
     private MessageVm? FindMessage(string messageId) =>
@@ -1122,21 +1123,8 @@ public partial class ChatView : ContentView
         var hasReplies = false;
         for (var i = 0; i < _messages.Count; i++)
         {
+            RefreshDerivedAt(i, today);
             var current = _messages[i];
-            var previous = i > 0 ? _messages[i - 1] : null;
-            var next = i + 1 < _messages.Count ? _messages[i + 1] : null;
-
-            var newDay = previous is null || previous.LocalDate != current.LocalDate;
-            current.HasDateLabel = newDay;
-            if (newDay)
-            {
-                current.DateLabel = FormatDateLabel(current.LocalDate, today);
-            }
-            current.ShowAvatar = !current.IsMine &&
-                (next is null || next.IsMine || next.LocalDate != current.LocalDate ||
-                 next.SenderDisplay != current.SenderDisplay);
-            current.MatchesSearch = _messageQuery.Length == 0 ||
-                current.DisplayText.Contains(_messageQuery, StringComparison.OrdinalIgnoreCase);
             if (current.IsAlbum) hasAlbums = true;
             if (current.HasReplyQuote && current.ReplyToMessageId is not null) hasReplies = true;
         }
@@ -1166,6 +1154,60 @@ public partial class ChatView : ContentView
             UpdateAlbumPreviews();
         }
         RefreshSidePanels();
+    }
+
+    /// <summary>Производные поля одного сообщения: метка даты, аватар и видимость поиском.</summary>
+    private void RefreshDerivedAt(int index, DateTime today)
+    {
+        var current = _messages[index];
+        var previous = index > 0 ? _messages[index - 1] : null;
+        var next = index + 1 < _messages.Count ? _messages[index + 1] : null;
+
+        var newDay = previous is null || previous.LocalDate != current.LocalDate;
+        current.HasDateLabel = newDay;
+        if (newDay)
+        {
+            current.DateLabel = FormatDateLabel(current.LocalDate, today);
+        }
+        current.ShowAvatar = !current.IsMine &&
+            (next is null || next.IsMine || next.LocalDate != current.LocalDate ||
+             next.SenderDisplay != current.SenderDisplay);
+        current.MatchesSearch = _messageQuery.Length == 0 ||
+            current.DisplayText.Contains(_messageQuery, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Инкрементальное обновление производных полей при одном изменении ленты:
+    /// группировка по дате и аватару зависит от предыдущего и следующего сообщения.
+    /// </summary>
+    private void RefreshDerivedRange(int from, int to)
+    {
+        var count = _messages.Count;
+        if (count == 0) return;
+        from = Math.Clamp(from, 0, count - 1);
+        to = Math.Clamp(to, from, count - 1);
+        var today = DateTime.Today;
+        for (var i = from; i <= to; i++)
+        {
+            RefreshDerivedAt(i, today);
+        }
+    }
+
+    private void RefreshDerivedAround(int index) => RefreshDerivedRange(index - 1, index + 1);
+
+    /// <summary>Для одного сообщения не строим словарь авторов по всей ленте.</summary>
+    private void ResolveReplyAuthorFallback(MessageVm message)
+    {
+        if (!message.HasReplyQuote || message.ReplyToMessageId is null)
+        {
+            return;
+        }
+
+        var original = FindMessage(message.ReplyToMessageId);
+        if (original is not null)
+        {
+            message.SetReplyAuthorFallback(original.ReplyAuthorName, _session.Username);
+        }
     }
 
     private void ApplySearchMatches()
@@ -1488,7 +1530,19 @@ public partial class ChatView : ContentView
 
         CrashLog.Step($"LoadImages targets={targets.Count}/{count}");
         await LoadMediaItemsAsync(targets, user);
-        UpdateAlbumPreviews();
+        if (count > MediaPrefetchCount)
+        {
+            UpdateAlbumPreviews();
+        }
+        else
+        {
+            var albumIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in items)
+                if (item.IsAlbum) albumIds.Add(item.AlbumId);
+            foreach (var item in targets)
+                if (item.IsAlbum) albumIds.Add(item.AlbumId);
+            if (albumIds.Count > 0) UpdateAlbumPreviewsFor(albumIds);
+        }
     }
 
     /// <summary>Догрузить медиа для сообщений, попавших в зону просмотра при скролле.</summary>
@@ -1575,21 +1629,86 @@ public partial class ChatView : ContentView
     /// </summary>
     private void UpdateAlbumPreviews()
     {
-        foreach (var group in _messages
-                     .Where(item => item.IsAlbum)
-                     .GroupBy(item => item.AlbumId, StringComparer.Ordinal))
+        var groups = new Dictionary<string, List<MessageVm>>(StringComparer.Ordinal);
+        for (var i = 0; i < _messages.Count; i++)
         {
-            var ordered = group.OrderBy(item => item.AlbumIndex).ToList();
-            var head = ordered[0];
-
-            var images = ordered
-                .Where(item => item.ImageSource is not null)
-                .Select(item => item.ImageSource!)
-                .Take(4)
-                .ToList();
-
-            head.SetAlbumImages(images);
+            var item = _messages[i];
+            if (!item.IsAlbum) continue;
+            AddToAlbumGroup(groups, item);
         }
+
+        foreach (var entry in groups)
+        {
+            UpdateAlbumGroupPreview(entry.Value);
+        }
+    }
+
+    /// <summary>
+    /// Обновляет сетку только для альбомов, затронутых изменением в диапазоне индексов.
+    /// Для обычных сообщений (без альбома рядом) ничего не пересобирается.
+    /// </summary>
+    private void UpdateAlbumPreviewsAround(int from, int to, string? extraAlbumId = null)
+    {
+        var count = _messages.Count;
+        var albumIds = new HashSet<string>(StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(extraAlbumId)) albumIds.Add(extraAlbumId);
+
+        if (count > 0)
+        {
+            from = Math.Clamp(from, 0, count - 1);
+            to = Math.Clamp(to, from, count - 1);
+            for (var i = from; i <= to; i++)
+            {
+                if (_messages[i].IsAlbum) albumIds.Add(_messages[i].AlbumId);
+                if (i > 0 && _messages[i - 1].IsAlbum) albumIds.Add(_messages[i - 1].AlbumId);
+                if (i + 1 < count && _messages[i + 1].IsAlbum) albumIds.Add(_messages[i + 1].AlbumId);
+            }
+        }
+
+        if (albumIds.Count == 0) return;
+        UpdateAlbumPreviewsFor(albumIds);
+    }
+
+    private void UpdateAlbumPreviewsFor(HashSet<string> albumIds)
+    {
+        var groups = new Dictionary<string, List<MessageVm>>(StringComparer.Ordinal);
+        for (var i = 0; i < _messages.Count; i++)
+        {
+            var item = _messages[i];
+            if (item.IsAlbum && albumIds.Contains(item.AlbumId))
+            {
+                AddToAlbumGroup(groups, item);
+            }
+        }
+
+        foreach (var entry in groups)
+        {
+            UpdateAlbumGroupPreview(entry.Value);
+        }
+    }
+
+    private static void AddToAlbumGroup(Dictionary<string, List<MessageVm>> groups, MessageVm item)
+    {
+        if (!groups.TryGetValue(item.AlbumId, out var list))
+        {
+            list = new List<MessageVm>();
+            groups[item.AlbumId] = list;
+        }
+        list.Add(item);
+    }
+
+    private static void UpdateAlbumGroupPreview(IReadOnlyList<MessageVm> items)
+    {
+        var ordered = items.OrderBy(item => item.AlbumIndex).ToList();
+        var head = ordered[0];
+
+        var images = ordered
+            .Where(item => item.ImageSource is not null)
+            .Select(item => item.ImageSource!)
+            .Take(4)
+            .ToList();
+
+        head.SetAlbumImages(images);
     }
 
     private async Task ReloadMediaAsync(MessageVm message, string user)
@@ -1646,9 +1765,14 @@ public partial class ChatView : ContentView
             var existing = FindMessage(message.Id);
             if (existing is not null)
             {
+                var previousAlbumId = existing.IsAlbum ? existing.AlbumId : null;
                 existing.ClearPreviews();
                 existing.Update(message, _session.Username, peer, _conversation?.AvatarBase64);
-                RefreshDerived();
+                var existingIndex = _messages.IndexOf(existing);
+                ResolveReplyAuthorFallback(existing);
+                RefreshDerivedAround(existingIndex);
+                UpdateAlbumPreviewsAround(existingIndex - 1, existingIndex + 1, previousAlbumId);
+                RefreshSidePanels();
                 if (_session.LinkPreviewEnabled && existing.HasUrls && !existing.IsViewOnceTextHidden && !IsProtectedChat)
                 {
                     _ = EnsurePreviewAsync(existing);
@@ -1688,12 +1812,15 @@ public partial class ChatView : ContentView
             var animateAppear = !_isOpening && (wasAtBottom || created.IsMine);
             created.PlayAppearMotion = animateAppear;
 
-            InsertSorted(created);
+            var insertedIndex = InsertSorted(created);
             if (!created.IsMine && created.Kind == MessageKinds.Text && !created.IsViewOnceTextHidden)
             {
                 _ = AutoTranslateAsync(created);
             }
-            RefreshDerived();
+            ResolveReplyAuthorFallback(created);
+            RefreshDerivedAround(insertedIndex);
+            UpdateAlbumPreviewsAround(insertedIndex - 1, insertedIndex + 1);
+            RefreshSidePanels();
             if (wasAtBottom || created.IsMine)
             {
                 ScrollToBottom();
@@ -4801,15 +4928,27 @@ public partial class ChatView : ContentView
 
     private void OnMessageDeleted(string messageId)
     {
-        var message = _messages.FirstOrDefault(m => m.Id == messageId);
-        if (message is not null)
+        var index = -1;
+        for (var i = 0; i < _messages.Count; i++)
         {
-            _messages.Remove(message);
+            if (_messages[i].Id == messageId)
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index >= 0)
+        {
+            var message = _messages[index];
+            _messages.RemoveAt(index);
             if (ReferenceEquals(_selected, message))
             {
                 _selected = null;
             }
-            RefreshDerived();
+            RefreshDerivedAround(index);
+            UpdateAlbumPreviewsAround(index - 1, index + 1, message.IsAlbum ? message.AlbumId : null);
+            RefreshSidePanels();
         }
     }
 

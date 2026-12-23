@@ -358,6 +358,16 @@ public sealed class LocalStore
     private int _saveWorkerRunning;
     private Task? _saveTask;
 
+    private sealed record SearchEntry(
+        string Username, string MessageId, string Text, string TextLower,
+        long SentAtUnixMs, bool IsMine, string Kind, bool HasMedia);
+
+    private readonly List<SearchEntry> _searchEntries = new();
+    private readonly Dictionary<string, List<int>> _searchTokens = new(StringComparer.Ordinal);
+    private bool _searchIndexDirty = true;
+    private readonly Dictionary<string, string> _spaceTextCache = new(StringComparer.Ordinal);
+    private bool _spaceTextDirty = true;
+
     public LocalStore(SecretStore secrets) => _secrets = secrets;
 
     /// <summary>История аккаунта уже загружена и готова к работе.</summary>
@@ -417,6 +427,8 @@ public sealed class LocalStore
             }
 
             _state = null;
+            _searchIndexDirty = true;
+            _spaceTextDirty = true;
             _storeGeneration++;
             Volatile.Write(ref _saveDirty, 0);
             _saveRevision++;
@@ -1455,7 +1467,7 @@ public sealed class LocalStore
         string query,
         int limit = 100)
     {
-        var needle = query?.Trim() ?? string.Empty;
+        var needle = (query ?? string.Empty).Trim();
         if (needle.Length < 2)
         {
             return Array.Empty<StoredMessageSearchResult>();
@@ -1465,29 +1477,44 @@ public sealed class LocalStore
         try
         {
             EnsureInitialized();
-            return _state!.Conversations
-                .Where(conversation => !conversation.IsHidden)
-                .SelectMany(conversation => conversation.Messages
-                    .Where(message =>
-                        !message.IsDraft &&
-                        !message.IsOnce &&
-                        message.Kind != SecureChat.Core.Contracts.MessageKinds.Call &&
-                        ((!string.IsNullOrEmpty(message.Text) &&
-                          message.Text.Contains(needle, StringComparison.OrdinalIgnoreCase)) ||
-                         (!string.IsNullOrEmpty(message.Caption) &&
-                          message.Caption.Contains(needle, StringComparison.OrdinalIgnoreCase))))
-                    .Select(message => new StoredMessageSearchResult
-                    {
-                        Username = conversation.Username,
-                        MessageId = message.Id,
-                        Text = !string.IsNullOrEmpty(message.Caption) ? message.Caption : message.Text,
-                        SentAtUnixMs = message.SentAtUnixMs,
-                        IsMine = message.IsMine,
-                        Kind = message.Kind,
-                        HasMedia = !string.IsNullOrEmpty(message.MediaId)
-                    }))
-                .OrderByDescending(item => item.SentAtUnixMs)
+            EnsureSearchIndex();
+            var lowerNeedle = needle.ToLowerInvariant();
+            var tokens = Tokenize(lowerNeedle);
+            IEnumerable<SearchEntry> candidates;
+            if (tokens.Count == 0)
+            {
+                candidates = _searchEntries.Where(e => e.TextLower.Contains(lowerNeedle));
+            }
+            else
+            {
+                var smallest = tokens
+                    .Select(token => _searchTokens.TryGetValue(token, out var list) ? list : null)
+                    .Where(list => list is not null)
+                    .OrderBy(list => list!.Count)
+                    .FirstOrDefault();
+                if (smallest is null)
+                {
+                    return Array.Empty<StoredMessageSearchResult>();
+                }
+
+                candidates = smallest!
+                    .Select(index => _searchEntries[index])
+                    .Where(e => e.TextLower.Contains(lowerNeedle));
+            }
+
+            return candidates
+                .OrderByDescending(e => e.SentAtUnixMs)
                 .Take(limit)
+                .Select(e => new StoredMessageSearchResult
+                {
+                    Username = e.Username,
+                    MessageId = e.MessageId,
+                    Text = e.Text,
+                    SentAtUnixMs = e.SentAtUnixMs,
+                    IsMine = e.IsMine,
+                    Kind = e.Kind,
+                    HasMedia = e.HasMedia
+                })
                 .ToList();
         }
         finally
@@ -1496,7 +1523,70 @@ public sealed class LocalStore
         }
     }
 
-    /// <summary>Сообщения, добавленные в закладки.</summary>
+    private void EnsureSearchIndex()
+    {
+        if (!_searchIndexDirty) return;
+        _searchIndexDirty = false;
+        _searchEntries.Clear();
+        _searchTokens.Clear();
+        foreach (var conversation in _state!.Conversations)
+        {
+            if (conversation.IsHidden) continue;
+            foreach (var message in conversation.Messages)
+            {
+                if (message.IsDraft || message.IsOnce ||
+                    message.Kind == SecureChat.Core.Contracts.MessageKinds.Call) continue;
+                var text = !string.IsNullOrEmpty(message.Caption) ? message.Caption! : message.Text;
+                if (string.IsNullOrWhiteSpace(text)) continue;
+                var lower = text.ToLowerInvariant();
+                var entry = new SearchEntry(
+                    conversation.Username,
+                    message.Id,
+                    text,
+                    lower,
+                    message.SentAtUnixMs,
+                    message.IsMine,
+                    message.Kind,
+                    !string.IsNullOrEmpty(message.MediaId));
+                var index = _searchEntries.Count;
+                _searchEntries.Add(entry);
+                foreach (var token in Tokenize(lower))
+                {
+                    if (!_searchTokens.TryGetValue(token, out var list))
+                    {
+                        list = new List<int>();
+                        _searchTokens[token] = list;
+                    }
+                    list.Add(index);
+                }
+            }
+        }
+    }
+
+    private static List<string> Tokenize(string text)
+    {
+        var result = new List<string>();
+        var buffer = new System.Text.StringBuilder();
+        foreach (var ch in text)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                buffer.Append(ch);
+            }
+            else if (buffer.Length >= 2)
+            {
+                result.Add(buffer.ToString());
+                buffer.Clear();
+            }
+            else
+            {
+                buffer.Clear();
+            }
+        }
+        if (buffer.Length >= 2) result.Add(buffer.ToString());
+        return result;
+    }
+
     public async Task<IReadOnlyList<StoredMessageSearchResult>> GetBookmarkedMessagesAsync()
     {
         await _lock.WaitAsync();
@@ -3617,6 +3707,8 @@ public sealed class LocalStore
 
             NormalizeOneTimePreviews(imported);
             _state = imported;
+            _searchIndexDirty = true;
+            _spaceTextDirty = true;
             await SaveAsync();
         }
         finally
@@ -4018,6 +4110,8 @@ public sealed class LocalStore
     {
         EnsureInitialized();
         _saveRevision++;
+        _searchIndexDirty = true;
+        _spaceTextDirty = true;
         Volatile.Write(ref _saveDirty, 1);
         if (Interlocked.CompareExchange(ref _saveWorkerRunning, 1, 0) == 0)
         {
@@ -4868,24 +4962,35 @@ public sealed class LocalStore
         try
         {
             EnsureInitialized();
-            static string TextOf(StoredSpaceMessage m)
+            if (_spaceTextDirty)
             {
-                try { return SpacePayloadCodec.Decode(m.PayloadJson).Text ?? string.Empty; }
-                catch { return string.Empty; }
+                _spaceTextDirty = false;
+                _spaceTextCache.Clear();
+                foreach (var message in _state!.SpaceMessages)
+                {
+                    string text;
+                    try { text = SpacePayloadCodec.Decode(message.PayloadJson).Text ?? string.Empty; }
+                    catch { text = string.Empty; }
+                    _spaceTextCache[message.Id] = text;
+                }
             }
 
             return _state!.SpaceMessages
-                .Select(m => new { Message = m, Text = TextOf(m) })
-                .Where(x => x.Text.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(x => x.Message.SentAtUnixMs)
+                .Where(m => _spaceTextCache.TryGetValue(m.Id, out var text) &&
+                            text.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(m => m.SentAtUnixMs)
                 .Take(limit)
-                .Select(x => new StoredSpaceMessageSearchResult
+                .Select(m =>
                 {
-                    SpaceId = x.Message.SpaceId,
-                    MessageId = x.Message.Id,
-                    SenderUsername = x.Message.SenderUsername,
-                    Text = x.Text.Length > 160 ? x.Text[..160] + "…" : x.Text,
-                    SentAtUnixMs = x.Message.SentAtUnixMs
+                    var text = _spaceTextCache[m.Id];
+                    return new StoredSpaceMessageSearchResult
+                    {
+                        SpaceId = m.SpaceId,
+                        MessageId = m.Id,
+                        SenderUsername = m.SenderUsername,
+                        Text = text.Length > 160 ? text[..160] + "…" : text,
+                        SentAtUnixMs = m.SentAtUnixMs
+                    };
                 })
                 .ToList();
         }
@@ -4894,5 +4999,4 @@ public sealed class LocalStore
             _lock.Release();
         }
     }
-
 }
