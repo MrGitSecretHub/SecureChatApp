@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "Ответить позже",
   "notif_snooze_title": "Напоминание о сообщении",
   "notif_snooze_body": "Напомнить о сообщении от {0}?",
-  "notif_snooze_toast": "Напомним через 15 минут"
+  "notif_snooze_toast": "Напомним через 15 минут",
+  "call_hold": "Удержать",
+  "call_unhold": "Вернуть",
+  "call_on_hold": "Вы на удержании",
+  "call_peer_on_hold": "Собеседник на удержании",
+  "call_peer_on_other_line": "Собеседник на другой линии — можно подождать",
+  "call_waiting_incoming": "Входящий звонок: {0}"
 }

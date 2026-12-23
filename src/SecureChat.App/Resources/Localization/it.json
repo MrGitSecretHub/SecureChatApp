@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "Rispondi più tardi",
   "notif_snooze_title": "Promemoria messaggio",
   "notif_snooze_body": "Promemoria per un messaggio da {0}",
-  "notif_snooze_toast": "Promemoria tra 15 minuti"
+  "notif_snooze_toast": "Promemoria tra 15 minuti",
+  "call_hold": "Attendi",
+  "call_unhold": "Riprendi",
+  "call_on_hold": "Sei in attesa",
+  "call_peer_on_hold": "L’interlocutore è in attesa",
+  "call_peer_on_other_line": "L’interlocutore è su un’altra linea: puoi attendere",
+  "call_waiting_incoming": "Chiamata in arrivo: {0}"
 }

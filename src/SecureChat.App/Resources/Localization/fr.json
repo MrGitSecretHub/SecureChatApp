@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "Répondre plus tard",
   "notif_snooze_title": "Rappel de message",
   "notif_snooze_body": "Rappel d’un message de {0}",
-  "notif_snooze_toast": "Rappel dans 15 minutes"
+  "notif_snooze_toast": "Rappel dans 15 minutes",
+  "call_hold": "Mettre en attente",
+  "call_unhold": "Reprendre",
+  "call_on_hold": "Vous êtes en attente",
+  "call_peer_on_hold": "Votre correspondant est en attente",
+  "call_peer_on_other_line": "Votre correspondant est sur une autre ligne — vous pouvez patienter",
+  "call_waiting_incoming": "Appel entrant : {0}"
 }

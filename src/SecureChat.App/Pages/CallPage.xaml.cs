@@ -24,6 +24,9 @@ public partial class CallPage : ContentPage
 
     internal string CallId => _session.CallId;
 
+    /// <summary>Завершает текущий вызов при переключении на ожидающий (EndCall + закрытие страницы).</summary>
+    internal Task CloseForSwitchAsync() => CloseFromUserAsync();
+
     public Task DeclineFromNotificationAsync()
     {
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -84,6 +87,9 @@ public partial class CallPage : ContentPage
     private bool _callPipActive;
     private bool _callLocalSpeaking;
     private bool _callRemoteSpeaking;
+    private bool _callHold;
+    private bool _callRemoteHold;
+    private bool _peerOnAnotherLine;
     private long _callConnectedAtMs;
     private string _callConnectionState = "connecting";
     private int _callParticipantCount = 2;
@@ -165,6 +171,8 @@ public partial class CallPage : ContentPage
         }
 
         _callService.ActiveCallSignal += OnActiveCallSignal;
+        _callService.CallWaitingReceived += OnCallWaitingReceived;
+        _callService.CallWaitingCleared += OnCallWaitingCleared;
         Unloaded += OnPageUnloaded;
     }
 
@@ -207,7 +215,7 @@ public partial class CallPage : ContentPage
         _notifications.CancelIncomingCallNotification(_session.CallId);
         StopAcceptRetry();
         _timeoutTimer?.Stop();
-        _callService.ActiveCallSignal -= OnActiveCallSignal;
+        UnsubscribeCallService();
         if (!_ended)
         {
             _ended = true;
@@ -231,6 +239,75 @@ public partial class CallPage : ContentPage
 
         CloseWebResources();
         _callService.EndSession(_session.CallId);
+    }
+
+    private void UnsubscribeCallService()
+    {
+        _callService.ActiveCallSignal -= OnActiveCallSignal;
+        _callService.CallWaitingReceived -= OnCallWaitingReceived;
+        _callService.CallWaitingCleared -= OnCallWaitingCleared;
+    }
+
+    private void OnCallWaitingReceived(CallWaitingInfo info)
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (_closed || _ended)
+            {
+                return;
+            }
+
+            var name = info.IsGroup && !string.IsNullOrWhiteSpace(info.GroupTitle)
+                ? info.GroupTitle
+                : info.FromUsername;
+            WaitingBannerLabel.Text = string.Format(
+                Loc.T("call_waiting_incoming", "Входящий звонок: {0}"), name);
+            WaitingAnswerButton.Text = Loc.T("call_answer", "Ответить");
+            WaitingDeclineButton.Text = Loc.T("call_decline", "Отклонить");
+            WaitingAnswerButton.IsEnabled = true;
+            WaitingDeclineButton.IsEnabled = true;
+            WaitingBanner.IsVisible = true;
+            StatusBanners.IsVisible = true;
+        });
+    }
+
+    private void OnCallWaitingCleared(string callId)
+    {
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            WaitingBanner.IsVisible = false;
+            StatusBanners.IsVisible = LocalHoldBanner.IsVisible || RemoteHoldBanner.IsVisible;
+        });
+    }
+
+    private async void OnAcceptWaitingClicked(object? sender, EventArgs e)
+    {
+        WaitingAnswerButton.IsEnabled = false;
+        WaitingDeclineButton.IsEnabled = false;
+        try
+        {
+            await _callService.AcceptWaitingCallAsync();
+        }
+        finally
+        {
+            WaitingBanner.IsVisible = false;
+            StatusBanners.IsVisible = LocalHoldBanner.IsVisible || RemoteHoldBanner.IsVisible;
+        }
+    }
+
+    private async void OnDeclineWaitingClicked(object? sender, EventArgs e)
+    {
+        WaitingAnswerButton.IsEnabled = false;
+        WaitingDeclineButton.IsEnabled = false;
+        try
+        {
+            await _callService.DeclineWaitingCallAsync();
+        }
+        finally
+        {
+            WaitingBanner.IsVisible = false;
+            StatusBanners.IsVisible = LocalHoldBanner.IsVisible || RemoteHoldBanner.IsVisible;
+        }
     }
 
     protected override bool OnBackButtonPressed()
@@ -327,6 +404,13 @@ public partial class CallPage : ContentPage
     private void OnTimeoutTick(object? sender, EventArgs e)
     {
         UpdateNativeCallTimer();
+        if (_peerOnAnotherLine)
+        {
+            // Собеседник на другой линии: не отваливаем по таймауту и не шлём
+            // повторные приглашения, пока он не примет или не отклонит вызов.
+            return;
+        }
+
         if (_accepted || _started || _ended)
         {
             _timeoutTimer?.Stop();
@@ -652,6 +736,19 @@ public partial class CallPage : ContentPage
                 await ShowEndedAsync(Loc.T("call_busy", "Собеседник занят."), logOutcome: "busy");
                 break;
 
+            case "waiting":
+                ShowPeerOnOtherLineHint();
+                break;
+
+            case "hold":
+                await SendWebCommandAsync(new
+                {
+                    type = "hold",
+                    on = signal.HoldOn,
+                    fromUsername = signal.FromUsername
+                });
+                break;
+
             case "end":
                 await ShowEndedAsync(Loc.T("call_ended", "Звонок завершён."));
                 break;
@@ -796,6 +893,19 @@ public partial class CallPage : ContentPage
             case "groupBusy":
                 break;
 
+            case "waiting":
+                ShowPeerOnOtherLineHint();
+                break;
+
+            case "hold":
+                await SendWebCommandAsync(new
+                {
+                    type = "hold",
+                    on = signal.HoldOn,
+                    fromUsername = signal.FromUsername
+                });
+                break;
+
             case "reaction" when !string.IsNullOrEmpty(signal.Emoji) && AllowedReactions.Contains(signal.Emoji):
                 await SendGroupWebAsync(new { type = "reaction", emoji = signal.Emoji });
                 break;
@@ -860,6 +970,20 @@ public partial class CallPage : ContentPage
                 await SendWebCommandAsync(new { type = "remoteIce", candidate });
                 break;
         }
+    }
+
+    private void ShowPeerOnOtherLineHint()
+    {
+        if (_ended || _closed || _accepted || _started)
+        {
+            return;
+        }
+
+        _peerOnAnotherLine = true;
+        var hint = Loc.T("call_peer_on_other_line", "Собеседник на другой линии · может принять позже");
+        CallStatusLabel.Text = hint;
+        NativeStatusLabel.Text = hint;
+        _ = SendWebCommandAsync(new { type = "waitingHint", text = hint });
     }
 
     private void InitializeNativeOverlayTexts()
@@ -971,6 +1095,8 @@ public partial class CallPage : ContentPage
         _callPipActive = TryReadBool(root, "pipActive", _callPipActive);
         _callLocalSpeaking = TryReadBool(root, "localSpeaking", _callLocalSpeaking);
         _callRemoteSpeaking = TryReadBool(root, "remoteSpeaking", _callRemoteSpeaking);
+        _callHold = TryReadBool(root, "hold", _callHold);
+        _callRemoteHold = TryReadBool(root, "remoteHold", _callRemoteHold);
         _callConnectedAtMs = TryReadLong(root, "connectedAt", _callConnectedAtMs);
         _callParticipantCount = (int)TryReadLong(root, "participantCount", _callParticipantCount);
         if (root.TryGetProperty("connectionState", out var connection) &&
@@ -1014,6 +1140,15 @@ public partial class CallPage : ContentPage
         NativeScreenButton.BackgroundColor = _callScreenActive
             ? Color.FromArgb("#2563EB")
             : Color.FromArgb("#33FFFFFF");
+        NativeHoldButton.Opacity = _callHold ? 1 : 0.85;
+        NativeHoldButton.BackgroundColor = _callHold
+            ? Color.FromArgb("#F59E0B")
+            : Color.FromArgb("#33FFFFFF");
+        LocalHoldBanner.IsVisible = _callHold;
+        RemoteHoldBanner.IsVisible = _callRemoteHold;
+        LocalHoldBannerLabel.Text = Loc.T("call_on_hold", "На удержании");
+        RemoteHoldBannerLabel.Text = Loc.T("call_peer_on_hold", "Собеседник на удержании");
+        StatusBanners.IsVisible = LocalHoldBanner.IsVisible || RemoteHoldBanner.IsVisible || WaitingBanner.IsVisible;
         NativePlaceholder.Opacity = _callRemoteSpeaking ? 0.88 : 1;
         UpdateNativeCallTimer();
     }
@@ -1182,7 +1317,12 @@ public partial class CallPage : ContentPage
         flip = Loc.T("call_lbl_flip", "Поворот"),
         speakerTitle = Loc.T("call_lbl_speaker", "Динамик"),
         screen = Loc.T("call_lbl_screen", "Экран"),
-        screenStop = Loc.T("call_lbl_screen_stop", "Стоп")
+        screenStop = Loc.T("call_lbl_screen_stop", "Стоп"),
+        hold = Loc.T("call_hold", "Удержание"),
+        unhold = Loc.T("call_unhold", "Снять удержание"),
+        onHold = Loc.T("call_on_hold", "На удержании"),
+        peerOnHold = Loc.T("call_peer_on_hold", "Собеседник на удержании"),
+        peerOnOtherLine = Loc.T("call_peer_on_other_line", "Собеседник на другой линии · может принять позже")
     };
 
     private async Task StartGroupWebRtcAsync(bool isCaller)
@@ -1400,6 +1540,16 @@ public partial class CallPage : ContentPage
                         ApplySpeakerphone(_speakerEnabled);
                     }
 
+                    break;
+                }
+
+                case "holdChanged":
+                {
+                    var on = root.TryGetProperty("on", out var onElement) &&
+                             (onElement.ValueKind == JsonValueKind.True || onElement.ValueKind == JsonValueKind.False)
+                        ? onElement.GetBoolean()
+                        : false;
+                    await _callService.SendHoldSignalAsync(on);
                     break;
                 }
 
@@ -1626,7 +1776,7 @@ public partial class CallPage : ContentPage
         StopAcceptRetry();
         StopRinging();
         _notifications.CancelIncomingCallNotification(_session.CallId);
-        _callService.ActiveCallSignal -= OnActiveCallSignal;
+        UnsubscribeCallService();
         try
         {
             await SendWebCommandAsync(new { type = "hangup" });

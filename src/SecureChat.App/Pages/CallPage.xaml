@@ -188,6 +188,84 @@
                 </VerticalStackLayout>
             </Grid>
 
+            <!-- Баннеры удержания и ожидающего вызова поверх видеоповерхности -->
+            <VerticalStackLayout Grid.Row="1"
+                                 x:Name="StatusBanners"
+                                 VerticalOptions="Start"
+                                 HorizontalOptions="Fill"
+                                 Spacing="8"
+                                 Padding="16,12,16,0"
+                                 IsVisible="False">
+                <Border x:Name="LocalHoldBanner"
+                        IsVisible="False"
+                        HorizontalOptions="Center"
+                        BackgroundColor="#F59E0B"
+                        StrokeThickness="0"
+                        Padding="16,10">
+                    <Border.StrokeShape>
+                        <RoundRectangle CornerRadius="14" />
+                    </Border.StrokeShape>
+                    <Label x:Name="LocalHoldBannerLabel"
+                           FontSize="14"
+                           FontAttributes="Bold"
+                           TextColor="#111827"
+                           HorizontalTextAlignment="Center" />
+                </Border>
+                <Border x:Name="RemoteHoldBanner"
+                        IsVisible="False"
+                        HorizontalOptions="Center"
+                        BackgroundColor="#2563EB"
+                        StrokeThickness="0"
+                        Padding="16,10">
+                    <Border.StrokeShape>
+                        <RoundRectangle CornerRadius="14" />
+                    </Border.StrokeShape>
+                    <Label x:Name="RemoteHoldBannerLabel"
+                           FontSize="14"
+                           FontAttributes="Bold"
+                           TextColor="White"
+                           HorizontalTextAlignment="Center" />
+                </Border>
+                <Border x:Name="WaitingBanner"
+                        IsVisible="False"
+                        HorizontalOptions="Fill"
+                        BackgroundColor="#DD1E293B"
+                        Stroke="{DynamicResource BorderColor}"
+                        StrokeThickness="1"
+                        Padding="14,12">
+                    <Border.StrokeShape>
+                        <RoundRectangle CornerRadius="16" />
+                    </Border.StrokeShape>
+                    <VerticalStackLayout Spacing="10">
+                        <Label x:Name="WaitingBannerLabel"
+                               FontSize="14"
+                               FontAttributes="Bold"
+                               TextColor="White"
+                               HorizontalTextAlignment="Center" />
+                        <HorizontalStackLayout Spacing="16" HorizontalOptions="Center">
+                            <Button x:Name="WaitingDeclineButton"
+                                    Text="{DynamicResource call_decline}"
+                                    FontSize="13"
+                                    FontAttributes="Bold"
+                                    TextColor="White"
+                                    BackgroundColor="{DynamicResource Danger}"
+                                    CornerRadius="18"
+                                    Padding="18,8"
+                                    Clicked="OnDeclineWaitingClicked" />
+                            <Button x:Name="WaitingAnswerButton"
+                                    Text="{DynamicResource call_answer}"
+                                    FontSize="13"
+                                    FontAttributes="Bold"
+                                    TextColor="White"
+                                    BackgroundColor="{DynamicResource Success}"
+                                    CornerRadius="18"
+                                    Padding="18,8"
+                                    Clicked="OnAcceptWaitingClicked" />
+                        </HorizontalStackLayout>
+                    </VerticalStackLayout>
+                </Border>
+            </VerticalStackLayout>
+
             <VerticalStackLayout Grid.Row="1"
                                  x:Name="NativePlaceholder"
                                  VerticalOptions="Center"
@@ -282,6 +360,14 @@
                                     WidthRequest="46" HeightRequest="46"
                                     CornerRadius="23" Padding="10"
                                     CommandParameter="screenShare"
+                                    Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeHoldButton"
+                                    ImageSource="icon_pause_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="11"
+                                    CommandParameter="hold"
                                     Clicked="OnNativeCallCommandClicked" />
                             <Button x:Name="NativeReactionButton"
                                     ImageSource="icon_emoji_light.png"

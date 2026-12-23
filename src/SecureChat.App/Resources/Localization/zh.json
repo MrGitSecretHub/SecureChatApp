@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "稍后回复",
   "notif_snooze_title": "消息提醒",
   "notif_snooze_body": "提醒来自 {0} 的消息",
-  "notif_snooze_toast": "15 分钟后提醒您"
+  "notif_snooze_toast": "15 分钟后提醒您",
+  "call_hold": "保持通话",
+  "call_unhold": "恢复通话",
+  "call_on_hold": "您已保持通话",
+  "call_peer_on_hold": "对方已保持通话",
+  "call_peer_on_other_line": "对方正在另一通电话中——您可以等待",
+  "call_waiting_incoming": "来电：{0}"
 }

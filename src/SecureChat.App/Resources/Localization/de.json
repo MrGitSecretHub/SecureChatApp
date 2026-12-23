@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "Später antworten",
   "notif_snooze_title": "Nachrichtenerinnerung",
   "notif_snooze_body": "Erinnerung an eine Nachricht von {0}",
-  "notif_snooze_toast": "Erinnerung in 15 Minuten"
+  "notif_snooze_toast": "Erinnerung in 15 Minuten",
+  "call_hold": "Halten",
+  "call_unhold": "Fortsetzen",
+  "call_on_hold": "Sie sind in der Warteschleife",
+  "call_peer_on_hold": "Gesprächspartner ist in der Warteschleife",
+  "call_peer_on_other_line": "Gesprächspartner ist auf einer anderen Leitung — Sie können warten",
+  "call_waiting_incoming": "Eingehender Anruf: {0}"
 }

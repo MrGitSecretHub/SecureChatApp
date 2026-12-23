@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "बाद में उत्तर दें",
   "notif_snooze_title": "संदेश की याद दिलाना",
   "notif_snooze_body": "{0} से संदेश की याद दिलाएँ?",
-  "notif_snooze_toast": "15 मिनट बाद याद दिलाएँगे"
+  "notif_snooze_toast": "15 मिनट बाद याद दिलाएँगे",
+  "call_hold": "होल्ड करें",
+  "call_unhold": "फिर शुरू करें",
+  "call_on_hold": "आप होल्ड पर हैं",
+  "call_peer_on_hold": "सामने वाला होल्ड पर है",
+  "call_peer_on_other_line": "सामने वाला किसी अन्य लाइन पर है — आप प्रतीक्षा कर सकते हैं",
+  "call_waiting_incoming": "आने वाली कॉल: {0}"
 }

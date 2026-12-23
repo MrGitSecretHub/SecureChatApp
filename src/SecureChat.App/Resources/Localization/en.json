@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "Reply later",
   "notif_snooze_title": "Message reminder",
   "notif_snooze_body": "Reminder for a message from {0}",
-  "notif_snooze_toast": "We’ll remind you in 15 minutes"
+  "notif_snooze_toast": "We’ll remind you in 15 minutes",
+  "call_hold": "Hold",
+  "call_unhold": "Resume",
+  "call_on_hold": "You are on hold",
+  "call_peer_on_hold": "Peer is on hold",
+  "call_peer_on_other_line": "Peer is on another line — you can wait",
+  "call_waiting_incoming": "Incoming call: {0}"
 }

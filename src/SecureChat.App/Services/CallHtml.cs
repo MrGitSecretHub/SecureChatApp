@@ -101,8 +101,17 @@ public static class CallHtml
   #avatarSmall.speaking { box-shadow: 0 0 0 3px #22C55E, 0 0 16px rgba(34,197,94,.6); }
   #placeholder.speaking #avatar { box-shadow: 0 0 0 4px #22C55E, 0 0 34px rgba(34,197,94,.5); }
   #muteBtn.speaking .circle { box-shadow: 0 0 0 2px #22C55E, 0 0 12px rgba(34,197,94,.6); }
+  .ctrl.holding .circle { background: #F59E0B; }
+  #holdBanner, #remoteHoldBanner, #waitingBanner { position: fixed; left: 50%;
+    transform: translateX(-50%); z-index: 8; display: none; align-items: center;
+    justify-content: center; text-align: center; padding: 10px 18px; border-radius: 16px;
+    font-size: 14px; font-weight: 650; box-shadow: 0 8px 24px rgba(0,0,0,.45); max-width: calc(100vw - 32px); }
+  #holdBanner { top: calc(86px + env(safe-area-inset-top)); background: rgba(245,158,11,.94); color: #111827; }
+  #remoteHoldBanner { top: calc(134px + env(safe-area-inset-top)); background: rgba(37,99,235,.94); color: #fff; }
+  #waitingBanner { top: calc(182px + env(safe-area-inset-top)); background: rgba(30,41,59,.96);
+    border: 1px solid rgba(255,255,255,.18); color: #fff; flex-direction: column; gap: 6px; }
   audio { display: none; }
-body.native-ui #topbar, body.native-ui #controls, body.native-ui #placeholder, body.native-ui #reactionPanel, body.native-ui #shade-top, body.native-ui #shade-bottom, body.native-ui #groupIcon { display: none !important; }
+body.native-ui #topbar, body.native-ui #controls, body.native-ui #placeholder, body.native-ui #reactionPanel, body.native-ui #shade-top, body.native-ui #shade-bottom, body.native-ui #groupIcon, body.native-ui #holdBanner, body.native-ui #remoteHoldBanner, body.native-ui #waitingBanner { display: none !important; }
 body.native-ui { background: #000 !important; }
 </style>
 </head>
@@ -130,6 +139,9 @@ body.native-ui { background: #000 !important; }
 </div>
 
 <div id="reactionsLayer"></div>
+<div id="holdBanner"></div>
+<div id="remoteHoldBanner"></div>
+<div id="waitingBanner"></div>
 <div id="reactionPanel">
   <button class="react-btn" type="button" data-emoji="❤️">❤️</button>
   <button class="react-btn" type="button" data-emoji="👍">👍</button>
@@ -160,6 +172,10 @@ body.native-ui { background: #000 !important; }
   <button class="ctrl" id="screenBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg></span>
     <span class="lbl" id="screenBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="holdBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6V5zm8 0h4v14h-4V5z"/></svg></span>
+    <span class="lbl" id="holdBtn_lbl"></span>
   </button>
   <button class="ctrl" id="reactionBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.03 0 3.76-1.24 4.5-3h-9c.74 1.76 2.47 3 4.5 3z"/></svg></span>
@@ -209,6 +225,10 @@ body.native-ui { background: #000 !important; }
   const SPEAK_OFF = 0.008;
   const SPEAK_HOLD_MS = 500;
   let speechBuf = null;
+  let holding = false;
+  let remoteHolding = false;
+  let savedTrackStates = null;
+  let waitingHint = '';
 
   let screenStream = null;
   let screenActive = false;
@@ -255,6 +275,8 @@ body.native-ui { background: #000 !important; }
       connectedAt: connectedAt,
       localSpeaking: localSpeaking,
       remoteSpeaking: remoteSpeaking,
+      hold: holding,
+      remoteHold: remoteHolding,
       connectionState: pc ? pc.connectionState : 'new',
       participantCount: 2
     };
@@ -265,7 +287,7 @@ body.native-ui { background: #000 !important; }
   }
 
   function setStatus(text) {
-    text = text || '';
+    text = waitingHint || text || '';
     $('status').textContent = text;
     $('pstatus').textContent = text;
   }
@@ -280,9 +302,13 @@ body.native-ui { background: #000 !important; }
     setLabel('speakerBtn', labels.speaker || 'Динамик');
     setLabel('flipBtn', labels.flip || 'Поворот');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
+    setLabel('holdBtn', holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание'));
     setLabel('reactionBtn', labels.reaction || 'Реакция');
     setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
     setLabel('endBtn', labels.endShort || 'Завершить');
+    if (holding) $('holdBanner').textContent = labels.onHold || 'На удержании';
+    if (remoteHolding) $('remoteHoldBanner').textContent = labels.peerOnHold || 'Собеседник на удержании';
+    if (waitingHint) $('waitingBanner').textContent = waitingHint;
     updateControls();
   }
 
@@ -313,6 +339,11 @@ body.native-ui { background: #000 !important; }
     screen.classList.toggle('active', screenActive);
     screen.title = screenActive ? (labels.screenStop || 'Stop sharing') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
+
+    const hold = $('holdBtn');
+    hold.classList.toggle('holding', holding);
+    hold.title = holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание');
+    setLabel('holdBtn', holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание'));
 
     const reaction = $('reactionBtn');
     reaction.style.display = '';
@@ -356,6 +387,76 @@ body.native-ui { background: #000 !important; }
       clearInterval(timerHandle);
       timerHandle = null;
     }
+  }
+
+  function resumeCallTimer() {
+    if (timerHandle || !connectedAt) return;
+    updateTimer();
+    timerHandle = setInterval(updateTimer, 1000);
+  }
+
+  function applyRemoteMute() {
+    const mutedByHold = holding || remoteHolding;
+    const remote = $('remote');
+    const audio = $('remoteAudio');
+    if (remote) remote.muted = mutedByHold;
+    if (audio) audio.muted = mutedByHold;
+  }
+
+  function applyHold(on) {
+    if (holding === on) return;
+    holding = on;
+    if (on) {
+      savedTrackStates = [];
+      for (const stream of [localStream, screenStream].filter(Boolean)) {
+        for (const track of stream.getTracks()) {
+          savedTrackStates.push({ track: track, enabled: track.enabled });
+          try { track.enabled = false; } catch (e) { }
+        }
+      }
+      // На удержании останавливаем индикатор речи и таймер длительности,
+      // а также захват нативного экрана (локальное видео/камера замирают).
+      stopSpeakingLoop();
+      stopTimer();
+      if (nativeUi && screenActive) {
+        sendToApp({ type: 'screenShare', action: 'stop' });
+        screenActive = false;
+        nativeScreenPending = false;
+        const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
+        if (pc && cameraTrack) {
+          const sender = pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+          if (sender) sender.replaceTrack(cameraTrack).catch(() => { });
+        }
+      }
+      $('holdBanner').textContent = labels.onHold || 'На удержании';
+      $('holdBanner').style.display = 'flex';
+    } else {
+      if (savedTrackStates) {
+        for (const item of savedTrackStates) {
+          try { item.track.enabled = item.enabled; } catch (e) { }
+        }
+        savedTrackStates = null;
+      }
+      startSpeakingLoop();
+      resumeCallTimer();
+      $('holdBanner').style.display = 'none';
+    }
+    applyRemoteMute();
+    updateControls();
+    sendToApp({ type: 'holdChanged', on: holding });
+  }
+
+  function applyRemoteHold(on, fromName) {
+    remoteHolding = !!on;
+    const banner = $('remoteHoldBanner');
+    if (remoteHolding) {
+      banner.textContent = (labels.peerOnHold || 'Собеседник на удержании') + (fromName ? ' · ' + fromName : '');
+      banner.style.display = 'flex';
+    } else {
+      banner.style.display = 'none';
+    }
+    applyRemoteMute();
+    sendUiState(true);
   }
 
   function tryPlay(element) {
@@ -510,6 +611,7 @@ body.native-ui { background: #000 !important; }
       $('remote').style.display = 'none';
       $('placeholder').style.display = 'flex';
     }
+    applyRemoteMute();
   }
 
   async function start() {
@@ -607,6 +709,14 @@ body.native-ui { background: #000 !important; }
       screenStream = null;
       remoteHasVideo = false;
       connectedAt = 0;
+      holding = false;
+      remoteHolding = false;
+      savedTrackStates = null;
+      waitingHint = '';
+      $('holdBanner').style.display = 'none';
+      $('remoteHoldBanner').style.display = 'none';
+      $('waitingBanner').style.display = 'none';
+      applyRemoteMute();
       stopSpeakingLoop();
       stopTimer();
       $('timer').textContent = '00:00';
@@ -629,6 +739,7 @@ body.native-ui { background: #000 !important; }
         : name === 'camera' ? 'camBtn'
         : name === 'flip' ? 'flipBtn'
         : name === 'screenShare' ? 'screenBtn'
+        : name === 'hold' ? 'holdBtn'
         : name === 'reaction' ? 'reactionBtn'
         : name === 'pip' ? 'pipBtn'
         : name === 'hangup' ? 'endBtn' : '';
@@ -653,6 +764,19 @@ body.native-ui { background: #000 !important; }
 
     if (msg.type === 'screenShareStopped') {
       await stopScreenShare(false);
+      return;
+    }
+
+    if (msg.type === 'hold') {
+      applyRemoteHold(!!msg.on, msg.fromUsername || '');
+      return;
+    }
+
+    if (msg.type === 'waitingHint') {
+      waitingHint = msg.text || labels.peerOnOtherLine || 'Собеседник на другой линии · может принять позже';
+      setStatus(waitingHint);
+      $('waitingBanner').textContent = waitingHint;
+      $('waitingBanner').style.display = 'flex';
       return;
     }
 
@@ -971,6 +1095,10 @@ body.native-ui { background: #000 !important; }
     else await startScreenShare();
   });
 
+  $('holdBtn').addEventListener('click', () => {
+    applyHold(!holding);
+  });
+
   $('reactionBtn').addEventListener('click', () => {
     $('reactionPanel').classList.toggle('open');
   });
@@ -1104,7 +1232,16 @@ body.native-ui { background: #000 !important; }
     14% { opacity: 1; transform: translateY(0) scale(1.15); }
     100% { opacity: 0; transform: translateY(-200px) scale(1.02); }
   }
-body.native-ui #topbar, body.native-ui #controls, body.native-ui #placeholder, body.native-ui #reactionPanel, body.native-ui #shade-top, body.native-ui #shade-bottom, body.native-ui #groupIcon { display: none !important; }
+  .ctrl.holding .circle { background: #F59E0B; }
+  #holdBanner, #remoteHoldBanner, #waitingBanner { position: fixed; left: 50%;
+    transform: translateX(-50%); z-index: 8; display: none; align-items: center;
+    justify-content: center; text-align: center; padding: 10px 18px; border-radius: 16px;
+    font-size: 14px; font-weight: 650; box-shadow: 0 8px 24px rgba(0,0,0,.45); max-width: calc(100vw - 32px); }
+  #holdBanner { top: calc(68px + env(safe-area-inset-top)); background: rgba(245,158,11,.94); color: #111827; }
+  #remoteHoldBanner { top: calc(114px + env(safe-area-inset-top)); background: rgba(37,99,235,.94); color: #fff; }
+  #waitingBanner { top: calc(160px + env(safe-area-inset-top)); background: rgba(30,41,59,.96);
+    border: 1px solid rgba(255,255,255,.18); color: #fff; flex-direction: column; gap: 6px; }
+body.native-ui #topbar, body.native-ui #controls, body.native-ui #placeholder, body.native-ui #reactionPanel, body.native-ui #shade-top, body.native-ui #shade-bottom, body.native-ui #groupIcon, body.native-ui #holdBanner, body.native-ui #remoteHoldBanner, body.native-ui #waitingBanner { display: none !important; }
 body.native-ui { background: #000 !important; }
 </style>
 </head>
@@ -1121,6 +1258,9 @@ body.native-ui { background: #000 !important; }
 
 <div id="grid"></div>
 <div id="reactionsLayer"></div>
+<div id="holdBanner"></div>
+<div id="remoteHoldBanner"></div>
+<div id="waitingBanner"></div>
 <div id="reactionPanel">
   <button class="react-btn" type="button" data-emoji="❤️">❤️</button>
   <button class="react-btn" type="button" data-emoji="👍">👍</button>
@@ -1151,6 +1291,10 @@ body.native-ui { background: #000 !important; }
   <button class="ctrl" id="screenBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h7v2H8v2h8v-2h-2v-2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg></span>
     <span class="lbl" id="screenBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="holdBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6V5zm8 0h4v14h-4V5z"/></svg></span>
+    <span class="lbl" id="holdBtn_lbl"></span>
   </button>
   <button class="ctrl" id="reactionBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.03 0 3.76-1.24 4.5-3h-9c.74 1.76 2.47 3 4.5 3z"/></svg></span>
@@ -1211,6 +1355,10 @@ body.native-ui { background: #000 !important; }
   const SPEAK_ON = 0.018;
   const SPEAK_OFF = 0.008;
   const SPEAK_HOLD_MS = 500;
+  let holding = false;
+  let savedTrackStates = null;
+  const heldPeers = new Set();
+  let waitingHint = '';
 
   function sendToApp(obj) {
     try {
@@ -1243,6 +1391,8 @@ body.native-ui { background: #000 !important; }
       connectedAt: connectedAt,
       localSpeaking: localSpeaking,
       remoteSpeaking: anyRemoteSpeaking,
+      hold: holding,
+      remoteHold: heldPeers.size > 0,
       connectionState: peerMap.size ? (Array.from(peerMap.values()).some(p => p.pc && p.pc.connectionState === 'connected') ? 'connected' : 'connecting') : 'connecting',
       participantCount: peerMap.size + 1
     };
@@ -1257,7 +1407,7 @@ body.native-ui { background: #000 !important; }
   }
 
   function setStatus(text) {
-    $('status').textContent = text || '';
+    $('status').textContent = waitingHint || text || '';
   }
 
   function updateCount() {
@@ -1276,8 +1426,12 @@ body.native-ui { background: #000 !important; }
     setLabel('flipBtn', labels.flip || 'Поворот');
     setLabel('reactionBtn', labels.reaction || 'Реакция');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
+    setLabel('holdBtn', holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание'));
     setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
     setLabel('endBtn', labels.endShort || 'Завершить');
+    if (holding) $('holdBanner').textContent = labels.onHold || 'На удержании';
+    if (heldPeers.size > 0) $('remoteHoldBanner').textContent = labels.peerOnHold || 'Собеседник на удержании';
+    if (waitingHint) $('waitingBanner').textContent = waitingHint;
     updateControls();
   }
 
@@ -1306,6 +1460,11 @@ body.native-ui { background: #000 !important; }
     screen.classList.toggle('active', screenActive);
     screen.title = screenActive ? (labels.screenStop || 'Stop share') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
+
+    const hold = $('holdBtn');
+    hold.classList.toggle('holding', holding);
+    hold.title = holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание');
+    setLabel('holdBtn', holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание'));
 
     const pip = $('pipBtn');
     pip.classList.toggle('active', pipActive);
@@ -1915,6 +2074,7 @@ body.native-ui { background: #000 !important; }
         : name === 'camera' ? 'camBtn'
         : name === 'flip' ? 'flipBtn'
         : name === 'screenShare' ? 'screenBtn'
+        : name === 'hold' ? 'holdBtn'
         : name === 'reaction' ? 'reactionBtn'
         : name === 'pip' ? 'pipBtn'
         : name === 'hangup' ? 'endBtn' : '';
@@ -2074,6 +2234,10 @@ body.native-ui { background: #000 !important; }
   $('screenBtn').addEventListener('click', async () => {
     if (screenActive || nativeScreenPending) await stopScreenShare();
     else await startScreenShare();
+  });
+
+  $('holdBtn').addEventListener('click', () => {
+    applyHold(!holding);
   });
 
   $('reactionBtn').addEventListener('click', () => {

@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "Daha sonra yanıtla",
   "notif_snooze_title": "Mesaj hatırlatıcısı",
   "notif_snooze_body": "{0} adlı kişiden gelen mesaj için hatırlatıcı",
-  "notif_snooze_toast": "15 dakika sonra hatırlatacağız"
+  "notif_snooze_toast": "15 dakika sonra hatırlatacağız",
+  "call_hold": "Bekle",
+  "call_unhold": "Devam et",
+  "call_on_hold": "Beklemedesiniz",
+  "call_peer_on_hold": "Karşı taraf beklemede",
+  "call_peer_on_other_line": "Karşı taraf başka bir hatta — bekleyebilirsiniz",
+  "call_waiting_incoming": "Gelen arama: {0}"
 }

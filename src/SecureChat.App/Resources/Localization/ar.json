@@ -1662,5 +1662,11 @@
   "notif_action_snooze": "الرد لاحقاً",
   "notif_snooze_title": "تذكير بالرسالة",
   "notif_snooze_body": "تذكير برسالة من {0}",
-  "notif_snooze_toast": "سنذكّرك بعد 15 دقيقة"
+  "notif_snooze_toast": "سنذكّرك بعد 15 دقيقة",
+  "call_hold": "تعليق",
+  "call_unhold": "استئناف",
+  "call_on_hold": "أنت في وضع الانتظار",
+  "call_peer_on_hold": "المتصل في وضع الانتظار",
+  "call_peer_on_other_line": "المتصل على خط آخر — يمكنك الانتظار",
+  "call_waiting_incoming": "مكالمة واردة: {0}"
 }
