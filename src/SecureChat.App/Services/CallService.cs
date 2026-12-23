@@ -269,6 +269,18 @@ public sealed class CallService
         }
     }
 
+    public async Task SendRecordingSignalAsync(bool on)
+    {
+        var session = _active;
+        if (session is null || session.IsGroup) return;
+        await SendSignalAsync(session.PeerUserId, new
+        {
+            type = "record",
+            callId = session.CallId,
+            on
+        });
+    }
+
     public void EndSession(string callId)
     {
         if (_active is not null && string.Equals(_active.CallId, callId, StringComparison.Ordinal))

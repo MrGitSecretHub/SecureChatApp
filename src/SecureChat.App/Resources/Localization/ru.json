@@ -1679,5 +1679,12 @@
   "call_on_hold": "Вы на удержании",
   "call_peer_on_hold": "Собеседник на удержании",
   "call_peer_on_other_line": "Собеседник на другой линии — можно подождать",
-  "call_waiting_incoming": "Входящий звонок: {0}"
+  "call_waiting_incoming": "Входящий звонок: {0}",
+  "call_record": "Запись",
+  "call_record_stop": "Стоп",
+  "call_recording": "Идёт запись разговора",
+  "call_peer_recording": "Собеседник записывает разговор",
+  "call_record_saved_title": "Запись звонка",
+  "call_record_saved": "Запись сохранена: {0}",
+  "call_record_failed": "Не удалось сохранить запись"
 }

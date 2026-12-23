@@ -90,6 +90,10 @@ public partial class CallPage : ContentPage
     private bool _callHold;
     private bool _callRemoteHold;
     private bool _peerOnAnotherLine;
+    private bool _callRecording;
+    private bool _callPeerRecording;
+    private MemoryStream? _recordingBuffer;
+    private string _recordingMime = "audio/webm";
     private long _callConnectedAtMs;
     private string _callConnectionState = "connecting";
     private int _callParticipantCount = 2;
@@ -749,6 +753,16 @@ public partial class CallPage : ContentPage
                 });
                 break;
 
+            case "record":
+                _callPeerRecording = signal.HoldOn;
+                await SendWebCommandAsync(new
+                {
+                    type = "record",
+                    on = signal.HoldOn,
+                    fromUsername = signal.FromUsername
+                });
+                break;
+
             case "end":
                 await ShowEndedAsync(Loc.T("call_ended", "Звонок завершён."));
                 break;
@@ -906,6 +920,16 @@ public partial class CallPage : ContentPage
                 });
                 break;
 
+            case "record":
+                _callPeerRecording = signal.HoldOn;
+                await SendWebCommandAsync(new
+                {
+                    type = "record",
+                    on = signal.HoldOn,
+                    fromUsername = signal.FromUsername
+                });
+                break;
+
             case "reaction" when !string.IsNullOrEmpty(signal.Emoji) && AllowedReactions.Contains(signal.Emoji):
                 await SendGroupWebAsync(new { type = "reaction", emoji = signal.Emoji });
                 break;
@@ -1044,6 +1068,43 @@ public partial class CallPage : ContentPage
         await SendWebCommandAsync(new { type = "command", name = "react", emoji });
     }
 
+    private async Task SaveRecordingAsync(JsonElement root)
+    {
+        var buffer = _recordingBuffer;
+        _recordingBuffer = null;
+        if (buffer is null || buffer.Length == 0)
+        {
+            buffer?.Dispose();
+            return;
+        }
+        byte[] bytes;
+        string mime = _recordingMime;
+        try { bytes = buffer.ToArray(); }
+        finally { buffer.Dispose(); }
+        if (!string.IsNullOrWhiteSpace(mime) && root.TryGetProperty("mime", out var mimeEl) &&
+            mimeEl.ValueKind == JsonValueKind.String)
+        {
+            mime = mimeEl.GetString() ?? mime;
+        }
+        var fileName = $"SecureChat-call-{DateTime.Now:yyyyMMdd-HHmmss}.webm";
+        var result = await AppServices.Get<MediaSaveService>().SaveAsync(fileName, mime, bytes);
+        if (string.IsNullOrWhiteSpace(result) || result.Contains("Не удалось", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        await MainThread.InvokeOnMainThreadAsync(async () =>
+        {
+            try
+            {
+                await DisplayAlert(
+                    Loc.T("call_record_saved_title", "Запись звонка"),
+                    string.Format(Loc.T("call_record_saved", "Запись сохранена: {0}"), result),
+                    "OK");
+            }
+            catch { }
+        });
+    }
+
     private async void OnNativeCallCommandClicked(object? sender, EventArgs e)
     {
         if (sender is not Button { CommandParameter: string command } || string.IsNullOrWhiteSpace(command))
@@ -1097,6 +1158,8 @@ public partial class CallPage : ContentPage
         _callRemoteSpeaking = TryReadBool(root, "remoteSpeaking", _callRemoteSpeaking);
         _callHold = TryReadBool(root, "hold", _callHold);
         _callRemoteHold = TryReadBool(root, "remoteHold", _callRemoteHold);
+        _callRecording = TryReadBool(root, "recording", _callRecording);
+        _callPeerRecording = TryReadBool(root, "peerRecording", _callPeerRecording);
         _callConnectedAtMs = TryReadLong(root, "connectedAt", _callConnectedAtMs);
         _callParticipantCount = (int)TryReadLong(root, "participantCount", _callParticipantCount);
         if (root.TryGetProperty("connectionState", out var connection) &&
@@ -1144,11 +1207,21 @@ public partial class CallPage : ContentPage
         NativeHoldButton.BackgroundColor = _callHold
             ? Color.FromArgb("#F59E0B")
             : Color.FromArgb("#33FFFFFF");
+        NativeRecordButton.IsVisible = !_callGroup;
+        NativeRecordButton.Opacity = _callRecording ? 1 : 0.85;
+        NativeRecordButton.BackgroundColor = _callRecording
+            ? Color.FromArgb("#DC2626")
+            : Color.FromArgb("#33FFFFFF");
         LocalHoldBanner.IsVisible = _callHold;
         RemoteHoldBanner.IsVisible = _callRemoteHold;
         LocalHoldBannerLabel.Text = Loc.T("call_on_hold", "На удержании");
         RemoteHoldBannerLabel.Text = Loc.T("call_peer_on_hold", "Собеседник на удержании");
-        StatusBanners.IsVisible = LocalHoldBanner.IsVisible || RemoteHoldBanner.IsVisible || WaitingBanner.IsVisible;
+        RecordingBanner.IsVisible = _callRecording || _callPeerRecording;
+        RecordingBannerLabel.Text = _callRecording
+            ? Loc.T("call_recording", "Идёт запись разговора")
+            : Loc.T("call_peer_recording", "Собеседник записывает разговор");
+        StatusBanners.IsVisible = LocalHoldBanner.IsVisible || RemoteHoldBanner.IsVisible ||
+                                  RecordingBanner.IsVisible || WaitingBanner.IsVisible;
         NativePlaceholder.Opacity = _callRemoteSpeaking ? 0.88 : 1;
         UpdateNativeCallTimer();
     }
@@ -1322,7 +1395,11 @@ public partial class CallPage : ContentPage
         unhold = Loc.T("call_unhold", "Снять удержание"),
         onHold = Loc.T("call_on_hold", "На удержании"),
         peerOnHold = Loc.T("call_peer_on_hold", "Собеседник на удержании"),
-        peerOnOtherLine = Loc.T("call_peer_on_other_line", "Собеседник на другой линии · может принять позже")
+        peerOnOtherLine = Loc.T("call_peer_on_other_line", "Собеседник на другой линии · может принять позже"),
+        record = Loc.T("call_record", "Запись"),
+        recordStop = Loc.T("call_record_stop", "Стоп"),
+        recording = Loc.T("call_recording", "Идёт запись разговора"),
+        peerRecording = Loc.T("call_peer_recording", "Собеседник записывает разговор")
     };
 
     private async Task StartGroupWebRtcAsync(bool isCaller)
@@ -1553,6 +1630,53 @@ public partial class CallPage : ContentPage
                     break;
                 }
 
+                case "recordChanged":
+                {
+                    var on = root.TryGetProperty("on", out var onElement) &&
+                             (onElement.ValueKind == JsonValueKind.True || onElement.ValueKind == JsonValueKind.False)
+                        ? onElement.GetBoolean()
+                        : false;
+                    if (on)
+                    {
+                        _recordingBuffer?.Dispose();
+                        _recordingBuffer = new MemoryStream();
+                        _recordingMime = root.TryGetProperty("mime", out var mimeElement)
+                            ? (mimeElement.GetString() ?? "audio/webm")
+                            : "audio/webm";
+                    }
+                    _callRecording = on;
+                    UpdateNativeCallUi();
+                    await _callService.SendRecordingSignalAsync(on);
+                    break;
+                }
+                case "recordChunk":
+                {
+                    var data = root.TryGetProperty("data", out var dataElement) ? dataElement.GetString() : null;
+                    if (string.IsNullOrEmpty(data)) break;
+                    try
+                    {
+                        var bytes = Convert.FromBase64String(data);
+                        if (_recordingBuffer is null) _recordingBuffer = new MemoryStream();
+                        _recordingBuffer.Write(bytes, 0, bytes.Length);
+                    }
+                    catch { }
+                    break;
+                }
+                case "recordStopped":
+                {
+                    _callRecording = false;
+                    UpdateNativeCallUi();
+                    await _callService.SendRecordingSignalAsync(false);
+                    await SaveRecordingAsync(root);
+                    break;
+                }
+                case "recordError":
+                {
+                    _callRecording = false;
+                    UpdateNativeCallUi();
+                    await _callService.SendRecordingSignalAsync(false);
+                    break;
+                }
                 case "reaction":
                 {
                     var emoji = root.TryGetProperty("emoji", out var emojiElement)
