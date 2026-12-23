@@ -1466,6 +1466,7 @@ body.native-ui { background: #000 !important; }
   </button>
 </div>
 
+<script src="/livekit.js"></script>
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -1515,6 +1516,8 @@ body.native-ui { background: #000 !important; }
   let savedTrackStates = null;
   const heldPeers = new Set();
   let waitingHint = '';
+  let sfuMode = false;
+  let sfuRoom = null;
 
   function sendToApp(obj) {
     try {
@@ -1541,7 +1544,7 @@ body.native-ui { background: #000 !important; }
       screenActive: screenActive,
       screenPending: nativeScreenPending,
       screenShare: nativeScreenShare,
-      screenShareAvailable: canScreenShareNow(),
+      screenShareAvailable: sfuMode ? false : canScreenShareNow(),
       remoteHasVideo: true,
       pipActive: pipActive,
       connectedAt: connectedAt,
@@ -1549,7 +1552,7 @@ body.native-ui { background: #000 !important; }
       remoteSpeaking: anyRemoteSpeaking,
       hold: holding,
       remoteHold: heldPeers.size > 0,
-      connectionState: peerMap.size ? (Array.from(peerMap.values()).some(p => p.pc && p.pc.connectionState === 'connected') ? 'connected' : 'connecting') : 'connecting',
+      connectionState: sfuMode ? (sfuRoom && sfuRoom.state === 'connected' ? 'connected' : 'connecting') : (peerMap.size ? (Array.from(peerMap.values()).some(p => p.pc && p.pc.connectionState === 'connected') ? 'connected' : 'connecting') : 'connecting'),
       participantCount: peerMap.size + 1
     };
     const signature = JSON.stringify(state);
@@ -1612,7 +1615,7 @@ body.native-ui { background: #000 !important; }
     flip.title = labels.flip || 'Flip camera';
 
     const screen = $('screenBtn');
-    screen.style.display = videoCall && canScreenShareNow() ? '' : 'none';
+    screen.style.display = videoCall && !sfuMode && canScreenShareNow() ? '' : 'none';
     screen.classList.toggle('active', screenActive);
     screen.title = screenActive ? (labels.screenStop || 'Stop share') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
@@ -1639,6 +1642,13 @@ body.native-ui { background: #000 !important; }
   }
 
   function updateConnectionStatus() {
+    if (sfuMode) {
+      const connected = !!sfuRoom && sfuRoom.state === 'connected';
+      setStatus(connected ? (labels.connected || 'Соединено') : (labels.connecting || 'Соединение...'));
+      if (connected) startTimer();
+      sendUiState(true);
+      return;
+    }
     let anyConnected = false;
     for (const peer of peerMap.values()) {
       if (peer.pc && peer.pc.connectionState === 'connected') {
@@ -1818,6 +1828,125 @@ body.native-ui { background: #000 !important; }
     }
   }
 
+  function createSfuPeer(id, name) {
+    if (!id || id === selfId) return null;
+    if (peerMap.has(id)) {
+      const existing = peerMap.get(id);
+      if (name) {
+        existing.name = name;
+        existing.nameEl.textContent = name;
+        existing.avatarEl.textContent = name.slice(0, 1).toUpperCase();
+      }
+      return existing;
+    }
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    const avatar = document.createElement('div');
+    avatar.className = 'avatar';
+    avatar.textContent = (name || '?').slice(0, 1).toUpperCase();
+    const nameEl = document.createElement('div');
+    nameEl.className = 'tile-name';
+    nameEl.textContent = name || '';
+    tile.appendChild(video);
+    tile.appendChild(avatar);
+    tile.appendChild(nameEl);
+    $('grid').appendChild(tile);
+    const audio = document.createElement('audio');
+    audio.autoplay = true;
+    document.body.appendChild(audio);
+    const peer = {
+      id: id, name: name || '', pc: null, sfu: true, tile: tile, video: video, audio: audio,
+      nameEl: nameEl, avatarEl: avatar, stream: new MediaStream(), hasVideo: false,
+      connected: true, pendingIce: [], analyserSlot: null, analyserStream: null,
+      level: 0, speaking: false, lastLoud: 0
+    };
+    peerMap.set(id, peer);
+    updateCount();
+    return peer;
+  }
+
+  function attachSfuTrack(peer, track) {
+    if (!peer || !track) return;
+    try {
+      const mt = track.mediaStreamTrack || track;
+      const kind = track.kind || mt.kind;
+      if (kind === 'video') {
+        peer.hasVideo = true;
+        peer.avatarEl.style.display = 'none';
+        peer.video.srcObject = new MediaStream([mt]);
+        peer.video.style.display = 'block';
+        tryPlay(peer.video);
+      } else if (kind === 'audio') {
+        peer.stream.addTrack(mt);
+        peer.audio.srcObject = peer.stream;
+        tryPlay(peer.audio);
+        attachPeerAnalyser(peer);
+      }
+    } catch (e) { }
+  }
+
+  async function startSfu(msg) {
+    const LK = window.LivekitClient;
+    if (!LK) throw new Error('LiveKit SDK not loaded');
+    sfuMode = true;
+    const room = new LK.Room({ adaptiveStream: false, dynacast: false });
+    sfuRoom = room;
+    room.on('trackSubscribed', (track, pub, participant) => {
+      const id = participant.identity;
+      const peer = createSfuPeer(id, participant.name || participant.metadata || id);
+      attachSfuTrack(peer, track);
+    });
+    room.on('trackUnsubscribed', (track, pub, participant) => {
+      const peer = peerMap.get(participant.identity);
+      if (!peer) return;
+      try {
+        const mt = track.mediaStreamTrack || track;
+        if ((track.kind || mt.kind) === 'video') {
+          peer.hasVideo = false;
+          peer.video.style.display = 'none';
+          peer.video.srcObject = null;
+          peer.avatarEl.style.display = 'flex';
+        }
+      } catch (e) { }
+    });
+    room.on('participantConnected', participant => {
+      createSfuPeer(participant.identity, participant.name || participant.metadata || participant.identity);
+    });
+    room.on('participantDisconnected', participant => {
+      removePeer(participant.identity);
+    });
+    room.on('disconnected', () => {
+      if (sfuRoom === room) {
+        setStatus(labels.failed || labels.disconnected || 'Соединение потеряно.');
+        stopTimer();
+        sendUiState(true);
+      }
+    });
+    await room.connect(msg.sfuUrl, msg.sfuToken);
+    for (const participant of room.remoteParticipants.values()) {
+      const peer = createSfuPeer(participant.identity, participant.name || participant.metadata || participant.identity);
+      for (const pub of participant.trackPublications.values()) {
+        if (pub.track) attachSfuTrack(peer, pub.track);
+      }
+    }
+    for (const track of localStream.getTracks()) {
+      try {
+        await room.localParticipant.publishTrack(track, {
+          source: track.kind === 'audio' ? LK.Track.Source.Microphone : LK.Track.Source.Camera
+        });
+      } catch (e) { }
+    }
+    if (muted) localStream.getAudioTracks().forEach(t => { t.enabled = false; });
+    if (camOff) localStream.getVideoTracks().forEach(t => { t.enabled = false; });
+    setStatus(labels.connected || 'Соединено');
+    startTimer();
+    updateConnectionStatus();
+  }
+
   function makeLocalTile() {
     localTile = document.createElement('div');
     localTile.className = 'tile local';
@@ -1975,7 +2104,7 @@ body.native-ui { background: #000 !important; }
     if (!peer) return;
     peerMap.delete(id);
     peer.analyserSlot = dropAudioSlot(peer.analyserSlot);
-    try { peer.pc.ontrack = null; peer.pc.onicecandidate = null; peer.pc.onconnectionstatechange = null; peer.pc.close(); } catch (e) { }
+    try { if (peer.pc) { peer.pc.ontrack = null; peer.pc.onicecandidate = null; peer.pc.onconnectionstatechange = null; peer.pc.close(); } } catch (e) { }
     try { peer.tile.remove(); } catch (e) { }
     try { peer.audio.remove(); } catch (e) { }
     updateCount();
@@ -1990,13 +2119,18 @@ body.native-ui { background: #000 !important; }
       videoCall = true;
       camOff = false;
       if (localVideo) localVideo.srcObject = localStream;
-      for (const peer of peerMap.values()) {
-        const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
-        if (sender) {
-          await sender.replaceTrack(track);
-        } else {
-          peer.pc.addTrack(track, localStream);
-          await makeOffer(peer);
+      if (sfuMode && sfuRoom && window.LivekitClient) {
+        try { await sfuRoom.localParticipant.publishTrack(track, { source: window.LivekitClient.Track.Source.Camera }); } catch (e) { }
+      } else {
+        for (const peer of peerMap.values()) {
+          if (!peer.pc) continue;
+          const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+          if (sender) {
+            await sender.replaceTrack(track);
+          } else {
+            peer.pc.addTrack(track, localStream);
+            await makeOffer(peer);
+          }
         }
       }
       updateControls();
@@ -2016,10 +2150,13 @@ body.native-ui { background: #000 !important; }
         track.stop();
       } catch (e) { }
     }
-    for (const peer of peerMap.values()) {
-      const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
-      if (sender) {
-        try { await sender.replaceTrack(null); } catch (e) { }
+    if (!sfuMode) {
+      for (const peer of peerMap.values()) {
+        if (!peer.pc) continue;
+        const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+        if (sender) {
+          try { await sender.replaceTrack(null); } catch (e) { }
+        }
       }
     }
     if (localVideo) localVideo.srcObject = localStream;
@@ -2027,6 +2164,7 @@ body.native-ui { background: #000 !important; }
   }
 
   async function startScreenShare() {
+    if (sfuMode) return;
     if (!videoCall || screenActive || nativeScreenPending || !canScreenShareNow()) return;
     if (nativeScreenShare) {
       nativeScreenPending = true;
@@ -2057,7 +2195,7 @@ body.native-ui { background: #000 !important; }
   }
 
   async function beginNativeScreenShare(width, height) {
-    if (!nativeScreenShare || screenActive) { sendToApp({ type: 'screenShareError' }); return; }
+    if (sfuMode || !nativeScreenShare || screenActive) { sendToApp({ type: 'screenShareError' }); return; }
     try {
       const w = Math.max(160, Math.floor(width) || 720);
       const h = Math.max(120, Math.floor(height) || 720);
@@ -2153,6 +2291,11 @@ body.native-ui { background: #000 !important; }
   }
 
   function closeAllMedia() {
+    if (sfuRoom) {
+      try { sfuRoom.disconnect(); } catch (e) { }
+      sfuRoom = null;
+    }
+    sfuMode = false;
     stopTimer();
     stopSpeakingLoop();
     nativeScreenPending = false;
@@ -2203,7 +2346,21 @@ body.native-ui { background: #000 !important; }
         attachLocalAnalyser();
         startSpeakingLoop();
         started = true;
-        if (msg.members) {
+        if (msg.sfuToken && msg.sfuUrl && window.LivekitClient) {
+          try {
+            await startSfu(msg);
+          } catch (err) {
+            try { if (sfuRoom) sfuRoom.disconnect(); } catch (e) { }
+            sfuRoom = null;
+            sfuMode = false;
+            sendToApp({ type: 'sfuFallback', message: String(err && err.message || err) });
+            if (msg.members) {
+              for (const member of msg.members) {
+                if (member.userId !== selfId) createPeer(member);
+              }
+            }
+          }
+        } else if (msg.members) {
           for (const member of msg.members) {
             if (member.userId !== selfId) createPeer(member);
           }
@@ -2259,6 +2416,7 @@ body.native-ui { background: #000 !important; }
     }
 
     if (msg.type === 'groupRoster') {
+      if (sfuMode) return;
       const members = msg.members || [];
       const valid = new Set(members.map(m => m.userId));
       for (const id of Array.from(peerMap.keys())) {
@@ -2273,6 +2431,7 @@ body.native-ui { background: #000 !important; }
     }
 
     if (msg.type === 'groupOffer') {
+      if (sfuMode) return;
       const from = msg.fromUserId;
       let peer = peerMap.get(from) || createPeer({ userId: from, username: msg.fromUsername || from });
       if (!peer || !msg.sdp) return;
@@ -2292,6 +2451,7 @@ body.native-ui { background: #000 !important; }
     }
 
     if (msg.type === 'groupAnswer') {
+      if (sfuMode) return;
       const peer = peerMap.get(msg.fromUserId);
       if (!peer || !msg.sdp) return;
       try {
@@ -2304,6 +2464,7 @@ body.native-ui { background: #000 !important; }
     }
 
     if (msg.type === 'groupIce') {
+      if (sfuMode) return;
       const peer = peerMap.get(msg.fromUserId);
       if (!peer || !msg.candidate) return;
       if (peer.pc.remoteDescription) {
