@@ -58,6 +58,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     public DesktopMainPage()
     {
         InitializeComponent();
+        AddProcessStatusOverlay();
 
         _sidebarWidth = Math.Clamp(_sidebarWidth, 260, 460);
         var splitterPan = new PanGestureRecognizer();
@@ -1685,4 +1686,16 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             throw new NotSupportedException();
     }
 
+
+    private void AddProcessStatusOverlay()
+    {
+        if (MainRoot.Children.OfType<ProcessStatusView>().Any())
+        {
+            return;
+        }
+        var overlay = new ProcessStatusView();
+        Grid.SetRowSpan(overlay, Math.Max(1, MainRoot.RowDefinitions.Count));
+        Grid.SetColumnSpan(overlay, Math.Max(1, MainRoot.ColumnDefinitions.Count));
+        MainRoot.Children.Add(overlay);
+    }
 }

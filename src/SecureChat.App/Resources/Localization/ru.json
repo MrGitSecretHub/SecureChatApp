@@ -1686,5 +1686,8 @@
   "call_peer_recording": "Собеседник записывает разговор",
   "call_record_saved_title": "Запись звонка",
   "call_record_saved": "Запись сохранена: {0}",
-  "call_record_failed": "Не удалось сохранить запись"
+  "call_record_failed": "Не удалось сохранить запись",
+  "update_downloading": "Загрузка обновления…",
+  "update_extracting": "Распаковка обновления…",
+  "update_installing": "Установка обновления…"
 }

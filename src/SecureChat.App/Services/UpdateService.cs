@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Maui.ApplicationModel;
+using SecureChat.App.Pages;
 
 namespace SecureChat.App.Services;
 
@@ -61,6 +62,79 @@ public sealed class UpdateService
     }
 
     public event Action? StateChanged;
+
+    public event Action? ProgressChanged;
+
+    public bool IsBusy { get; private set; }
+
+    public double Progress { get; private set; } = -1;
+
+    public long BytesReceived { get; private set; }
+
+    public long BytesTotal { get; private set; }
+
+    public string BusyStage { get; private set; } = string.Empty;
+
+    private void SetBusyState(bool busy, string stage, double progress = -1, long received = 0, long total = 0)
+    {
+        IsBusy = busy;
+        BusyStage = stage;
+        Progress = progress;
+        BytesReceived = received;
+        BytesTotal = total;
+        try
+        {
+            MainThread.BeginInvokeOnMainThread(() => ProgressChanged?.Invoke());
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private async Task DownloadFileWithProgressAsync(string url, string path, string stage, CancellationToken cancellationToken = default)
+    {
+        SetBusyState(true, stage, -1, 0, 0);
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var total = response.Content.Headers.ContentLength ?? -1;
+        await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
+        await using var file = File.Create(path);
+        var buffer = new byte[64 * 1024];
+        long received = 0;
+        var lastUpdate = DateTime.UtcNow;
+        while (true)
+        {
+            var read = await source.ReadAsync(buffer, cancellationToken);
+            if (read <= 0) break;
+            await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+            received += read;
+            var now = DateTime.UtcNow;
+            if ((now - lastUpdate).TotalMilliseconds >= 80 || (total > 0 && received >= total))
+            {
+                lastUpdate = now;
+                var fraction = total > 0 ? Math.Clamp(received / (double)total, 0, 1) : -1;
+                SetBusyState(true, stage, fraction, received, Math.Max(0, total));
+            }
+        }
+        SetBusyState(true, stage, 1, received, total > 0 ? total : received);
+    }
+
+    private static async Task CloseProgressAsync(UpdateProgressPage? progressPage)
+    {
+        if (progressPage is null) return;
+        try
+        {
+            if (progressPage.Navigation.ModalStack.Contains(progressPage))
+            {
+                await progressPage.Navigation.PopModalAsync(false);
+            }
+        }
+        catch
+        {
+            // ignore
+        }
+    }
 
     public string CurrentVersion => AppVersion.Display;
 
@@ -440,25 +514,43 @@ public sealed class UpdateService
 
     private async Task DownloadAndInstallAsync(Page page, string url, string fileName)
     {
+        UpdateProgressPage? progressPage = null;
+        try
+        {
+            progressPage = new UpdateProgressPage();
+            try
+            {
+                await page.Navigation.PushModalAsync(progressPage, false);
+            }
+            catch
+            {
+                progressPage = null;
+            }
+        }
+        catch
+        {
+            progressPage = null;
+        }
+
 #if ANDROID
         try
         {
             var dir = Path.Combine(FileSystem.CacheDirectory, "updates");
             Directory.CreateDirectory(dir);
             var path = Path.Combine(dir, fileName);
-
-            using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
-            {
-                response.EnsureSuccessStatusCode();
-                using var stream = await response.Content.ReadAsStreamAsync();
-                using var file = File.Create(path);
-                await stream.CopyToAsync(file);
-            }
-
+            await DownloadFileWithProgressAsync(url, path, Loc.T("update_downloading", "Загрузка обновления…"));
+            progressPage?.Apply(Loc.T("update_installing", "Установка обновления…"), 1, 0, 0);
+            SetBusyState(true, Loc.T("update_installing", "Установка обновления…"), 1);
+            await Task.Delay(350);
+            await CloseProgressAsync(progressPage);
+            progressPage = null;
+            SetBusyState(false, string.Empty);
             InstallApk(path);
         }
         catch
         {
+            SetBusyState(false, string.Empty);
+            await CloseProgressAsync(progressPage);
             await SafeAlertAsync(
                 page,
                 Loc.T("update_title", "Обновление"),
@@ -474,23 +566,18 @@ public sealed class UpdateService
             Directory.CreateDirectory(dir);
 
             var zipPath = Path.Combine(dir, fileName);
-            using (var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
-            {
-                response.EnsureSuccessStatusCode();
-                using var stream = await response.Content.ReadAsStreamAsync();
-                using var file = File.Create(zipPath);
-                await stream.CopyToAsync(file);
-            }
+            await DownloadFileWithProgressAsync(url, zipPath, Loc.T("update_downloading", "Загрузка обновления…"));
 
             var staging = Path.Combine(dir, "app");
-            ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true);
+            var extractingText = Loc.T("update_extracting", "Распаковка обновления…");
+            progressPage?.Apply(extractingText, -1, 0, 0);
+            SetBusyState(true, extractingText, -1);
+            await Task.Run(() => ZipFile.ExtractToDirectory(zipPath, staging, overwriteFiles: true));
 
             var appDir = AppContext.BaseDirectory
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             var scriptPath = Path.Combine(dir, "apply-update.ps1");
-            // После копирования файлов скрипт удаляет распакованные файлы,
-            // архив, себя и пустые папки кэша обновления.
-            var script = $@"param([int]$TargetPid)
+                        var script = $@"param([int]$TargetPid)
 $ErrorActionPreference = 'Stop'
 $app = '{appDir.Replace("'", "''")}'
 $src = '{staging.Replace("'", "''")}'
@@ -531,6 +618,14 @@ finally {{
             Process.Start(startInfo);
             scriptStarted = true;
 
+            var restartHint = Loc.T("update_restart_hint", "Обновление скачано. Приложение закроется и запустится снова.");
+            progressPage?.Apply(restartHint, 1, 0, 0);
+            SetBusyState(true, restartHint, 1);
+            await Task.Delay(500);
+            await CloseProgressAsync(progressPage);
+            progressPage = null;
+            SetBusyState(false, string.Empty);
+
             await page.DisplayAlert(
                 Loc.T("update_title", "Обновление"),
                 Loc.T("update_restart_hint", "Обновление скачано. Приложение закроется и запустится снова."),
@@ -539,9 +634,11 @@ finally {{
         }
         catch
         {
+            SetBusyState(false, string.Empty);
+            await CloseProgressAsync(progressPage);
+            progressPage = null;
             if (!scriptStarted)
             {
-                // Неудачная загрузка не должна оставлять мусор в кэше.
                 DeleteWindowsUpdateCacheDirectoryQuietly();
                 DeleteEmptyWindowsUpdatesParent();
             }
@@ -553,9 +650,12 @@ finally {{
         }
         finally
         {
+            await CloseProgressAsync(progressPage);
             _cacheLock.Release();
         }
 #else
+        SetBusyState(false, string.Empty);
+        await CloseProgressAsync(progressPage);
         await SafeAlertAsync(
             page,
             Loc.T("update_title", "Обновление"),

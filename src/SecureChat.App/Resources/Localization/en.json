@@ -1686,5 +1686,8 @@
   "call_peer_recording": "Peer is recording the call",
   "call_record_saved_title": "Call recording",
   "call_record_saved": "Recording saved: {0}",
-  "call_record_failed": "Could not save recording"
+  "call_record_failed": "Could not save recording",
+  "update_downloading": "Downloading update…",
+  "update_extracting": "Extracting update…",
+  "update_installing": "Installing update…"
 }
