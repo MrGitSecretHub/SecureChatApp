@@ -258,6 +258,34 @@ public sealed class ApiException : Exception
         return await ReadAsync<TurnCredentialsDto>(response, cancellationToken);
     }
 
+    /// <summary>Токен подключения к SFU (LiveKit) для группового звонка.</summary>
+    public async Task<SfuTokenDto?> GetSfuTokenAsync(
+        string serverUrl,
+        string token,
+        string callId,
+        string? displayName = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            BuildUri(serverUrl, "api/calls/sfu-token"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        request.Content = JsonContent.Create(new SfuTokenRequest
+        {
+            CallId = callId,
+            DisplayName = displayName ?? string.Empty
+        });
+
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+        {
+            return null;
+        }
+
+        return await ReadAsync<SfuTokenDto>(response, cancellationToken);
+    }
+
     public async Task<SpaceInviteDto?> GetSpaceInviteInfoAsync(
         string serverUrl,
         string inviteToken,

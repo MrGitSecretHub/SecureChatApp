@@ -13,11 +13,13 @@ public sealed class CallPageServer : IDisposable
     private readonly TcpListener _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly byte[] _htmlBytes;
+    private readonly byte[]? _scriptBytes;
     private bool _started;
 
-    public CallPageServer(string html)
+    public CallPageServer(string html, byte[]? livekitScript = null)
     {
         _htmlBytes = Encoding.UTF8.GetBytes(html);
+        _scriptBytes = livekitScript is { Length: > 0 } ? livekitScript : null;
         _listener = new TcpListener(IPAddress.Loopback, 0);
     }
 
@@ -82,8 +84,21 @@ public sealed class CallPageServer : IDisposable
                 var firstLine = request.Split('\n').FirstOrDefault()?.Trim() ?? string.Empty;
                 var isPage = firstLine.StartsWith("GET / ", StringComparison.Ordinal) ||
                              firstLine.StartsWith("GET /index.html ", StringComparison.Ordinal);
+                var isScript = firstLine.StartsWith("GET /livekit.js ", StringComparison.Ordinal);
                 byte[] response;
-                if (isPage)
+                if (isScript && _scriptBytes is not null)
+                {
+                    var header = Encoding.ASCII.GetBytes(
+                        "HTTP/1.1 200 OK\r\n" +
+                        "Content-Type: application/javascript; charset=utf-8\r\n" +
+                        $"Content-Length: {_scriptBytes.Length}\r\n" +
+                        "Cache-Control: no-store\r\n" +
+                        "Connection: close\r\n\r\n");
+                    response = new byte[header.Length + _scriptBytes.Length];
+                    header.CopyTo(response, 0);
+                    _scriptBytes.CopyTo(response, header.Length);
+                }
+                else if (isPage)
                 {
                     var header = Encoding.ASCII.GetBytes(
                         "HTTP/1.1 200 OK\r\n" +

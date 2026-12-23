@@ -1421,30 +1421,61 @@ public partial class CallPage : ContentPage
             }
             catch
             {
-                // Ниже покажем ошибку соединения.
+                // TURN необязателен при наличии SFU.
             }
 
-            if (credentials is null || credentials.Urls.Length == 0)
+            SfuTokenDto? sfu = null;
+            try
             {
-                await ShowEndedAsync(Loc.T("call_no_connection", "Нет соединения с сервером."), notifyPeer: true, logOutcome: "failed");
+                sfu = await _apiClient.GetSfuTokenAsync(
+                    _appSession.ServerUrl,
+                    _appSession.Token ?? string.Empty,
+                    _session.CallId,
+                    _appSession.User?.Username);
+            }
+            catch
+            {
+                // SFU необязателен: без него используется mesh-режим.
+            }
+
+            var hasSfu = sfu is not null &&
+                         !string.IsNullOrWhiteSpace(sfu.Url) &&
+                         !string.IsNullOrWhiteSpace(sfu.Token);
+            if (!hasSfu && (credentials is null || credentials.Urls.Length == 0))
+            {
+                await ShowEndedAsync(Loc.T("call_no_connection", "Нет подключения к серверу."), notifyPeer: true, logOutcome: "failed");
                 return;
             }
 
-            var iceServers = new List<object>
+            var iceServers = new List<object>();
+            if (credentials is not null && credentials.Urls.Length > 0)
             {
-                new
+                iceServers.Add(new
                 {
                     urls = credentials.Urls,
                     username = credentials.Username,
                     credential = credentials.Credential
+                });
+                if (credentials.StunUrls.Length > 0)
+                {
+                    iceServers.Add(new { urls = credentials.StunUrls });
                 }
-            };
-            if (credentials.StunUrls.Length > 0)
-            {
-                iceServers.Add(new { urls = credentials.StunUrls });
             }
 
-            var server = new CallPageServer(CallHtml.GroupPage);
+            byte[]? livekitScript = null;
+            try
+            {
+                await using var sdkStream = await FileSystem.OpenAppPackageFileAsync("livekit-client.umd.js");
+                using var sdkBuffer = new MemoryStream();
+                await sdkStream.CopyToAsync(sdkBuffer);
+                livekitScript = sdkBuffer.ToArray();
+            }
+            catch
+            {
+                // SDK не встроен — останется mesh-режим.
+            }
+
+            var server = new CallPageServer(CallHtml.GroupPage, livekitScript);
             server.Start();
             _server = server;
 
@@ -1496,6 +1527,8 @@ public partial class CallPage : ContentPage
                 speakerAvailable = DeviceInfo.Platform == DevicePlatform.Android,
                 speaker = _speakerEnabled,
                 iceServers,
+                sfuUrl = hasSfu ? sfu!.Url : null,
+                sfuToken = hasSfu ? sfu!.Token : null,
                 labels = BuildCallLabels(),
                 members = _groupRoster.Values.ToList()
             });
