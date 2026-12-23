@@ -19,6 +19,8 @@ jobs:
           python-version: "3.11"
 
       - name: Check localization resources
+        env:
+          PYTHONIOENCODING: utf-8
         run: python tools/check_localization.py
 
       - name: Core tests
@@ -84,7 +86,7 @@ jobs:
         run: dotnet workload install maui-android
 
       - name: Build Android APK
-        run: dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Release -p:GiphyApiKey="$GIPHY_API_KEY"
+        run: dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Release -p:EnableWindowsTargeting=true -p:GiphyApiKey="$GIPHY_API_KEY"
 
       # Без ключа подписи из secrets APK подписывается отладочным ключом —
       # такой файл годится для проверки, но не для обновления установленного
