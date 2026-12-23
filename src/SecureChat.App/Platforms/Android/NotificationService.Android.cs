@@ -27,6 +27,7 @@ public sealed partial class NotificationService
     private const int ActionSlotMarkRead = 2;
     private const int ActionSlotMute = 3;
     private const int ActionSlotDismiss = 4;
+    private const int ActionSlotSnooze = 5;
 
     /// <summary>Ключ RemoteInput для текста встроенного ответа из уведомления.</summary>
     public const string ReplyResultKey = "securechat_notification_reply_text";
@@ -402,6 +403,65 @@ public sealed partial class NotificationService
             Resource.Drawable.ic_notification,
             NotificationText.Get("notif_action_mute", "Без звука"),
             mutePending);
+
+        var snoozeIntent = CreateActionIntent(
+            context,
+            MessageNotificationActions.ActionSnooze,
+            username,
+            account,
+            nonce);
+        var snoozePending = PendingIntent.GetBroadcast(
+            context,
+            ActionRequestCode(notificationId, ActionSlotSnooze),
+            snoozeIntent,
+            PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+        builder.AddAction(
+            Resource.Drawable.ic_notification,
+            NotificationText.Get("notif_action_snooze", "Ответить позже"),
+            snoozePending);
+    }
+
+    internal static void ShowSnoozeReminder(Context context, string account, string username)
+    {
+        try
+        {
+            var channelId = ChannelId;
+            if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
+            {
+                var manager = (NotificationManager?)context.GetSystemService(Context.NotificationService);
+                if (manager is not null && manager.GetNotificationChannel(channelId) is null)
+                {
+                    manager.CreateNotificationChannel(
+                        new NotificationChannel(channelId, ChannelName, NotificationImportance.Default));
+                }
+            }
+            var compat = NotificationManagerCompat.From(context);
+            var normalized = MessageNotificationActions.NormalizeUsername(username);
+            var intent = new Intent(context, typeof(MainActivity));
+            intent.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop | ActivityFlags.NewTask);
+            if (normalized.Length > 0) intent.PutExtra("open_chat", normalized);
+            var pending = PendingIntent.GetActivity(
+                context,
+                SummaryRequestCode + 17,
+                intent,
+                PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+            var title = NotificationText.Get("notif_snooze_title", "Напоминание о сообщении");
+            var body = string.Format(
+                NotificationText.Get("notif_snooze_body", "Напомнить о сообщении от {0}?"),
+                normalized);
+            var notification = new NotificationCompat.Builder(context, channelId)
+                .SetContentTitle(title)
+                .SetContentText(body)
+                .SetSmallIcon(Resource.Drawable.ic_notification)
+                .SetAutoCancel(true)
+                .SetContentIntent(pending)
+                .Build();
+            compat.Notify(SummaryRequestCode + 17, notification);
+        }
+        catch
+        {
+            // Напоминание лучшего усилия.
+        }
     }
 
     private static Intent CreateActionIntent(

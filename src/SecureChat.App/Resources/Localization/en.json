@@ -1669,5 +1669,9 @@
   "search_yandex_login": "Yandex Search API login",
   "search_yandex_key": "Yandex Search API key",
   "chat_pin": "📌 Pin chat",
-  "chat_unpin": "📌 Unpin chat"
+  "chat_unpin": "📌 Unpin chat",
+  "notif_action_snooze": "Reply later",
+  "notif_snooze_title": "Message reminder",
+  "notif_snooze_body": "Reminder for a message from {0}",
+  "notif_snooze_toast": "We’ll remind you in 15 minutes"
 }

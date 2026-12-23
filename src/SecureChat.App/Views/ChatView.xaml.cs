@@ -2468,6 +2468,7 @@ public partial class ChatView : ContentView
             if (idx >= 0)
             {
                 await AppServices.Get<LocalStore>().RemoveScheduledPrivateMessageAsync(pending[idx].Id);
+                await ScheduledMessageSender.ScheduleNextAsync();
                 ShowHint(Loc.T("sched_removed", "Отложенное сообщение отменено."), isError: false);
             }
             return;
@@ -2498,6 +2499,7 @@ public partial class ChatView : ContentView
             SendAtUnixMs = sendAt.ToUnixTimeMilliseconds()
         });
         MessageEntry.Text = string.Empty;
+        await ScheduledMessageSender.ScheduleNextAsync();
         ShowHint(string.Format(Loc.T("sched_saved", "Отправка запланирована на {0:dd.MM HH:mm}"), sendAt.LocalDateTime), isError: false);
     }
 

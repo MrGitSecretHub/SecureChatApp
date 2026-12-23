@@ -15,6 +15,7 @@ public static class MessageNotificationActions
     public const string ActionMarkRead = "mark-read";
     public const string ActionMute = "mute";
     public const string ActionOpenChat = "open-chat";
+    public const string ActionSnooze = "snooze";
 
     public const int MaxReplyLength = 4096;
     public const int MinUsernameLength = 3;

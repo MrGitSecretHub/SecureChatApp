@@ -1669,5 +1669,9 @@
   "search_yandex_login": "Логин Яндекс Поиск API",
   "search_yandex_key": "Ключ Яндекс Поиск API",
   "chat_pin": "📌 Закрепить чат",
-  "chat_unpin": "📌 Открепить чат"
+  "chat_unpin": "📌 Открепить чат",
+  "notif_action_snooze": "Ответить позже",
+  "notif_snooze_title": "Напоминание о сообщении",
+  "notif_snooze_body": "Напомнить о сообщении от {0}?",
+  "notif_snooze_toast": "Напомним через 15 минут"
 }
