@@ -94,6 +94,16 @@ public sealed class AiChatPage : ContentPage
         VerticalOptions = LayoutOptions.Center,
         IsVisible = false
     };
+
+    private readonly Button _styleButton = new()
+    {
+        FontSize = 11,
+        HeightRequest = 26,
+        Padding = new Thickness(8, 2),
+        CornerRadius = 13,
+        BackgroundColor = Colors.Transparent,
+        VerticalOptions = LayoutOptions.Center
+    };
     // Статус ИИ всегда занимает одну строку: поле ввода не прыгает,
     // когда ассистент начинает или заканчивает отвечать.
     private readonly Grid _statusStrip = new()
@@ -227,7 +237,15 @@ public sealed class AiChatPage : ContentPage
             Children = { _thinkingSpinner, _thinkingLabel }
         };
         _thinkingBorder.VerticalOptions = LayoutOptions.Center;
+        _statusStrip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
+        _statusStrip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        _statusStrip.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Auto));
+        _styleButton.SetDynamicResource(Button.TextColorProperty, "Accent");
+        _styleButton.Clicked += async (_, _) => await SelectStyleAsync();
+        Grid.SetColumn(_styleButton, 1);
+        Grid.SetColumn(_thoughtTime, 2);
         _statusStrip.Children.Add(_thinkingBorder);
+        _statusStrip.Children.Add(_styleButton);
         _statusStrip.Children.Add(_thoughtTime);
 
         var heroTitle = new Label
@@ -444,6 +462,9 @@ public sealed class AiChatPage : ContentPage
         var model = string.IsNullOrWhiteSpace(_aiSettings.Model) ? "—" : _aiSettings.Model;
         _modelInfo.Text = _aiSettings.Provider.Display;
         _modelChipText.Text = model;
+        _styleButton.Text = string.Format(
+            Loc.T("ai_style_button", "Стиль: {0}"),
+            AiAnswerStyles.DisplayName(_current?.Style)) + " ▾";
     }
 
     /// <summary>Быстрый выбор модели из шапки без ухода в настройки.</summary>
@@ -608,7 +629,7 @@ public sealed class AiChatPage : ContentPage
         }
     }
 
-    private Border AddStreamingPlaceholder(out Label label)
+    private Border AddStreamingPlaceholder(out Label label, out AiReasoningView reasoningView)
     {
         var normal = (Color)Application.Current!.Resources["TextPrimary"];
         label = new Label
@@ -619,6 +640,16 @@ public sealed class AiChatPage : ContentPage
             FormattedText = AiMarkdown.ToFormatted(string.Empty, normal,
                 (Color)Application.Current!.Resources["Accent"])
         };
+        reasoningView = CreateReasoningView(
+            expanded: true,
+            Loc.T("ai_reasoning_thinking", "Размышляет…"),
+            string.Empty);
+        reasoningView.Box.IsVisible = false;
+        reasoningView.Spinner.IsRunning = false;
+
+        var content = new VerticalStackLayout { Spacing = 8 };
+        content.Children.Add(reasoningView.Box);
+        content.Children.Add(label);
 
         var bubble = new Border
         {
@@ -627,13 +658,36 @@ public sealed class AiChatPage : ContentPage
             Padding = new Thickness(16, 12),
             MaximumWidthRequest = Math.Min(720, _chatWidth - 40),
             HorizontalOptions = LayoutOptions.Start,
-            Margin = new Thickness(4, 6, 80, 6)
+            Margin = new Thickness(4, 6, 80, 6),
+            Content = content
         };
         bubble.SetDynamicResource(Border.BackgroundColorProperty, "MessageThem");
-        bubble.Content = label;
         _bubbles.Children.Add(bubble);
         _ = ScrollToEndAsync();
         return bubble;
+    }
+
+    private AiReasoningView CreateReasoningView(bool expanded, string headerText, string bodyText)
+    {
+        var view = new AiReasoningView();
+        view.Header.Text = headerText;
+        view.Body.Text = bodyText;
+        view.Expanded = expanded;
+        view.BodyScroll.IsVisible = expanded;
+        view.Chevron.Text = expanded ? "▴" : "▾";
+        view.Spinner.IsRunning = false;
+        view.Spinner.IsVisible = false;
+        view.Box.IsVisible = true;
+
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) =>
+        {
+            view.Expanded = !view.Expanded;
+            view.BodyScroll.IsVisible = view.Expanded;
+            view.Chevron.Text = view.Expanded ? "▴" : "▾";
+        };
+        view.HeaderRow.GestureRecognizers.Add(tap);
+        return view;
     }
 
     private void AddSuggestion(string label, string prompt)
@@ -651,6 +705,28 @@ public sealed class AiChatPage : ContentPage
             _entry.Focus();
         };
         _suggestions.Children.Add(button);
+    }
+
+    private async Task SelectStyleAsync()
+    {
+        if (_busy || _current is null) return;
+        var options = AiAnswerStyles.All.ToArray();
+        var labels = options.Select(item => Loc.T(item.LabelKey, item.DefaultLabel)).ToArray();
+        try
+        {
+            var picked = await DisplayActionSheet(
+                Loc.T("ai_style_title", "Стиль ответа"),
+                Loc.T("common_cancel", "Отмена"),
+                null,
+                labels);
+            if (string.IsNullOrWhiteSpace(picked)) return;
+            var index = Array.IndexOf(labels, picked);
+            if (index < 0) return;
+            _current.Style = options[index].Id;
+            await _store.TouchAsync(_current);
+            UpdateModelInfo();
+        }
+        catch { }
     }
 
     private void UpdateChatWidth(double hostWidth)
@@ -713,16 +789,22 @@ public sealed class AiChatPage : ContentPage
             return;
         }
 
-        foreach (var message in _current.Messages)
+        for (var i = 0; i < _current.Messages.Count; i++)
         {
-            AddBubble(message.Content, mine: message.Role == "user");
+            var message = _current.Messages[i];
+            AddBubble(
+                message.Content,
+                mine: message.Role == "user",
+                reasoning: message.Reasoning,
+                messageIndex: i);
         }
         // Один скролл на всю отрисованную историю, а не на каждый пузырь.
         _ = ScrollToEndAsync();
     }
 
     private void AddBubble(string text, bool mine, bool error = false,
-        bool animate = false, bool scroll = false)
+        bool animate = false, bool scroll = false,
+        string? reasoning = null, int messageIndex = -1)
     {
         var normalColor = error
             ? (Color)Application.Current!.Resources["Danger"]
@@ -732,11 +814,27 @@ public sealed class AiChatPage : ContentPage
             LineBreakMode = LineBreakMode.WordWrap,
             FontSize = 15,
             FormattedText = AiMarkdown.ToFormatted(
-                string.IsNullOrWhiteSpace(text) ? "…" : text,
+                string.IsNullOrWhiteSpace(text) ? "." : text,
                 normalColor,
                 (Color)Application.Current!.Resources["Accent"])
         };
         label.SetDynamicResource(Label.TextColorProperty, error ? "Danger" : "TextPrimary");
+
+        View bubbleContent = label;
+        if (!mine && !error && !string.IsNullOrWhiteSpace(reasoning))
+        {
+            var charsText = string.Format(
+                Loc.T("ai_reasoning_chars", "{0} символов"),
+                reasoning.Length);
+            var reasoningView = CreateReasoningView(
+                expanded: false,
+                Loc.T("ai_reasoning_title", "Глубокое размышление") + " · " + charsText,
+                reasoning);
+            var stack = new VerticalStackLayout { Spacing = 8 };
+            stack.Children.Add(reasoningView.Box);
+            stack.Children.Add(label);
+            bubbleContent = stack;
+        }
 
         var border = new Border
         {
@@ -744,29 +842,166 @@ public sealed class AiChatPage : ContentPage
             StrokeThickness = 0,
             Padding = new Thickness(16, 12),
             MaximumWidthRequest = Math.Min(720, _chatWidth - 40),
-            HorizontalOptions = mine ? LayoutOptions.End : LayoutOptions.Start,
-            Margin = mine ? new Thickness(80, 6, 4, 6) : new Thickness(4, 6, 80, 6),
-            Content = label
+            HorizontalOptions = LayoutOptions.Fill,
+            Content = bubbleContent
         };
         border.SetDynamicResource(Border.BackgroundColorProperty,
             error ? "DangerSoft" : mine ? "MessageMe" : "MessageThem");
 
-        _bubbles.Children.Add(border);
+        var wrapper = new VerticalStackLayout
+        {
+            Spacing = 2,
+            HorizontalOptions = mine ? LayoutOptions.End : LayoutOptions.Start,
+            MaximumWidthRequest = Math.Min(720, _chatWidth - 40)
+        };
+        wrapper.Children.Add(border);
+        if (!error && messageIndex >= 0)
+        {
+            wrapper.Children.Add(BuildMessageActions(mine, messageIndex));
+        }
+        _bubbles.Children.Add(wrapper);
+
         if (animate && UiMotion.Enabled)
         {
-            border.Opacity = 0;
+            wrapper.Opacity = 0;
             void OnLoaded(object? _, EventArgs __)
             {
-                border.Loaded -= OnLoaded;
-                _ = UiMotion.BubbleAppearAsync(border);
+                wrapper.Loaded -= OnLoaded;
+                _ = UiMotion.BubbleAppearAsync(wrapper);
             }
-            border.Loaded += OnLoaded;
+            wrapper.Loaded += OnLoaded;
         }
 
         if (scroll)
         {
             _ = ScrollToEndAsync();
         }
+    }
+
+    private HorizontalStackLayout BuildMessageActions(bool mine, int messageIndex)
+    {
+        var row = new HorizontalStackLayout
+        {
+            Spacing = 2,
+            HorizontalOptions = mine ? LayoutOptions.End : LayoutOptions.Start,
+            Margin = new Thickness(4, 0, 4, 0)
+        };
+        if (mine)
+        {
+            row.Children.Add(CreateMessageActionButton(
+                Loc.T("ai_msg_edit", "Изменить"),
+                "TextMuted",
+                () => EditMessageAsync(messageIndex)));
+        }
+        row.Children.Add(CreateMessageActionButton(
+            Loc.T("ai_msg_retry", "Повторить"),
+            "Accent",
+            () => RegenerateFromMessageAsync(messageIndex)));
+        row.Children.Add(CreateMessageActionButton(
+            Loc.T("ai_msg_delete", "Удалить"),
+            "Danger",
+            () => DeleteMessageAsync(messageIndex)));
+        return row;
+    }
+
+    private Button CreateMessageActionButton(string text, string colorResource, Func<Task> action)
+    {
+        var button = new Button
+        {
+            Text = text,
+            FontSize = 11,
+            FontAttributes = FontAttributes.Bold,
+            HeightRequest = 26,
+            MinimumHeightRequest = 26,
+            Padding = new Thickness(8, 0),
+            CornerRadius = 13,
+            BackgroundColor = Colors.Transparent,
+            TextTransform = TextTransform.None
+        };
+        button.SetDynamicResource(Button.TextColorProperty, colorResource);
+        button.Clicked += async (_, _) =>
+        {
+            try { await action(); }
+            catch { }
+        };
+        return button;
+    }
+
+    private async Task RegenerateFromMessageAsync(int index)
+    {
+        if (_busy || _current is null) return;
+        var messages = _current.Messages;
+        if (index < 0 || index >= messages.Count) return;
+        var userIndex = index;
+        if (!string.Equals(messages[index].Role, "user", StringComparison.OrdinalIgnoreCase))
+        {
+            userIndex = -1;
+            for (var i = index; i >= 0; i--)
+            {
+                if (string.Equals(messages[i].Role, "user", StringComparison.OrdinalIgnoreCase))
+                {
+                    userIndex = i;
+                    break;
+                }
+            }
+        }
+        if (userIndex < 0) return;
+        var prompt = messages[userIndex].Content;
+        if (userIndex < messages.Count - 1)
+        {
+            messages.RemoveRange(userIndex + 1, messages.Count - userIndex - 1);
+        }
+        await _store.TouchAsync(_current);
+        RenderCurrent();
+        await SendTextAsync(prompt, appendUserMessage: false);
+    }
+
+    private async Task EditMessageAsync(int index)
+    {
+        if (_busy || _current is null) return;
+        var messages = _current.Messages;
+        if (index < 0 || index >= messages.Count) return;
+        var message = messages[index];
+        if (!string.Equals(message.Role, "user", StringComparison.OrdinalIgnoreCase)) return;
+        var edited = await DisplayPromptAsync(
+            Loc.T("ai_edit_title", "Изменить сообщение"),
+            Loc.T("ai_edit_hint", "Текст сообщения"),
+            accept: Loc.T("common_save", "Сохранить"),
+            cancel: Loc.T("common_cancel", "Отмена"),
+            maxLength: 8000,
+            initialValue: message.Content);
+        if (string.IsNullOrWhiteSpace(edited)) return;
+        var trimmed = edited.Trim();
+        messages[index] = new AiChatMessage("user", trimmed);
+        if (index < messages.Count - 1)
+        {
+            messages.RemoveRange(index + 1, messages.Count - index - 1);
+        }
+        if (index == 0)
+        {
+            _current.Title = trimmed.Length > 28 ? trimmed[..28] + "…" : trimmed;
+        }
+        await _store.TouchAsync(_current);
+        RefreshChatList();
+        RenderCurrent();
+        await SendTextAsync(trimmed, appendUserMessage: false);
+    }
+
+    private async Task DeleteMessageAsync(int index)
+    {
+        if (_busy || _current is null) return;
+        var messages = _current.Messages;
+        if (index < 0 || index >= messages.Count) return;
+        var confirmed = await DisplayAlert(
+            Loc.T("ai_delete_confirm_title", "Удалить сообщение?"),
+            Loc.T("ai_delete_confirm", "Удалить это сообщение из чата?"),
+            Loc.T("ai_msg_delete", "Удалить"),
+            Loc.T("common_cancel", "Отмена"));
+        if (!confirmed) return;
+        messages.RemoveAt(index);
+        await _store.TouchAsync(_current);
+        RefreshChatList();
+        RenderCurrent();
     }
 
     /// <summary>Ссылки на источники веб-поиска под ответом ассистента.</summary>
@@ -844,7 +1079,7 @@ public sealed class AiChatPage : ContentPage
         await SendTextAsync(_entry.Text?.Trim() ?? string.Empty);
     }
 
-    private async Task SendTextAsync(string text)
+    private async Task SendTextAsync(string text, bool appendUserMessage = true)
     {
         if (string.IsNullOrWhiteSpace(text) || _busy || _current is null) return;
 
@@ -865,20 +1100,42 @@ public sealed class AiChatPage : ContentPage
         _sendCts = new CancellationTokenSource();
         var token = _sendCts.Token;
         _busy = true;
-        session.Messages.Add(new AiChatMessage("user", text));
-        if (session.Messages.Count(item => item.Role == "user") == 1)
-        {
-            session.Title = text.Length > 28 ? text[..28] + "…" : text;
-        }
-        await _store.TouchAsync(session);
-        _entry.Text = string.Empty;
         _send.Text = "■";
         _send.IsEnabled = true;
-        AddBubble(text, mine: true, animate: true, scroll: true);
-        RefreshChatList();
+        if (appendUserMessage)
+        {
+            session.Messages.Add(new AiChatMessage("user", text));
+            if (session.Messages.Count(item => item.Role == "user") == 1)
+            {
+                session.Title = text.Length > 28 ? text[..28] + "…" : text;
+            }
+            await _store.TouchAsync(session);
+            _entry.Text = string.Empty;
+            AddBubble(text, mine: true, animate: true, scroll: true);
+            RefreshChatList();
+        }
 
-        var placeholder = AddStreamingPlaceholder(out var placeholderLabel);
+        var placeholder = AddStreamingPlaceholder(out var placeholderLabel, out var reasoningView);
         var streamed = string.Empty;
+        var reasoningText = string.Empty;
+        Action<string> onReasoning = chunk =>
+        {
+            reasoningText += chunk;
+            var currentReasoning = reasoningText;
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                reasoningView.Box.IsVisible = true;
+                reasoningView.Spinner.IsVisible = true;
+                reasoningView.Spinner.IsRunning = true;
+                reasoningView.Header.Text = Loc.T("ai_reasoning_thinking", "Размышляет…");
+                reasoningView.Body.Text = currentReasoning;
+                if (IsNearBottom())
+                {
+                    _ = ScrollToEndAsync();
+                }
+            });
+        };
+        var styleInstruction = AiAnswerStyles.Find(session.Style).Instruction;
         IReadOnlyList<WebSearchResult> webResults = Array.Empty<WebSearchResult>();
 
         try
@@ -921,7 +1178,7 @@ public sealed class AiChatPage : ContentPage
                             _ = ScrollToEndAsync();
                         }
                     });
-                }, token);
+                }, onReasoning, styleInstruction, token);
             }
             catch (OperationCanceledException)
             {
@@ -929,8 +1186,8 @@ public sealed class AiChatPage : ContentPage
             }
             catch
             {
-                // Некоторые провайдеры не поддерживают stream — обычный запрос.
-                streamed = await _ai.SendAsync(prompt, history, token);
+                // Ошибка стриминга — пробуем обычный запрос.
+                streamed = await _ai.SendAsync(prompt, history, onReasoning, styleInstruction, token);
             }
 
             if (string.IsNullOrWhiteSpace(streamed))
@@ -941,15 +1198,24 @@ public sealed class AiChatPage : ContentPage
 
             var normalColor = (Color)Application.Current!.Resources["TextPrimary"];
             MainThread.BeginInvokeOnMainThread(() =>
+            {
                 placeholderLabel.FormattedText = AiMarkdown.ToFormatted(
                     streamed, normalColor,
-                    (Color)Application.Current!.Resources["Accent"]));
+                    (Color)Application.Current!.Resources["Accent"]);
+                reasoningView.Spinner.IsRunning = false;
+                reasoningView.Spinner.IsVisible = false;
+            });
 
-            session.Messages.Add(new AiChatMessage("assistant", streamed));
+            session.Messages.Add(new AiChatMessage("assistant", streamed, reasoningText));
             await _store.TouchAsync(session);
             RefreshChatList();
+            if (_bubbles.Children.Contains(placeholder))
+            {
+                _bubbles.Children.Remove(placeholder);
+            }
             if (ReferenceEquals(_current, session))
             {
+                RenderCurrent();
                 AddSources(webResults);
             }
         }
@@ -961,10 +1227,18 @@ public sealed class AiChatPage : ContentPage
             }
             else
             {
-                // Оставляем уже полученный текст: пользователь сам остановил ответ.
-                session.Messages.Add(new AiChatMessage("assistant", streamed));
+                // Сохраняем частичный ответ при отмене.
+                session.Messages.Add(new AiChatMessage("assistant", streamed, reasoningText));
                 await _store.TouchAsync(session);
                 RefreshChatList();
+                if (_bubbles.Children.Contains(placeholder))
+                {
+                    _bubbles.Children.Remove(placeholder);
+                }
+                if (ReferenceEquals(_current, session))
+                {
+                    RenderCurrent();
+                }
             }
         }
         catch (Exception ex)
@@ -996,5 +1270,75 @@ public sealed class AiChatPage : ContentPage
         _sendCts?.Cancel();
         _thinkingCts?.Cancel();
         base.OnDisappearing();
+    }
+}
+
+/// <summary>Сворачиваемый блок глубокого размышления AI-модели.</summary>
+internal sealed class AiReasoningView
+{
+    public Border Box { get; }
+    public Label Header { get; }
+    public Label Body { get; }
+    public Label Chevron { get; }
+    public ScrollView BodyScroll { get; }
+    public HorizontalStackLayout HeaderRow { get; }
+    public ActivityIndicator Spinner { get; }
+    public bool Expanded { get; set; } = true;
+
+    public AiReasoningView()
+    {
+        Chevron = new Label
+        {
+            Text = "▾",
+            FontSize = 12,
+            VerticalOptions = LayoutOptions.Center,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"]
+        };
+        Header = new Label
+        {
+            FontSize = 12,
+            FontAttributes = FontAttributes.Bold,
+            VerticalOptions = LayoutOptions.Center,
+            LineBreakMode = LineBreakMode.TailTruncation
+        };
+        Header.SetDynamicResource(Label.TextColorProperty, "TextSecondary");
+        Spinner = new ActivityIndicator
+        {
+            WidthRequest = 14,
+            HeightRequest = 14,
+            Color = (Color)Application.Current!.Resources["Accent"],
+            VerticalOptions = LayoutOptions.Center
+        };
+        HeaderRow = new HorizontalStackLayout
+        {
+            Spacing = 6,
+            Children = { Chevron, Header, Spinner }
+        };
+        Body = new Label
+        {
+            FontSize = 12,
+            LineBreakMode = LineBreakMode.WordWrap
+        };
+        Body.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+        BodyScroll = new ScrollView
+        {
+            Content = Body,
+            MaximumHeightRequest = 220,
+            IsVisible = true
+        };
+        var stack = new VerticalStackLayout
+        {
+            Spacing = 6,
+            Children = { HeaderRow, BodyScroll }
+        };
+        Box = new Border
+        {
+            Padding = new Thickness(10, 8),
+            StrokeThickness = 1,
+            StrokeShape = new RoundRectangle { CornerRadius = 12 },
+            Content = stack
+        };
+        Box.SetDynamicResource(Border.BackgroundColorProperty, "SurfaceAlt");
+        Box.SetDynamicResource(Border.StrokeProperty, "BorderColor");
     }
 }

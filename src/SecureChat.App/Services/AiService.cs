@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace SecureChat.App.Services;
 
-public sealed record AiChatMessage(string Role, string Content);
+public sealed record AiChatMessage(string Role, string Content, string? Reasoning = null);
 
 /// <summary>Запросы к OpenAI-совместимому chat/completions API.</summary>
 public sealed class AiService
@@ -258,14 +258,27 @@ public sealed class AiService
         }
     }
 
+    public Task<string> SendAsync(
+        string text,
+        IReadOnlyList<AiChatMessage> history,
+        CancellationToken cancellationToken = default) =>
+        SendAsync(text, history, null, null, cancellationToken);
+
     public async Task<string> SendAsync(
         string text,
         IReadOnlyList<AiChatMessage> history,
+        Action<string>? onReasoningChunk,
+        string? styleInstruction,
         CancellationToken cancellationToken = default)
     {
         var apiKey = await GetAccessTokenAsync(cancellationToken);
 
-        var messages = new List<object> { new { role = "system", content = CurrentSystemPrompt } };
+        var systemPrompt = CurrentSystemPrompt;
+        if (!string.IsNullOrWhiteSpace(styleInstruction))
+        {
+            systemPrompt += "\nСтиль ответа: " + styleInstruction;
+        }
+        var messages = new List<object> { new { role = "system", content = systemPrompt } };
         foreach (var item in history)
         {
             messages.Add(new { role = item.Role, content = item.Content });
@@ -298,26 +311,69 @@ public sealed class AiService
         }
 
         using var doc = JsonDocument.Parse(body);
-        return doc.RootElement
-            .GetProperty("choices")[0]
-            .GetProperty("message")
-            .GetProperty("content")
-            .GetString() ?? string.Empty;
+        var message = doc.RootElement.GetProperty("choices")[0].GetProperty("message");
+        var reasoning = ReadReasoning(message);
+        if (!string.IsNullOrEmpty(reasoning))
+        {
+            onReasoningChunk?.Invoke(reasoning);
+        }
+        return message.TryGetProperty("content", out var contentElement)
+            ? contentElement.GetString() ?? string.Empty
+            : string.Empty;
     }
 
     /// <summary>
     /// Потоковая генерация: текст появляется по мере того, как модель его пишет.
     /// Возвращает полный ответ; onChunk вызывается для каждого фрагмента.
     /// </summary>
+    private static string? ReadReasoning(JsonElement message)
+    {
+        foreach (var name in new[] { "reasoning_content", "reasoning", "reasoning_details" })
+        {
+            if (!message.TryGetProperty(name, out var value)) continue;
+            if (value.ValueKind == JsonValueKind.String) return value.GetString();
+            if (value.ValueKind == JsonValueKind.Array)
+            {
+                var builder = new StringBuilder();
+                foreach (var item in value.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.String) builder.Append(item.GetString());
+                    else if (item.ValueKind == JsonValueKind.Object &&
+                             item.TryGetProperty("text", out var text) &&
+                             text.ValueKind == JsonValueKind.String)
+                    {
+                        builder.Append(text.GetString());
+                    }
+                }
+                if (builder.Length > 0) return builder.ToString();
+            }
+        }
+        return null;
+    }
+
+    public Task<string> SendStreamAsync(
+        string text,
+        IReadOnlyList<AiChatMessage> history,
+        Action<string> onChunk,
+        CancellationToken cancellationToken = default) =>
+        SendStreamAsync(text, history, onChunk, null, null, cancellationToken);
+
     public async Task<string> SendStreamAsync(
         string text,
         IReadOnlyList<AiChatMessage> history,
         Action<string> onChunk,
+        Action<string>? onReasoningChunk,
+        string? styleInstruction,
         CancellationToken cancellationToken = default)
     {
         var apiKey = await GetAccessTokenAsync(cancellationToken);
 
-        var messages = new List<object> { new { role = "system", content = CurrentSystemPrompt } };
+        var systemPrompt = CurrentSystemPrompt;
+        if (!string.IsNullOrWhiteSpace(styleInstruction))
+        {
+            systemPrompt += "\nСтиль ответа: " + styleInstruction;
+        }
+        var messages = new List<object> { new { role = "system", content = systemPrompt } };
         foreach (var item in history)
         {
             messages.Add(new { role = item.Role, content = item.Content });
@@ -370,15 +426,20 @@ public sealed class AiService
             try
             {
                 using var doc = JsonDocument.Parse(data);
-                var delta = doc.RootElement
-                    .GetProperty("choices")[0]
-                    .GetProperty("delta")
-                    .GetProperty("content")
-                    .GetString();
-                if (!string.IsNullOrEmpty(delta))
+                var deltaElement = doc.RootElement.GetProperty("choices")[0].GetProperty("delta");
+                if (deltaElement.TryGetProperty("content", out var contentElement))
                 {
-                    answer.Append(delta);
-                    onChunk(delta);
+                    var delta = contentElement.GetString();
+                    if (!string.IsNullOrEmpty(delta))
+                    {
+                        answer.Append(delta);
+                        onChunk(delta);
+                    }
+                }
+                var reasoningDelta = ReadReasoning(deltaElement);
+                if (!string.IsNullOrEmpty(reasoningDelta))
+                {
+                    onReasoningChunk?.Invoke(reasoningDelta);
                 }
             }
             catch (JsonException)
