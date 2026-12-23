@@ -10,6 +10,8 @@ public partial class DesktopSpacesPage : ContentPage
     private List<SpaceDto> _all = new();
     private IReadOnlyDictionary<string, int> _unread =
         new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<string> _pinnedIds = Array.Empty<string>();
+    private IReadOnlyList<string> _mutedIds = Array.Empty<string>();
     private readonly Dictionary<string, Border> _rows = new(StringComparer.Ordinal);
     private SpaceDto? _selected;
     private string _filter = "all";
@@ -43,9 +45,13 @@ public partial class DesktopSpacesPage : ContentPage
             var listTask = _spaces.ListAsync();
             var unreadTask = _localStore.GetSpaceUnreadCountsAsync(
                 AppServices.Get<AppSession>().User?.Id ?? string.Empty);
-            await Task.WhenAll(listTask, unreadTask);
+            var pinnedTask = _localStore.GetPinnedSpaceIdsAsync();
+            var mutedTask = _localStore.GetMutedSpaceIdsAsync();
+            await Task.WhenAll(listTask, unreadTask, pinnedTask, mutedTask);
             _all = await listTask;
             _unread = await unreadTask;
+            _pinnedIds = await pinnedTask;
+            _mutedIds = await mutedTask;
             ApplyFilter();
             await RefreshStoriesAsync();
         }
@@ -90,14 +96,18 @@ public partial class DesktopSpacesPage : ContentPage
              s.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
              s.Description.Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
 
-        var mine = filtered.Where(s => !string.IsNullOrEmpty(s.MyRole)).ToList();
+        var mine = filtered.Where(s => !string.IsNullOrEmpty(s.MyRole))
+            .OrderByDescending(s => IsSpacePinned(s.Id))
+            .ThenByDescending(s => s.LastMessageAtUnixMs).ToList();
         if (mine.Count > 0)
         {
             SpaceGroups.Children.Add(SectionLabel(
                 $"{Loc.T("spaces_section_my", "Мои пространства")} ({mine.Count})"));
             AddCards(mine);
         }
-        var others = filtered.Where(s => string.IsNullOrEmpty(s.MyRole)).ToList();
+        var others = filtered.Where(s => string.IsNullOrEmpty(s.MyRole))
+            .OrderByDescending(s => IsSpacePinned(s.Id))
+            .ThenByDescending(s => s.LastMessageAtUnixMs).ToList();
         if (others.Count > 0)
         {
             SpaceGroups.Children.Add(SectionLabel(
@@ -180,7 +190,7 @@ public partial class DesktopSpacesPage : ContentPage
             var info = new VerticalStackLayout { Spacing = 2, VerticalOptions = LayoutOptions.Center };
             info.Children.Add(new Label
             {
-                Text = space.Name,
+                Text = (IsSpacePinned(space.Id) ? "📌 " : string.Empty) + space.Name,
                 FontSize = 14, FontAttributes = FontAttributes.Bold,
                 TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White,
                 LineBreakMode = LineBreakMode.TailTruncation
@@ -235,7 +245,22 @@ public partial class DesktopSpacesPage : ContentPage
             };
             badge.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 9 };
 
+            var menuButton = new Button
+            {
+                Text = "⋮",
+                FontSize = 14,
+                WidthRequest = 26,
+                HeightRequest = 26,
+                MinimumWidthRequest = 0,
+                MinimumHeightRequest = 0,
+                Padding = 0,
+                HorizontalOptions = LayoutOptions.End,
+                VerticalOptions = LayoutOptions.Center
+            };
+            menuButton.Clicked += (_, _) => _ = ShowSpaceMenuAsync(space);
+
             var meta = new VerticalStackLayout { Spacing = 4, VerticalOptions = LayoutOptions.Center };
+            meta.Children.Add(menuButton);
             meta.Children.Add(time);
             meta.Children.Add(badge);
 
@@ -301,12 +326,76 @@ public partial class DesktopSpacesPage : ContentPage
             ? (unread > 99 ? "99+" : unread.ToString())
             : "0";
         DetailDescription.Text = space.Description;
+        DetailPinButton.Text = IsSpacePinned(space.Id)
+            ? Loc.T("chat_unpin", "📌 Открепить чат")
+            : Loc.T("chat_pin", "📌 Закрепить чат");
+        DetailMuteButton.Text = IsSpaceMuted(space.Id)
+            ? Loc.T("rs_217", "🔔 Включить звук")
+            : Loc.T("rs_211", "🔇 Без звука");
 
         var preview = string.IsNullOrWhiteSpace(space.LastMessageText)
             ? string.Empty
             : MessagePreview.Build(space.LastMessageText, 160);
         DetailPreview.Text = preview;
         DetailPreviewCard.IsVisible = !string.IsNullOrWhiteSpace(preview);
+    }
+
+    private bool IsSpacePinned(string? id) =>
+        !string.IsNullOrEmpty(id) &&
+        _pinnedIds.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+
+    private bool IsSpaceMuted(string? id) =>
+        !string.IsNullOrEmpty(id) &&
+        _mutedIds.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+
+    private async Task ShowSpaceMenuAsync(SpaceDto space)
+    {
+        var pinAction = IsSpacePinned(space.Id)
+            ? Loc.T("chat_unpin", "📌 Открепить чат")
+            : Loc.T("chat_pin", "📌 Закрепить чат");
+        var muteAction = IsSpaceMuted(space.Id)
+            ? Loc.T("rs_217", "🔔 Включить звук")
+            : Loc.T("rs_211", "🔇 Без звука");
+        var choice = await DisplayActionSheet(
+            space.Name, "Отмена", null,
+            Loc.T("ui_097", "Открыть"), pinAction, muteAction,
+            Loc.T("ui_062", "Медиа"), Loc.T("common_settings", "Настройки"));
+        if (choice == pinAction)
+        {
+            await _localStore.SetSpacePinnedAsync(space.Id, !IsSpacePinned(space.Id));
+            await LoadAsync();
+        }
+        else if (choice == muteAction)
+        {
+            await _localStore.SetSpaceMutedAsync(space.Id, !IsSpaceMuted(space.Id));
+            await LoadAsync();
+        }
+        else if (choice == Loc.T("ui_097", "Открыть"))
+        {
+            await Navigation.PushAsync(new SpaceChatPage(space.Id, space.Name, space.Type, space.CanPost));
+        }
+        else if (choice == Loc.T("ui_062", "Медиа"))
+        {
+            await Navigation.PushAsync(new SpaceMediaPage(space.Id, null));
+        }
+        else if (choice == Loc.T("common_settings", "Настройки"))
+        {
+            await Navigation.PushAsync(new SpaceSettingsPage(space.Id, space.Name, space.Type));
+        }
+    }
+
+    private async void OnDetailPinClicked(object sender, EventArgs e)
+    {
+        if (_selected is null) return;
+        await _localStore.SetSpacePinnedAsync(_selected.Id, !IsSpacePinned(_selected.Id));
+        await LoadAsync();
+    }
+
+    private async void OnDetailMuteClicked(object sender, EventArgs e)
+    {
+        if (_selected is null) return;
+        await _localStore.SetSpaceMutedAsync(_selected.Id, !IsSpaceMuted(_selected.Id));
+        await LoadAsync();
     }
 
     private async void OnOpenSpaceClicked(object sender, EventArgs e)

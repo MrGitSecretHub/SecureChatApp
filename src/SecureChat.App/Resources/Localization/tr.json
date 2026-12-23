@@ -1656,5 +1656,7 @@
   "poll_quiz_incorrect": "Yanlış",
   "poll_vote_to_see": "Sonuçları görmek için oy verin.",
   "poll_results_hidden": "Sonuçları yalnızca anket sahibi görebilir.",
-  "poll_vote_failed": "Oy gönderilemedi."
+  "poll_vote_failed": "Oy gönderilemedi.",
+  "chat_pin": "📌 Sohbeti sabitle",
+  "chat_unpin": "📌 Sabitliği kaldır"
 }

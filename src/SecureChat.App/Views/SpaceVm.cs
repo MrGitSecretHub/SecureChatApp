@@ -15,6 +15,7 @@ public sealed class SpaceVm
     public string TypeBadge { get; init; } = Loc.T("rs_040", "Группа");
     public string MembersText { get; init; } = string.Empty;
     public string TimeText { get; init; } = string.Empty;
+    public long LastMessageAtUnixMs { get; init; }
 
     /// <summary>Буква-аватар для современного списка.</summary>
     public string Initial => string.IsNullOrWhiteSpace(Name)
@@ -88,7 +89,8 @@ public sealed class SpaceVm
             TypeBadge = typeBadge,
             MembersText = members,
             TimeText = time,
-            LastMessage = source.LastMessageText,
+            LastMessageAtUnixMs = source.LastMessageAtUnixMs,
+        LastMessage = source.LastMessageText,
             IsPublic = source.IsPublic,
             IsHidden = source.IsHidden,
             TopicCount = source.TopicCount,

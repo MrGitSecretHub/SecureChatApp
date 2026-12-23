@@ -1656,5 +1656,7 @@
   "poll_quiz_incorrect": "Incorrecto",
   "poll_vote_to_see": "Vote para ver los resultados.",
   "poll_results_hidden": "Solo el autor de la encuesta puede ver los resultados.",
-  "poll_vote_failed": "No se pudo enviar el voto."
+  "poll_vote_failed": "No se pudo enviar el voto.",
+  "chat_pin": "📌 Fijar chat",
+  "chat_unpin": "📌 Desfijar chat"
 }

@@ -1656,5 +1656,7 @@
   "poll_quiz_incorrect": "Incorrect",
   "poll_vote_to_see": "Votez pour voir les résultats.",
   "poll_results_hidden": "Seul l’auteur du sondage voit les résultats.",
-  "poll_vote_failed": "Impossible d’envoyer le vote."
+  "poll_vote_failed": "Impossible d’envoyer le vote.",
+  "chat_pin": "📌 Épingler le chat",
+  "chat_unpin": "📌 Désépingler le chat"
 }

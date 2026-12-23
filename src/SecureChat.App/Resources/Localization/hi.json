@@ -1656,5 +1656,7 @@
   "poll_quiz_incorrect": "गलत",
   "poll_vote_to_see": "परिणाम देखने के लिए वोट करें।",
   "poll_results_hidden": "परिणाम केवल पोल लेखक देख सकता है।",
-  "poll_vote_failed": "वोट नहीं भेजा जा सका।"
+  "poll_vote_failed": "वोट नहीं भेजा जा सका।",
+  "chat_pin": "📌 चैट पिन करें",
+  "chat_unpin": "📌 चैट अनपिन करें"
 }

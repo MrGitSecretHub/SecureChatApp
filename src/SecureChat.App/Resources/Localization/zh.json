@@ -1656,5 +1656,7 @@
   "poll_quiz_incorrect": "错误",
   "poll_vote_to_see": "投票后查看结果。",
   "poll_results_hidden": "仅投票作者可查看结果。",
-  "poll_vote_failed": "无法发送投票。"
+  "poll_vote_failed": "无法发送投票。",
+  "chat_pin": "📌 置顶聊天",
+  "chat_unpin": "📌 取消置顶"
 }

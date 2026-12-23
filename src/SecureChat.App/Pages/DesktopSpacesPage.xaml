@@ -138,6 +138,14 @@
                             Text="{DynamicResource common_settings}" Style="{DynamicResource SecondaryButton}"
                             Clicked="OnDetailSettingsClicked" />
                 </Grid>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                    <Button x:Name="DetailPinButton" Grid.Column="0"
+                            Text="📌 Закрепить" Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnDetailPinClicked" />
+                    <Button x:Name="DetailMuteButton" Grid.Column="1"
+                            Text="🔇 Без звука" Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnDetailMuteClicked" />
+                </Grid>
             </VerticalStackLayout>
             <VerticalStackLayout Grid.Row="3" Spacing="8" HorizontalOptions="Start">
                 <Button x:Name="CreateSpaceButton" Text="{DynamicResource spaces_create}"

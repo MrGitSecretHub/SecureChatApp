@@ -13,6 +13,8 @@ public partial class SpacesPage : ContentPage
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private List<SpaceDto> _all = new();
+    private IReadOnlyList<string> _pinnedIds = Array.Empty<string>();
+    private IReadOnlyList<string> _mutedIds = Array.Empty<string>();
     private string _filter = "all";
     private CancellationTokenSource? _searchCts;
 
@@ -67,6 +69,8 @@ public partial class SpacesPage : ContentPage
         try
         {
             _all = await _spaces.ListAsync();
+            _pinnedIds = await _localStore.GetPinnedSpaceIdsAsync();
+            _mutedIds = await _localStore.GetMutedSpaceIdsAsync();
             OfflineLabel.IsVisible = false;
             JoinRequestsButton.IsVisible = _all.Any(space =>
                 space.MyRole is SpaceRoles.Owner or SpaceRoles.Admin);
@@ -173,8 +177,12 @@ public partial class SpacesPage : ContentPage
             filtered.Add(SpaceVm.From(space));
         }
 
-        var mine = filtered.Where(s => !string.IsNullOrEmpty(s.MyRole)).ToList();
-        var available = filtered.Where(s => string.IsNullOrEmpty(s.MyRole)).ToList();
+        var mine = filtered.Where(s => !string.IsNullOrEmpty(s.MyRole))
+            .OrderByDescending(s => IsSpacePinned(s.Id))
+            .ThenByDescending(s => s.LastMessageAtUnixMs).ToList();
+        var available = filtered.Where(s => string.IsNullOrEmpty(s.MyRole))
+            .OrderByDescending(s => IsSpacePinned(s.Id))
+            .ThenByDescending(s => s.LastMessageAtUnixMs).ToList();
 
         if (mine.Count > 0)
         {
@@ -249,7 +257,7 @@ public partial class SpacesPage : ContentPage
         };
         info.Add(new Label
         {
-            Text = space.Name,
+            Text = (IsSpacePinned(space.Id) ? "📌 " : string.Empty) + space.Name,
             FontSize = 14,
             FontAttributes = FontAttributes.Bold,
             TextColor = (Color?)Application.Current?.Resources["TextPrimary"] ?? Colors.White,
@@ -283,6 +291,19 @@ public partial class SpacesPage : ContentPage
             TextColor = (Color?)Application.Current?.Resources["TextDisabled"] ?? Colors.DimGray,
             HorizontalOptions = LayoutOptions.End
         });
+        var menuButton = new Button
+        {
+            Text = "⋮",
+            FontSize = 14,
+            WidthRequest = 28,
+            HeightRequest = 28,
+            MinimumWidthRequest = 0,
+            MinimumHeightRequest = 0,
+            Padding = 0,
+            HorizontalOptions = LayoutOptions.End
+        };
+        menuButton.Clicked += (_, _) => _ = ShowSpaceMenuAsync(space);
+        meta.Add(menuButton);
         meta.Add(new Label
         {
             Text = space.TypeBadge,
@@ -319,6 +340,41 @@ public partial class SpacesPage : ContentPage
         tap.Tapped += (_, _) => OpenSpace(space);
         row.GestureRecognizers.Add(tap);
         SpacesList.Add(row);
+    }
+
+    private bool IsSpacePinned(string? id) =>
+        !string.IsNullOrEmpty(id) &&
+        _pinnedIds.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+
+    private bool IsSpaceMuted(string? id) =>
+        !string.IsNullOrEmpty(id) &&
+        _mutedIds.Any(item => string.Equals(item, id, StringComparison.OrdinalIgnoreCase));
+
+    private async Task ShowSpaceMenuAsync(SpaceVm space)
+    {
+        var pinAction = IsSpacePinned(space.Id)
+            ? Loc.T("chat_unpin", "📌 Открепить чат")
+            : Loc.T("chat_pin", "📌 Закрепить чат");
+        var muteAction = IsSpaceMuted(space.Id)
+            ? Loc.T("rs_217", "🔔 Включить звук")
+            : Loc.T("rs_211", "🔇 Без звука");
+        var choice = await DisplayActionSheet(
+            space.Name, Loc.T("common_cancel", "Отмена"), null,
+            Loc.T("ui_097", "Открыть"), pinAction, muteAction);
+        if (choice == pinAction)
+        {
+            await _localStore.SetSpacePinnedAsync(space.Id, !IsSpacePinned(space.Id));
+            await LoadAsync();
+        }
+        else if (choice == muteAction)
+        {
+            await _localStore.SetSpaceMutedAsync(space.Id, !IsSpaceMuted(space.Id));
+            await LoadAsync();
+        }
+        else if (choice == Loc.T("ui_097", "Открыть"))
+        {
+            OpenSpace(space);
+        }
     }
 
     private void OnSearchTextChanged(object sender, TextChangedEventArgs e)

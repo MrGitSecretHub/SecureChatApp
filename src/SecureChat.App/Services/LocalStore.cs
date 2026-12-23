@@ -95,6 +95,11 @@ public sealed class StoredConversation
 
     /// <summary>Время последнего локального изменения отметки «избранное» (Unix мс, 0 — не менялось).</summary>
     public long FavoriteUpdatedAtUnixMs { get; set; }
+    /// <summary>Чат закреплён вверху списка.</summary>
+    public bool IsPinned { get; set; }
+
+    /// <summary>Время последнего локального изменения закрепления (Unix мс).</summary>
+    public long PinnedUpdatedAtUnixMs { get; set; }
 
     /// <summary>Имя для показа в списках/шапке: локальное имя, иначе ник, иначе @тег, иначе логин.</summary>
     [JsonIgnore]
@@ -179,6 +184,7 @@ public sealed class HistoryArchive
     public Dictionary<string, long> SpaceTopicLastRead { get; set; } =
         new(StringComparer.OrdinalIgnoreCase);
     public List<string> SpaceMutedIds { get; set; } = new();
+    public List<string> SpacePinnedIds { get; set; } = new();
 }
 
 /// <summary>Итог слияния архива с локальной историей.</summary>
@@ -243,6 +249,8 @@ public sealed class LocalState
 
     /// <summary>Пространства с отключённым звуком (локальная настройка устройства).</summary>
     public List<string> SpaceMutedIds { get; set; } = new();
+    /// <summary>Закреплённые вверху списка пространства (локальная настройка устройства).</summary>
+    public List<string> SpacePinnedIds { get; set; } = new();
 
     /// <summary>Свои пакеты GIF и стикеров, импортированные на устройство.</summary>
     public List<CustomPack> CustomPacks { get; set; } = new();
@@ -464,7 +472,8 @@ public sealed class LocalStore
             EnsureInitialized();
             return _state!.Conversations
                 .Where(item => !item.IsArchived && !item.IsHidden)
-                .OrderByDescending(item => item.LastMessageAtUnixMs)
+                .OrderByDescending(item => item.IsPinned)
+                .ThenByDescending(item => item.LastMessageAtUnixMs)
                 .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
                 .Select(CloneHeader)
                 .ToList();
@@ -506,6 +515,30 @@ public sealed class LocalStore
                 .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
                 .Select(CloneHeader)
                 .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<bool> SetConversationPinnedAsync(string username, bool pinned)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null || conversation.IsPinned == pinned)
+            {
+                return conversation is not null;
+            }
+
+            conversation.IsPinned = pinned;
+            conversation.PinnedUpdatedAtUnixMs = NextMetaTimestamp(
+                conversation.PinnedUpdatedAtUnixMs);
+            await SaveAsync();
+            return true;
         }
         finally
         {
@@ -788,9 +821,11 @@ public sealed class LocalStore
                     conversation.LocalAliasUpdatedAtUnixMs > 0 ||
                     conversation.LocalNoteUpdatedAtUnixMs > 0 ||
                     conversation.FavoriteUpdatedAtUnixMs > 0 ||
+                    conversation.PinnedUpdatedAtUnixMs > 0 ||
                     !string.IsNullOrEmpty(alias) ||
                     !string.IsNullOrEmpty(note) ||
-                    conversation.IsFavorite;
+                    conversation.IsFavorite ||
+                    conversation.IsPinned;
                 if (!hasLocalData)
                 {
                     continue;
@@ -800,7 +835,9 @@ public sealed class LocalStore
                     conversation.LocalAliasUpdatedAtUnixMs,
                     Math.Max(
                         conversation.LocalNoteUpdatedAtUnixMs,
-                        conversation.FavoriteUpdatedAtUnixMs));
+                        Math.Max(
+                            conversation.FavoriteUpdatedAtUnixMs,
+                            conversation.PinnedUpdatedAtUnixMs)));
                 payload.Contacts[conversation.Username] = new ContactMetaEntryDto
                 {
                     Alias = alias,
@@ -809,7 +846,9 @@ public sealed class LocalStore
                     UpdatedAtUnixMs = updatedAt,
                     AliasUpdatedAtUnixMs = conversation.LocalAliasUpdatedAtUnixMs,
                     NoteUpdatedAtUnixMs = conversation.LocalNoteUpdatedAtUnixMs,
-                    FavoriteUpdatedAtUnixMs = conversation.FavoriteUpdatedAtUnixMs
+                    FavoriteUpdatedAtUnixMs = conversation.FavoriteUpdatedAtUnixMs,
+                    IsPinned = conversation.IsPinned,
+                    PinnedUpdatedAtUnixMs = conversation.PinnedUpdatedAtUnixMs
                 };
                 if (updatedAt > maxUpdated)
                 {
@@ -865,6 +904,7 @@ public sealed class LocalStore
                 var incomingAliasTs = perField ? entry.AliasUpdatedAtUnixMs : legacyTs;
                 var incomingNoteTs = perField ? entry.NoteUpdatedAtUnixMs : legacyTs;
                 var incomingFavoriteTs = perField ? entry.FavoriteUpdatedAtUnixMs : legacyTs;
+                var incomingPinnedTs = perField ? entry.PinnedUpdatedAtUnixMs : legacyTs;
                 var contactChanged = false;
 
                 var incomingAlias = NormalizeLocalAlias(entry.Alias);
@@ -926,6 +966,23 @@ public sealed class LocalStore
                     }
                 }
 
+                if (ShouldApplyMetaField(
+                        incomingPinnedTs,
+                        conversation.PinnedUpdatedAtUnixMs,
+                        !entry.IsPinned))
+                {
+                    if (conversation.IsPinned != entry.IsPinned)
+                    {
+                        conversation.IsPinned = entry.IsPinned;
+                        contactChanged = true;
+                    }
+                    if (incomingPinnedTs > conversation.PinnedUpdatedAtUnixMs)
+                    {
+                        conversation.PinnedUpdatedAtUnixMs = incomingPinnedTs;
+                        dirty = true;
+                    }
+                }
+
                 if (contactChanged)
                 {
                     changedContacts++;
@@ -953,6 +1010,48 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             return _state!.SpaceMutedIds.ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<string>> GetPinnedSpaceIdsAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            return _state!.SpacePinnedIds.ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task SetSpacePinnedAsync(string spaceId, bool pinned)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var list = _state!.SpacePinnedIds;
+            var exists = list.Any(item => string.Equals(item, spaceId, StringComparison.Ordinal));
+            var changed = false;
+            if (pinned && !exists)
+            {
+                list.Add(spaceId);
+                changed = true;
+            }
+            else if (!pinned && exists)
+            {
+                list.RemoveAll(item => string.Equals(item, spaceId, StringComparison.Ordinal));
+                changed = true;
+            }
+
+            if (changed) await SaveAsync();
         }
         finally
         {
@@ -3710,6 +3809,23 @@ public sealed class LocalStore
                     }
                 }
 
+                if (ShouldApplyMetaField(
+                        incoming.PinnedUpdatedAtUnixMs,
+                        local.PinnedUpdatedAtUnixMs,
+                        !incoming.IsPinned))
+                {
+                    if (local.IsPinned != incoming.IsPinned)
+                    {
+                        local.IsPinned = incoming.IsPinned;
+                        localChanged = true;
+                    }
+                    if (incoming.PinnedUpdatedAtUnixMs > local.PinnedUpdatedAtUnixMs)
+                    {
+                        local.PinnedUpdatedAtUnixMs = incoming.PinnedUpdatedAtUnixMs;
+                        localChanged = true;
+                    }
+                }
+
                 if (string.IsNullOrWhiteSpace(local.Fingerprint) &&
                     !string.IsNullOrWhiteSpace(incoming.Fingerprint))
                 {
@@ -4277,7 +4393,9 @@ public sealed class LocalStore
         LocalNote = source.LocalNote ?? string.Empty,
         LocalNoteUpdatedAtUnixMs = source.LocalNoteUpdatedAtUnixMs,
         IsFavorite = source.IsFavorite,
-        FavoriteUpdatedAtUnixMs = source.FavoriteUpdatedAtUnixMs
+        FavoriteUpdatedAtUnixMs = source.FavoriteUpdatedAtUnixMs,
+        IsPinned = source.IsPinned,
+        PinnedUpdatedAtUnixMs = source.PinnedUpdatedAtUnixMs
     };
 
     private static StoredMessage CloneMessage(StoredMessage source) => new()

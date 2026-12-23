@@ -1656,5 +1656,7 @@
   "poll_quiz_incorrect": "Falsch",
   "poll_vote_to_see": "Stimmen Sie ab, um die Ergebnisse zu sehen.",
   "poll_results_hidden": "Nur der Autor der Umfrage sieht die Ergebnisse.",
-  "poll_vote_failed": "Stimme konnte nicht gesendet werden."
+  "poll_vote_failed": "Stimme konnte nicht gesendet werden.",
+  "chat_pin": "📌 Chat anheften",
+  "chat_unpin": "📌 Chat lösen"
 }
