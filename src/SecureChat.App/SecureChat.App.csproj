@@ -13,8 +13,8 @@
 
     <ApplicationTitle>SecureChat</ApplicationTitle>
     <ApplicationId>com.securechat.app</ApplicationId>
-    <ApplicationDisplayVersion>3.20.10</ApplicationDisplayVersion>
-    <ApplicationVersion>210</ApplicationVersion>
+    <ApplicationDisplayVersion>3.20.12</ApplicationDisplayVersion>
+    <ApplicationVersion>212</ApplicationVersion>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
     <!-- Для обычной сборки — только arm64: APK меньше почти вдвое.
@@ -49,6 +49,7 @@
     <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
     <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.21" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="9.0.21" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="9.0.21" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
     <PackageReference Include="ZXing.Net.Maui.Controls" Version="0.5.2" />

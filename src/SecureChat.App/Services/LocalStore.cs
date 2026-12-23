@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Microsoft.Data.Sqlite;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -357,6 +358,10 @@ public sealed class LocalStore
     private int _saveDirty;
     private int _saveWorkerRunning;
     private Task? _saveTask;
+    private string SqlitePath =>
+        Path.Combine(FileSystem.AppDataDirectory, $"securechat.local.{_owner}.db");
+    private Dictionary<string, string>? _persistedBuckets;
+    private long _persistedGeneration = -1;
 
     private sealed record SearchEntry(
         string Username, string MessageId, string Text, string TextLower,
@@ -418,6 +423,7 @@ public sealed class LocalStore
             throw new InvalidOperationException("Пользователь не задан, локальная история недоступна.");
         }
 
+        var shouldPersistSqlite = false;
         await _lock.WaitAsync();
         try
         {
@@ -446,14 +452,19 @@ public sealed class LocalStore
                 _deviceKey = Convert.FromBase64String(keyBase64);
             }
 
-            if (File.Exists(FilePath))
+            _persistedBuckets = null;
+            _persistedGeneration = -1;
+            if (File.Exists(SqlitePath))
+            {
+                _state = await Task.Run(LoadSqliteState);
+            }
+            else if (File.Exists(FilePath))
             {
                 var protectedBytes = await File.ReadAllBytesAsync(FilePath);
                 try
                 {
-                    // AES + JSON-десериализация большого файла не должны
-                    // блокировать UI-поток при старте.
                     _state = await Task.Run(() => Decrypt(protectedBytes));
+                    shouldPersistSqlite = true;
                 }
                 finally
                 {
@@ -473,6 +484,11 @@ public sealed class LocalStore
         finally
         {
             _lock.Release();
+        }
+
+        if (shouldPersistSqlite)
+        {
+            await SaveAsync();
         }
     }
 
@@ -3636,10 +3652,16 @@ public sealed class LocalStore
             await _saveGate.WaitAsync();
             try
             {
+                foreach (var dbPath in new[] { SqlitePath, SqlitePath + "-wal", SqlitePath + "-shm" })
+                {
+                    try { if (File.Exists(dbPath)) File.Delete(dbPath); } catch { }
+                }
                 if (File.Exists(FilePath))
                 {
                     File.Delete(FilePath);
                 }
+                _persistedBuckets = null;
+                _persistedGeneration = -1;
             }
             finally
             {
@@ -4150,11 +4172,10 @@ public sealed class LocalStore
     public async Task FlushAsync()
     {
         await _lock.WaitAsync();
-        byte[] plain;
+        Dictionary<string, string> buckets;
         byte[] key;
         long generation;
         long revision;
-        string path;
         try
         {
             if (_state is null) return;
@@ -4162,15 +4183,14 @@ public sealed class LocalStore
             revision = _saveRevision;
             generation = _storeGeneration;
             key = _deviceKey;
-            path = FilePath;
-            plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
+            buckets = SerializeBuckets(_state);
         }
         finally
         {
             _lock.Release();
         }
 
-        await PersistSnapshotAsync(plain, key, generation, revision, path);
+        await PersistSnapshotAsync(buckets, key, generation, revision);
     }
 
     private async Task SaveWorkerAsync()
@@ -4191,11 +4211,10 @@ public sealed class LocalStore
                     continue;
                 }
 
-                byte[]? plain = null;
+                Dictionary<string, string>? buckets = null;
                 byte[] key = Array.Empty<byte>();
                 long generation;
                 long revision;
-                string path;
                 await _lock.WaitAsync();
                 try
                 {
@@ -4209,15 +4228,14 @@ public sealed class LocalStore
                     generation = _storeGeneration;
                     revision = _saveRevision;
                     key = _deviceKey;
-                    path = FilePath;
-                    plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
+                    buckets = SerializeBuckets(_state);
                 }
                 finally
                 {
                     _lock.Release();
                 }
 
-                await PersistSnapshotAsync(plain!, key, generation, revision, path);
+                await PersistSnapshotAsync(buckets!, key, generation, revision);
             }
         }
         catch (Exception ex)
@@ -4232,9 +4250,8 @@ public sealed class LocalStore
     }
 
     private async Task PersistSnapshotAsync(
-        byte[] plain, byte[] key, long generation, long revision, string path)
+        Dictionary<string, string> buckets, byte[] key, long generation, long revision)
     {
-        byte[] protectedBytes = await Task.Run(() => EncryptSnapshot(plain, key));
         await _saveGate.WaitAsync();
         try
         {
@@ -4243,10 +4260,8 @@ public sealed class LocalStore
                 return;
             }
 
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var tempPath = path + ".tmp";
-            await File.WriteAllBytesAsync(tempPath, protectedBytes);
-            File.Move(tempPath, path, overwrite: true);
+            var snapshotBuckets = buckets;
+            await Task.Run(() => PersistBucketsCore(snapshotBuckets, key, generation));
             _lastPersistedRevision = revision;
         }
         finally
@@ -4255,7 +4270,259 @@ public sealed class LocalStore
         }
     }
 
-    private static byte[] EncryptSnapshot(byte[] plain, byte[] key)
+    private void PersistBucketsCore(Dictionary<string, string> buckets, byte[] key, long generation)
+    {
+        Directory.CreateDirectory(FileSystem.AppDataDirectory);
+        if (_persistedGeneration != generation || _persistedBuckets is null)
+        {
+            _persistedBuckets = new Dictionary<string, string>(StringComparer.Ordinal);
+            _persistedGeneration = generation;
+        }
+
+        var changed = new List<KeyValuePair<string, string>>();
+        foreach (var pair in buckets)
+        {
+            if (!_persistedBuckets.TryGetValue(pair.Key, out var previous) ||
+                !string.Equals(previous, pair.Value, StringComparison.Ordinal))
+            {
+                changed.Add(pair);
+            }
+        }
+
+        var removed = _persistedBuckets.Keys
+            .Where(existingKey => !buckets.ContainsKey(existingKey))
+            .ToList();
+        if (changed.Count == 0 && removed.Count == 0)
+        {
+            return;
+        }
+
+        using var connection = OpenSqliteConnection();
+        using (var init = connection.CreateCommand())
+        {
+            init.CommandText = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL);";
+            init.ExecuteNonQuery();
+        }
+
+        using var transaction = connection.BeginTransaction();
+        foreach (var pair in changed)
+        {
+            var plain = Encoding.UTF8.GetBytes(pair.Value);
+            byte[] protectedBytes;
+            try
+            {
+                protectedBytes = EncryptSnapshot(plain, key, BucketAad(pair.Key));
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+
+            using var upsert = connection.CreateCommand();
+            upsert.Transaction = transaction;
+            upsert.CommandText = "INSERT INTO kv (key, value) VALUES ($key, $value) ON CONFLICT(key) DO UPDATE SET value = excluded.value;";
+            upsert.Parameters.AddWithValue("$key", pair.Key);
+            upsert.Parameters.AddWithValue("$value", protectedBytes);
+            upsert.ExecuteNonQuery();
+        }
+
+        foreach (var keyToRemove in removed)
+        {
+            using var delete = connection.CreateCommand();
+            delete.Transaction = transaction;
+            delete.CommandText = "DELETE FROM kv WHERE key = $key;";
+            delete.Parameters.AddWithValue("$key", keyToRemove);
+            delete.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        foreach (var pair in changed)
+        {
+            _persistedBuckets[pair.Key] = pair.Value;
+        }
+        foreach (var keyToRemove in removed)
+        {
+            _persistedBuckets.Remove(keyToRemove);
+        }
+
+        // После успешной записи SQLite старый монолитный снапшот больше не нужен.
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                File.Move(FilePath, FilePath + ".legacy", overwrite: true);
+            }
+        }
+        catch
+        {
+            // Резервная копия не критична.
+        }
+    }
+
+    private static readonly object SqliteInitGate = new();
+    private static bool _sqliteInitialized;
+
+    private static void EnsureSqliteInitialized()
+    {
+        if (_sqliteInitialized) return;
+        lock (SqliteInitGate)
+        {
+            if (_sqliteInitialized) return;
+            SQLitePCL.Batteries_V2.Init();
+            _sqliteInitialized = true;
+        }
+    }
+
+    private SqliteConnection OpenSqliteConnection()
+    {
+        EnsureSqliteInitialized();
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = SqlitePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Private
+        };
+        var connection = new SqliteConnection(builder.ToString());
+        connection.Open();
+        using var pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA synchronous=NORMAL;";
+        pragma.ExecuteNonQuery();
+        return connection;
+    }
+
+    private static Dictionary<string, string> SerializeBuckets(LocalState state)
+    {
+        var meta = new LocalState
+        {
+            Conversations = state.Conversations.Select(CloneHeader).ToList(),
+            ChatFolders = state.ChatFolders,
+            SpaceWallpaperPaths = state.SpaceWallpaperPaths,
+            SpaceWallpaperDims = state.SpaceWallpaperDims,
+            SpaceMutedIds = state.SpaceMutedIds,
+            SpacePinnedIds = state.SpacePinnedIds,
+            CustomPacks = state.CustomPacks,
+            ScheduledSpacePosts = state.ScheduledSpacePosts,
+            ScheduledPrivateMessages = state.ScheduledPrivateMessages,
+            SpaceMessages = new List<StoredSpaceMessage>(),
+            SpaceCallLogs = state.SpaceCallLogs,
+            SpaceMemberSigningKeys = state.SpaceMemberSigningKeys,
+            SpaceTopicLastRead = state.SpaceTopicLastRead,
+            Stories = state.Stories
+        };
+
+        var buckets = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["meta"] = ChatJson.Serialize(meta)
+        };
+        foreach (var conversation in state.Conversations)
+        {
+            var key = "conv:" + (conversation.Username ?? string.Empty).ToLowerInvariant();
+            buckets[key] = ChatJson.Serialize(conversation.Messages);
+        }
+        foreach (var group in state.SpaceMessages.GroupBy(message => message.SpaceId ?? string.Empty))
+        {
+            buckets["space:" + group.Key] = ChatJson.Serialize(group.ToList());
+        }
+        return buckets;
+    }
+
+    private LocalState LoadSqliteState()
+    {
+        using var connection = OpenSqliteConnection();
+        using (var init = connection.CreateCommand())
+        {
+            init.CommandText = "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY NOT NULL, value BLOB NOT NULL);";
+            init.ExecuteNonQuery();
+        }
+
+        var rows = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        using (var select = connection.CreateCommand())
+        {
+            select.CommandText = "SELECT key, value FROM kv;";
+            using var reader = select.ExecuteReader();
+            while (reader.Read())
+            {
+                rows[reader.GetString(0)] = (byte[])reader[1];
+            }
+        }
+
+        if (!rows.TryGetValue("meta", out var metaBytes))
+        {
+            return new LocalState();
+        }
+
+        LocalState state;
+        var metaJson = DecryptText(metaBytes, BucketAad("meta"));
+        try
+        {
+            state = ChatJson.Deserialize<LocalState>(metaJson);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(rows["meta"]);
+        }
+
+        foreach (var conversation in state.Conversations)
+        {
+            var key = "conv:" + (conversation.Username ?? string.Empty).ToLowerInvariant();
+            if (rows.TryGetValue(key, out var bytes))
+            {
+                var json = DecryptText(bytes, BucketAad(key));
+                conversation.Messages = ChatJson.Deserialize<List<StoredMessage>>(json) ?? new List<StoredMessage>();
+            }
+        }
+
+        var spaceMessages = new List<StoredSpaceMessage>();
+        foreach (var pair in rows.Where(pair => pair.Key.StartsWith("space:", StringComparison.Ordinal)))
+        {
+            var json = DecryptText(pair.Value, BucketAad(pair.Key));
+            var messages = ChatJson.Deserialize<List<StoredSpaceMessage>>(json);
+            if (messages is { Count: > 0 })
+            {
+                spaceMessages.AddRange(messages);
+            }
+        }
+        spaceMessages.Sort((left, right) => left.SentAtUnixMs.CompareTo(right.SentAtUnixMs));
+        state.SpaceMessages = spaceMessages;
+        return state;
+    }
+
+    private string DecryptText(byte[] protectedBytes, byte[] aad)
+    {
+        if (protectedBytes.Length < Magic.Length + 1 + 12 + 16 ||
+            !protectedBytes.AsSpan(0, Magic.Length).SequenceEqual(Magic))
+        {
+            throw new CryptographicException("Повреждённый формат локальных данных.");
+        }
+
+        var offset = Magic.Length;
+        var version = protectedBytes[offset++];
+        if (version > Version)
+        {
+            throw new CryptographicException("Неподдерживаемая версия локальных данных.");
+        }
+
+        var nonce = protectedBytes.AsSpan(offset, 12);
+        offset += 12;
+        var tag = protectedBytes.AsSpan(offset, 16);
+        offset += 16;
+        var ciphertext = protectedBytes.AsSpan(offset);
+
+        var plain = new byte[ciphertext.Length];
+        using (var aes = new AesGcm(_deviceKey, 16))
+        {
+            aes.Decrypt(nonce, ciphertext, tag, plain, aad);
+        }
+
+        var text = Encoding.UTF8.GetString(plain);
+        CryptographicOperations.ZeroMemory(plain);
+        return text;
+    }
+
+    private static byte[] BucketAad(string bucketKey) =>
+        Encoding.UTF8.GetBytes("SecureChat.LocalStore.v2|" + bucketKey);
+
+    private static byte[] EncryptSnapshot(byte[] plain, byte[] key, byte[] aad)
     {
         try
         {
@@ -4263,7 +4530,7 @@ public sealed class LocalStore
             var tag = new byte[16];
             var ciphertext = new byte[plain.Length];
             using var aes = new AesGcm(key, 16);
-            aes.Encrypt(nonce, plain, ciphertext, tag, Aad);
+            aes.Encrypt(nonce, plain, ciphertext, tag, aad);
             var buffer = new byte[Magic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
             var offset = 0;
             Magic.CopyTo(buffer, offset);
