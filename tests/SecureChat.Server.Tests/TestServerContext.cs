@@ -34,6 +34,7 @@ public sealed class TestServerContext : IAsyncDisposable
     public LoginGuard Guard { get; }
     public ChatRepository Chats { get; }
     public DeviceSessionRepository Sessions { get; }
+    public DeviceSyncRepository Sync { get; private set; } = null!;
     public SpaceRepository Spaces { get; private set; } = null!;
     public StoryRepository Stories { get; private set; } = null!;
     public SessionValidator Validator { get; }
@@ -81,8 +82,11 @@ public sealed class TestServerContext : IAsyncDisposable
         context.Spaces = new SpaceRepository(
             context.Configuration, context.Environment, NullLogger<SpaceRepository>.Instance);
         context.Stories = new StoryRepository(context.Configuration, context.Environment);
+        context.Sync = new DeviceSyncRepository(
+            context.Configuration, context.Environment, NullLogger<DeviceSyncRepository>.Instance);
         await context.Chats.InitializeAsync();
         await context.Sessions.InitializeAsync();
+        await context.Sync.InitializeAsync();
         await context.Spaces.InitializeAsync();
         await context.Stories.InitializeAsync();
         return context;

@@ -28,7 +28,7 @@ public partial class SpaceChatPage : ContentPage
     private readonly CallLogService _callLogs = AppServices.Get<CallLogService>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly ChatService _chatService = AppServices.Get<ChatService>();
-    private readonly Dictionary<string, (PollVoteData Data, string Voter)> _spaceVotes = new();
+    private readonly Dictionary<string, (PollVoteData Data, string Voter, long SentAtUnixMs)> _spaceVotes = new();
     private readonly HashSet<string> _mediaDownloadErrors = new(StringComparer.Ordinal);
     private readonly ChatManager _chat = AppServices.Get<ChatManager>();
     private readonly SecureChat.App.Scheduling.ScheduledPostService _scheduledPosts =
@@ -362,6 +362,10 @@ public partial class SpaceChatPage : ContentPage
             }
 
             _messages.Add(CreateVm(message, payload));
+            if (payload.Kind == MessageKinds.PollVote)
+            {
+                ApplySpacePollVotes();
+            }
             RefreshDateLabels();
             MessagesView.ScrollTo(_messages[^1], position: ScrollToPosition.End, animate: false);
             HideScrollToBottom();
@@ -525,6 +529,7 @@ public partial class SpaceChatPage : ContentPage
 
             if (cachedPrecheck.Count > 0 && !remoteTask.IsCompletedSuccessfully)
             {
+                _spaceVotes.Clear();
                 var cachedFeed = new List<SpaceMessageVm>();
                 var cachedIndex = 0;
                 foreach (var cached in cachedPrecheck.TakeLast(200))
@@ -545,6 +550,7 @@ public partial class SpaceChatPage : ContentPage
                     _lastVisibleIndex = -1;
                     foreach (var item in cachedFeed) _messages.Add(item);
                     _loadedTopicId = _topicId;
+                    ApplySpacePollVotes();
                     RefreshDateLabels();
                     ScrollSpaceToBottomDeferred();
                     LoadingPlaceholder.IsVisible = false;
@@ -934,9 +940,13 @@ KeyWaitBanner.IsVisible = false;
         vm.LinkTapped += OnMessageLinkTapped;
         vm.PollVoteRequested += OnSpacePollVoteRequested;
         vm.ViewCount = message.ViewCount;
-        if (payload.Kind == MessageKinds.PollVote && payload.PollVote is not null)
+        if (payload.Kind == MessageKinds.PollVote)
         {
-            _spaceVotes[message.Id] = (payload.PollVote, message.SenderUsername);
+            var voteData = payload.PollVote ?? PollLogic.ParseVote(payload.Text);
+            if (voteData is not null)
+            {
+                _spaceVotes[message.Id] = (voteData, message.SenderUsername, message.SentAtUnixMs);
+            }
         }
         return vm;
     }
@@ -1274,6 +1284,10 @@ KeyWaitBanner.IsVisible = false;
                 });
             vm.PlayAppearMotion = wasAtBottom;
             _messages.Add(vm);
+            if (payload?.Kind == MessageKinds.PollVote)
+            {
+                ApplySpacePollVotes();
+            }
             if (wasAtBottom)
             {
                 ScrollSpaceToBottomDeferred();
@@ -4318,23 +4332,33 @@ KeyWaitBanner.IsVisible = false;
     private void ApplySpacePollVotes()
     {
         var polls = _messages.Where(m => m.Poll is not null)
-            .ToDictionary(m => m.Poll!.Id, m => m.Poll!);
-        foreach (var (vote, voter) in _spaceVotes.Values)
+            .GroupBy(m => m.Poll!.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Poll!, StringComparer.OrdinalIgnoreCase);
+        var own = AppServices.Get<AppSession>().User?.Username;
+
+        // Хронологический порядок: последний голос участника заменяет предыдущий.
+        foreach (var item in _spaceVotes.Values.OrderBy(vote => vote.SentAtUnixMs))
         {
-            if (polls.TryGetValue(vote.PollId, out var poll))
-            {
-                poll.ApplyVote(vote.OptionIndex, voter, mine: false);
-            }
+            if (!polls.TryGetValue(item.Data.PollId, out var poll)) continue;
+            var mine = !string.IsNullOrWhiteSpace(own) &&
+                       string.Equals(item.Voter, own, StringComparison.OrdinalIgnoreCase);
+            poll.ApplyVote(item.Data.ResolveIndexes(), item.Voter, mine);
         }
     }
 
-    private async void OnSpacePollVoteRequested(SpaceMessageVm message, int optionIndex)
+    private async void OnSpacePollVoteRequested(SpaceMessageVm message, IReadOnlyList<int> indexes)
     {
         var poll = message.Poll;
         if (poll is null) return;
-        var voteData = new PollVoteData { PollId = poll.Id, OptionIndex = optionIndex };
+
+        var voteData = PollVoteData.FromIndices(poll.Id, indexes);
+        var normalized = voteData.ResolveIndexes();
+        if (normalized.Count == 0) return; // пустой выбор из интерфейса не отправляем
+
         var ownName = AppServices.Get<AppSession>().User?.Username ?? "me";
-        poll.ApplyVote(optionIndex, ownName, mine: true);
+        var previous = poll.MySelection.ToArray();
+        poll.ApplyVote(normalized, ownName, mine: true);
+
         var payload = new SpaceMessagePayload
         {
             Kind = MessageKinds.PollVote,
@@ -4344,13 +4368,23 @@ KeyWaitBanner.IsVisible = false;
         try
         {
             var sent = await _spaces.SendPayloadAsync(_spaceId, _topicId, payload);
-            if (sent is not null)
+            if (sent is null)
             {
-                _spaceVotes[sent.Id] = (voteData, ownName);
+                poll.ApplyVote(previous, ownName, mine: true);
+                await ShowHintAsync(Loc.T("poll_vote_failed", "Не удалось отправить голос."), isError: true);
+                return;
             }
+
+            var sentAtUnixMs = sent.SentAtUnixMs > 0
+                ? sent.SentAtUnixMs
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _spaceVotes[sent.Id] = (voteData, ownName, sentAtUnixMs);
+            ApplySpacePollVotes();
         }
         catch (Exception ex)
         {
+            poll.ApplyVote(previous, ownName, mine: true);
+            await ShowHintAsync(Loc.T("poll_vote_failed", "Не удалось отправить голос."), isError: true);
             await this.ShowErrorAsync(ex);
         }
     }

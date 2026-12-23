@@ -75,6 +75,12 @@ public sealed class MessagePayload
 
     /// <summary>Всего вложений в альбоме.</summary>
     public int AlbumCount { get; set; }
+
+    /// <summary>Получатель копии для других устройств отправителя (только в self-copy).</summary>
+    public string? SyncPeerUsername { get; set; }
+
+    /// <summary>Идентификатор получателя для других устройств отправителя.</summary>
+    public string? SyncPeerUserId { get; set; }
 }
 
 public static class MessageKinds

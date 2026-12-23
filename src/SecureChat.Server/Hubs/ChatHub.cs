@@ -23,6 +23,7 @@ public sealed class ChatHub : Hub
     private readonly ILogger<ChatHub> _logger;
     private readonly SessionValidator? _sessionValidator;
     private readonly LiveConnectionRegistry? _live;
+    private readonly DeviceSyncRepository _syncEvents;
 
     public ChatHub(
         ChatRepository repository,
@@ -33,7 +34,8 @@ public sealed class ChatHub : Hub
         TcpSessionRegistry tcpSessions,
         ILogger<ChatHub> logger,
         SessionValidator? sessionValidator = null,
-        LiveConnectionRegistry? liveConnections = null)
+        LiveConnectionRegistry? liveConnections = null,
+        DeviceSyncRepository? deviceSync = null)
     {
         _repository = repository;
         _spaces = spaces;
@@ -44,6 +46,9 @@ public sealed class ChatHub : Hub
         _logger = logger;
         _sessionValidator = sessionValidator;
         _live = liveConnections;
+        _syncEvents = deviceSync ?? new DeviceSyncRepository(
+            repository.ConnectionString,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DeviceSyncRepository>.Instance);
     }
 
     public override async Task OnConnectedAsync()
@@ -214,15 +219,91 @@ public sealed class ChatHub : Hub
         }
     }
 
-    public async Task<SendEnvelopeResult> SendEnvelope(EncryptedEnvelope envelope)
+    /// <summary>Устаревший вызов без самокопии: пишем только входящее событие получателю.</summary>
+    public Task<SendEnvelopeResult> SendEnvelope(EncryptedEnvelope envelope) =>
+        SendEnvelopeCoreAsync(envelope, null);
+
+    /// <summary>
+    /// Отправка с самокопией для остальных устройств отправителя. Самокопия
+    /// проверяется до маршрутизации/сохранения внешнего конверта.
+    /// </summary>
+    public Task<SendEnvelopeResult> SendEnvelopeWithSync(
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy) =>
+        SendEnvelopeCoreAsync(envelope, selfCopy);
+
+    private async Task<SendEnvelopeResult> SendEnvelopeCoreAsync(
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy)
     {
-        var route = await _router.RouteAsync(
-            envelope,
-            Context.User ?? new ClaimsPrincipal(new ClaimsIdentity()));
+        var principal = Context.User ?? new ClaimsPrincipal(new ClaimsIdentity());
+        var senderId = Context.UserIdentifier ?? principal.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        string? selfCopyPayload = null;
+        if (selfCopy is not null)
+        {
+            if (string.IsNullOrEmpty(senderId))
+            {
+                return Fail("Сессия не авторизована.");
+            }
+
+            var sender = await _repository.GetUserByIdAsync(senderId);
+            if (sender is null)
+            {
+                return Fail("Пользователь не найден.");
+            }
+
+            // Проверяем самокопию до принятия внешнего конверта, чтобы не
+            // сохранить сообщение частично.
+            var validation = DeviceSyncValidator.ValidateSelfCopy(envelope, selfCopy, sender);
+            if (!validation.IsValid)
+            {
+                return Fail(validation.Error ?? "Некорректная самокопия сообщения.");
+            }
+
+            selfCopyPayload = validation.SerializedPayload;
+        }
+
+        var route = await _router.RouteAsync(envelope, principal);
 
         if (!route.Accepted)
         {
             return Fail(route.Error ?? "Сообщение отклонено.");
+        }
+
+        // Журнал синхронизации пишем best-effort: сбой записи не должен
+        // отменять уже принятое и сохранённое сообщение.
+        try
+        {
+            await _syncEvents.AddEventAsync(
+                route.RecipientUserId!,
+                envelope.Id,
+                SyncEventKinds.Incoming,
+                ChatJson.Serialize(envelope));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Не удалось записать входящее событие синхронизации {EventId}", envelope.Id);
+        }
+
+        var outgoingAdded = false;
+        if (selfCopy is not null && selfCopyPayload is not null && !string.IsNullOrEmpty(senderId))
+        {
+            try
+            {
+                await _syncEvents.AddEventAsync(
+                    senderId,
+                    selfCopy.Id,
+                    SyncEventKinds.Outgoing,
+                    selfCopyPayload);
+                outgoingAdded = true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex,
+                    "Не удалось записать исходящее событие синхронизации {EventId}", selfCopy.Id);
+            }
         }
 
         await Clients.User(route.RecipientUserId!).SendAsync("ReceiveEnvelope", route.Envelope);
@@ -241,12 +322,37 @@ public sealed class ChatHub : Hub
             envelope.Id,
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
+        if (outgoingAdded && !string.IsNullOrEmpty(senderId))
+        {
+            await NotifySyncAvailableAsync(senderId);
+        }
+
         var recipient = await _repository.GetUserByIdAsync(route.RecipientUserId!);
         var senderName = Context.User?.Identity?.Name ?? "SecureChat";
         if (!string.IsNullOrEmpty(recipient?.PushTopic))
             await _push.NotifyAsync(recipient.PushTopic, senderName);
 
         return new SendEnvelopeResult { Accepted = true };
+    }
+
+    /// <summary>Best-effort уведомляет все устройства отправителя о новом событии журнала.</summary>
+    private async Task NotifySyncAvailableAsync(string userId)
+    {
+        try
+        {
+            await Clients.User(userId).SendAsync(
+                DeviceSyncValidator.SyncAvailableSignalREvent);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Не удалось отправить SyncAvailable по SignalR пользователю {UserId}", userId);
+        }
+
+        await SendTcpAsync(userId, new SecureChat.Server.Services.TcpFrame
+        {
+            Type = TcpSessionRegistry.SyncAvailableFrameType
+        });
     }
 
     public async Task<int> AckMessages(string[] messageIds)

@@ -11,6 +11,14 @@ namespace SecureChat.App.Services;
 public static class PrivacyStore
 {
     private const string BlockedKey = "privacy.blocked";
+    private const string HideOnlineKey = "privacy.hideOnline";
+    private const string HideReadKey = "privacy.hideRead";
+    private const string TypingKey = "privacy.typing";
+    private const string PreviewKey = "privacy.preview";
+    private const string SoundsKey = "privacy.sounds";
+    private const string RingtoneKey = "privacy.ringtone";
+    private const string CallRingtoneKey = "privacy.callRingtone";
+    private const string ContactsOnlyKey = "privacy.contactsOnly";
     private const string PasscodeSaltKey = "privacy.passcode.salt";
     private const string PasscodeHashKey = "privacy.passcode.hash";
     private const string PasscodeVersionKey = "privacy.passcode.version";
@@ -21,16 +29,29 @@ public static class PrivacyStore
 
     public static async Task LoadAsync(AppSession session, SecretStore secrets)
     {
-        session.HideOnlineStatus = await ReadFlagAsync(secrets, "privacy.hideOnline", false);
-        session.HideReadReceipts = await ReadFlagAsync(secrets, "privacy.hideRead", false);
-        session.ShowTypingStatus = await ReadFlagAsync(secrets, "privacy.typing", true);
-        session.ShowNotificationPreview = await ReadFlagAsync(secrets, "privacy.preview", true);
-        session.SoundsEnabled = await ReadFlagAsync(secrets, "privacy.sounds", true);
-        session.RingtoneId = Ringtones.Normalize(await secrets.GetAsync("privacy.ringtone"));
-        session.CallRingtoneId = CallRingtones.Normalize(await secrets.GetAsync("privacy.callRingtone"));
-        session.AcceptOnlyFromContacts = await ReadFlagAsync(secrets, "privacy.contactsOnly", false);
+        var values = await secrets.GetManyAsync(new[]
+        {
+            HideOnlineKey,
+            HideReadKey,
+            TypingKey,
+            PreviewKey,
+            SoundsKey,
+            RingtoneKey,
+            CallRingtoneKey,
+            ContactsOnlyKey,
+            BlockedKey
+        });
 
-        var blockedJson = await secrets.GetAsync(BlockedKey);
+        session.HideOnlineStatus = ReadFlag(values, HideOnlineKey, false);
+        session.HideReadReceipts = ReadFlag(values, HideReadKey, false);
+        session.ShowTypingStatus = ReadFlag(values, TypingKey, true);
+        session.ShowNotificationPreview = ReadFlag(values, PreviewKey, true);
+        session.SoundsEnabled = ReadFlag(values, SoundsKey, true);
+        session.RingtoneId = Ringtones.Normalize(Read(values, RingtoneKey));
+        session.CallRingtoneId = CallRingtones.Normalize(Read(values, CallRingtoneKey));
+        session.AcceptOnlyFromContacts = ReadFlag(values, ContactsOnlyKey, false);
+
+        var blockedJson = Read(values, BlockedKey);
         session.BlockedUsernames = string.IsNullOrWhiteSpace(blockedJson)
             ? new List<string>()
             : JsonSerializer.Deserialize<List<string>>(blockedJson) ?? new List<string>();
@@ -38,15 +59,19 @@ public static class PrivacyStore
 
     public static async Task SaveAsync(AppSession session, SecretStore secrets)
     {
-        await WriteFlagAsync(secrets, "privacy.hideOnline", session.HideOnlineStatus);
-        await WriteFlagAsync(secrets, "privacy.hideRead", session.HideReadReceipts);
-        await WriteFlagAsync(secrets, "privacy.typing", session.ShowTypingStatus);
-        await WriteFlagAsync(secrets, "privacy.preview", session.ShowNotificationPreview);
-        await WriteFlagAsync(secrets, "privacy.sounds", session.SoundsEnabled);
-        await secrets.SetAsync("privacy.ringtone", session.RingtoneId);
-        await secrets.SetAsync("privacy.callRingtone", CallRingtones.Normalize(session.CallRingtoneId));
-        await WriteFlagAsync(secrets, "privacy.contactsOnly", session.AcceptOnlyFromContacts);
-        await secrets.SetAsync(BlockedKey, JsonSerializer.Serialize(session.BlockedUsernames));
+        var payload = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [HideOnlineKey] = WriteFlag(session.HideOnlineStatus),
+            [HideReadKey] = WriteFlag(session.HideReadReceipts),
+            [TypingKey] = WriteFlag(session.ShowTypingStatus),
+            [PreviewKey] = WriteFlag(session.ShowNotificationPreview),
+            [SoundsKey] = WriteFlag(session.SoundsEnabled),
+            [RingtoneKey] = session.RingtoneId,
+            [CallRingtoneKey] = CallRingtones.Normalize(session.CallRingtoneId),
+            [ContactsOnlyKey] = WriteFlag(session.AcceptOnlyFromContacts),
+            [BlockedKey] = JsonSerializer.Serialize(session.BlockedUsernames)
+        };
+        await secrets.SetManyAsync(payload);
     }
 
     public static async Task<bool> HasPasscodeAsync(SecretStore secrets) =>
@@ -106,16 +131,22 @@ public static class PrivacyStore
         }
 
         var (salt, hash) = await Task.Run(() => PasscodeHasher.Create(passcode));
-        await secrets.SetAsync(PasscodeSaltKey, salt);
-        await secrets.SetAsync(PasscodeHashKey, hash);
-        await secrets.SetAsync(PasscodeVersionKey, PasscodeVersionPin4);
+        await secrets.SetManyAsync(new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            [PasscodeSaltKey] = salt,
+            [PasscodeHashKey] = hash,
+            [PasscodeVersionKey] = PasscodeVersionPin4
+        });
     }
 
     public static async Task RemovePasscodeAsync(SecretStore secrets)
     {
-        await secrets.RemoveAsync(PasscodeSaltKey);
-        await secrets.RemoveAsync(PasscodeHashKey);
-        await secrets.RemoveAsync(PasscodeVersionKey);
+        await secrets.RemoveManyAsync(new[]
+        {
+            PasscodeSaltKey,
+            PasscodeHashKey,
+            PasscodeVersionKey
+        });
     }
 
     public static async Task<int> GetAutoLockMinutesAsync(SecretStore secrets)
@@ -136,8 +167,9 @@ public static class PrivacyStore
 
     public static async Task<bool> VerifyPasscodeAsync(SecretStore secrets, string passcode)
     {
-        var salt = await secrets.GetAsync(PasscodeSaltKey);
-        var hash = await secrets.GetAsync(PasscodeHashKey);
+        var values = await secrets.GetManyAsync(new[] { PasscodeSaltKey, PasscodeHashKey });
+        var salt = Read(values, PasscodeSaltKey);
+        var hash = Read(values, PasscodeHashKey);
         if (salt is null || hash is null)
         {
             return false;
@@ -146,12 +178,17 @@ public static class PrivacyStore
         return await Task.Run(() => PasscodeHasher.Verify(passcode, salt, hash));
     }
 
-    private static async Task<bool> ReadFlagAsync(SecretStore secrets, string key, bool fallback)
+    private static string? Read(IReadOnlyDictionary<string, string?> values, string key) =>
+        values.TryGetValue(key, out var value) ? value : null;
+
+    private static bool ReadFlag(
+        IReadOnlyDictionary<string, string?> values,
+        string key,
+        bool fallback)
     {
-        var value = await secrets.GetAsync(key);
+        var value = Read(values, key);
         return value is null ? fallback : value == "1";
     }
 
-    private static Task WriteFlagAsync(SecretStore secrets, string key, bool value) =>
-        secrets.SetAsync(key, value ? "1" : "0");
+    private static string WriteFlag(bool value) => value ? "1" : "0";
 }

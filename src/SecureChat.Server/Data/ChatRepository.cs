@@ -766,6 +766,19 @@ public sealed class ChatRepository
                     "DELETE FROM UserSessions WHERE UserId = $userId;");
             }
 
+            // Журнал синхронизации устройств и метаданные контактов чистим
+            // guarded-проверкой: таблицы могут быть ещё не созданы.
+            if (await TableExistsAsync(connection, transaction, "SyncEvents", cancellationToken))
+            {
+                await ExecuteForUserAsync(connection, transaction, userId, cancellationToken,
+                    "DELETE FROM SyncEvents WHERE UserId = $userId;");
+            }
+            if (await TableExistsAsync(connection, transaction, "ContactMeta", cancellationToken))
+            {
+                await ExecuteForUserAsync(connection, transaction, userId, cancellationToken,
+                    "DELETE FROM ContactMeta WHERE UserId = $userId;");
+            }
+
             bool deleted;
             await using (var deleteUser = connection.CreateCommand())
             {
@@ -799,6 +812,10 @@ public sealed class ChatRepository
                     try
                     {
                         File.Delete(Path.Combine(dataDirectory, folder, userId + ".bin"));
+                        if (folder == "history")
+                        {
+                            File.Delete(Path.Combine(dataDirectory, folder, userId + ".auto.bin"));
+                        }
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {

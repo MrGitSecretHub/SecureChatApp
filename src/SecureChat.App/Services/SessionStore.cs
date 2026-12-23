@@ -16,6 +16,9 @@ public sealed class SavedSession
 
     /// <summary>Идентификатор серверной сессии текущего устройства.</summary>
     public string? SessionId { get; set; }
+
+    /// <summary>Последний обработанный номер события журнала синхронизации устройств.</summary>
+    public long SyncCursor { get; set; }
 }
 
 /// <summary>Долговременное хранение сессии и ключей идентичности.</summary>
@@ -26,10 +29,11 @@ public sealed class SessionStore
     private const string ProfilePrefix = "profile:";
 
     private readonly SecretStore _secrets;
+    private readonly SemaphoreSlim _gate = new(1, 1);
 
     public SessionStore(SecretStore secrets) => _secrets = secrets;
 
-    public async Task<SavedSession?> LoadSessionAsync()
+    private async Task<SavedSession?> LoadCoreAsync()
     {
         var json = await _secrets.GetAsync(SessionKey);
         return string.IsNullOrWhiteSpace(json)
@@ -37,20 +41,72 @@ public sealed class SessionStore
             : ChatJson.Deserialize<SavedSession>(json);
     }
 
-    public Task SaveSessionAsync(SavedSession session) =>
+    private Task SaveCoreAsync(SavedSession session) =>
         _secrets.SetAsync(SessionKey, ChatJson.Serialize(session));
+
+    public async Task<SavedSession?> LoadSessionAsync()
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            return await LoadCoreAsync();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task SaveSessionAsync(SavedSession session)
+    {
+        await _gate.WaitAsync();
+        try
+        {
+            await SaveCoreAsync(session);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
 
     /// <summary>Сохраняет новый токен (и id сессии после смены пароля/отзыва других сессий).</summary>
     public async Task UpdateSessionTokenAsync(string token, string? sessionId = null)
     {
-        var session = await LoadSessionAsync();
-        if (session is null) return;
-        session.Token = token;
-        if (!string.IsNullOrWhiteSpace(sessionId))
+        await _gate.WaitAsync();
+        try
         {
-            session.SessionId = sessionId;
+            var session = await LoadCoreAsync();
+            if (session is null) return;
+            session.Token = token;
+            if (!string.IsNullOrWhiteSpace(sessionId))
+            {
+                session.SessionId = sessionId;
+            }
+            await SaveCoreAsync(session);
         }
-        await SaveSessionAsync(session);
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Сохраняет курсор журнала синхронизации, не теряя остальные поля сессии.</summary>
+    public async Task UpdateSyncCursorAsync(long cursor)
+    {
+        if (cursor < 0) cursor = 0;
+        await _gate.WaitAsync();
+        try
+        {
+            var session = await LoadCoreAsync();
+            if (session is null || session.SyncCursor == cursor) return;
+            session.SyncCursor = cursor;
+            await SaveCoreAsync(session);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     /// <summary>Сохраняет профиль для входа в офлайн-режиме без сервера.</summary>
@@ -72,13 +128,21 @@ public sealed class SessionStore
 
     public async Task ClearSessionAsync()
     {
-        var saved = await LoadSessionAsync();
-        if (saved is not null)
+        await _gate.WaitAsync();
+        try
         {
-            await ClearProfileAsync(saved.Username);
-        }
+            var saved = await LoadCoreAsync();
+            if (saved is not null)
+            {
+                await ClearProfileAsync(saved.Username);
+            }
 
-        await _secrets.RemoveAsync(SessionKey);
+            await _secrets.RemoveAsync(SessionKey);
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async Task<IdentityKeys?> LoadIdentityAsync(string username)

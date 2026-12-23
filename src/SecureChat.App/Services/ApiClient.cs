@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -931,6 +932,148 @@ public sealed class ApiException : Exception
             HttpMethod.Delete, BuildUri(serverUrl, "api/users/me/history"));
         Authorize(request, token);
         using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    // ================================================================
+    // СИНХРОНИЗАЦИЯ УСТРОЙСТВ
+    // ================================================================
+
+    /// <summary>События журнала синхронизации после указанного номера (по возрастанию Seq).</summary>
+    public async Task<SyncEventsResponse> GetSyncEventsAsync(
+        string serverUrl,
+        string token,
+        long afterSeq,
+        int limit = 200,
+        CancellationToken cancellationToken = default)
+    {
+        var seq = afterSeq < 0 ? 0 : afterSeq;
+        if (limit <= 0) limit = 200;
+        var relative =
+            $"api/sync/events?afterSeq={seq.ToString(CultureInfo.InvariantCulture)}" +
+            $"&limit={limit.ToString(CultureInfo.InvariantCulture)}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, BuildUri(serverUrl, relative));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<SyncEventsResponse>(response, cancellationToken);
+    }
+
+    /// <summary>Зашифрованные локальные метаданные контактов; null — ещё не загружались.</summary>
+    public async Task<ContactMetaRecord?> GetContactMetaAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/contact-meta"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        return await ReadAsync<ContactMetaRecord>(response, cancellationToken);
+    }
+
+    /// <summary>Сохраняет зашифрованные метаданные контактов текущего аккаунта.</summary>
+    public async Task<ContactMetaRecord> PutContactMetaAsync(
+        string serverUrl,
+        string token,
+        string payload,
+        string identityFingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildUri(serverUrl, "api/users/me/contact-meta"))
+        {
+            Content = JsonContent.Create(new ContactMetaPutRequest { Payload = payload })
+        };
+        Authorize(request, token);
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", identityFingerprint);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<ContactMetaRecord>(response, cancellationToken);
+    }
+
+    public async Task DeleteContactMetaAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, BuildUri(serverUrl, "api/users/me/contact-meta"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return;
+        }
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    /// <summary>Сведения об автоматическом архиве истории для синхронизации устройств.</summary>
+    public async Task<DeviceSyncArchiveInfo> GetSyncArchiveInfoAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/history/sync/info"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<DeviceSyncArchiveInfo>(response, cancellationToken);
+    }
+
+    /// <summary>Скачивает зашифрованный архив синхронизации; null — архива нет (204).</summary>
+    public async Task<byte[]?> DownloadSyncArchiveAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/history/sync"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            return null;
+        }
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    /// <summary>Загружает зашифрованный архив синхронизации (не более 32 МБ).</summary>
+    public async Task<DeviceSyncArchiveInfo> UploadSyncArchiveAsync(
+        string serverUrl,
+        string token,
+        byte[] archive,
+        string identityFingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildUri(serverUrl, "api/users/me/history/sync"));
+        Authorize(request, token);
+        request.Content = new ByteArrayContent(archive);
+        request.Content.Headers.ContentType =
+            new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", identityFingerprint);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<DeviceSyncArchiveInfo>(response, cancellationToken);
+    }
+
+    public async Task DeleteSyncArchiveAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, BuildUri(serverUrl, "api/users/me/history/sync"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return;
+        }
         await EnsureSuccessAsync(response, cancellationToken);
     }
 

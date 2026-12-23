@@ -9,6 +9,7 @@ using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -42,6 +43,7 @@ public sealed class TcpChatServer : BackgroundService
     private readonly JwtSettings _jwt;
     private readonly SessionValidator _sessionValidator;
     private readonly LiveConnectionRegistry? _live;
+    private readonly DeviceSyncRepository _syncEvents;
     private readonly ILogger<TcpChatServer> _logger;
     private readonly X509Certificate2? _serverCertificate;
 
@@ -59,7 +61,8 @@ public sealed class TcpChatServer : BackgroundService
         ILogger<TcpChatServer> logger,
         DeviceSessionRepository? deviceSessions = null,
         SessionValidator? sessionValidator = null,
-        LiveConnectionRegistry? liveConnections = null)
+        LiveConnectionRegistry? liveConnections = null,
+        DeviceSyncRepository? deviceSync = null)
     {
         _router = router;
         _repository = repository;
@@ -76,6 +79,9 @@ public sealed class TcpChatServer : BackgroundService
             repository.ConnectionString,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DeviceSessionRepository>.Instance);
         _sessionValidator = sessionValidator ?? new SessionValidator(repository, sessionsRepository);
+        _syncEvents = deviceSync ?? new DeviceSyncRepository(
+            repository.ConnectionString,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DeviceSyncRepository>.Instance);
 
         var port = configuration.GetValue("Tcp:Port", 5444);
         var bindAddress = configuration.GetValue<string>("Tcp:BindAddress", "0.0.0.0");
@@ -271,14 +277,70 @@ public sealed class TcpChatServer : BackgroundService
         {
             case "send" when frame.Envelope is not null:
             {
+                var senderId = principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+
+                // Самокопия проверяется до маршрутизации/сохранения внешнего
+                // конверта, чтобы не принять сообщение частично.
+                string? selfCopyPayload = null;
+                if (frame.SelfCopy is not null)
+                {
+                    var sender = await _repository.GetUserByIdAsync(senderId, cancellationToken);
+                    if (sender is null)
+                    {
+                        await SendToUserAsync(senderId, new TcpFrame
+                        {
+                            Type = "ack",
+                            Id = frame.Envelope.Id,
+                            Accepted = false,
+                            Message = "Пользователь не найден."
+                        }, cancellationToken);
+                        return;
+                    }
+
+                    var validation = DeviceSyncValidator.ValidateSelfCopy(
+                        frame.Envelope, frame.SelfCopy, sender);
+                    if (!validation.IsValid)
+                    {
+                        await SendToUserAsync(senderId, new TcpFrame
+                        {
+                            Type = "ack",
+                            Id = frame.Envelope.Id,
+                            Accepted = false,
+                            Message = validation.Error ?? "Некорректная самокопия сообщения."
+                        }, cancellationToken);
+                        return;
+                    }
+
+                    selfCopyPayload = validation.SerializedPayload;
+                }
+
                 var route = await _router.RouteAsync(frame.Envelope, principal);
                 if (!route.Accepted)
                 {
                     await SendToUserAsync(
-                        principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty,
+                        senderId,
                         new TcpFrame { Type = "ack", Id = frame.Envelope.Id, Accepted = false, Message = route.Error },
                         cancellationToken);
                     return;
+                }
+
+                // Журнал синхронизации: ошибки записи не должны ломать доставку.
+                await TryAppendSyncEventAsync(
+                    route.RecipientUserId!,
+                    frame.Envelope.Id,
+                    SyncEventKinds.Incoming,
+                    ChatJson.Serialize(frame.Envelope),
+                    cancellationToken);
+
+                var outgoingAdded = false;
+                if (frame.SelfCopy is not null && selfCopyPayload is not null)
+                {
+                    outgoingAdded = await TryAppendSyncEventAsync(
+                        senderId,
+                        frame.SelfCopy.Id,
+                        SyncEventKinds.Outgoing,
+                        selfCopyPayload,
+                        cancellationToken);
                 }
 
                 await SendToUserAsync(
@@ -288,9 +350,15 @@ public sealed class TcpChatServer : BackgroundService
 
                 // ACK раньше push: ntfy не должен задерживать доставку.
                 await SendToUserAsync(
-                    principal.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty,
+                    senderId,
                     new TcpFrame { Type = "ack", Id = frame.Envelope.Id, Accepted = true },
                     cancellationToken);
+
+                if (outgoingAdded)
+                {
+                    await DeviceSyncNotifier.NotifyAsync(
+                        _hub, _sessions, senderId, cancellationToken);
+                }
 
                 var recipient = await _repository.GetUserByIdAsync(route.RecipientUserId!, cancellationToken);
                 var senderName = principal.FindFirstValue(ClaimTypes.Name) ?? "SecureChat";
@@ -1345,6 +1413,26 @@ public sealed class TcpChatServer : BackgroundService
         }
     }
 
+    private async Task<bool> TryAppendSyncEventAsync(
+        string userId,
+        string eventId,
+        string kind,
+        string payload,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _syncEvents.AddEventAsync(userId, eventId, kind, payload, cancellationToken);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Не удалось записать событие синхронизации {EventId} ({Kind})", eventId, kind);
+            return false;
+        }
+    }
+
     private async Task<ClaimsPrincipal?> AuthenticateAsync(Stream stream, CancellationToken cancellationToken)
     {
         var frame = await ReadFrameAsync(stream, cancellationToken);
@@ -1466,6 +1554,14 @@ public sealed class TcpFrame
     public string? Activities { get; set; }
     public EncryptedEnvelope? Envelope { get; set; }
 
+    /// <summary>
+    /// Необязательная самокопия исходящего сообщения (JSON-объект EncryptedEnvelope)
+    /// для синхронизации с другими устройствами отправителя. Передаётся только
+    /// в кадре запроса "send". При null не пишется в JSON (совместимость со старыми кадрами).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EncryptedEnvelope? SelfCopy { get; set; }
+
     /// <summary>Произвольные данные пространств (список, сообщения, темы).</summary>
     public System.Text.Json.JsonElement? Payload { get; set; }
 }
@@ -1564,6 +1660,9 @@ public sealed class TcpSession : IDisposable
 /// </summary>
 public sealed class TcpSessionRegistry
 {
+    /// <summary>Тип TCP-кадра уведомления о новых данных синхронизации.</summary>
+    public const string SyncAvailableFrameType = "syncAvailable";
+
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, TcpSession>> _byUser = new();
 
     public void Add(string userId, TcpSession session) =>
@@ -1602,6 +1701,37 @@ public sealed class TcpSessionRegistry
                 {
                     // Сессия могла закрыться — она будет удалена при обработке finally.
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Best-effort уведомляет все активные TCP-сессии пользователя кадром
+    /// {"type":"syncAvailable"} о появлении новых данных синхронизации.
+    /// </summary>
+    public async Task NotifySyncAvailableAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(userId))
+        {
+            return;
+        }
+
+        var sessions = Get(userId);
+        if (sessions.Count == 0)
+        {
+            return;
+        }
+
+        var payload = TcpSession.Serialize(new TcpFrame { Type = SyncAvailableFrameType });
+        foreach (var session in sessions)
+        {
+            try
+            {
+                await session.WritePayloadAsync(payload, cancellationToken);
+            }
+            catch
+            {
+                // Соединение могло закрыться — оно будет удалено в finally.
             }
         }
     }

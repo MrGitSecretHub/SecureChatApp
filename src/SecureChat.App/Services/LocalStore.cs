@@ -78,14 +78,23 @@ public sealed class StoredConversation
     /// <summary>Публичный уникальный тег (@username) для упоминаний и поиска.</summary>
     public string Tag { get; set; } = string.Empty;
 
-    /// <summary>Локальное имя контакта: видно только на этом устройстве, не синхронизируется.</summary>
+    /// <summary>Локальное имя контакта: синхронизируется между своими устройствами (E2E).</summary>
     public string LocalAlias { get; set; } = string.Empty;
 
-    /// <summary>Локальная заметка о контакте: хранится только на этом устройстве.</summary>
+    /// <summary>Время последнего локального изменения имени контакта (Unix мс, 0 — не менялось).</summary>
+    public long LocalAliasUpdatedAtUnixMs { get; set; }
+
+    /// <summary>Локальная заметка о контакте: синхронизируется между своими устройствами (E2E).</summary>
     public string LocalNote { get; set; } = string.Empty;
+
+    /// <summary>Время последнего локального изменения заметки (Unix мс, 0 — не менялось).</summary>
+    public long LocalNoteUpdatedAtUnixMs { get; set; }
 
     /// <summary>Контакт отмечен звёздочкой в локальном списке контактов.</summary>
     public bool IsFavorite { get; set; }
+
+    /// <summary>Время последнего локального изменения отметки «избранное» (Unix мс, 0 — не менялось).</summary>
+    public long FavoriteUpdatedAtUnixMs { get; set; }
 
     /// <summary>Имя для показа в списках/шапке: локальное имя, иначе ник, иначе @тег, иначе логин.</summary>
     [JsonIgnore]
@@ -179,6 +188,9 @@ public sealed class HistoryImportResult
     public int AddedMessages { get; set; }
     public int AddedSpaceMessages { get; set; }
     public int AddedFolders { get; set; }
+
+    /// <summary>При слиянии обновились локальные метаданные/флаги существующих чатов.</summary>
+    public bool MetadataChanged { get; set; }
 }
 
 /// <summary>Результат поиска по локальному кэшу сообщений пространств.</summary>
@@ -644,6 +656,8 @@ public sealed class LocalStore
             if (!string.Equals(conversation.LocalAlias ?? string.Empty, normalized, StringComparison.Ordinal))
             {
                 conversation.LocalAlias = normalized;
+                conversation.LocalAliasUpdatedAtUnixMs = NextMetaTimestamp(
+                    conversation.LocalAliasUpdatedAtUnixMs);
                 await SaveAsync();
             }
             return true;
@@ -671,6 +685,8 @@ public sealed class LocalStore
             if (!string.Equals(conversation.LocalNote ?? string.Empty, normalized, StringComparison.Ordinal))
             {
                 conversation.LocalNote = normalized;
+                conversation.LocalNoteUpdatedAtUnixMs = NextMetaTimestamp(
+                    conversation.LocalNoteUpdatedAtUnixMs);
                 await SaveAsync();
             }
             return true;
@@ -697,9 +713,221 @@ public sealed class LocalStore
             if (conversation.IsFavorite != favorite)
             {
                 conversation.IsFavorite = favorite;
+                conversation.FavoriteUpdatedAtUnixMs = NextMetaTimestamp(
+                    conversation.FavoriteUpdatedAtUnixMs);
                 await SaveAsync();
             }
             return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Монотонная метка времени изменения локальных метаданных контакта.</summary>
+    private static long NextMetaTimestamp(long previousUnixMs)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return now > previousUnixMs ? now : previousUnixMs + 1;
+    }
+
+    /// <summary>
+    /// Применять ли поле метаданных: более новая метка времени перезаписывает
+    /// значение (в том числе пустым), старый формат без меток — только непустым.
+    /// </summary>
+    private static bool ShouldApplyMetaField(long incomingUnixMs, long localUnixMs, bool incomingEmpty)
+    {
+        if (incomingUnixMs > localUnixMs)
+        {
+            return true;
+        }
+
+        return incomingUnixMs == 0 && localUnixMs == 0 && !incomingEmpty;
+    }
+
+    private bool IsExcludedMetaConversation(StoredConversation conversation) =>
+        string.Equals(conversation.Username, _owner, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Снимок локальных метаданных контактов (имя, заметка, избранное) для
+    /// синхронизации между устройствами аккаунта. Служебные чаты исключаются.
+    /// </summary>
+    public async Task<ContactMetaSyncPayload> ExportContactMetaAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var payload = new ContactMetaSyncPayload();
+            long maxUpdated = 0;
+
+            foreach (var conversation in _state!.Conversations
+                         .OrderBy(item => item.Username, StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(conversation.Username) ||
+                    IsExcludedMetaConversation(conversation))
+                {
+                    continue;
+                }
+
+                var alias = NormalizeLocalAlias(conversation.LocalAlias);
+                var note = NormalizeLocalNote(conversation.LocalNote);
+                var hasLocalData =
+                    conversation.LocalAliasUpdatedAtUnixMs > 0 ||
+                    conversation.LocalNoteUpdatedAtUnixMs > 0 ||
+                    conversation.FavoriteUpdatedAtUnixMs > 0 ||
+                    !string.IsNullOrEmpty(alias) ||
+                    !string.IsNullOrEmpty(note) ||
+                    conversation.IsFavorite;
+                if (!hasLocalData)
+                {
+                    continue;
+                }
+
+                var updatedAt = Math.Max(
+                    conversation.LocalAliasUpdatedAtUnixMs,
+                    Math.Max(
+                        conversation.LocalNoteUpdatedAtUnixMs,
+                        conversation.FavoriteUpdatedAtUnixMs));
+                payload.Contacts[conversation.Username] = new ContactMetaEntryDto
+                {
+                    Alias = alias,
+                    Note = note,
+                    IsFavorite = conversation.IsFavorite,
+                    UpdatedAtUnixMs = updatedAt,
+                    AliasUpdatedAtUnixMs = conversation.LocalAliasUpdatedAtUnixMs,
+                    NoteUpdatedAtUnixMs = conversation.LocalNoteUpdatedAtUnixMs,
+                    FavoriteUpdatedAtUnixMs = conversation.FavoriteUpdatedAtUnixMs
+                };
+                if (updatedAt > maxUpdated)
+                {
+                    maxUpdated = updatedAt;
+                }
+            }
+
+            payload.UpdatedAtUnixMs = maxUpdated;
+            return payload;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Применяет метаданные контактов с другого устройства к существующим чатам
+    /// (новые контакты не создаются). Для каждого поля побеждает более новая
+    /// метка времени. Возвращает число контактов, у которых изменились значения.
+    /// </summary>
+    public async Task<int> ApplyContactMetaAsync(ContactMetaSyncPayload remote)
+    {
+        if (remote?.Contacts is null || remote.Contacts.Count == 0)
+        {
+            return 0;
+        }
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var changedContacts = 0;
+            var dirty = false;
+
+            foreach (var (username, entry) in remote.Contacts)
+            {
+                if (string.IsNullOrWhiteSpace(username) || entry is null)
+                {
+                    continue;
+                }
+
+                var conversation = Find(username);
+                if (conversation is null || IsExcludedMetaConversation(conversation))
+                {
+                    continue;
+                }
+
+                var legacyTs = entry.UpdatedAtUnixMs;
+                var perField = entry.AliasUpdatedAtUnixMs > 0 ||
+                               entry.NoteUpdatedAtUnixMs > 0 ||
+                               entry.FavoriteUpdatedAtUnixMs > 0;
+                var incomingAliasTs = perField ? entry.AliasUpdatedAtUnixMs : legacyTs;
+                var incomingNoteTs = perField ? entry.NoteUpdatedAtUnixMs : legacyTs;
+                var incomingFavoriteTs = perField ? entry.FavoriteUpdatedAtUnixMs : legacyTs;
+                var contactChanged = false;
+
+                var incomingAlias = NormalizeLocalAlias(entry.Alias);
+                if (ShouldApplyMetaField(
+                        incomingAliasTs,
+                        conversation.LocalAliasUpdatedAtUnixMs,
+                        string.IsNullOrEmpty(incomingAlias)))
+                {
+                    if (!string.Equals(
+                            conversation.LocalAlias ?? string.Empty,
+                            incomingAlias,
+                            StringComparison.Ordinal))
+                    {
+                        conversation.LocalAlias = incomingAlias;
+                        contactChanged = true;
+                    }
+                    if (incomingAliasTs > conversation.LocalAliasUpdatedAtUnixMs)
+                    {
+                        conversation.LocalAliasUpdatedAtUnixMs = incomingAliasTs;
+                        dirty = true;
+                    }
+                }
+
+                var incomingNote = NormalizeLocalNote(entry.Note);
+                if (ShouldApplyMetaField(
+                        incomingNoteTs,
+                        conversation.LocalNoteUpdatedAtUnixMs,
+                        string.IsNullOrEmpty(incomingNote)))
+                {
+                    if (!string.Equals(
+                            conversation.LocalNote ?? string.Empty,
+                            incomingNote,
+                            StringComparison.Ordinal))
+                    {
+                        conversation.LocalNote = incomingNote;
+                        contactChanged = true;
+                    }
+                    if (incomingNoteTs > conversation.LocalNoteUpdatedAtUnixMs)
+                    {
+                        conversation.LocalNoteUpdatedAtUnixMs = incomingNoteTs;
+                        dirty = true;
+                    }
+                }
+
+                if (ShouldApplyMetaField(
+                        incomingFavoriteTs,
+                        conversation.FavoriteUpdatedAtUnixMs,
+                        !entry.IsFavorite))
+                {
+                    if (conversation.IsFavorite != entry.IsFavorite)
+                    {
+                        conversation.IsFavorite = entry.IsFavorite;
+                        contactChanged = true;
+                    }
+                    if (incomingFavoriteTs > conversation.FavoriteUpdatedAtUnixMs)
+                    {
+                        conversation.FavoriteUpdatedAtUnixMs = incomingFavoriteTs;
+                        dirty = true;
+                    }
+                }
+
+                if (contactChanged)
+                {
+                    changedContacts++;
+                    dirty = true;
+                }
+            }
+
+            if (dirty)
+            {
+                await SaveAsync();
+            }
+            return changedContacts;
         }
         finally
         {
@@ -3331,6 +3559,7 @@ public sealed class LocalStore
     public async Task<HistoryImportResult> ImportHistoryAsync(HistoryArchive archive)
     {
         var result = new HistoryImportResult();
+        var localChanged = false;
 
         await _lock.WaitAsync();
         try
@@ -3362,40 +3591,119 @@ public sealed class LocalStore
                 {
                     local.LastMessage = incoming.LastMessage;
                     local.LastMessageAtUnixMs = incoming.LastMessageAtUnixMs;
+                    localChanged = true;
                 }
 
-                local.UnreadCount = Math.Max(local.UnreadCount, incoming.UnreadCount);
-                local.IsMuted |= incoming.IsMuted;
-                if (local.TtlMinutes <= 0) local.TtlMinutes = incoming.TtlMinutes;
+                if (incoming.UnreadCount > local.UnreadCount)
+                {
+                    local.UnreadCount = incoming.UnreadCount;
+                    localChanged = true;
+                }
+                if (incoming.IsMuted && !local.IsMuted)
+                {
+                    local.IsMuted = true;
+                    localChanged = true;
+                }
+                if (local.TtlMinutes <= 0 && incoming.TtlMinutes > 0)
+                {
+                    local.TtlMinutes = incoming.TtlMinutes;
+                    localChanged = true;
+                }
 
                 if (string.IsNullOrWhiteSpace(local.DraftText) &&
                     !string.IsNullOrWhiteSpace(incoming.DraftText))
                 {
                     local.DraftText = incoming.DraftText;
+                    localChanged = true;
                 }
 
-                if (string.IsNullOrWhiteSpace(local.Bio)) local.Bio = incoming.Bio;
-                if (string.IsNullOrWhiteSpace(local.Nickname)) local.Nickname = incoming.Nickname;
-                if (string.IsNullOrWhiteSpace(local.Tag)) local.Tag = incoming.Tag;
-                if (string.IsNullOrWhiteSpace(local.LocalAlias) &&
-                    !string.IsNullOrWhiteSpace(incoming.LocalAlias))
+                if (string.IsNullOrWhiteSpace(local.Bio) && !string.IsNullOrWhiteSpace(incoming.Bio))
                 {
-                    local.LocalAlias = NormalizeLocalAlias(incoming.LocalAlias);
+                    local.Bio = incoming.Bio;
+                    localChanged = true;
                 }
-                if (string.IsNullOrWhiteSpace(local.LocalNote) &&
-                    !string.IsNullOrWhiteSpace(incoming.LocalNote))
+                if (string.IsNullOrWhiteSpace(local.Nickname) && !string.IsNullOrWhiteSpace(incoming.Nickname))
                 {
-                    local.LocalNote = NormalizeLocalNote(incoming.LocalNote);
+                    local.Nickname = incoming.Nickname;
+                    localChanged = true;
                 }
-                local.IsFavorite |= incoming.IsFavorite;
-                if (string.IsNullOrWhiteSpace(local.Fingerprint)) local.Fingerprint = incoming.Fingerprint;
-                if (string.IsNullOrWhiteSpace(local.EncryptionPublicKey))
+                if (string.IsNullOrWhiteSpace(local.Tag) && !string.IsNullOrWhiteSpace(incoming.Tag))
+                {
+                    local.Tag = incoming.Tag;
+                    localChanged = true;
+                }
+
+                // Локальные метаданные контакта сливаются по времени изменения:
+                // более новое значение перезаписывает старое (включая очистку),
+                // для старых архивов без меток времени заполняем только пустое.
+                var incomingAlias = NormalizeLocalAlias(incoming.LocalAlias);
+                if (ShouldApplyMetaField(
+                        incoming.LocalAliasUpdatedAtUnixMs,
+                        local.LocalAliasUpdatedAtUnixMs,
+                        string.IsNullOrEmpty(incomingAlias)))
+                {
+                    if (!string.Equals(local.LocalAlias ?? string.Empty, incomingAlias, StringComparison.Ordinal))
+                    {
+                        local.LocalAlias = incomingAlias;
+                        localChanged = true;
+                    }
+                    if (incoming.LocalAliasUpdatedAtUnixMs > local.LocalAliasUpdatedAtUnixMs)
+                    {
+                        local.LocalAliasUpdatedAtUnixMs = incoming.LocalAliasUpdatedAtUnixMs;
+                        localChanged = true;
+                    }
+                }
+
+                var incomingNote = NormalizeLocalNote(incoming.LocalNote);
+                if (ShouldApplyMetaField(
+                        incoming.LocalNoteUpdatedAtUnixMs,
+                        local.LocalNoteUpdatedAtUnixMs,
+                        string.IsNullOrEmpty(incomingNote)))
+                {
+                    if (!string.Equals(local.LocalNote ?? string.Empty, incomingNote, StringComparison.Ordinal))
+                    {
+                        local.LocalNote = incomingNote;
+                        localChanged = true;
+                    }
+                    if (incoming.LocalNoteUpdatedAtUnixMs > local.LocalNoteUpdatedAtUnixMs)
+                    {
+                        local.LocalNoteUpdatedAtUnixMs = incoming.LocalNoteUpdatedAtUnixMs;
+                        localChanged = true;
+                    }
+                }
+
+                if (ShouldApplyMetaField(
+                        incoming.FavoriteUpdatedAtUnixMs,
+                        local.FavoriteUpdatedAtUnixMs,
+                        !incoming.IsFavorite))
+                {
+                    if (local.IsFavorite != incoming.IsFavorite)
+                    {
+                        local.IsFavorite = incoming.IsFavorite;
+                        localChanged = true;
+                    }
+                    if (incoming.FavoriteUpdatedAtUnixMs > local.FavoriteUpdatedAtUnixMs)
+                    {
+                        local.FavoriteUpdatedAtUnixMs = incoming.FavoriteUpdatedAtUnixMs;
+                        localChanged = true;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(local.Fingerprint) &&
+                    !string.IsNullOrWhiteSpace(incoming.Fingerprint))
+                {
+                    local.Fingerprint = incoming.Fingerprint;
+                    localChanged = true;
+                }
+                if (string.IsNullOrWhiteSpace(local.EncryptionPublicKey) &&
+                    !string.IsNullOrWhiteSpace(incoming.EncryptionPublicKey))
                 {
                     local.EncryptionPublicKey = incoming.EncryptionPublicKey;
                     local.SigningPublicKey = incoming.SigningPublicKey;
+                    localChanged = true;
                 }
 
-                result.AddedMessages += MergeMessages(local, incoming.Messages);
+                result.AddedMessages += MergeMessages(local, incoming.Messages, ref localChanged);
             }
 
             foreach (var incoming in archive.ChatFolders)
@@ -3422,6 +3730,7 @@ public sealed class LocalStore
                     if (!local.Usernames.Contains(name, StringComparer.OrdinalIgnoreCase))
                     {
                         local.Usernames.Add(name);
+                        localChanged = true;
                     }
                 }
             }
@@ -3448,6 +3757,7 @@ public sealed class LocalStore
                 if (value > current)
                 {
                     _state.SpaceTopicLastRead[key] = value;
+                    localChanged = true;
                 }
             }
 
@@ -3456,10 +3766,13 @@ public sealed class LocalStore
                 if (!_state.SpaceMutedIds.Contains(spaceId, StringComparer.OrdinalIgnoreCase))
                 {
                     _state.SpaceMutedIds.Add(spaceId);
+                    localChanged = true;
                 }
             }
 
-            if (result.AddedConversations > 0 ||
+            result.MetadataChanged = localChanged;
+            if (localChanged ||
+                result.AddedConversations > 0 ||
                 result.AddedMessages > 0 ||
                 result.AddedFolders > 0 ||
                 result.AddedSpaceMessages > 0)
@@ -3475,7 +3788,10 @@ public sealed class LocalStore
         return result;
     }
 
-    private static int MergeMessages(StoredConversation local, IEnumerable<StoredMessage> incoming)
+    private static int MergeMessages(
+        StoredConversation local,
+        IEnumerable<StoredMessage> incoming,
+        ref bool changed)
     {
         var known = new Dictionary<string, StoredMessage>(StringComparer.Ordinal);
         foreach (var message in local.Messages)
@@ -3503,11 +3819,24 @@ public sealed class LocalStore
                 existing.IsEdited = true;
                 existing.EditedText = message.EditedText;
                 existing.Text = message.Text;
+                changed = true;
             }
 
-            existing.IsPinned |= message.IsPinned;
-            existing.IsFavorite |= message.IsFavorite;
-            existing.IsBookmarked |= message.IsBookmarked;
+            if (message.IsPinned && !existing.IsPinned)
+            {
+                existing.IsPinned = true;
+                changed = true;
+            }
+            if (message.IsFavorite && !existing.IsFavorite)
+            {
+                existing.IsFavorite = true;
+                changed = true;
+            }
+            if (message.IsBookmarked && !existing.IsBookmarked)
+            {
+                existing.IsBookmarked = true;
+                changed = true;
+            }
         }
 
         if (added > 0)
@@ -3817,8 +4146,11 @@ public sealed class LocalStore
         IsMuted = source.IsMuted,
         TtlMinutes = source.TtlMinutes,
         LocalAlias = source.LocalAlias ?? string.Empty,
+        LocalAliasUpdatedAtUnixMs = source.LocalAliasUpdatedAtUnixMs,
         LocalNote = source.LocalNote ?? string.Empty,
-        IsFavorite = source.IsFavorite
+        LocalNoteUpdatedAtUnixMs = source.LocalNoteUpdatedAtUnixMs,
+        IsFavorite = source.IsFavorite,
+        FavoriteUpdatedAtUnixMs = source.FavoriteUpdatedAtUnixMs
     };
 
     private static StoredMessage CloneMessage(StoredMessage source) => new()
@@ -3968,8 +4300,12 @@ public sealed class LocalStore
         {
             if (message.Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
             {
-                var poll = System.Text.Json.JsonSerializer.Deserialize<SecureChat.Core.Contracts.PollData>(message.Text);
-                return poll is null ? Loc.T("poll_preview", "📊 Опрос") : "📊 " + poll.Question;
+                var poll = SecureChat.Core.Contracts.PollLogic.ParsePoll(message.Text);
+                if (poll is null)
+                {
+                    return Loc.T("poll_preview", "📊 Опрос");
+                }
+                return (poll.IsQuiz ? "🧠 " : "📊 ") + poll.Question;
             }
             return Loc.T("poll_vote_preview", "🗳 Голос в опросе");
         }

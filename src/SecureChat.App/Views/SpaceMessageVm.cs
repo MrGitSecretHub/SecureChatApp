@@ -642,8 +642,8 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     /// <summary>Тап по #хештегу в тексте сообщения.</summary>
     public event Action<SpaceMessageVm, string>? HashtagTapped;
 
-    /// <summary>Голос за вариант опроса: второй аргумент — индекс варианта.</summary>
-    public event Action<SpaceMessageVm, int>? PollVoteRequested;
+    /// <summary>Голос за варианты опроса: второй аргумент — выбранные индексы вариантов.</summary>
+    public event Action<SpaceMessageVm, IReadOnlyList<int>>? PollVoteRequested;
 
     /// <summary>Опрос в сообщении пространства.</summary>
     public PollVm? Poll { get; private set; }
@@ -806,18 +806,6 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         OnPropertyChanged(nameof(HasReactions));
     }
 
-    private static PollData? TryParsePollJson(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text) || text[0] != '{' ||
-            !text.Contains("\"Question\"", StringComparison.Ordinal) ||
-            !text.Contains("\"Options\"", StringComparison.Ordinal))
-        {
-            return null;
-        }
-        try { return JsonSerializer.Deserialize<PollData>(text); }
-        catch (JsonException) { return null; }
-    }
-
     /// <summary>Создаёт VM локальной записи о групповом звонке в пространстве.</summary>
     public static SpaceMessageVm FromCallLog(
         StoredSpaceCallLog log,
@@ -895,31 +883,17 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             vm.UpdatePlayback(0, mediaWithDuration.DurationMs / 1000.0);
         }
 
-        if (payload.Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
+        var pollData = payload.Poll ?? PollLogic.ParsePoll(payload.Text);
+        if (pollData is not null && pollData.Options is { Count: > 0 })
         {
-            var data = payload.Poll ?? TryParsePoll(payload.Text);
-            if (data is not null && data.Options.Count > 0)
-            {
-                var vmForVote = vm;
-                vm.Poll = new PollVm(data.Id, data.Question, data.Options,
-                    index => vm.PollVoteRequested?.Invoke(vmForVote, index),
-                    source.SenderUsername, canSeeVoters: mine);
-            }
+            var vmForVote = vm;
+            vm.Poll = new PollVm(pollData,
+                indexes => vmForVote.PollVoteRequested?.Invoke(vmForVote, indexes),
+                source.SenderUsername, canSeeVoters: mine);
         }
 
         vm.SenderNameColor = ResolveSenderNameColor(mine);
         vm._text = payload.Text;
-
-        var pollData = payload.Kind == SecureChat.Core.Contracts.MessageKinds.Poll
-            ? payload.Poll ?? TryParsePollJson(payload.Text)
-            : TryParsePollJson(payload.Text);
-        if (pollData is not null && pollData.Options.Count > 0)
-        {
-            var vmForVote = vm;
-            vm.Poll = new PollVm(pollData.Id, pollData.Question, pollData.Options,
-                index => vm.PollVoteRequested?.Invoke(vmForVote, index),
-                source.SenderUsername, canSeeVoters: mine);
-        }
         vm._isEdited = source.EditedAtUnixMs > 0;
         vm._isPinned = source.IsPinned;
         vm._canModerate = canModerate;
@@ -1071,11 +1045,5 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         field = value;
         OnPropertyChanged(propertyName);
         return true;
-    }
-
-    private static PollData? TryParsePoll(string text)
-    {
-        try { return JsonSerializer.Deserialize<PollData>(text); }
-        catch (JsonException) { return null; }
     }
 }

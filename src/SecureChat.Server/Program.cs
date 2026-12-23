@@ -46,6 +46,7 @@ builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<PasswordHasher>();
 builder.Services.AddSingleton<ChatRepository>();
 builder.Services.AddSingleton<DeviceSessionRepository>();
+builder.Services.AddSingleton<DeviceSyncRepository>();
 builder.Services.AddSingleton<SessionValidator>();
 builder.Services.AddSingleton<LiveConnectionRegistry>();
 builder.Services.AddSingleton<SpaceRepository>();
@@ -320,6 +321,7 @@ app.MapHub<ChatHub>("/hubs/chat");
 
 await app.Services.GetRequiredService<ChatRepository>().InitializeAsync();
 await app.Services.GetRequiredService<DeviceSessionRepository>().InitializeAsync();
+await app.Services.GetRequiredService<DeviceSyncRepository>().InitializeAsync();
 await app.Services.GetRequiredService<SpaceRepository>().InitializeAsync();
 await app.Services.GetRequiredService<StoryRepository>().InitializeAsync();
 

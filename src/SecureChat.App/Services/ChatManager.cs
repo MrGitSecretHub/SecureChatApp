@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using SecureChat.Core.Contracts;
 using SecureChat.Core.Crypto;
+using SecureChat.Core.Serialization;
 
 namespace SecureChat.App.Services;
 
@@ -209,9 +210,20 @@ public sealed class ChatManager
 
         IsOffline = _session.RestoredOffline;
         _started = true;
+        try
+        {
+            AppServices.Get<DeviceSyncService>().Start();
+        }
+        catch
+        {
+            // Синхронизация устройств не должна мешать запуску чата.
+        }
         EnsureReconnectLoop();
         EnsureForegroundReconnect();
     }
+
+    /// <summary>Уведомить экраны об изменении списка чатов (например, после слияния метаданных).</summary>
+    public void NotifyConversationsChanged() => ConversationsChanged?.Invoke();
 
     public async Task SetPresenceHiddenAsync(bool hidden)
     {
@@ -428,6 +440,7 @@ public sealed class ChatManager
                 try
                 {
                     using var signingKey = identity.CreateSigningKey();
+                    var payload = CreatePayload(message);
                     var envelope = MessageCrypto.EncryptPayload(
                         message.Id,
                         user.Id,
@@ -435,11 +448,19 @@ public sealed class ChatManager
                         conversation.UserId,
                         conversation.Username,
                         message.SentAtUnixMs,
-                        CreatePayload(message),
+                        payload,
                         conversation.EncryptionPublicKey,
                         signingKey);
+                    var selfCopy = TryCreateSelfCopyEnvelope(
+                        user,
+                        signingKey,
+                        message.Id,
+                        message.SentAtUnixMs,
+                        payload,
+                        conversation.Username,
+                        conversation.UserId);
 
-                    var result = await _chatService.SendEnvelopeAsync(envelope);
+                    var result = await _chatService.SendEnvelopeAsync(envelope, selfCopy);
                     if (result.Accepted)
                     {
                         await SetStatusAsync(new[] { message.Id }, "Отправлено");
@@ -518,6 +539,8 @@ public sealed class ChatManager
         }
 
         using var signingKey = identity.CreateSigningKey();
+        var payload = CreatePayload(message);
+        var expireAt = message.ExpireAtUnixMs > 0 ? message.ExpireAtUnixMs : (long?)null;
         var envelope = MessageCrypto.EncryptPayload(
             message.Id,
             user.Id,
@@ -525,12 +548,21 @@ public sealed class ChatManager
             conversation.UserId,
             conversation.Username,
             message.SentAtUnixMs,
-            CreatePayload(message),
+            payload,
             conversation.EncryptionPublicKey,
             signingKey,
-            message.ExpireAtUnixMs > 0 ? message.ExpireAtUnixMs : null);
+            expireAt);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            message.Id,
+            message.SentAtUnixMs,
+            payload,
+            conversation.Username,
+            conversation.UserId,
+            expireAt);
 
-        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
     }
 
     private async Task<bool> TryUploadPendingMediaAsync(
@@ -636,6 +668,61 @@ public sealed class ChatManager
         }
 
         return payload;
+    }
+
+    private static MessagePayload CreateSelfCopyPayload(
+        MessagePayload payload,
+        string peerUsername,
+        string peerUserId)
+    {
+        var copy = ChatJson.Deserialize<MessagePayload>(ChatJson.Serialize(payload));
+        copy.SyncPeerUsername = peerUsername;
+        copy.SyncPeerUserId = peerUserId;
+        return copy;
+    }
+
+    /// <summary>
+    /// Собирает зашифрованную копию исходящего конверта для других устройств
+    /// отправителя. Та же подпись/заголовок id и время, но получатель — сам
+    /// отправитель, а внутри payload указан реальный собеседник.
+    /// </summary>
+    private EncryptedEnvelope? TryCreateSelfCopyEnvelope(
+        UserProfileDto user,
+        ECDsa signingKey,
+        string id,
+        long sentAtUnixMs,
+        MessagePayload payload,
+        string peerUsername,
+        string peerUserId,
+        long? expireAtUnixMs = null)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(user.EncryptionPublicKey) ||
+                string.IsNullOrWhiteSpace(peerUsername) ||
+                string.IsNullOrWhiteSpace(peerUserId))
+            {
+                return null;
+            }
+
+            var selfPayload = CreateSelfCopyPayload(payload, peerUsername, peerUserId);
+            return MessageCrypto.EncryptPayload(
+                id,
+                user.Id,
+                user.Username,
+                user.Id,
+                user.Username,
+                sentAtUnixMs,
+                selfPayload,
+                user.EncryptionPublicKey,
+                signingKey,
+                expireAtUnixMs);
+        }
+        catch
+        {
+            // Копия для других устройств не должна ломать основную отправку.
+            return null;
+        }
     }
 
     public Task<IReadOnlyList<StoredConversation>> GetConversationsAsync() =>
@@ -1353,16 +1440,30 @@ public sealed class ChatManager
         var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         using var signingKey = identity.CreateSigningKey();
-        var envelope = MessageCrypto.Encrypt(
+        var payload = new MessagePayload
+        {
+            Text = newText,
+            Kind = MessageKinds.Text,
+            SentAtUnixMs = sentAt
+        };
+        var envelope = MessageCrypto.EncryptPayload(
             messageId,
             user.Id,
             user.Username,
             conversation.UserId,
             conversation.Username,
             sentAt,
-            newText,
+            payload,
             conversation.EncryptionPublicKey,
             signingKey);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            messageId,
+            sentAt,
+            payload,
+            conversation.Username,
+            conversation.UserId);
 
         var saved = await _localStore.EditMessageAsync(username, messageId, newText);
         if (saved)
@@ -1375,7 +1476,7 @@ public sealed class ChatManager
             ConversationsChanged?.Invoke();
         }
 
-        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
     }
 
     /// <summary>
@@ -1449,6 +1550,15 @@ public sealed class ChatManager
             recipientEncryptionPublicKey,
             signingKey,
             expireAtUnixMs);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            messageId,
+            sentAt,
+            payload,
+            recipientUsername,
+            recipientUserId,
+            expireAtUnixMs);
 
         var conversation = await _localStore.GetConversationAsync(recipientUsername)
             ?? await _localStore.AddOrUpdateContactAsync(new UserProfileDto
@@ -1493,7 +1603,7 @@ public sealed class ChatManager
             return;
         }
 
-        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
     }
 
     /// <summary>
@@ -1930,18 +2040,27 @@ public sealed class ChatManager
             }
 
             using var signingKey = identity.CreateSigningKey();
+            var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var envelope = MessageCrypto.EncryptPayload(
                 messageId,
                 user.Id,
                 user.Username,
                 conversation.UserId,
                 conversation.Username,
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                sentAt,
                 payload,
                 conversation.EncryptionPublicKey,
                 signingKey);
+            var selfCopy = TryCreateSelfCopyEnvelope(
+                user,
+                signingKey,
+                messageId,
+                sentAt,
+                payload,
+                conversation.Username,
+                conversation.UserId);
 
-            await _chatService.SendEnvelopeAsync(envelope);
+            await _chatService.SendEnvelopeAsync(envelope, selfCopy);
         }
         catch
         {
@@ -2171,8 +2290,16 @@ public sealed class ChatManager
             payload,
             conversation.EncryptionPublicKey,
             signingKey);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            messageId,
+            sentAt,
+            payload,
+            conversation.Username,
+            conversation.UserId);
 
-        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
     }
 
     private async Task DownloadMediaCoreAsync(string username, string messageId, bool force = false)
@@ -2304,7 +2431,8 @@ public sealed class ChatManager
 
     private async Task SendEnvelopeAndUpdateStatusAsync(
         string messageId,
-        EncryptedEnvelope envelope)
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy = null)
     {
         await SetStatusAsync(new[] { messageId }, "Отправка");
 
@@ -2316,7 +2444,7 @@ public sealed class ChatManager
 
         try
         {
-            var result = await _chatService.SendEnvelopeAsync(envelope);
+            var result = await _chatService.SendEnvelopeAsync(envelope, selfCopy);
             if (result.Accepted)
             {
                 await SetStatusAsync(new[] { messageId }, "Отправлено");
@@ -2411,6 +2539,14 @@ public sealed class ChatManager
         _started = false;
         try
         {
+            AppServices.Get<DeviceSyncService>().Stop();
+        }
+        catch
+        {
+            // Сервис синхронизации мог не успеть зарегистрироваться.
+        }
+        try
+        {
             // При выходе из аккаунта отложенные действия из уведомлений больше не нужны.
             await MessageNotificationActionService.ClearPendingIfAvailableAsync();
         }
@@ -2431,6 +2567,246 @@ public sealed class ChatManager
         cts?.Dispose();
 
         await _chatService.DisconnectAsync();
+    }
+
+    /// <summary>
+    /// Обрабатывает одно событие журнала синхронизации устройств:
+    /// входящее (чужое сообщение/обновление) или исходящее (self-copy).
+    /// Ошибки отдельного события не прерывают синхронизацию.
+    /// </summary>
+    internal async Task ProcessSyncEventAsync(SyncEventDto evt)
+    {
+        if (evt is null || string.IsNullOrWhiteSpace(evt.Payload))
+        {
+            return;
+        }
+
+        try
+        {
+            if (string.Equals(evt.Kind, SyncEventKinds.Incoming, StringComparison.OrdinalIgnoreCase))
+            {
+                var envelope = ChatJson.Deserialize<EncryptedEnvelope>(evt.Payload);
+                if (envelope is null)
+                {
+                    return;
+                }
+
+                await ProcessEnvelopeAsync(envelope);
+                return;
+            }
+
+            if (string.Equals(evt.Kind, SyncEventKinds.Outgoing, StringComparison.OrdinalIgnoreCase))
+            {
+                await ProcessOutgoingSyncEventAsync(evt);
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Step($"chat:sync-event {ex.GetType().Name}");
+        }
+    }
+
+    private async Task ProcessOutgoingSyncEventAsync(SyncEventDto evt)
+    {
+        var user = _session.User;
+        var identity = _session.Identity;
+        if (user is null || identity is null || !_session.IsAuthenticated)
+        {
+            return;
+        }
+
+        var selfCopy = ChatJson.Deserialize<EncryptedEnvelope>(evt.Payload);
+        if (selfCopy is null)
+        {
+            return;
+        }
+
+        // Self-copy всегда адресована самому отправителю на всех его устройствах.
+        if (!string.Equals(selfCopy.SenderId, user.Id, StringComparison.Ordinal) ||
+            !string.Equals(selfCopy.RecipientId, user.Id, StringComparison.Ordinal) ||
+            !string.Equals(selfCopy.SenderUsername, user.Username, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(selfCopy.RecipientUsername, user.Username, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        MessagePayload payload;
+        try
+        {
+            payload = MessageCrypto.DecryptPayload(
+                selfCopy,
+                identity.EncryptionPrivateKey,
+                identity.SigningPublicKey);
+        }
+        catch (CryptographicException)
+        {
+            CrashLog.Security("sync", "self_copy_decrypt_failed");
+            return;
+        }
+
+        var peerUsername = (payload.SyncPeerUsername ?? string.Empty).Trim();
+        var peerUserId = (payload.SyncPeerUserId ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(peerUsername) || string.IsNullOrWhiteSpace(peerUserId))
+        {
+            return;
+        }
+
+        if (string.Equals(peerUserId, user.Id, StringComparison.Ordinal) ||
+            string.Equals(peerUsername, user.Username, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(peerUsername, SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var kind = payload.Kind switch
+        {
+            MessageKinds.Image => MessageKinds.Image,
+            MessageKinds.File => MessageKinds.File,
+            MessageKinds.Voice => MessageKinds.Voice,
+            MessageKinds.VideoCircle => MessageKinds.VideoCircle,
+            MessageKinds.Sticker => MessageKinds.Sticker,
+            MessageKinds.Poll => MessageKinds.Poll,
+            MessageKinds.PollVote => MessageKinds.PollVote,
+            _ => MessageKinds.Text
+        };
+
+        MediaAttachment? media = null;
+        if (!IsTextLike(kind))
+        {
+            media = payload.Media;
+            if (media is null || !IsValidMedia(media))
+            {
+                CrashLog.Security("sync", "self_copy_media_validation_rejected");
+                return;
+            }
+
+            media.FileName = SanitizeFileName(media.FileName);
+        }
+
+        var conversation = await _localStore.GetConversationAsync(peerUsername);
+        if (conversation is null)
+        {
+            try
+            {
+                var profile = await _apiClient.GetUserAsync(
+                    _session.ServerUrl,
+                    _session.Token!,
+                    peerUsername);
+                if (profile is not null &&
+                    string.Equals(profile.Id, peerUserId, StringComparison.Ordinal))
+                {
+                    conversation = await _localStore.AddOrUpdateContactAsync(profile);
+                    ConversationsChanged?.Invoke();
+                }
+            }
+            catch
+            {
+                // Профиль не получен — создадим минимальную запись ниже.
+            }
+
+            if (conversation is null)
+            {
+                conversation = await _localStore.AddOrUpdateContactAsync(new UserProfileDto
+                {
+                    Id = peerUserId,
+                    Username = peerUsername,
+                    EncryptionPublicKey = string.Empty,
+                    SigningPublicKey = string.Empty,
+                    Fingerprint = string.Empty,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+                ConversationsChanged?.Invoke();
+            }
+        }
+
+        var message = new StoredMessage
+        {
+            Id = selfCopy.Id,
+            Text = IsTextLike(kind)
+                ? payload.Text
+                : BuildMediaPreview(kind, media!.FileName),
+            Caption = IsTextLike(kind) ? null : NormalizeCaption(payload.Caption),
+            SentAtUnixMs = selfCopy.SentAtUnixMs,
+            ExpireAtUnixMs = selfCopy.ExpireAtUnixMs ?? 0,
+            IsMine = true,
+            Status = "Отправлено",
+            DeliveryStatus = "Отправлено",
+            Kind = kind,
+            MediaId = media?.Id ?? string.Empty,
+            FileName = media?.FileName ?? string.Empty,
+            ContentType = media?.ContentType ?? string.Empty,
+            MediaSize = media?.Size ?? 0,
+            MediaKey = media?.Key ?? string.Empty,
+            MediaNonce = media?.Nonce ?? string.Empty,
+            MediaTag = media?.Tag ?? string.Empty,
+            MediaWidth = media?.Width ?? 0,
+            MediaHeight = media?.Height ?? 0,
+            MediaDurationMs = media?.DurationMs ?? 0,
+            ThumbnailBase64 = payload.IsOnce ? null : media?.ThumbnailBase64,
+            ThumbnailContentType = payload.IsOnce ? null : media?.ThumbnailContentType,
+            MediaDownloaded = false,
+            SenderUsername = user.Username,
+            SenderAvatarBase64 = _session.AvatarBase64,
+            IsPinned = payload.IsPinned,
+            IsForwarded = payload.IsForwarded,
+            ForwardedFrom = string.IsNullOrWhiteSpace(payload.ForwardedFrom) ? null : payload.ForwardedFrom,
+            ReplyToMessageId = payload.ReplyToMessageId,
+            ReplyToText = payload.ReplyToText,
+            ReplyToFileName = payload.ReplyToFileName,
+            ReplyToSender = string.IsNullOrWhiteSpace(payload.ReplyToMessageId) ? null : payload.ReplyToSender,
+            AlbumId = string.IsNullOrWhiteSpace(payload.AlbumId) ? null : payload.AlbumId,
+            AlbumIndex = payload.AlbumIndex,
+            AlbumCount = payload.AlbumCount,
+            IsOnce = payload.IsOnce,
+            ReactionsJson = payload.Reactions is null or { Count: 0 }
+                ? string.Empty
+                : JsonSerializer.Serialize(payload.Reactions)
+        };
+
+        var existing = await _localStore.GetMessageAsync(conversation.Username, selfCopy.Id);
+        if (existing is not null)
+        {
+            // Сообщение уже есть на этом устройстве — применяем только изменения
+            // состояния/текста, без повторного добавления и уведомления.
+            var stateChanged = await _localStore.UpdateMessageStateAsync(
+                conversation.Username,
+                selfCopy.Id,
+                payload.IsPinned,
+                payload.Reactions);
+            var textChanged = !string.Equals(existing.Text, message.Text, StringComparison.Ordinal);
+            if (textChanged)
+            {
+                await _localStore.ApplyRemoteEditAsync(
+                    conversation.Username,
+                    selfCopy.Id,
+                    message.Text);
+            }
+
+            if (stateChanged || textChanged)
+            {
+                var updated = await _localStore.GetMessageAsync(conversation.Username, selfCopy.Id);
+                if (updated is not null)
+                {
+                    MessageAdded?.Invoke(updated, conversation.Username);
+                    ConversationsChanged?.Invoke();
+                }
+            }
+            return;
+        }
+
+        if (await _localStore.AddMessageAsync(
+                conversation.Username,
+                message,
+                incrementUnread: false))
+        {
+            MessageAdded?.Invoke(message, conversation.Username);
+            ConversationsChanged?.Invoke();
+
+            if (!IsTextLike(kind) && !string.IsNullOrWhiteSpace(message.MediaId))
+            {
+                _ = EnsureMediaAsync(conversation.Username, message.Id);
+            }
+        }
     }
 
     private async Task ProcessEnvelopeAsync(EncryptedEnvelope envelope)

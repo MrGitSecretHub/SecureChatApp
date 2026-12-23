@@ -22,11 +22,6 @@ public sealed class MessageVm : INotifyPropertyChanged
     // на все сообщения пользователя, а не для каждого сообщения отдельно.
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
 
-    private static readonly JsonSerializerOptions PollJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
     private static ImageSource? GetCachedAvatarImage(string base64)
     {
         try
@@ -83,8 +78,7 @@ public sealed class MessageVm : INotifyPropertyChanged
         IsMine = message.IsMine;
         SentAtUnixMs = message.SentAtUnixMs;
         IsOnce = message.IsOnce;
-        var pollData = TryParsePoll(message.Text, strict: Kind == MessageKinds.Poll)
-            ?? TryParsePoll(message.Text, strict: false);
+        var pollData = PollLogic.ParsePoll(message.Text);
         if (Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
         {
             var preview = message.Text is { Length: > 0 } raw
@@ -93,7 +87,7 @@ public sealed class MessageVm : INotifyPropertyChanged
             CrashLog.Step(
                 $"POLL id={message.Id} len={message.Text?.Length ?? 0} parsed={pollData is not null} text={preview}");
         }
-        if (pollData is not null && pollData.Options.Count > 0)
+        if (pollData is not null && pollData.Options is { Count: > 0 })
         {
             // Автор опроса: у своих — текущий пользователь, у чужих — отправитель.
             var pollCreator = message.IsMine
@@ -101,8 +95,8 @@ public sealed class MessageVm : INotifyPropertyChanged
                 : !string.IsNullOrWhiteSpace(message.SenderUsername)
                     ? message.SenderUsername
                     : peerName;
-            Poll = new PollVm(pollData.Id, pollData.Question, pollData.Options,
-                index => PollVoteRequested?.Invoke(this, index), pollCreator,
+            Poll = new PollVm(pollData,
+                indexes => PollVoteRequested?.Invoke(this, indexes), pollCreator,
                 canSeeVoters: message.IsMine);
         }
         Update(message, ownName, peerName, peerAvatar);
@@ -110,111 +104,6 @@ public sealed class MessageVm : INotifyPropertyChanged
         {
             UpdatePlayback(0, message.MediaDurationMs / 1000.0);
         }
-    }
-
-    /// <summary>Разбор опроса: поддерживает обычный, вложенный и экранированный JSON.</summary>
-    private static PollData? TryParsePoll(string? text, bool strict)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-
-        var candidate = UnwrapPollJson(text);
-        if (!candidate.Contains("\"Question\"", StringComparison.OrdinalIgnoreCase) ||
-            !candidate.Contains("\"Options\"", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        try
-        {
-            var data = JsonSerializer.Deserialize<PollData>(candidate, PollJsonOptions);
-            if (data is not null && !string.IsNullOrWhiteSpace(data.Question) &&
-                data.Options.Count > 0)
-            {
-                return data;
-            }
-        }
-        catch (JsonException) { }
-
-        // Ручной разбор: варианты могут быть строками или объектами { text: ... }.
-        try
-        {
-            using var doc = JsonDocument.Parse(candidate);
-            var root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.String)
-            {
-                return TryParsePoll(root.GetString(), strict);
-            }
-            if (root.ValueKind != JsonValueKind.Object) return null;
-
-            var question = GetPollString(root, "Question", "question");
-            if (string.IsNullOrWhiteSpace(question)) return null;
-
-            var options = new List<string>();
-            if (TryGetPollProperty(root, "Options", "options", out var array) &&
-                array.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in array.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String)
-                    {
-                        var value = item.GetString();
-                        if (!string.IsNullOrWhiteSpace(value)) options.Add(value);
-                    }
-                    else if (item.ValueKind == JsonValueKind.Object)
-                    {
-                        var value = GetPollString(item, "Text", "text", "Option", "option");
-                        if (!string.IsNullOrWhiteSpace(value)) options.Add(value);
-                    }
-                }
-            }
-
-            if (options.Count == 0) return null;
-            return new PollData
-            {
-                Id = GetPollString(root, "Id", "id") ?? Guid.NewGuid().ToString("N"),
-                Question = question,
-                Options = options
-            };
-        }
-        catch (JsonException) { return null; }
-    }
-
-    private static string UnwrapPollJson(string text)
-    {
-        var candidate = text.Trim();
-        // Двойная сериализация: строка содержит JSON как строку.
-        for (var i = 0; i < 2 && candidate.Length > 1 &&
-                        candidate[0] == '"' && candidate[^1] == '"'; i++)
-        {
-            try
-            {
-                var decoded = JsonSerializer.Deserialize<string>(candidate);
-                if (string.IsNullOrWhiteSpace(decoded)) break;
-                candidate = decoded.Trim();
-            }
-            catch (JsonException) { break; }
-        }
-
-        // Отрезаем возможный префикс/суффикс вокруг JSON-объекта.
-        var start = candidate.IndexOf('{');
-        var end = candidate.LastIndexOf('}');
-        return start >= 0 && end > start ? candidate[start..(end + 1)] : candidate;
-    }
-
-    private static bool TryGetPollProperty(JsonElement element, string first, string second, out JsonElement value) =>
-        element.TryGetProperty(first, out value) || element.TryGetProperty(second, out value);
-
-    private static string? GetPollString(JsonElement element, params string[] names)
-    {
-        foreach (var name in names)
-        {
-            if (element.TryGetProperty(name, out var value) &&
-                value.ValueKind == JsonValueKind.String)
-            {
-                return value.GetString();
-            }
-        }
-        return null;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -227,8 +116,8 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     /// <summary>Нажали на ссылку в тексте: второй аргумент — адрес для открытия.</summary>
     public event Action<MessageVm, string>? LinkTapped;
-    /// <summary>Голос за вариант опроса: второй аргумент — индекс варианта.</summary>
-    public event Action<MessageVm, int>? PollVoteRequested;
+    /// <summary>Голос за варианты опроса: второй аргумент — выбранные индексы вариантов.</summary>
+    public event Action<MessageVm, IReadOnlyList<int>>? PollVoteRequested;
 
     /// <summary>Опрос в этом сообщении (Kind=Poll).</summary>
     public PollVm? Poll { get; private set; }

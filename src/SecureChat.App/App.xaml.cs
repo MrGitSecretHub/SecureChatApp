@@ -819,23 +819,47 @@ public partial class App : Application
             var secrets = AppServices.Get<SecretStore>();
             var session = AppServices.Get<AppSession>();
 
-            var theme = await secrets.GetAsync(ThemeKey);
-            var accent = await secrets.GetAsync(AccentKey);
-            var font = await secrets.GetAsync(FontKey);
-            var density = await secrets.GetAsync(DensityKey);
-            var nameColor = await secrets.GetAsync(NameColorKey);
-            var messageFont = await secrets.GetAsync(MessageFontKey);
-            var autoNight = await secrets.GetAsync(AutoNightKey);
-            var avatarShape = await secrets.GetAsync(AvatarShapeKey);
-            var notificationsEnabled = await secrets.GetAsync(NotificationsEnabledKey);
-            var wallpaper = await secrets.GetAsync(WallpaperKey);
-            var wallpaperDim = await secrets.GetAsync(WallpaperDimKey);
-            var customThemes = await secrets.GetAsync(CustomThemesKey);
-            var activeCustomTheme = await secrets.GetAsync(ActiveCustomThemeKey);
-            var tcpHost = await secrets.GetAsync(TcpHostKey);
-            var tcpPort = await secrets.GetAsync(TcpPortKey);
-            var transport = await secrets.GetAsync(TransportKey);
-            var proxy = await secrets.GetAsync(ProxyKey);
+            var values = await secrets.GetManyAsync(new[]
+            {
+                ThemeKey,
+                AccentKey,
+                FontKey,
+                DensityKey,
+                NameColorKey,
+                MessageFontKey,
+                AutoNightKey,
+                AvatarShapeKey,
+                NotificationsEnabledKey,
+                WallpaperKey,
+                WallpaperDimKey,
+                CustomThemesKey,
+                ActiveCustomThemeKey,
+                TcpHostKey,
+                TcpPortKey,
+                TransportKey,
+                ProxyKey
+            });
+
+            string? Get(string key) =>
+                values.TryGetValue(key, out var value) ? value : null;
+
+            var theme = Get(ThemeKey);
+            var accent = Get(AccentKey);
+            var font = Get(FontKey);
+            var density = Get(DensityKey);
+            var nameColor = Get(NameColorKey);
+            var messageFont = Get(MessageFontKey);
+            var autoNight = Get(AutoNightKey);
+            var avatarShape = Get(AvatarShapeKey);
+            var notificationsEnabled = Get(NotificationsEnabledKey);
+            var wallpaper = Get(WallpaperKey);
+            var wallpaperDim = Get(WallpaperDimKey);
+            var customThemes = Get(CustomThemesKey);
+            var activeCustomTheme = Get(ActiveCustomThemeKey);
+            var tcpHost = Get(TcpHostKey);
+            var tcpPort = Get(TcpPortKey);
+            var transport = Get(TransportKey);
+            var proxy = Get(ProxyKey);
 
             session.TcpHost = tcpHost ?? string.Empty;
             if (int.TryParse(tcpPort, out var parsedPort) && parsedPort > 0)
@@ -936,23 +960,27 @@ public partial class App : Application
             var secrets = AppServices.Get<SecretStore>();
             var session = AppServices.Get<AppSession>();
 
-            await secrets.SetAsync(ThemeKey, session.Theme);
-            await secrets.SetAsync(AccentKey, session.Accent);
-            await secrets.SetAsync(FontKey, session.FontScale);
-            await secrets.SetAsync(DensityKey, session.Density);
-            await secrets.SetAsync(NameColorKey, session.NameColor);
-            await secrets.SetAsync(MessageFontKey, session.MessageFont);
-            await secrets.SetAsync(AutoNightKey, session.AutoNightMode ? "1" : "0");
-            await secrets.SetAsync(AvatarShapeKey, session.AvatarShape);
-            await secrets.SetAsync(NotificationsEnabledKey, session.NotificationsEnabled ? "1" : "0");
-            await secrets.SetAsync(WallpaperKey, session.WallpaperPath);
-            await secrets.SetAsync(WallpaperDimKey, session.WallpaperDim ? "1" : "0");
-            await secrets.SetAsync(CustomThemesKey, ChatJson.Serialize(session.CustomThemes));
-            await secrets.SetAsync(ActiveCustomThemeKey, session.ActiveCustomThemeId);
-            await secrets.SetAsync(TcpHostKey, session.TcpHost);
-            await secrets.SetAsync(TcpPortKey, session.TcpPort.ToString());
-            await secrets.SetAsync(TransportKey, session.TransportMode);
-            await secrets.SetAsync(ProxyKey, session.ProxyUrl);
+            var payload = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [ThemeKey] = session.Theme,
+                [AccentKey] = session.Accent,
+                [FontKey] = session.FontScale,
+                [DensityKey] = session.Density,
+                [NameColorKey] = session.NameColor,
+                [MessageFontKey] = session.MessageFont,
+                [AutoNightKey] = session.AutoNightMode ? "1" : "0",
+                [AvatarShapeKey] = session.AvatarShape,
+                [NotificationsEnabledKey] = session.NotificationsEnabled ? "1" : "0",
+                [WallpaperKey] = session.WallpaperPath,
+                [WallpaperDimKey] = session.WallpaperDim ? "1" : "0",
+                [CustomThemesKey] = ChatJson.Serialize(session.CustomThemes),
+                [ActiveCustomThemeKey] = session.ActiveCustomThemeId,
+                [TcpHostKey] = session.TcpHost,
+                [TcpPortKey] = session.TcpPort.ToString(),
+                [TransportKey] = session.TransportMode,
+                [ProxyKey] = session.ProxyUrl
+            };
+            await secrets.SetManyAsync(payload);
         }
         catch
         {

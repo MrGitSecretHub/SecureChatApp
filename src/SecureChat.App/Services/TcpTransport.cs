@@ -4,6 +4,7 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Services;
@@ -40,6 +41,9 @@ public sealed class TcpTransport : IDisposable
     public event Action<UserProfileDto>? ProfileUpdated;
     public event Action<bool>? ConnectionStateChanged;
     public event Action<string>? Error;
+
+    /// <summary>На сервере появились новые события журнала синхронизации устройств.</summary>
+    public event Action? SyncAvailable;
 
     /// <summary>Событие пространства, пришедшее по TCP.</summary>
     public event Action<string, System.Text.Json.JsonElement?>? SpaceEventReceived;
@@ -102,7 +106,13 @@ public sealed class TcpTransport : IDisposable
         }
     }
 
-    public async Task SendAsync(EncryptedEnvelope envelope, CancellationToken cancellationToken = default)
+    public Task SendAsync(EncryptedEnvelope envelope, CancellationToken cancellationToken = default) =>
+        SendAsync(envelope, null, cancellationToken);
+
+    public async Task SendAsync(
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy,
+        CancellationToken cancellationToken = default)
     {
         var stream = _stream;
         if (stream is null || !IsConnected)
@@ -111,7 +121,7 @@ public sealed class TcpTransport : IDisposable
         }
 
         await WriteFrameAsync(
-            new TcpFrame { Type = "send", Envelope = envelope },
+            new TcpFrame { Type = "send", Envelope = envelope, SelfCopy = selfCopy },
             cancellationToken);
     }
 
@@ -119,8 +129,14 @@ public sealed class TcpTransport : IDisposable
     /// Отправляет конверт и ждёт ACK сервера: SendEnvelopeResult больше не
     /// возвращает «принято» до реального подтверждения.
     /// </summary>
+    public Task<SendEnvelopeResult> SendEnvelopeAsync(
+        EncryptedEnvelope envelope,
+        CancellationToken cancellationToken = default) =>
+        SendEnvelopeAsync(envelope, null, cancellationToken);
+
     public async Task<SendEnvelopeResult> SendEnvelopeAsync(
         EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy,
         CancellationToken cancellationToken = default)
     {
         if (_stream is null || !IsConnected)
@@ -138,7 +154,7 @@ public sealed class TcpTransport : IDisposable
         try
         {
             await WriteFrameAsync(
-                new TcpFrame { Type = "send", Envelope = envelope },
+                new TcpFrame { Type = "send", Envelope = envelope, SelfCopy = selfCopy },
                 cancellationToken);
             using var registration = timeout.Token.Register(() => source.TrySetCanceled());
             var ack = await source.Task.WaitAsync(timeout.Token);
@@ -271,6 +287,10 @@ public sealed class TcpTransport : IDisposable
 
                     case TcpEvents.PrivateMessageDeleted when !string.IsNullOrEmpty(frame.Message):
                         PrivateMessageDeleted?.Invoke(frame.Message!);
+                        break;
+
+                    case "syncAvailable":
+                        SyncAvailable?.Invoke();
                         break;
 
                     case TcpEvents.CallSignal when frame.Payload is { } callPayload:
@@ -488,6 +508,10 @@ public sealed class TcpFrame
     public string? Message { get; set; }
     public string? Activities { get; set; }
     public EncryptedEnvelope? Envelope { get; set; }
+
+    /// <summary>Копия исходящего конверта для других устройств отправителя (необязательно).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EncryptedEnvelope? SelfCopy { get; set; }
 
     /// <summary>Данные пространств (списки, сообщения, темы).</summary>
     public System.Text.Json.JsonElement? Payload { get; set; }

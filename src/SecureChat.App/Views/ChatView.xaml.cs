@@ -6167,36 +6167,44 @@ public partial class ChatView : ContentView
     private void ApplyPollVotes()
     {
         var polls = _messages.Where(m => m.Poll is not null)
-            .ToDictionary(m => m.Poll!.Id, m => m.Poll!);
-        foreach (var vote in _allPollVotes)
+            .GroupBy(m => m.Poll!.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Poll!, StringComparer.OrdinalIgnoreCase);
+        var own = AppServices.Get<SecureChat.App.Services.AppSession>().User?.Username;
+
+        // Хронологический порядок: повторный голос того же участника заменяет предыдущий.
+        foreach (var vote in _allPollVotes.OrderBy(item => item.SentAtUnixMs))
         {
-            try
-            {
-                var data = JsonSerializer.Deserialize<PollVoteData>(vote.Text);
-                if (data is null || !polls.TryGetValue(data.PollId, out var poll)) continue;
-                var own = AppServices.Get<SecureChat.App.Services.AppSession>().User?.Username;
-                var voter = vote.IsMine ? own ?? "me" : vote.SenderDisplay;
-                poll.ApplyVote(data.OptionIndex, voter, vote.IsMine);
-            }
-            catch (JsonException) { }
+            var data = PollLogic.ParseVote(vote.Text);
+            if (data is null || !polls.TryGetValue(data.PollId, out var poll)) continue;
+
+            var voter = vote.IsMine ? own ?? "me" : vote.SenderDisplay;
+            var mine = vote.IsMine ||
+                (!string.IsNullOrWhiteSpace(own) &&
+                 string.Equals(voter, own, StringComparison.OrdinalIgnoreCase));
+            poll.ApplyVote(data.ResolveIndexes(), voter, mine);
         }
     }
 
-    private async void OnPollVoteRequested(MessageVm message, int optionIndex)
+    private async void OnPollVoteRequested(MessageVm message, IReadOnlyList<int> indexes)
     {
         var user = _username;
         var poll = message.Poll;
         if (user is null || poll is null) return;
 
-        var data = new PollVoteData { PollId = poll.Id, OptionIndex = optionIndex };
-        var ownName = AppServices.Get<SecureChat.App.Services.AppSession>().User?.Username ?? "me";
-        poll.ApplyVote(optionIndex, ownName, mine: true);
+        var data = PollVoteData.FromIndices(poll.Id, indexes);
+        var normalized = data.ResolveIndexes();
+        if (normalized.Count == 0) return; // пустой выбор из интерфейса не отправляем
+
+        var ownName = AppServices.Get<SecureChat.App.Services.AppSession>().User?.Username ?? user ?? "me";
+        var previous = poll.MySelection.ToArray();
+        poll.ApplyVote(normalized, ownName, mine: true);
         try
         {
-            await _chatManager.SendMessageAsync(user, JsonSerializer.Serialize(data), kind: MessageKinds.PollVote);
+            await _chatManager.SendMessageAsync(user!, JsonSerializer.Serialize(data), kind: MessageKinds.PollVote);
         }
         catch (Exception ex)
         {
+            poll.ApplyVote(previous, ownName, mine: true);
             ShowHint(ex.Message, isError: true);
         }
     }

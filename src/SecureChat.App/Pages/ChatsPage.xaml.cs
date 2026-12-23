@@ -880,11 +880,42 @@ public partial class ChatsPage : ContentPage
     }
 
 
+    private DateTimeOffset _lastProfileRefreshAt;
+    private string _profileRefreshUsername = string.Empty;
+
     private async Task RefreshContactAvatarsAsync()
     {
+        var session = AppServices.Get<AppSession>();
+        if (!session.IsAuthenticated || !_chatManager.IsOnline)
+        {
+            return;
+        }
+
+        // Частые возвраты в список чатов не должны запускать до 30 сетевых
+        // запросов профилей каждый раз — обновляем не чаще раза в 5 минут
+        // (свежие изменения всё равно приходят push-событием ProfileUpdated).
+        var now = DateTimeOffset.UtcNow;
+        if (string.Equals(_profileRefreshUsername, session.Username, StringComparison.OrdinalIgnoreCase) &&
+            now - _lastProfileRefreshAt < TimeSpan.FromMinutes(5))
+        {
+            return;
+        }
+
+        _profileRefreshUsername = session.Username;
+        _lastProfileRefreshAt = now;
         var items = await _chatManager.GetConversationsAsync();
-        foreach (var item in items.Take(30))
+        foreach (var item in items
+                     .Where(entry => !string.Equals(
+                         entry.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+                     .OrderByDescending(entry => entry.LastMessageAtUnixMs)
+                     .Take(20))
+        {
+            if (!_chatManager.IsOnline)
+            {
+                break;
+            }
             await _chatManager.RefreshContactProfileAsync(item.Username);
+        }
     }
 
     private async Task RefreshStoriesStripAsync()

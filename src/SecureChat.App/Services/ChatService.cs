@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using SecureChat.Core.Contracts;
 
@@ -38,6 +39,8 @@ public sealed class ChatService : IDisposable
             CallSignalReceived?.Invoke(fromId, fromName, signal);
         _tcp.ProfileUpdated += profile =>
             ProfileUpdated?.Invoke(profile);
+        _tcp.SyncAvailable += () =>
+            SyncAvailable?.Invoke();
         _tcp.ConnectionStateChanged += state =>
             ConnectionStateChanged?.Invoke(state);
         _tcp.Error += message =>
@@ -60,6 +63,9 @@ public sealed class ChatService : IDisposable
 
     /// <summary>Сигналинг WebRTC-звонка: fromUserId, fromUsername, JSON сигнала.</summary>
     public event Action<string, string, string>? CallSignalReceived;
+
+    /// <summary>На сервере появились новые события журнала синхронизации устройств.</summary>
+    public event Action? SyncAvailable;
 
     /// <summary>Публичный профиль пользователя изменился (имя, тег, аватар и т.п.).</summary>
     public event Action<UserProfileDto>? ProfileUpdated;
@@ -268,6 +274,7 @@ public sealed class ChatService : IDisposable
                     ProfileUpdated?.Invoke(profile);
                 }
             });
+        _connection.On("SyncAvailable", () => SyncAvailable?.Invoke());
         _connection.Reconnecting += _ =>
         {
             ConnectionStateChanged?.Invoke(false);
@@ -325,8 +332,14 @@ public sealed class ChatService : IDisposable
         return (host, port);
     }
 
+    public Task<SendEnvelopeResult> SendEnvelopeAsync(
+        EncryptedEnvelope envelope,
+        CancellationToken cancellationToken = default) =>
+        SendEnvelopeAsync(envelope, null, cancellationToken);
+
     public async Task<SendEnvelopeResult> SendEnvelopeAsync(
         EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy,
         CancellationToken cancellationToken = default)
     {
         if (!IsConnected)
@@ -336,11 +349,30 @@ public sealed class ChatService : IDisposable
 
         if (_usingTcp && _tcp.IsConnected)
         {
-            return await _tcp.SendEnvelopeAsync(envelope, cancellationToken);
+            return await _tcp.SendEnvelopeAsync(envelope, selfCopy, cancellationToken);
         }
 
         var connection = _connection
             ?? throw new InvalidOperationException("Нет подключения к серверу.");
+
+        if (selfCopy is not null)
+        {
+            try
+            {
+                return await connection.InvokeAsync<SendEnvelopeResult>(
+                    "SendEnvelopeWithSync",
+                    envelope,
+                    selfCopy,
+                    cancellationToken);
+            }
+            catch (Exception ex) when (
+                (ex is HubException or InvalidOperationException) &&
+                !cancellationToken.IsCancellationRequested)
+            {
+                // Старый сервер не знает метода с self-copy — отправляем как раньше,
+                // без копии для других устройств.
+            }
+        }
 
         return await connection.InvokeAsync<SendEnvelopeResult>(
             "SendEnvelope",
