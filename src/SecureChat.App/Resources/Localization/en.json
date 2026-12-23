@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "Only the poll author can see the results.",
   "poll_vote_failed": "Could not send the vote.",
   "chat_pin": "📌 Pin chat",
-  "chat_unpin": "📌 Unpin chat"
+  "chat_unpin": "📌 Unpin chat",
+  "notif_action_snooze": "Reply later",
+  "notif_snooze_title": "Message reminder",
+  "notif_snooze_body": "Reminder for a message from {0}",
+  "notif_snooze_toast": "We’ll remind you in 15 minutes"
 }

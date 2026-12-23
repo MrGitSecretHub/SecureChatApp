@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "Solo l’autore del sondaggio vede i risultati.",
   "poll_vote_failed": "Impossibile inviare il voto.",
   "chat_pin": "📌 Fissa chat",
-  "chat_unpin": "📌 Rimuovi dai fissati"
+  "chat_unpin": "📌 Rimuovi dai fissati",
+  "notif_action_snooze": "Rispondi più tardi",
+  "notif_snooze_title": "Promemoria messaggio",
+  "notif_snooze_body": "Promemoria per un messaggio da {0}",
+  "notif_snooze_toast": "Promemoria tra 15 minuti"
 }

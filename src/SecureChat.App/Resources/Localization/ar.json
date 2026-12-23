@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "لا يرى النتائج إلا صاحب الاستطلاع.",
   "poll_vote_failed": "تعذّر إرسال التصويت.",
   "chat_pin": "📌 تثبيت المحادثة",
-  "chat_unpin": "📌 إلغاء تثبيت المحادثة"
+  "chat_unpin": "📌 إلغاء تثبيت المحادثة",
+  "notif_action_snooze": "الرد لاحقاً",
+  "notif_snooze_title": "تذكير بالرسالة",
+  "notif_snooze_body": "تذكير برسالة من {0}",
+  "notif_snooze_toast": "سنذكّرك بعد 15 دقيقة"
 }

@@ -122,6 +122,15 @@ public sealed class MessageNotificationActionReceiver : BroadcastReceiver
                 .ConfigureAwait(false);
         }
 
+        if (string.Equals(action, MessageNotificationActions.ActionSnooze, StringComparison.Ordinal))
+        {
+            SnoozeReminderReceiver.Schedule(context, account, username);
+            ShowToast(
+                context,
+                NotificationText.Get("notif_snooze_toast", "Напомним через 15 минут"));
+            return;
+        }
+
         if (result is NotificationActionResult.Executed or NotificationActionResult.Queued)
         {
             // После ответа/действия убираем уведомление; для отложенного действия

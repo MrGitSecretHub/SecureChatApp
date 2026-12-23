@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "Seul l’auteur du sondage voit les résultats.",
   "poll_vote_failed": "Impossible d’envoyer le vote.",
   "chat_pin": "📌 Épingler le chat",
-  "chat_unpin": "📌 Désépingler le chat"
+  "chat_unpin": "📌 Désépingler le chat",
+  "notif_action_snooze": "Répondre plus tard",
+  "notif_snooze_title": "Rappel de message",
+  "notif_snooze_body": "Rappel d’un message de {0}",
+  "notif_snooze_toast": "Rappel dans 15 minutes"
 }

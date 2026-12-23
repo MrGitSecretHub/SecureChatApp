@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "Somente o autor da enquete vê os resultados.",
   "poll_vote_failed": "Não foi possível enviar o voto.",
   "chat_pin": "📌 Fixar conversa",
-  "chat_unpin": "📌 Desfixar conversa"
+  "chat_unpin": "📌 Desfixar conversa",
+  "notif_action_snooze": "Responder depois",
+  "notif_snooze_title": "Lembrete de mensagem",
+  "notif_snooze_body": "Lembrete de mensagem de {0}",
+  "notif_snooze_toast": "Lembraremos em 15 minutos"
 }

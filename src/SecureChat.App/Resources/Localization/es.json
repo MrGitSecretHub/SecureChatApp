@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "Solo el autor de la encuesta puede ver los resultados.",
   "poll_vote_failed": "No se pudo enviar el voto.",
   "chat_pin": "📌 Fijar chat",
-  "chat_unpin": "📌 Desfijar chat"
+  "chat_unpin": "📌 Desfijar chat",
+  "notif_action_snooze": "Responder más tarde",
+  "notif_snooze_title": "Recordatorio de mensaje",
+  "notif_snooze_body": "Recordatorio de un mensaje de {0}",
+  "notif_snooze_toast": "Te recordaremos en 15 minutos"
 }

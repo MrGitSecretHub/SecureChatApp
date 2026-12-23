@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "परिणाम केवल पोल लेखक देख सकता है।",
   "poll_vote_failed": "वोट नहीं भेजा जा सका।",
   "chat_pin": "📌 चैट पिन करें",
-  "chat_unpin": "📌 चैट अनपिन करें"
+  "chat_unpin": "📌 चैट अनपिन करें",
+  "notif_action_snooze": "बाद में उत्तर दें",
+  "notif_snooze_title": "संदेश की याद दिलाना",
+  "notif_snooze_body": "{0} से संदेश की याद दिलाएँ?",
+  "notif_snooze_toast": "15 मिनट बाद याद दिलाएँगे"
 }

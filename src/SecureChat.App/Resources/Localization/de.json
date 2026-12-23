@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "Nur der Autor der Umfrage sieht die Ergebnisse.",
   "poll_vote_failed": "Stimme konnte nicht gesendet werden.",
   "chat_pin": "📌 Chat anheften",
-  "chat_unpin": "📌 Chat lösen"
+  "chat_unpin": "📌 Chat lösen",
+  "notif_action_snooze": "Später antworten",
+  "notif_snooze_title": "Nachrichtenerinnerung",
+  "notif_snooze_body": "Erinnerung an eine Nachricht von {0}",
+  "notif_snooze_toast": "Erinnerung in 15 Minuten"
 }

@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "仅投票作者可查看结果。",
   "poll_vote_failed": "无法发送投票。",
   "chat_pin": "📌 置顶聊天",
-  "chat_unpin": "📌 取消置顶"
+  "chat_unpin": "📌 取消置顶",
+  "notif_action_snooze": "稍后回复",
+  "notif_snooze_title": "消息提醒",
+  "notif_snooze_body": "提醒来自 {0} 的消息",
+  "notif_snooze_toast": "15 分钟后提醒您"
 }

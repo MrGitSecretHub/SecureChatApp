@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "Результаты видит только автор опроса.",
   "poll_vote_failed": "Не удалось отправить голос.",
   "chat_pin": "📌 Закрепить чат",
-  "chat_unpin": "📌 Открепить чат"
+  "chat_unpin": "📌 Открепить чат",
+  "notif_action_snooze": "Ответить позже",
+  "notif_snooze_title": "Напоминание о сообщении",
+  "notif_snooze_body": "Напомнить о сообщении от {0}?",
+  "notif_snooze_toast": "Напомним через 15 минут"
 }

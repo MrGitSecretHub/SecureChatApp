@@ -132,6 +132,13 @@ public sealed partial class NotificationService
                         account,
                         nonce,
                         null))
+                    .AddButton(BuildActionButton(
+                        NotificationText.Get("notif_action_snooze", "Ответить позже"),
+                        MessageNotificationActions.ActionSnooze,
+                        normalizedUsername,
+                        account,
+                        nonce,
+                        null))
                     .SetTag(tag)
                     .SetGroup(GroupName)
                     .MuteAudio(); // звук проигрывает SoundService — без двойного сигнала
@@ -362,6 +369,28 @@ public sealed partial class NotificationService
         }
     }
 
+    private static async Task RemindLaterAsync(string username)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(15));
+            var title = NotificationText.Get("notif_snooze_title", "Напоминание о сообщении");
+            var body = string.Format(
+                NotificationText.Get("notif_snooze_body", "Напомнить о сообщении от {0}?"),
+                username);
+            AppNotificationManager.Default.Show(new AppNotificationBuilder()
+                .AddArgument("action", MessageNotificationActions.ActionOpenChat)
+                .AddArgument("username", username)
+                .AddText(title)
+                .AddText(body)
+                .BuildNotification());
+        }
+        catch
+        {
+            // Напоминание доступно, пока приложение запущено.
+        }
+    }
+
     private void DispatchActivation(BufferedActivation item)
     {
         var parsed = item.Parsed;
@@ -381,6 +410,18 @@ public sealed partial class NotificationService
             RememberPendingUsername(username);
             ActivateWindow();
             MainThread.BeginInvokeOnMainThread(() => RaiseActivated(username));
+            return;
+        }
+
+        if (string.Equals(action, MessageNotificationActions.ActionSnooze, StringComparison.OrdinalIgnoreCase))
+        {
+            var target = MessageNotificationActions.NormalizeUsername(parsed.Username);
+            if (target.Length > 0)
+            {
+                _ = RemindLaterAsync(target);
+            }
+            try { _ = AppNotificationManager.Default.RemoveByTagAsync(
+                MessageNotificationActions.BuildNotificationTag(target)); } catch { }
             return;
         }
 

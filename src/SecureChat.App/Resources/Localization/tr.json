@@ -1658,5 +1658,9 @@
   "poll_results_hidden": "Sonuçları yalnızca anket sahibi görebilir.",
   "poll_vote_failed": "Oy gönderilemedi.",
   "chat_pin": "📌 Sohbeti sabitle",
-  "chat_unpin": "📌 Sabitliği kaldır"
+  "chat_unpin": "📌 Sabitliği kaldır",
+  "notif_action_snooze": "Daha sonra yanıtla",
+  "notif_snooze_title": "Mesaj hatırlatıcısı",
+  "notif_snooze_body": "{0} adlı kişiden gelen mesaj için hatırlatıcı",
+  "notif_snooze_toast": "15 dakika sonra hatırlatacağız"
 }

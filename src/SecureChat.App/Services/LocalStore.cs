@@ -1104,6 +1104,32 @@ public sealed class LocalStore
         finally { _lock.Release(); }
     }
 
+    public async Task<IReadOnlyList<ScheduledPrivateMessage>> GetDueScheduledPrivateMessagesAsync(
+        long nowUnixMs,
+        CancellationToken cancellationToken = default)
+    {
+        await _lock.WaitAsync(cancellationToken);
+        try
+        {
+            EnsureInitialized();
+            return _state!.ScheduledPrivateMessages
+                .Where(item => item.SendAtUnixMs <= nowUnixMs)
+                .Select(item => new ScheduledPrivateMessage
+                {
+                    Id = item.Id,
+                    Username = item.Username,
+                    Text = item.Text,
+                    SendAtUnixMs = item.SendAtUnixMs
+                })
+                .OrderBy(item => item.SendAtUnixMs)
+                .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     public async Task RemoveScheduledPrivateMessageAsync(string id)
     {
         await _lock.WaitAsync();

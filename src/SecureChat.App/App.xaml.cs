@@ -186,6 +186,10 @@ public partial class App : Application
         // независимо от того, какие страницы открыты.
         AppServices.Get<SpaceMentionNotifier>();
 
+        // Отложенные сообщения: сброс при запуске и возврате в передний план.
+        _ = ScheduledMessageSender.FlushInBackgroundAsync();
+        AppLifecycle.EnteredForeground += () => _ = ScheduledMessageSender.FlushInBackgroundAsync();
+
         // Блокировка PIN-кодом при сворачивании/возврате в приложение.
         AppLockService.Initialize();
         AppLifecycle.EnteredBackground += () =>
