@@ -19,6 +19,8 @@ jobs:
           python-version: "3.11"
 
       - name: Check localization resources
+        env:
+          PYTHONIOENCODING: utf-8
         run: python tools/check_localization.py
 
       - name: Core tests
