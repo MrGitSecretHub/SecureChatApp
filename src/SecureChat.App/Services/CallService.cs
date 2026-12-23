@@ -40,6 +40,21 @@ public sealed class CallSignalMessage
     public List<CallParticipant>? Members { get; set; }
     public string FromUserId { get; set; } = string.Empty;
     public string FromUsername { get; set; } = string.Empty;
+    [JsonPropertyName("on")]
+    public bool HoldOn { get; set; }
+}
+
+/// <summary>Ожидающий входящий вызов, поступивший во время другого активного звонка.</summary>
+public sealed class CallWaitingInfo
+{
+    public required string CallId { get; init; }
+    public required string FromUserId { get; init; }
+    public required string FromUsername { get; init; }
+    public bool Video { get; init; }
+    public bool IsGroup { get; init; }
+    public string GroupTitle { get; init; } = string.Empty;
+    public string SpaceId { get; init; } = string.Empty;
+    public string? TopicId { get; init; }
 }
 
 /// <summary>
@@ -60,13 +75,21 @@ public sealed class CallService
     private bool _initialized;
     private CallSession? _active;
     private CallPage? _activePage;
+    private CallWaitingInfo? _waiting;
+    private bool _switchingToWaiting;
     private string _pageShownCallId = string.Empty;
     private CancellationTokenSource? _deferredTimeoutCts;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recentIncomingEnded = new(StringComparer.Ordinal);
 
     public CallSession? Active => _active;
 
+    public CallWaitingInfo? Waiting => _waiting;
+
     public event Action<CallSignalMessage>? ActiveCallSignal;
+
+    public event Action<CallWaitingInfo>? CallWaitingReceived;
+
+    public event Action<string>? CallWaitingCleared;
 
     public void Initialize()
     {
@@ -208,6 +231,44 @@ public sealed class CallService
         }
     }
 
+    /// <summary>
+    /// Отправляет сигнал удержания активного звонка: 1:1 — звонящему,
+    /// групповой — каждому известному участнику (как остальная групповая сигнализация).
+    /// </summary>
+    public async Task SendHoldSignalAsync(bool on)
+    {
+        var session = _active;
+        if (session is null)
+        {
+            return;
+        }
+
+        var payload = new
+        {
+            type = "hold",
+            callId = session.CallId,
+            on
+        };
+
+        if (!session.IsGroup)
+        {
+            await SendSignalAsync(session.PeerUserId, payload);
+            return;
+        }
+
+        var targets = session.Invitees.Select(item => item.UserId)
+            .Concat(string.IsNullOrWhiteSpace(session.PeerUserId)
+                ? Array.Empty<string>()
+                : new[] { session.PeerUserId })
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        foreach (var target in targets)
+        {
+            await SendSignalAsync(target, payload);
+        }
+    }
+
     public void EndSession(string callId)
     {
         if (_active is not null && string.Equals(_active.CallId, callId, StringComparison.Ordinal))
@@ -223,6 +284,27 @@ public sealed class CallService
             _deferredTimeoutCts?.Cancel();
             _deferredTimeoutCts?.Dispose();
             _deferredTimeoutCts = null;
+
+            // Если активный звонок завершился, пока висел ожидающий, отказываем
+            // ожидающему звонящему — показывать баннер переключения больше некому.
+            if (!_switchingToWaiting && _waiting is { } stale)
+            {
+                ClearWaitingState(stale.CallId);
+                _ = SendSignalAsync(stale.FromUserId, new
+                {
+                    type = stale.IsGroup ? "groupDecline" : "decline",
+                    callId = stale.CallId
+                });
+                _ = _callLogs.LogMissedAsync(
+                    stale.CallId,
+                    stale.IsGroup ? null : stale.FromUsername,
+                    stale.Video,
+                    stale.IsGroup,
+                    stale.GroupTitle,
+                    stale.IsGroup ? stale.SpaceId : null,
+                    stale.IsGroup ? stale.TopicId : null,
+                    stale.IsGroup ? null : stale.FromUserId);
+            }
         }
     }
 
@@ -464,20 +546,20 @@ public sealed class CallService
                     return;
                 }
 
-                _ = _callLogs.LogMissedAsync(
-                    signal.CallId,
-                    isGroupInvite ? null : fromUsername,
-                    signal.Video,
-                    isGroupInvite,
-                    signal.GroupTitle,
-                    isGroupInvite ? signal.SpaceId : null,
-                    isGroupInvite ? signal.TopicId : null,
-                    isGroupInvite ? null : fromUserId);
-                _ = SendSignalAsync(fromUserId, new
+                // Вместо busy ставим вызов в очередь ожидания и уведомляем звонящего,
+                // что абонент сейчас на другой линии и может принять позже.
+                var info = new CallWaitingInfo
                 {
-                    type = isGroupInvite ? "groupBusy" : "busy",
-                    callId = signal.CallId
-                });
+                    CallId = signal.CallId,
+                    FromUserId = fromUserId,
+                    FromUsername = fromUsername,
+                    Video = signal.Video,
+                    IsGroup = isGroupInvite,
+                    GroupTitle = isGroupInvite ? signal.GroupTitle : string.Empty,
+                    SpaceId = isGroupInvite ? signal.SpaceId : string.Empty,
+                    TopicId = isGroupInvite ? signal.TopicId : null
+                };
+                SetWaiting(info);
                 return;
             }
 
@@ -516,68 +598,7 @@ public sealed class CallService
                 return;
             }
 
-            var session = new CallSession
-            {
-                CallId = signal.CallId,
-                PeerUserId = fromUserId,
-                PeerUsername = isGroupInvite
-                    ? (string.IsNullOrWhiteSpace(signal.GroupTitle) ? fromUsername : signal.GroupTitle)
-                    : fromUsername,
-                IsVideo = signal.Video,
-                IsCaller = false,
-                IsGroup = isGroupInvite,
-                GroupTitle = isGroupInvite ? signal.GroupTitle : string.Empty,
-                SpaceId = isGroupInvite ? signal.SpaceId : string.Empty,
-                TopicId = isGroupInvite ? signal.TopicId : null
-            };
-            _active = session;
-            await _callLogs.BeginIncomingAsync(
-                session.CallId,
-                isGroupInvite ? null : fromUsername,
-                signal.Video,
-                isGroupInvite,
-                signal.GroupTitle,
-                isGroupInvite ? signal.SpaceId : null,
-                isGroupInvite ? signal.TopicId : null,
-                isGroupInvite ? null : fromUserId);
-            if (_active is null ||
-                !string.Equals(_active.CallId, session.CallId, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            // Останавливаем фоновый рингтон/push-уведомление (если звонок
-            // пришёл через ntfy до восстановления связи), чтобы не было
-            // двойного звука при переходе на живой сигналинг.
-            _notifications.CancelIncomingCallNotification(session.CallId);
-
-            if (!AppLifecycle.IsForeground)
-            {
-                var kind = isGroupInvite
-                    ? Loc.T("call_log_kind_group", "Групповой звонок") +
-                      (string.IsNullOrWhiteSpace(signal.GroupTitle) ? string.Empty : " · " + signal.GroupTitle)
-                    : (signal.Video
-                        ? Loc.T("call_log_kind_in_video", "Входящий видеозвонок")
-                        : Loc.T("call_log_kind_in_audio", "Входящий аудиозвонок"));
-                var body = isGroupInvite
-                    ? fromUsername + " · " + kind
-                    : fromUsername + " · " + (signal.Video
-                        ? Loc.T("call_log_video", "Видеозвонок")
-                        : Loc.T("call_log_audio", "Аудиозвонок"));
-                _notifications.ShowIncomingCallNotification(
-                    session.CallId,
-                    Loc.T("call_incoming", "Входящий звонок"),
-                    body,
-                    isGroupInvite ? string.Empty : fromUsername,
-                    signal.Video,
-                    isGroupInvite);
-                MainThread.BeginInvokeOnMainThread(() =>
-                {
-                    try { _sound.StartIncomingCallRingtone(); } catch { }
-                });
-            }
-
-            _ = EnsurePendingIncomingPageAsync();
+            await StartIncomingAsync(signal, fromUserId, fromUsername, isGroupInvite);
             return;
         }
 
@@ -604,6 +625,201 @@ public sealed class CallService
         }
 
         ActiveCallSignal?.Invoke(signal);
+    }
+
+    private async Task StartIncomingAsync(
+        CallSignalMessage signal,
+        string fromUserId,
+        string fromUsername,
+        bool isGroupInvite)
+    {
+        var session = new CallSession
+        {
+            CallId = signal.CallId,
+            PeerUserId = fromUserId,
+            PeerUsername = isGroupInvite
+                ? (string.IsNullOrWhiteSpace(signal.GroupTitle) ? fromUsername : signal.GroupTitle)
+                : fromUsername,
+            IsVideo = signal.Video,
+            IsCaller = false,
+            IsGroup = isGroupInvite,
+            GroupTitle = isGroupInvite ? signal.GroupTitle : string.Empty,
+            SpaceId = isGroupInvite ? signal.SpaceId : string.Empty,
+            TopicId = isGroupInvite ? signal.TopicId : null
+        };
+        _active = session;
+        await _callLogs.BeginIncomingAsync(
+            session.CallId,
+            isGroupInvite ? null : fromUsername,
+            signal.Video,
+            isGroupInvite,
+            signal.GroupTitle,
+            isGroupInvite ? signal.SpaceId : null,
+            isGroupInvite ? signal.TopicId : null,
+            isGroupInvite ? null : fromUserId);
+        if (_active is null ||
+            !string.Equals(_active.CallId, session.CallId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // Останавливаем фоновый рингтон/push-уведомление (если звонок
+        // пришёл через ntfy до восстановления связи), чтобы не было
+        // двойного звука при переходе на живой сигналинг.
+        _notifications.CancelIncomingCallNotification(session.CallId);
+
+        if (!AppLifecycle.IsForeground)
+        {
+            var kind = isGroupInvite
+                ? Loc.T("call_log_kind_group", "Групповой звонок") +
+                  (string.IsNullOrWhiteSpace(signal.GroupTitle) ? string.Empty : " · " + signal.GroupTitle)
+                : (signal.Video
+                    ? Loc.T("call_log_kind_in_video", "Входящий видеозвонок")
+                    : Loc.T("call_log_kind_in_audio", "Входящий аудиозвонок"));
+            var body = isGroupInvite
+                ? fromUsername + " · " + kind
+                : fromUsername + " · " + (signal.Video
+                    ? Loc.T("call_log_video", "Видеозвонок")
+                    : Loc.T("call_log_audio", "Аудиозвонок"));
+            _notifications.ShowIncomingCallNotification(
+                session.CallId,
+                Loc.T("call_incoming", "Входящий звонок"),
+                body,
+                isGroupInvite ? string.Empty : fromUsername,
+                signal.Video,
+                isGroupInvite);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                try { _sound.StartIncomingCallRingtone(); } catch { }
+            });
+        }
+
+        _ = EnsurePendingIncomingPageAsync();
+    }
+
+    private void SetWaiting(CallWaitingInfo info)
+    {
+        if (_waiting is { } previous &&
+            !string.Equals(previous.CallId, info.CallId, StringComparison.Ordinal))
+        {
+            // Пришло новое приглашение: отказываем предыдущему ожидающему звонящему.
+            _ = SendSignalAsync(previous.FromUserId, new
+            {
+                type = previous.IsGroup ? "groupDecline" : "decline",
+                callId = previous.CallId
+            });
+            _ = _callLogs.LogMissedAsync(
+                previous.CallId,
+                previous.IsGroup ? null : previous.FromUsername,
+                previous.Video,
+                previous.IsGroup,
+                previous.GroupTitle,
+                previous.IsGroup ? previous.SpaceId : null,
+                previous.IsGroup ? previous.TopicId : null,
+                previous.IsGroup ? null : previous.FromUserId);
+            CallWaitingCleared?.Invoke(previous.CallId);
+        }
+
+        _waiting = info;
+        _ = SendSignalAsync(info.FromUserId, new
+        {
+            type = "waiting",
+            callId = info.CallId
+        });
+        CallWaitingReceived?.Invoke(info);
+    }
+
+    private void ClearWaitingState(string callId)
+    {
+        if (_waiting is null ||
+            !string.Equals(_waiting.CallId, callId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _waiting = null;
+        CallWaitingCleared?.Invoke(callId);
+    }
+
+    /// <summary>
+    /// Переключение на ожидающий вызов ПУТЁМ ЗАВЕРШЕНИЯ текущего активного вызова.
+    /// Ограничение текущего WebView WebRTC-движка: одновременно может существовать
+    /// только один активный вызов, поэтому настоящие параллельные две линии
+    /// не поддерживаются — текущий вызов завершается (end/groupLeave), после чего
+    /// запускается обычный сценарий входящего вызова для ожидающего приглашения.
+    /// </summary>
+    public async Task AcceptWaitingCallAsync()
+    {
+        var waiting = _waiting;
+        if (waiting is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _switchingToWaiting = true;
+            if (_active is not null)
+            {
+                var currentPage = _activePage;
+                if (currentPage is not null)
+                {
+                    await MainThread.InvokeOnMainThreadAsync(() => currentPage.CloseForSwitchAsync());
+                }
+                else
+                {
+                    EndSession(_active.CallId);
+                }
+            }
+        }
+        finally
+        {
+            _switchingToWaiting = false;
+        }
+
+        ClearWaitingState(waiting.CallId);
+        if (_active is not null)
+        {
+            return;
+        }
+
+        var signal = new CallSignalMessage
+        {
+            Type = waiting.IsGroup ? "groupInvite" : "invite",
+            CallId = waiting.CallId,
+            Video = waiting.Video,
+            GroupTitle = waiting.GroupTitle,
+            SpaceId = waiting.SpaceId,
+            TopicId = waiting.TopicId
+        };
+        await MainThread.InvokeOnMainThreadAsync(() =>
+            StartIncomingAsync(signal, waiting.FromUserId, waiting.FromUsername, waiting.IsGroup));
+    }
+
+    /// <summary>Отклоняет ожидающий входящий вызов, не затрагивая активный.</summary>
+    public async Task DeclineWaitingCallAsync()
+    {
+        var waiting = _waiting;
+        if (waiting is null)
+        {
+            return;
+        }
+
+        ClearWaitingState(waiting.CallId);
+        _ = _callLogs.LogMissedAsync(
+            waiting.CallId,
+            waiting.IsGroup ? null : waiting.FromUsername,
+            waiting.Video,
+            waiting.IsGroup,
+            waiting.GroupTitle,
+            waiting.IsGroup ? waiting.SpaceId : null,
+            waiting.IsGroup ? waiting.TopicId : null,
+            waiting.IsGroup ? null : waiting.FromUserId);
+        await SendSignalAsync(waiting.FromUserId, new
+        {
+            type = waiting.IsGroup ? "groupDecline" : "decline",
+            callId = waiting.CallId
+        });
     }
 
     private async Task CleanupRemoteEndedIncomingAsync(CallSession session)
