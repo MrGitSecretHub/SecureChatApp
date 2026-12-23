@@ -331,7 +331,8 @@ public sealed class StoryService
                 .Select(item => item.Trim().TrimStart('@'))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             recipients = recipients
-                .Where(item => !excluded.Contains(item.Username))
+                .Where(item => !excluded.Contains(item.Username) &&
+                               (string.IsNullOrWhiteSpace(item.Tag) || !excluded.Contains(item.Tag!)))
                 .ToList();
         }
 

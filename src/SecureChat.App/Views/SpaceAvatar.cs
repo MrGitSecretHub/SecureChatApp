@@ -25,6 +25,15 @@ public static class SpaceAvatar
         _ => "👥"
     };
 
+    /// <summary>Векторная иконка типа пространства для тёмных аватаров.</summary>
+    public static string IconSourceFor(string type) => type switch
+    {
+        "channel" => "icon_megaphone_light.png",
+        "forum" => "icon_threads_light.png",
+        "community" => "icon_globe_light.png",
+        _ => "icon_group_light.png"
+    };
+
     public static string LetterFor(string name) =>
         string.IsNullOrWhiteSpace(name) ? "?" : name[..1].ToUpperInvariant();
 }

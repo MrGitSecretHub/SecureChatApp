@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentView xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="SecureChat.App.Views.PinPadView">
+    <ContentView.Resources>
+        <Style x:Key="PinKey" TargetType="Button">
+            <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+            <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
+            <Setter Property="FontSize" Value="24" />
+            <Setter Property="FontAttributes" Value="Bold" />
+            <Setter Property="CornerRadius" Value="28" />
+            <Setter Property="HeightRequest" Value="54" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderWidth" Value="0" />
+        </Style>
+    </ContentView.Resources>
+
+    <Grid x:Name="KeysGrid"
+          ColumnDefinitions="*,*,*"
+          RowDefinitions="Auto,Auto,Auto,Auto"
+          ColumnSpacing="10"
+          RowSpacing="8"
+          MaximumWidthRequest="280"
+          HorizontalOptions="Center">
+        <Button Grid.Row="0" Grid.Column="0" Text="1" CommandParameter="1" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+        <Button Grid.Row="0" Grid.Column="1" Text="2" CommandParameter="2" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+        <Button Grid.Row="0" Grid.Column="2" Text="3" CommandParameter="3" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+
+        <Button Grid.Row="1" Grid.Column="0" Text="4" CommandParameter="4" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+        <Button Grid.Row="1" Grid.Column="1" Text="5" CommandParameter="5" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+        <Button Grid.Row="1" Grid.Column="2" Text="6" CommandParameter="6" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+
+        <Button Grid.Row="2" Grid.Column="0" Text="7" CommandParameter="7" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+        <Button Grid.Row="2" Grid.Column="1" Text="8" CommandParameter="8" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+        <Button Grid.Row="2" Grid.Column="2" Text="9" CommandParameter="9" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+
+        <Button Grid.Row="3" Grid.Column="1" Text="0" CommandParameter="0" Style="{StaticResource PinKey}" Clicked="OnDigitClicked" />
+        <Button Grid.Row="3" Grid.Column="2" Text="⌫" Style="{StaticResource PinKey}" Clicked="OnBackspaceClicked" />
+    </Grid>
+</ContentView>

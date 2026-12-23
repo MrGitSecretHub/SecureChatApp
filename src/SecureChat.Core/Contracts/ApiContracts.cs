@@ -3,33 +3,17 @@ namespace SecureChat.Core.Contracts;
 public sealed class RegisterRequest
 {
     public required string Username { get; set; }
-    public string? Email { get; set; }
-    public string? EmailCode { get; set; }
     public required string AuthSecret { get; set; }
     public required string EncryptionPublicKey { get; set; }
     public required string SigningPublicKey { get; set; }
+    public DeviceInfoDto? Device { get; set; }
 }
 
 public sealed class LoginRequest
 {
     public required string Username { get; set; }
     public required string AuthSecret { get; set; }
-    public string? EmailCode { get; set; }
-}
-
-/// <summary>Запрос одноразового кода: purpose = register | login | reset.</summary>
-public sealed class EmailCodeRequest
-{
-    public required string Email { get; set; }
-    public required string Purpose { get; set; }
-}
-
-/// <summary>Сброс пароля по коду из письма.</summary>
-public sealed class ResetPasswordRequest
-{
-    public required string Email { get; set; }
-    public required string Code { get; set; }
-    public required string NewAuthSecret { get; set; }
+    public DeviceInfoDto? Device { get; set; }
 }
 
 /// <summary>Смена пароля аккаунта: текущий и новый auth-secret.</summary>
@@ -49,12 +33,29 @@ public sealed class AuthResponse
 {
     public required string Token { get; set; }
     public required UserProfileDto User { get; set; }
+
+    /// <summary>
+    /// Резервный код восстановления. Приходит только при регистрации:
+    /// сохраните его, без него сброс пароля невозможен.
+    /// </summary>
+    public string? RecoveryCode { get; set; }
+
+    /// <summary>Идентификатор созданной серверной сессии (для управления устройствами).</summary>
+    public string? SessionId { get; set; }
 }
 
 public sealed class UserProfileDto
 {
     public required string Id { get; set; }
     public required string Username { get; set; }
+
+    /// <summary>
+    /// Публичный уникальный тег (@username) для упоминаний и поиска.
+    /// Меняется в настройках; логин <see cref="Username"/> остаётся ключом аккаунта.
+    /// Пусто/отсутствует — используется <see cref="Username"/>.
+    /// </summary>
+    public string? Tag { get; set; }
+
     public required string EncryptionPublicKey { get; set; }
     public required string SigningPublicKey { get; set; }
     public required string Fingerprint { get; set; }
@@ -92,12 +93,23 @@ public sealed class UserProfileDto
 public sealed class UpdateProfileRequest
 {
     public string? Nickname { get; set; }
+
+    /// <summary>Новый публичный тег (@username); null — не менять.</summary>
+    public string? Tag { get; set; }
+
     public string? Bio { get; set; }
     public string? AvatarBase64 { get; set; }
     public string? StatusMessage { get; set; }
     public string? CoverBase64 { get; set; }
     public string? StatusText { get; set; }
     public long? StatusExpiresAtUnixMs { get; set; }
+}
+
+public sealed class AvatarHistoryEntryDto
+{
+    public string Id { get; set; } = string.Empty;
+    public string Base64 { get; set; } = string.Empty;
+    public long CreatedAtUnixMs { get; set; }
 }
 
 public sealed class ApiError

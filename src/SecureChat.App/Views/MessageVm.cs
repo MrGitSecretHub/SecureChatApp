@@ -18,29 +18,12 @@ public sealed class MessageVm : INotifyPropertyChanged
         "#5865F2", "#3BA55D", "#FAA81A", "#ED4245", "#EB459E", "#0088CC", "#8B5CF6"
     };
 
-    // Кэш аватаров: одинаковый base64 конвертируется в ImageSource один раз
-    // на все сообщения пользователя, а не для каждого сообщения отдельно.
-    private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
-
-    private static readonly JsonSerializerOptions PollJsonOptions = new()
-    {
-        PropertyNameCaseInsensitive = true
-    };
-
-    private static ImageSource? GetCachedAvatarImage(string base64)
-    {
-        try
-        {
-            return AvatarImageCache.GetOrAdd(base64, static b =>
-            {
-                var bytes = Convert.FromBase64String(b);
-                return ImageSource.FromStream(() => new MemoryStream(bytes));
-            });
-        }
-        catch { return null; }
-    }
+    // Общий bounded LRU-кэш аватаров (см. AvatarImageCache).
+    private static ImageSource? GetCachedAvatarImage(string base64) =>
+        AvatarImageCache.Get(base64);
 
     private string _text = string.Empty;
+    private string _caption = string.Empty;
     private FormattedString? _textFormatted;
     private string _fileName = string.Empty;
     private byte[]? _gifBytes;
@@ -55,6 +38,8 @@ public sealed class MessageVm : INotifyPropertyChanged
     private double _playbackProgress;
     private double _playbackPositionSeconds;
     private double _playbackDurationSeconds;
+    private bool _showRemainingTime;
+    private string _voiceTranscript = string.Empty;
     private bool _isDraft;
     private string? _replyToText;
     private string _deliveryStatus = string.Empty;
@@ -67,6 +52,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     private string _dateLabel = string.Empty;
     private bool _showAvatar;
     private ImageSource? _imageSource;
+    private ImageSource? _thumbnailSource;
     private string? _username;
     private bool _isArchived;
     private readonly List<string> _urls = new();
@@ -79,8 +65,7 @@ public sealed class MessageVm : INotifyPropertyChanged
         IsMine = message.IsMine;
         SentAtUnixMs = message.SentAtUnixMs;
         IsOnce = message.IsOnce;
-        var pollData = TryParsePoll(message.Text, strict: Kind == MessageKinds.Poll)
-            ?? TryParsePoll(message.Text, strict: false);
+        var pollData = PollLogic.ParsePoll(message.Text);
         if (Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
         {
             var preview = message.Text is { Length: > 0 } raw
@@ -89,117 +74,23 @@ public sealed class MessageVm : INotifyPropertyChanged
             CrashLog.Step(
                 $"POLL id={message.Id} len={message.Text?.Length ?? 0} parsed={pollData is not null} text={preview}");
         }
-        if (pollData is not null && pollData.Options.Count > 0)
+        if (pollData is not null && pollData.Options is { Count: > 0 })
         {
-            Poll = new PollVm(pollData.Id, pollData.Question, pollData.Options,
-                index => PollVoteRequested?.Invoke(this, index));
+            // Автор опроса: у своих — текущий пользователь, у чужих — отправитель.
+            var pollCreator = message.IsMine
+                ? ownName
+                : !string.IsNullOrWhiteSpace(message.SenderUsername)
+                    ? message.SenderUsername
+                    : peerName;
+            Poll = new PollVm(pollData,
+                indexes => PollVoteRequested?.Invoke(this, indexes), pollCreator,
+                canSeeVoters: message.IsMine);
         }
         Update(message, ownName, peerName, peerAvatar);
-    }
-
-    /// <summary>Разбор опроса: поддерживает обычный, вложенный и экранированный JSON.</summary>
-    private static PollData? TryParsePoll(string? text, bool strict)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-
-        var candidate = UnwrapPollJson(text);
-        if (!candidate.Contains("\"Question\"", StringComparison.OrdinalIgnoreCase) ||
-            !candidate.Contains("\"Options\"", StringComparison.OrdinalIgnoreCase))
+        if (IsVoice && message.MediaDurationMs > 0)
         {
-            return null;
+            UpdatePlayback(0, message.MediaDurationMs / 1000.0);
         }
-
-        try
-        {
-            var data = JsonSerializer.Deserialize<PollData>(candidate, PollJsonOptions);
-            if (data is not null && !string.IsNullOrWhiteSpace(data.Question) &&
-                data.Options.Count > 0)
-            {
-                return data;
-            }
-        }
-        catch (JsonException) { }
-
-        // Ручной разбор: варианты могут быть строками или объектами { text: ... }.
-        try
-        {
-            using var doc = JsonDocument.Parse(candidate);
-            var root = doc.RootElement;
-            if (root.ValueKind == JsonValueKind.String)
-            {
-                return TryParsePoll(root.GetString(), strict);
-            }
-            if (root.ValueKind != JsonValueKind.Object) return null;
-
-            var question = GetPollString(root, "Question", "question");
-            if (string.IsNullOrWhiteSpace(question)) return null;
-
-            var options = new List<string>();
-            if (TryGetPollProperty(root, "Options", "options", out var array) &&
-                array.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in array.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String)
-                    {
-                        var value = item.GetString();
-                        if (!string.IsNullOrWhiteSpace(value)) options.Add(value);
-                    }
-                    else if (item.ValueKind == JsonValueKind.Object)
-                    {
-                        var value = GetPollString(item, "Text", "text", "Option", "option");
-                        if (!string.IsNullOrWhiteSpace(value)) options.Add(value);
-                    }
-                }
-            }
-
-            if (options.Count == 0) return null;
-            return new PollData
-            {
-                Id = GetPollString(root, "Id", "id") ?? Guid.NewGuid().ToString("N"),
-                Question = question,
-                Options = options
-            };
-        }
-        catch (JsonException) { return null; }
-    }
-
-    private static string UnwrapPollJson(string text)
-    {
-        var candidate = text.Trim();
-        // Двойная сериализация: строка содержит JSON как строку.
-        for (var i = 0; i < 2 && candidate.Length > 1 &&
-                        candidate[0] == '"' && candidate[^1] == '"'; i++)
-        {
-            try
-            {
-                var decoded = JsonSerializer.Deserialize<string>(candidate);
-                if (string.IsNullOrWhiteSpace(decoded)) break;
-                candidate = decoded.Trim();
-            }
-            catch (JsonException) { break; }
-        }
-
-        // Отрезаем возможный префикс/суффикс вокруг JSON-объекта.
-        var start = candidate.IndexOf('{');
-        var end = candidate.LastIndexOf('}');
-        return start >= 0 && end > start ? candidate[start..(end + 1)] : candidate;
-    }
-
-    private static bool TryGetPollProperty(JsonElement element, string first, string second, out JsonElement value) =>
-        element.TryGetProperty(first, out value) || element.TryGetProperty(second, out value);
-
-    private static string? GetPollString(JsonElement element, params string[] names)
-    {
-        foreach (var name in names)
-        {
-            if (element.TryGetProperty(name, out var value) &&
-                value.ValueKind == JsonValueKind.String)
-            {
-                return value.GetString();
-            }
-        }
-        return null;
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -212,8 +103,8 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     /// <summary>Нажали на ссылку в тексте: второй аргумент — адрес для открытия.</summary>
     public event Action<MessageVm, string>? LinkTapped;
-    /// <summary>Голос за вариант опроса: второй аргумент — индекс варианта.</summary>
-    public event Action<MessageVm, int>? PollVoteRequested;
+    /// <summary>Голос за варианты опроса: второй аргумент — выбранные индексы вариантов.</summary>
+    public event Action<MessageVm, IReadOnlyList<int>>? PollVoteRequested;
 
     /// <summary>Опрос в этом сообщении (Kind=Poll).</summary>
     public PollVm? Poll { get; private set; }
@@ -229,6 +120,7 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public bool IsImage => Kind == MessageKinds.Image;
     public bool IsFile => Kind == MessageKinds.File;
+    public bool ShowFileCard => IsFile && !IsVideoFile;
     public bool IsVoice => Kind == MessageKinds.Voice;
     public bool IsVideoCircle => Kind == MessageKinds.VideoCircle;
 
@@ -254,6 +146,14 @@ public sealed class MessageVm : INotifyPropertyChanged
     public bool ShowVideoFallback => IsVideoOversize;
 
     public bool IsVideoPending => IsVideoMedia && !IsVideoOversize && VideoBytes is null;
+
+    /// <summary>Карточка видео с превью первого кадра, пока встроенный плеер не готов.</summary>
+    public bool ShowVideoCard => IsVideoFile && !IsVideoReady;
+    public ImageSource? VideoThumbnailSource => IsViewOnceHidden ? null : _thumbnailSource;
+    public bool HasVideoThumbnail => IsVideoFile && !IsViewOnceHidden && _thumbnailSource is not null;
+    public bool ShowVideoAction => ShowVideoCard && !IsMediaDownloading;
+    public bool ShowVideoPlayIcon => ShowVideoCard && !IsMediaDownloading;
+    public string VideoActionText => ActionButtonText;
 
     /// <summary>Иконка вложения по виду: фото, видео, голосовое, кружок, аудио, документ.</summary>
     public string MediaIcon => Kind switch
@@ -301,6 +201,46 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     /// <summary>Продолжение альбома — скрыто, фото показано в первом вложении.</summary>
     public bool IsAlbumTail => IsAlbum && AlbumIndex > 0;
+
+    /// <summary>Локальная служебная запись о звонке (Kind = call).</summary>
+    public bool IsCall => Kind == MessageKinds.Call;
+
+    /// <summary>Обычный пузырь сообщения (скрыт для записей о звонках).</summary>
+    public bool ShowMessageRow => !IsCall && !IsAlbumTail;
+
+    public string CallIcon { get; private set; } = "📞";
+    public string CallIconSource { get; private set; } = "icon_phone_accent.png";
+    public string CallTitle { get; private set; } = string.Empty;
+    public string CallSubtitle { get; private set; } = string.Empty;
+
+    private void ApplyCallLog(string raw)
+    {
+        CallLogData? data = null;
+        try
+        {
+            data = JsonSerializer.Deserialize<CallLogData>(
+                raw,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (JsonException)
+        {
+            // Повреждённая запись — покажем нейтральную плашку.
+        }
+
+        var display = CallLogText.Describe(data);
+        CallIcon = display.Icon;
+        CallIconSource = data?.Group == true
+            ? "icon_group_accent.png"
+            : data?.Video == true
+                ? "icon_video_accent.png"
+                : "icon_phone_accent.png";
+        CallTitle = display.Title;
+        CallSubtitle = display.Subtitle;
+        Notify(nameof(CallIcon));
+        Notify(nameof(CallIconSource));
+        Notify(nameof(CallTitle));
+        Notify(nameof(CallSubtitle));
+    }
 
     /// <summary>Превью фото альбома (до четырёх).</summary>
     public ObservableCollection<ImageSource> AlbumImages { get; } = new();
@@ -355,13 +295,14 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(AlbumLabel));
         Notify(nameof(AlbumCountLabel));
         Notify(nameof(ShowSingleImage));
+        Notify(nameof(ShowMediaCaption));
     }
 
     /// <summary>Идёт загрузка вложения (фото, видео или файла).</summary>
     public bool IsMediaDownloading { get; private set; }
 
     /// <summary>Показывать простую надпись «Загрузка…» (когда прогресса ещё нет).</summary>
-    public bool ShowMediaDownloadText => !IsMediaDownloading;
+    public bool ShowMediaDownloadText => !IsMediaDownloading && !IsViewOnceHidden;
 
     /// <summary>Прогресс загрузки вложения: 0..1.</summary>
     public double MediaProgress { get; private set; }
@@ -392,6 +333,8 @@ public sealed class MessageVm : INotifyPropertyChanged
             Notify(nameof(ShowMediaDownloadText));
             Notify(nameof(MediaProgress));
             Notify(nameof(MediaProgressText));
+            Notify(nameof(ShowVideoAction));
+            Notify(nameof(ShowVideoPlayIcon));
             return;
         }
 
@@ -403,6 +346,8 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(ShowMediaDownloadText));
         Notify(nameof(MediaProgress));
         Notify(nameof(MediaProgressText));
+        Notify(nameof(ShowVideoAction));
+        Notify(nameof(ShowVideoPlayIcon));
     }
 
     /// <summary>Длительность видео из mp4-заголовка, «ММ:СС»; пусто — неизвестна.</summary>
@@ -425,6 +370,9 @@ public sealed class MessageVm : INotifyPropertyChanged
         Notify(nameof(VideoBytes));
         Notify(nameof(IsVideoReady));
         Notify(nameof(IsVideoPending));
+        Notify(nameof(ShowVideoCard));
+        Notify(nameof(ShowVideoAction));
+        Notify(nameof(ShowVideoPlayIcon));
         Notify(nameof(VideoDurationText));
         Notify(nameof(HasVideoDuration));
     }
@@ -487,6 +435,18 @@ public sealed class MessageVm : INotifyPropertyChanged
     public bool ShowText => Kind == MessageKinds.Text && Poll is null;
     public bool CanOpenFile => IsFile;
 
+    /// <summary>Неотправленное сообщение можно повторно отправить тем же ID.</summary>
+    public bool CanRetry => IsMine &&
+        _deliveryStatus is "Ошибка" or "Не отправлено" or "В очереди";
+
+    public bool ShowRetryButton => CanRetry;
+
+    public string Caption => _caption;
+
+    /// <summary>Подпись к медиа (фото, видео, файл, кружок и т.п.) под вложением.</summary>
+    public bool ShowMediaCaption =>
+        !IsViewOnceHidden && !ShowText && !IsSticker && !IsAlbumTail && !string.IsNullOrWhiteSpace(_caption);
+
     public string Text
     {
         get => _text;
@@ -514,6 +474,7 @@ public sealed class MessageVm : INotifyPropertyChanged
                 Notify(nameof(HasTranslation));
                 Notify(nameof(ShowTranslated));
                 Notify(nameof(ShowOriginalText));
+                Notify(nameof(ShowTranslationToggle));
             }
         }
     }
@@ -522,7 +483,8 @@ public sealed class MessageVm : INotifyPropertyChanged
         !string.IsNullOrWhiteSpace(_translatedText) &&
         !string.Equals(_translatedText, _text, StringComparison.Ordinal);
 
-    public bool ShowTranslated => HasTranslation && !_showOriginal;
+    public bool ShowTranslated => HasTranslation && !_showOriginal && !IsViewOnceTextHidden;
+    public bool ShowTranslationToggle => HasTranslation && !IsViewOnceTextHidden;
     public bool ShowOriginalText => HasTranslation && _showOriginal;
 
     public string TranslationToggleText => _showOriginal
@@ -555,10 +517,10 @@ public sealed class MessageVm : INotifyPropertyChanged
     public FormattedString? TextFormatted => _textFormatted;
 
     /// <summary>Показывать простой текст — когда стилизовать нечего.</summary>
-    public bool ShowPlainText => ShowText && _textFormatted is null && !ShowTranslated;
+    public bool ShowPlainText => ShowText && !IsViewOnceTextHidden && _textFormatted is null && !ShowTranslated;
 
     /// <summary>Показывать текст с подсветкой ссылок и упоминаний.</summary>
-    public bool ShowRichText => ShowText && _textFormatted is not null && !ShowTranslated;
+    public bool ShowRichText => ShowText && !IsViewOnceTextHidden && _textFormatted is not null && !ShowTranslated;
 
     /// <summary>
     /// Кликабельный текст личного чата: ссылки (URL, домены без схемы, e-mail,
@@ -748,6 +710,10 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>GIF-изображение — показывается бейдж и анимация.</summary>
     public bool IsGif => _contentType.StartsWith("image/gif", StringComparison.OrdinalIgnoreCase);
 
+    public int MediaWidth { get; private set; }
+    public int MediaHeight { get; private set; }
+    public long MediaDurationMs { get; private set; }
+
     public long MediaSize
     {
         get => _mediaSize;
@@ -769,9 +735,14 @@ public sealed class MessageVm : INotifyPropertyChanged
             {
                 Notify(nameof(IsFilePending));
                 Notify(nameof(ActionButtonText));
+                Notify(nameof(VideoActionText));
+                Notify(nameof(ShowVideoAction));
+                Notify(nameof(CanOpenFile));
             }
         }
     }
+
+    public void SetMediaDownloaded(bool value) => MediaDownloaded = value;
 
     public bool IsPinned
     {
@@ -795,6 +766,21 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     /// <summary>Одноразовое сообщение: исчезает после просмотра получателем.</summary>
     public bool IsOnce { get; set; }
+
+    /// <summary>Полученное одноразовое вложение: содержимое скрыто до нажатия «Открыть».</summary>
+    public bool IsViewOnceHidden => IsOnce && !IsMine;
+
+    /// <summary>Полученное одноразовое текстовое сообщение скрыто до открытия.</summary>
+    public bool IsViewOnceTextHidden => IsViewOnceHidden && Kind == MessageKinds.Text && Poll is null;
+
+    /// <summary>Верхняя метка «один раз» не дублируется у скрытого текста.</summary>
+    public bool ShowViewOnceBanner => IsOnce && !IsViewOnceTextHidden;
+
+    /// <summary>В защищённом чате копирование и пересылка отключены.</summary>
+    public bool CanShare { get; set; } = true;
+
+    public bool IsViewOnceImagePending => IsViewOnceHidden && IsImage;
+
 
     public bool IsForwarded
     {
@@ -848,7 +834,29 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Полная длительность записи. 0, пока длительность неизвестна.</summary>
     public double PlaybackDurationSeconds => _playbackDurationSeconds;
 
-    public string PlaybackTimeText => FormatPlaybackTime(_playbackPositionSeconds);
+    public string PlaybackTimeText => _showRemainingTime && _playbackDurationSeconds > 0
+        ? "-" + FormatPlaybackTime(Math.Max(0, _playbackDurationSeconds - _playbackPositionSeconds))
+        : FormatPlaybackTime(_playbackPositionSeconds);
+
+    public void TogglePlaybackTimeMode()
+    {
+        _showRemainingTime = !_showRemainingTime;
+        Notify(nameof(PlaybackTimeText));
+    }
+
+    public string VoiceTranscript
+    {
+        get => _voiceTranscript;
+        private set => Set(ref _voiceTranscript, value);
+    }
+
+    public bool HasVoiceTranscript => !string.IsNullOrWhiteSpace(_voiceTranscript);
+
+    public void SetVoiceTranscript(string text)
+    {
+        VoiceTranscript = text?.Trim() ?? string.Empty;
+        Notify(nameof(HasVoiceTranscript));
+    }
 
     public string PlaybackDurationText =>
         _playbackDurationSeconds > 0 ? FormatPlaybackTime(_playbackDurationSeconds) : string.Empty;
@@ -857,6 +865,15 @@ public sealed class MessageVm : INotifyPropertyChanged
     public string PlaybackTimerText => _playbackDurationSeconds > 0
         ? $"{PlaybackTimeText} / {PlaybackDurationText}"
         : PlaybackTimeText;
+
+    /// <summary>Текущая скорость воспроизведения: 1× / 1.5× / 2×.</summary>
+    public string PlaybackSpeedText { get; private set; } = VoicePlaybackSpeed.Label;
+
+    public void UpdatePlaybackSpeed()
+    {
+        PlaybackSpeedText = VoicePlaybackSpeed.Label;
+        Notify(nameof(PlaybackSpeedText));
+    }
 
     /// <summary>Обновляет позицию и длительность реального аудиоплеера (в секундах).</summary>
     public void UpdatePlayback(double positionSeconds, double durationSeconds)
@@ -961,6 +978,8 @@ public sealed class MessageVm : INotifyPropertyChanged
             if (Set(ref _deliveryStatus, value))
             {
                 Notify(nameof(DeliveryColor));
+                Notify(nameof(CanRetry));
+                Notify(nameof(ShowRetryButton));
             }
         }
     }
@@ -1026,6 +1045,13 @@ public sealed class MessageVm : INotifyPropertyChanged
         set => Set(ref _isSelected, value);
     }
 
+    /// <summary>
+    /// Один раз анимировать появление пузыря. Выставляется только для
+    /// нового живого сообщения; при загрузке истории и переиспользовании
+    /// контейнера остаётся false.
+    /// </summary>
+    public bool PlayAppearMotion { get; set; }
+
     public bool MatchesSearch
     {
         // Голоса — внутренние данные опроса, в ленте не показываются.
@@ -1052,7 +1078,8 @@ public sealed class MessageVm : INotifyPropertyChanged
     }
 
     /// <summary>Аватар и имя отправителя внутри пузыря (входящие сообщения).</summary>
-    public bool ShowSenderInfo => !IsMine;
+    /// <summary>В личном чате имя отправителя над каждым пузырём — лишний шум.</summary>
+    public bool ShowSenderInfo => false;
 
     /// <summary>Радиус аватара из настроек оформления.</summary>
     public float AvatarCornerRadius
@@ -1073,27 +1100,68 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public ImageSource? ImageSource => _imageSource;
 
-    public bool IsImageReady => IsImage && _imageSource is not null;
-    public bool IsImagePending => IsImage && _imageSource is null;
+    /// <summary>Что показывать в ленте: полное изображение или лёгкое превью.</summary>
+    public ImageSource? DisplayImageSource => IsViewOnceHidden
+        ? null
+        : _imageSource ?? _thumbnailSource;
+
+    /// <summary>Лёгкое превью из E2E-конверта — доступно без скачивания полного файла.</summary>
+    public ImageSource? ThumbnailSource => IsViewOnceHidden ? null : _thumbnailSource;
+    public bool HasThumbnail => !IsViewOnceHidden && _thumbnailSource is not null;
+
+    public bool IsImageReady => IsImage && !IsViewOnceHidden && (_imageSource ?? _thumbnailSource) is not null;
+    public bool IsImagePending => IsImage && (!IsViewOnceHidden || (_imageSource ?? _thumbnailSource) is null);
+    public bool IsImagePendingNormal => IsImagePending && !IsViewOnceHidden;
     public bool IsFilePending => IsFile && !_mediaDownloaded;
-    public string ActionButtonText => _mediaDownloaded ? "Открыть" : "Загрузить";
+    public string ActionButtonText => _mediaDownloaded || IsViewOnceHidden ? "Открыть" : "Загрузить";
     public string FileSizeText => FormatSize(_mediaSize);
 
     public ObservableCollection<ReactionChipVm> ReactionChips { get; } = new();
     public bool HasReactions => ReactionChips.Count > 0;
 
-    public Color MetaColor => Res("TextMuted");
+    /// <summary>Светлый ли фон своего пузыря: от этого зависит цвет метаданных.</summary>
+    private bool MineBubbleIsLight
+    {
+        get
+        {
+            var background = Res("MessageMe");
+            var luminance = 0.299 * background.Red +
+                            0.587 * background.Green +
+                            0.114 * background.Blue;
+            return luminance > 0.6;
+        }
+    }
+
+    public Color MetaColor => IsMine
+        ? MineBubbleIsLight
+            ? Colors.Black.WithAlpha(0.55f)
+            : Colors.White.WithAlpha(0.8f)
+        : Res("TextMuted");
 
     public Color DeliveryColor => DeliveryStatus switch
     {
-        "Доставлено" => Res("Success"),
-        "Прочитано" => Res("Accent"),
-        "Отправлено" => Res("TextMuted"),
-        "Отправка" => Res("TextMuted"),
+        "Доставлено" => IsMine
+            ? MineBubbleIsLight ? Res("Success") : Colors.White.WithAlpha(0.85f)
+            : Res("Success"),
+        "Прочитано" => IsMine
+            ? MineBubbleIsLight ? Res("Accent") : Colors.White
+            : Res("Accent"),
+        "Отправлено" or "Отправка" => IsMine
+            ? MineBubbleIsLight ? Res("TextMuted") : Colors.White.WithAlpha(0.7f)
+            : Res("TextMuted"),
         "В очереди" => Res("Warning"),
         "Ошибка" or "Не отправлено" => Res("Danger"),
-        _ => Res("TextDisabled")
+        _ => IsMine
+            ? MineBubbleIsLight ? Res("TextDisabled") : Colors.White.WithAlpha(0.6f)
+            : Res("TextDisabled")
     };
+
+    /// <summary>Фон вложенных карточек внутри пузыря: полупрозрачный слой под тему.</summary>
+    public Color InnerSurfaceColor => IsMine
+        ? MineBubbleIsLight
+            ? Colors.Black.WithAlpha(0.06f)
+            : Colors.White.WithAlpha(0.15f)
+        : Res("SurfaceAlt");
 
     public Style TextStyle => StyleRes(IsMine ? "MessageTextMe" : "MessageTextThem");
     public Style BubbleStyle => StyleRes(IsMine ? "MessageBubbleMe" : "MessageBubbleThem");
@@ -1105,21 +1173,64 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public string PinnedAuthorText => IsMine ? Loc.T("rs_028", "Вы") : _senderDisplay;
 
+    /// <summary>Миниатюра для панели закреплённого сообщения.</summary>
+    public ImageSource? PinnedPreviewSource => IsViewOnceHidden ? null : (_thumbnailSource ?? _imageSource);
+    public bool HasPinnedPreview => PinnedPreviewSource is not null;
+    public bool HasPinnedIcon => !HasPinnedPreview;
+    public string MediaIconSource => IsImage
+        ? "icon_image_light.png"
+        : IsVideoMedia
+            ? "icon_video_light.png"
+            : IsVoice || ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
+                ? "icon_mic_light.png"
+                : "icon_file_light.png";
+
+    public string PinnedIconSource => MediaIconSource;
+    public string PinnedPreviewText =>
+        !string.IsNullOrWhiteSpace(DisplayText) ? DisplayText : MediaTypeText;
+
     public void SetImage(ImageSource? source)
     {
+        if (IsViewOnceHidden)
+        {
+            return;
+        }
+
         if (Set(ref _imageSource, source, nameof(ImageSource)))
         {
+            Notify(nameof(DisplayImageSource));
             Notify(nameof(IsImageReady));
             Notify(nameof(IsImagePending));
         }
     }
 
-    /// <summary>Освобождает картинку, ушедшую далеко за пределы экрана.</summary>
+    /// <summary>Освобождает полную картинку; лёгкое превью оставляем.</summary>
     public void ReleaseImage()
     {
         if (!IsStaticImage || IsAlbum || _imageSource is null) return;
         _gifBytes = null;
         SetImage(null);
+    }
+
+    public void SetThumbnailBytes(byte[] bytes)
+    {
+        if (IsViewOnceHidden)
+        {
+            return;
+        }
+
+        if (Set(ref _thumbnailSource,
+                SafeImageSource.FromStream(() => new MemoryStream(bytes)),
+                nameof(ThumbnailSource)))
+        {
+            Notify(nameof(HasThumbnail));
+            Notify(nameof(DisplayImageSource));
+            Notify(nameof(IsImageReady));
+            Notify(nameof(IsImagePending));
+            Notify(nameof(VideoThumbnailSource));
+            Notify(nameof(HasVideoThumbnail));
+            Notify(nameof(ShowVideoCard));
+        }
     }
 
     /// <summary>Байты расшифрованного GIF (заполняются после скачивания).</summary>
@@ -1139,7 +1250,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     /// <summary>Картинка по байтам: ImageSource + хранение GIF-байтов для GifWebView.</summary>
     public void SetImageBytes(byte[] bytes)
     {
-        SetImage(ImageSource.FromStream(() => new MemoryStream(bytes)));
+        SetImage(SafeImageSource.FromStream(() => new MemoryStream(bytes)));
         if (IsAnimatedGif)
         {
             _gifBytes = bytes;
@@ -1180,11 +1291,35 @@ public sealed class MessageVm : INotifyPropertyChanged
 
     public void Update(StoredMessage message, string ownName, string peerName, string? peerAvatar = null)
     {
-        Text = message.Text;
+        if (IsCall)
+        {
+            ApplyCallLog(message.Text);
+            Text = string.Empty;
+        }
+        else
+        {
+            Text = message.Text;
+        }
+
+        var caption = message.Caption ?? string.Empty;
+        if (!string.Equals(_caption, caption, StringComparison.Ordinal))
+        {
+            _caption = caption;
+            Notify(nameof(Caption));
+            Notify(nameof(ShowMediaCaption));
+        }
         FileName = message.FileName;
         ContentType = message.ContentType;
         MediaSize = message.MediaSize;
+        MediaWidth = message.MediaWidth;
+        MediaHeight = message.MediaHeight;
+        MediaDurationMs = message.MediaDurationMs;
         MediaDownloaded = message.MediaDownloaded;
+        if (!string.IsNullOrWhiteSpace(message.ThumbnailBase64) && _thumbnailSource is null)
+        {
+            try { SetThumbnailBytes(Convert.FromBase64String(message.ThumbnailBase64)); }
+            catch { }
+        }
         IsPinned = message.IsPinned;
         IsBookmarked = message.IsBookmarked;
         IsEdited = message.IsEdited;

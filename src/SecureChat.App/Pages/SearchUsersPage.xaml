@@ -5,25 +5,40 @@
              xmlns:pages="clr-namespace:SecureChat.App.Pages"
              x:Class="SecureChat.App.Pages.SearchUsersPage"
              Title="{DynamicResource s_ui_122}">
-    <Grid Padding="16" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+    <Grid Padding="12,10,12,8" RowDefinitions="Auto,Auto,*" RowSpacing="10">
 
         <!-- Шапка -->
-        <VerticalStackLayout Spacing="2">
+        <VerticalStackLayout Spacing="2" Padding="4,0">
             <Label Text="{DynamicResource s_ui_124}" Style="{DynamicResource H1}" />
             <Label Text="{DynamicResource s_ui_008}"
                    Style="{DynamicResource Caption}" />
         </VerticalStackLayout>
 
         <!-- Поиск -->
-        <Border Grid.Row="1" Style="{DynamicResource Card}" Padding="12">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                <Entry x:Name="UsernameEntry"
+        <Border Grid.Row="1" Style="{DynamicResource Card}" Padding="10">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                <Image Grid.Column="0"
+                       Source="icon_search_light.png"
+                       WidthRequest="20"
+                       HeightRequest="20"
+                       Opacity="0.7"
+                       VerticalOptions="Center" />
+                <Entry Grid.Column="1"
+                       x:Name="UsernameEntry"
                        Placeholder="{DynamicResource s_ui_000}"
+                       BackgroundColor="Transparent"
                        IsSpellCheckEnabled="False"
+                       ReturnType="Search"
+                       Completed="OnSearchClicked"
                        TextChanged="OnSearchTextChanged" />
-                <Button Grid.Column="1"
+                <Button Grid.Column="2"
                         x:Name="SearchButton"
                         Text="{DynamicResource s_ui_074}"
+                        Style="{DynamicResource PrimaryButton}"
+                        Padding="14,8"
+                        MinimumHeightRequest="38"
+                        HeightRequest="38"
+                        CornerRadius="12"
                         Clicked="OnSearchClicked" />
             </Grid>
         </Border>
@@ -31,11 +46,15 @@
         <!-- Результаты -->
         <CollectionView x:Name="ResultsView"
                         Grid.Row="2"
-                        SelectionMode="None">
+                        SelectionMode="None"
+                        VerticalScrollBarVisibility="Never">
             <CollectionView.EmptyView>
                 <VerticalStackLayout Style="{DynamicResource EmptyStateCard}">
-                    <Label Text="🔍"
-                           Style="{DynamicResource EmptyStateIcon}" />
+                    <Image Source="icon_search_light.png"
+                           WidthRequest="48"
+                           HeightRequest="48"
+                           HorizontalOptions="Center"
+                           Opacity="0.9" />
                     <Label x:Name="EmptyTitleLabel"
                            Text="{DynamicResource s_ui_142}"
                            Style="{DynamicResource EmptyStateTitle}" />
@@ -47,31 +66,37 @@
 
             <CollectionView.ItemTemplate>
                 <DataTemplate x:DataType="pages:SearchUserVm">
-                    <Border Style="{DynamicResource Card}" Margin="0,4" Padding="12">
-                        <Border.GestureRecognizers>
-                            <TapGestureRecognizer Tapped="OnProfileTapped"
-                                                  CommandParameter="{Binding Username}" />
-                        </Border.GestureRecognizers>
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                    <VerticalStackLayout Spacing="0">
+                        <Grid Padding="8,8"
+                              ColumnDefinitions="48,*,Auto"
+                              ColumnSpacing="12"
+                              MinimumHeightRequest="64">
+                            <Grid.GestureRecognizers>
+                                <TapGestureRecognizer Tapped="OnProfileTapped"
+                                                      CommandParameter="{Binding Username}" />
+                            </Grid.GestureRecognizers>
 
                             <!-- Аватар -->
-                            <Grid WidthRequest="42" HeightRequest="42">
+                            <Grid Grid.Column="0"
+                                  WidthRequest="48"
+                                  HeightRequest="48"
+                                  VerticalOptions="Center">
                                 <Border StrokeThickness="0"
-                                        BackgroundColor="{DynamicResource AccentSoft}">
+                                        BackgroundColor="{Binding AvatarColor}">
                                     <Border.StrokeShape>
-                                        <RoundRectangle CornerRadius="21" />
+                                        <Ellipse />
                                     </Border.StrokeShape>
                                     <Label Text="{Binding Initial}"
                                            FontAttributes="Bold"
-                                           FontSize="16"
-                                           TextColor="{DynamicResource Accent}"
+                                           FontSize="18"
+                                           TextColor="{DynamicResource AccentText}"
                                            HorizontalOptions="Center"
                                            VerticalOptions="Center" />
                                 </Border>
                                 <Image Source="{Binding AvatarSource}"
                                        Aspect="AspectFill"
-                                       WidthRequest="42"
-                                       HeightRequest="42">
+                                       WidthRequest="48"
+                                       HeightRequest="48">
                                     <Image.Clip>
                                         <EllipseGeometry />
                                     </Image.Clip>
@@ -79,17 +104,29 @@
                             </Grid>
 
                             <!-- Информация -->
-                            <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
-                                <HorizontalStackLayout Spacing="6">
-                                    <Label Text="{Binding OnlineDot}" FontSize="10" VerticalOptions="Center" />
+                            <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                <HorizontalStackLayout Spacing="6" VerticalOptions="Center">
                                     <Label Text="{Binding DisplayNameText}"
                                            FontSize="15"
                                            FontAttributes="Bold"
-                                           TextColor="{DynamicResource TextPrimary}" />
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           LineBreakMode="TailTruncation"
+                                           VerticalOptions="Center" />
+                                    <Border IsVisible="{Binding IsOnline}"
+                                            WidthRequest="8"
+                                            HeightRequest="8"
+                                            BackgroundColor="{DynamicResource Success}"
+                                            StrokeThickness="0"
+                                            VerticalOptions="Center">
+                                        <Border.StrokeShape>
+                                            <Ellipse />
+                                        </Border.StrokeShape>
+                                    </Border>
                                 </HorizontalStackLayout>
                                 <Label Text="{Binding UsernameText}"
                                        FontSize="12"
-                                       TextColor="{DynamicResource Accent}" />
+                                       TextColor="{DynamicResource Accent}"
+                                       LineBreakMode="TailTruncation" />
                                 <Label Text="{Binding SubtitleText}"
                                         Style="{DynamicResource Caption}"
                                         LineBreakMode="TailTruncation"
@@ -100,12 +137,18 @@
                             <Button Grid.Column="2"
                                     Text="{DynamicResource s_ui_031}"
                                     Style="{DynamicResource PrimaryButton}"
-                                    Clicked="OnAddClicked"
-                                    WidthRequest="90"
+                                    FontSize="12"
+                                    Padding="12,6"
+                                    MinimumHeightRequest="34"
                                     HeightRequest="34"
-                                    VerticalOptions="Center" />
+                                    CornerRadius="12"
+                                    VerticalOptions="Center"
+                                    Clicked="OnAddClicked" />
                         </Grid>
-                    </Border>
+                        <BoxView HeightRequest="1"
+                                 Color="{DynamicResource BorderColor}"
+                                 Margin="68,0,8,0" />
+                    </VerticalStackLayout>
                 </DataTemplate>
             </CollectionView.ItemTemplate>
         </CollectionView>

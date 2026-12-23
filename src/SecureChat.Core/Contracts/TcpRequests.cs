@@ -62,6 +62,20 @@ public sealed class TcpMessageIdsRequest
     public required List<string> Ids { get; set; }
 }
 
+/// <summary>Просмотр одноразового сообщения.</summary>
+public sealed class TcpViewOnceRequest
+{
+    public required string MessageId { get; set; }
+    public string? MediaId { get; set; }
+}
+
+/// <summary>Сигналинг WebRTC-звонка другому пользователю.</summary>
+public sealed class TcpCallSignalRequest
+{
+    public required string TargetUserId { get; set; }
+    public required string Signal { get; set; }
+}
+
 /// <summary>Уведомление «печатает».</summary>
 public sealed class TcpTypingRequest
 {
@@ -154,12 +168,24 @@ public sealed class TcpTopicDeleteRequest
     public required string TopicId { get; set; }
 }
 
+/// <summary>Ротация ключа пространства на клиенте.</summary>
+public sealed class TcpSpaceKeyRotateRequest
+{
+    public required string SpaceId { get; set; }
+    public Dictionary<string, string> Envelopes { get; set; } = new(StringComparer.Ordinal);
+}
+
 /// <summary>Изменение названия и описания пространства.</summary>
 public sealed class TcpSpaceUpdateRequest
 {
     public required string SpaceId { get; set; }
     public required string Name { get; set; }
     public string Description { get; set; } = string.Empty;
+    public bool? IsPublic { get; set; }
+    public bool? IsHidden { get; set; }
+    public bool? SignMessages { get; set; }
+    public string? AvatarBase64 { get; set; }
+    public bool? CallsEnabled { get; set; }
 }
 
 /// <summary>Изменение роли участника пространства.</summary>

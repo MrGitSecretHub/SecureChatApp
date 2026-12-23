@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -16,41 +17,45 @@ public sealed class AccountService
     private readonly SessionStore _sessionStore;
     private readonly AppSession _session;
     private readonly LocalStore _localStore;
+    private readonly KeyBackupService _keyBackup;
+    private readonly HistorySyncService _historySync;
+    private readonly SecretStore _secrets;
+
+    private const string RecoveryCodeKey = "recovery.code";
 
     public AccountService(
         ApiClient apiClient,
         SessionStore sessionStore,
         AppSession session,
-        LocalStore localStore)
+        LocalStore localStore,
+        KeyBackupService keyBackup,
+        HistorySyncService historySync,
+        SecretStore secrets)
     {
         _apiClient = apiClient;
         _sessionStore = sessionStore;
         _session = session;
         _localStore = localStore;
+        _keyBackup = keyBackup;
+        _historySync = historySync;
+        _secrets = secrets;
     }
 
-    public async Task RegisterAsync(
+    public async Task<string?> RegisterAsync(
         string serverUrl,
         string username,
-        string? email,
-        string password,
-        string? emailCode = null)
+        string password)
     {
         Validate(serverUrl, username, password);
 
-        if (email is not null && !IsValidEmail(email.Trim()))
-        {
-            throw new ArgumentException("Некорректный адрес электронной почты.");
-        }
-
         var identity = IdentityKeys.Create();
+        var device = DeviceIdentity.GetInfo();
         var auth = await _apiClient.RegisterAsync(
             serverUrl,
             username.Trim(),
-            email is null ? null : email.Trim(),
             password,
             identity,
-            emailCode);
+            device);
 
         await _sessionStore.SaveIdentityAsync(username, identity);
 
@@ -61,26 +66,87 @@ public sealed class AccountService
             Token = auth.Token,
             ServerUrl = _session.ServerUrl,
             Username = auth.User.Username,
-            UserId = auth.User.Id
+            UserId = auth.User.Id,
+            SessionId = auth.SessionId
         });
+
+        // Копия ключей на сервере нужна для входа с других устройств.
+        try
+        {
+            var backup = KeyBackupService.EncryptIdentity(identity, username, password);
+            await _apiClient.UploadIdentityBackupAsync(
+                serverUrl, auth.Token, Encoding.UTF8.GetBytes(backup));
+        }
+        catch
+        {
+            // Старый сервер может не иметь эндпоинта — регистрация не ломается.
+        }
+
+        await SaveRecoveryCodeAsync(auth.RecoveryCode);
+        return auth.RecoveryCode;
     }
 
-    public async Task LoginAsync(
+    public async Task<string?> LoginAsync(
         string serverUrl,
         string username,
-        string password,
-        string? emailCode = null)
+        string password)
     {
         Validate(serverUrl, username, password);
 
-        var auth = await _apiClient.LoginAsync(serverUrl, username.Trim(), password, emailCode);
+        var auth = await _apiClient.LoginAsync(
+            serverUrl, username.Trim(), password, DeviceIdentity.GetInfo());
         var identity = await _sessionStore.LoadIdentityAsync(auth.User.Username);
 
         if (identity is null)
         {
-            throw new InvalidOperationException(
-                "На этом устройстве нет ключей для этого аккаунта. " +
-                "Вход возможен только с устройства, где была создана идентичность.");
+            // Новое устройство: достаём зашифрованную копию ключей с сервера.
+            // Пароль уже проверен сервером при входе.
+            byte[]? backup = null;
+            try
+            {
+                backup = await _apiClient.DownloadIdentityBackupAsync(
+                    serverUrl, auth.Token);
+            }
+            catch { }
+
+            if (backup is null || backup.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    "На сервере нет зашифрованной копии ключей. " +
+                    "Восстановите идентичность из SCKEY1-бэкапа на экране входа.");
+            }
+
+            try
+            {
+                await _keyBackup.ImportAsync(
+                    Encoding.UTF8.GetString(backup), password, auth.User.Username);
+            }
+            catch (CryptographicException)
+            {
+                throw new InvalidOperationException(
+                    "Не удалось расшифровать ключи. Проверьте пароль аккаунта " +
+                    "или восстановите идентичность из SCKEY1-бэкапа.");
+            }
+
+            identity = await _sessionStore.LoadIdentityAsync(auth.User.Username)
+                ?? throw new InvalidOperationException("Ключи устройства не загружены.");
+        }
+        else
+        {
+            // Если копии на сервере нет — создаём её с текущего устройства.
+            try
+            {
+                var existing = await _apiClient.DownloadIdentityBackupAsync(
+                    serverUrl, auth.Token);
+                if (existing is null || existing.Length == 0)
+                {
+                    var payload = KeyBackupService.EncryptIdentity(
+                        identity, auth.User.Username, password);
+                    await _apiClient.UploadIdentityBackupAsync(
+                        serverUrl, auth.Token, Encoding.UTF8.GetBytes(payload));
+                }
+            }
+            catch { }
         }
 
         _session.SignIn(auth, identity, serverUrl);
@@ -90,24 +156,80 @@ public sealed class AccountService
             Token = auth.Token,
             ServerUrl = _session.ServerUrl,
             Username = auth.User.Username,
-            UserId = auth.User.Id
+            UserId = auth.User.Id,
+            SessionId = auth.SessionId
         });
+
+        // Сервер может выдать код для старого аккаунта — сохраняем и отдаём в UI.
+        await SaveRecoveryCodeAsync(auth.RecoveryCode);
+        return auth.RecoveryCode;
     }
 
-    public Task RequestEmailCodeAsync(string serverUrl, string email, string purpose) =>
-        _apiClient.RequestEmailCodeAsync(serverUrl, email, purpose);
-
-    public Task ResetPasswordAsync(
+    /// <summary>Сброс пароля по резервному коду; возвращает новый код.</summary>
+    public async Task<string> RecoverAsync(
         string serverUrl,
-        string email,
-        string code,
-        string newPassword) =>
-        _apiClient.ResetPasswordAsync(serverUrl, email, code, newPassword);
+        string username,
+        string recoveryCode,
+        string newPassword)
+    {
+        if (string.IsNullOrWhiteSpace(username) ||
+            string.IsNullOrWhiteSpace(recoveryCode))
+        {
+            throw new ArgumentException("Введите логин и резервный код.");
+        }
+
+        if (newPassword.Length < 8)
+        {
+            throw new ArgumentException("Новый пароль должен содержать не менее 8 символов.");
+        }
+
+        var code = await _apiClient.RecoverAsync(
+            serverUrl, username.Trim(), recoveryCode, newPassword);
+        await SaveRecoveryCodeAsync(code, username.Trim());
+        return code;
+    }
+
+    /// <summary>Перевыпуск кода из настроек; текущий код перестаёт работать.</summary>
+    public async Task<string> RegenerateRecoveryCodeAsync(string currentPassword)
+    {
+        var code = await _apiClient.RegenerateRecoveryAsync(
+            _session.ServerUrl,
+            RequireToken(),
+            _session.Username,
+            currentPassword);
+        await SaveRecoveryCodeAsync(code);
+        return code;
+    }
+
+    /// <summary>Сохранённый на устройстве код (для повторного скачивания TXT).</summary>
+    public Task<string?> GetSavedRecoveryCodeAsync() =>
+        _secrets.GetAsync(RecoveryCodeKey + "." + _session.Username.ToLowerInvariant());
+
+    private async Task SaveRecoveryCodeAsync(string? code, string? username = null)
+    {
+        var owner = string.IsNullOrWhiteSpace(username)
+            ? _session.Username
+            : username;
+
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return;
+        }
+
+        await _secrets.SetAsync(RecoveryCodeKey + "." + owner.ToLowerInvariant(), code);
+    }
 
     public async Task<bool> TryRestoreAsync()
     {
         var saved = await _sessionStore.LoadSessionAsync();
         if (saved is null)
+        {
+            return false;
+        }
+
+        // HTTP-сессию не восстанавливаем автоматически: пользователь должен
+        // каждый раз явно подтвердить небезопасный режим.
+        if (saved.ServerUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }
@@ -127,7 +249,12 @@ public sealed class AccountService
                 timeout.Token);
 
             _session.SignIn(
-                new Core.Contracts.AuthResponse { Token = saved.Token, User = profile },
+                new Core.Contracts.AuthResponse
+                {
+                    Token = saved.Token,
+                    User = profile,
+                    SessionId = saved.SessionId
+                },
                 identity,
                 saved.ServerUrl);
 
@@ -154,7 +281,12 @@ public sealed class AccountService
 
             await _sessionStore.SaveProfileAsync(cached);
             _session.SignIn(
-                new Core.Contracts.AuthResponse { Token = saved.Token, User = cached },
+                new Core.Contracts.AuthResponse
+                {
+                    Token = saved.Token,
+                    User = cached,
+                    SessionId = saved.SessionId
+                },
                 identity,
                 saved.ServerUrl);
             _session.RestoredOffline = true;
@@ -206,6 +338,7 @@ public sealed class AccountService
         {
             Id = userId,
             Username = saved.Username,
+            Tag = saved.Username,
             EncryptionPublicKey = identity.EncryptionPublicKey,
             SigningPublicKey = identity.SigningPublicKey,
             Fingerprint = identity.Fingerprint,
@@ -265,12 +398,35 @@ public sealed class AccountService
             throw new ArgumentException("Новый пароль должен отличаться от текущего.");
         }
 
-        await _apiClient.ChangePasswordAsync(
+        var changed = await _apiClient.ChangePasswordAsync(
             _session.ServerUrl,
             RequireToken(),
             _session.Username,
             currentPassword,
             newPassword);
+
+        // Сервер отозвал старые сессии: сохраняем токен/сессию новой версии,
+        // иначе перезапись бэкапов упадёт с 401.
+        _session.UpdateToken(changed.Token, changed.SessionId);
+        await _sessionStore.UpdateSessionTokenAsync(changed.Token, changed.SessionId);
+
+        // Бэкапы шифруются паролем — после его смены их нужно перезаписать.
+        try
+        {
+            if (_session.Identity is not null)
+            {
+                var payload = KeyBackupService.EncryptIdentity(
+                    _session.Identity, _session.Username, newPassword);
+                await _apiClient.UploadIdentityBackupAsync(
+                    _session.ServerUrl, RequireToken(), Encoding.UTF8.GetBytes(payload));
+            }
+
+            await _historySync.UploadAsync(newPassword);
+        }
+        catch
+        {
+            // Сеть/старый сервер — пароль уже изменён, бэкапы можно обновить позже.
+        }
     }
 
     /// <summary>
@@ -301,6 +457,21 @@ public sealed class AccountService
 
     public async Task LogoutAsync()
     {
+        // Отзываем именно текущую сессию на сервере; офлайн-выход всё равно
+        // очищает локальную сессию. Другие устройства продолжат работать.
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(_session.Token))
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                await _apiClient.LogoutAsync(_session.ServerUrl, _session.Token, timeout.Token);
+            }
+        }
+        catch
+        {
+            // Сервер недоступен — локальный выход важнее.
+        }
+
         await _sessionStore.ClearSessionAsync();
         _session.SignOut();
     }
@@ -325,21 +496,4 @@ public sealed class AccountService
         }
     }
 
-    private static bool IsValidEmail(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        try
-        {
-            var addr = new System.Net.Mail.MailAddress(value);
-            return addr.Address == value;
-        }
-        catch
-        {
-            return false;
-        }
-    }
 }

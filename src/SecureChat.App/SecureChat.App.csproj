@@ -5,8 +5,6 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>SecureChat.App</RootNamespace>
     <AssemblyName>RTCH</AssemblyName>
-    <!-- Виндовые метаданные — латиницей: кириллица в версионном ресурсе
-         превращается в «???» при сборке. Русское название — в UI. -->
     <AssemblyTitle>RTCH</AssemblyTitle>
     <Product>RTCH</Product>
     <Company>RTCH</Company>
@@ -20,8 +18,8 @@
 
     <ApplicationTitle>РТЧ</ApplicationTitle>
     <ApplicationId>ru.rtch.chat</ApplicationId>
-    <ApplicationDisplayVersion>1.0.0</ApplicationDisplayVersion>
-    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>3.20.1</ApplicationDisplayVersion>
+    <ApplicationVersion>201</ApplicationVersion>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
     <!-- Для обычной сборки — только arm64: APK меньше почти вдвое.
@@ -38,6 +36,13 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
   </PropertyGroup>
 
+  <!-- Self-contained только для Windows: передавать -r win-x64 глобально
+       нельзя — multi-target проект пытается тянуть Mono runtime pack и для Android. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net9.0-windows10.0.19041.0' and '$(PublishSelfContained)' == 'true'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+  </PropertyGroup>
+
   <ItemGroup>
     <MauiIcon Include="Resources\AppIcon\appicon.svg" ForegroundFile="Resources\AppIcon\appiconfg.svg" Color="#0B1220" />
     <MauiSplashScreen Include="Resources\Splash\splash.svg" Color="#0B1220" BaseSize="128,128" />
@@ -47,8 +52,8 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Maui.Controls" Version="$(MauiVersion)" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.8" />
-    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="9.0.8" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Debug" Version="9.0.21" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="9.0.21" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="SkiaSharp" Version="2.88.9" />
     <PackageReference Include="ZXing.Net.Maui.Controls" Version="0.5.2" />
@@ -57,6 +62,7 @@
 
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.7.250909003" />
+    <PackageReference Include="System.Speech" Version="9.0.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="9.0.0" />
     <PackageReference Include="System.Drawing.Common" Version="9.0.0" />
   </ItemGroup>
@@ -67,6 +73,15 @@
     <EmbeddedResource Include="Platforms\Android\Resources\raw\ringtone_*.wav">
       <LogicalName>%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>
+  </ItemGroup>
+
+  <!-- GIPHY API-ключ передаётся при сборке: локально из gitignored giphy.props,
+       в CI — из секрета GIPHY_API_KEY. В репозиторий ключ не попадает. -->
+  <Import Project="giphy.props" Condition="Exists('giphy.props')" />
+
+  <!-- Ключ попадает в AssemblyMetadata и читается во время работы. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="GiphyApiKey" Value="$(GiphyApiKey)" />
   </ItemGroup>
 
   <ItemGroup>

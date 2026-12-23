@@ -20,10 +20,48 @@ public partial class GifWebView : ContentView
 
     private byte[]? _bytes;
     private string _surfaceHex = "#3B4048";
+    private WebView? _webView;
 
     public GifWebView()
     {
         InitializeComponent();
+        PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(IsVisible))
+            {
+                Update();
+            }
+        };
+    }
+
+    /// <summary>
+    /// Создаёт системный WebView только когда действительно есть что показать.
+    /// Для текстовых пузырей и скрытых веток шаблона платформенный контрол
+    /// не создаётся вообще.
+    /// </summary>
+    private WebView EnsureWebView()
+    {
+        if (_webView is null)
+        {
+            _webView = new WebView { BackgroundColor = Colors.Transparent };
+            Content = _webView;
+        }
+
+        return _webView;
+    }
+
+    private void SetSource(WebViewSource? source)
+    {
+        if (source is null)
+        {
+            if (_webView is not null)
+            {
+                _webView.Source = null;
+            }
+            return;
+        }
+
+        EnsureWebView().Source = source;
     }
 
     /// <summary>Определяет GIF по заголовку файла («GIF8»).</summary>
@@ -107,6 +145,16 @@ public partial class GifWebView : ContentView
 
     private void Update()
     {
+        if (!IsVisible)
+        {
+            // Скрытый шаблон не должен инициализировать WebView2/Android WebView.
+            if (_webView is not null)
+            {
+                _webView.Source = null;
+            }
+            return;
+        }
+
         var isVideo = string.Equals(MediaKind, "Video", StringComparison.OrdinalIgnoreCase) ||
                       string.Equals(MediaKind, "VideoCircle", StringComparison.OrdinalIgnoreCase);
 
@@ -118,7 +166,7 @@ public partial class GifWebView : ContentView
 
         if (_bytes is not { Length: > 13 } data || !IsGifData(data))
         {
-            GifView.Source = null;
+            SetSource(null);
             return;
         }
 
@@ -126,7 +174,7 @@ public partial class GifWebView : ContentView
         // ~133% размера) — не рисуем, чтобы не уронить клиент.
         if (data.Length > MediaLimits.InlineVideoMaxBytes)
         {
-            GifView.Source = null;
+            SetSource(null);
             return;
         }
 
@@ -153,10 +201,10 @@ public partial class GifWebView : ContentView
             HeightRequest = Math.Max(1, Math.Round(height * scale));
         }
 
-        GifView.Source = new HtmlWebViewSource
+        SetSource(new HtmlWebViewSource
         {
             Html = BuildHtml(data, _surfaceHex)
-        };
+        });
     }
 
     /// <summary>Видео в пузыре: прямоугольник 16:9 или квадрат (видеокружок), как в Telegram.</summary>
@@ -164,7 +212,7 @@ public partial class GifWebView : ContentView
     {
         if (_bytes is not { Length: > 16 })
         {
-            GifView.Source = null;
+            SetSource(null);
             return;
         }
 
@@ -183,10 +231,10 @@ public partial class GifWebView : ContentView
 
         var contentType = SafeVideoContentType(MediaContentType);
 
-        GifView.Source = new HtmlWebViewSource
+        SetSource(new HtmlWebViewSource
         {
             Html = BuildVideoHtml(_bytes, contentType, _surfaceHex)
-        };
+        });
     }
 
     /// <summary>Только известные видео-MIME: иначе из сообщения можно вставить

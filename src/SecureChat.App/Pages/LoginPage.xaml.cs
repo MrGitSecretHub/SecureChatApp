@@ -17,7 +17,6 @@ public partial class LoginPage : ContentPage
         InitializeComponent();
         ServerEntry.Text = _session.ServerUrl;
         BuildLanguageButtons();
-        RebuildPurposePicker();
     }
 
     /// <summary>Кнопки языков вверху экрана входа: EN, RU, ES, DE, …</summary>
@@ -54,17 +53,6 @@ public partial class LoginPage : ContentPage
         if (sender is not Button { CommandParameter: string code }) return;
         await _localization.SetLanguageAsync(code);
         BuildLanguageButtons();
-        RebuildPurposePicker();
-    }
-
-    private void RebuildPurposePicker()
-    {
-        var selected = CodePurposePicker.SelectedIndex;
-        CodePurposePicker.Items.Clear();
-        CodePurposePicker.Items.Add(Loc.T("login_purpose_login", "Sign in"));
-        CodePurposePicker.Items.Add(Loc.T("login_purpose_register", "Registration"));
-        CodePurposePicker.Items.Add(Loc.T("login_purpose_reset", "Password reset"));
-        CodePurposePicker.SelectedIndex = selected < 0 ? 0 : selected;
     }
 
     protected override async void OnAppearing()
@@ -74,7 +62,6 @@ public partial class LoginPage : ContentPage
         // Язык мог быть восстановлен из хранилища уже после создания страницы.
         await _localization.RestoreAsync();
         BuildLanguageButtons();
-        RebuildPurposePicker();
 
         if (_startupChecked)
         {
@@ -103,11 +90,14 @@ public partial class LoginPage : ContentPage
                 await _chatManager.StartAsync();
                 if (await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
                 {
+                    AppLockService.MarkLocked();
                     App.SetRoot(new LockPage());
                     return;
                 }
 
+                AppLockService.MarkUnlocked();
                 App.SetRoot(App.CreateMainPage());
+                _ = MessageNotificationActionService.TryFlushPendingAsync();
                 return;
             }
 
@@ -147,65 +137,6 @@ public partial class LoginPage : ContentPage
         }
     }
 
-    private async void OnSendCodeClicked(object sender, EventArgs e)
-    {
-        var server = ServerEntry.Text?.Trim() ?? string.Empty;
-        var email = EmailEntry.Text?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(email))
-        {
-            ShowStatus(Loc.T("set_017", "Введите сервер и e-mail."));
-            return;
-        }
-        var purpose = CodePurposePicker.SelectedIndex switch
-        {
-            1 => "register",
-            2 => "reset",
-            _ => "login"
-        };
-        try
-        {
-            SetBusy(true, Loc.T("login_002", "Отправка кода…"));
-            await _account.RequestEmailCodeAsync(server, email, purpose);
-            ShowStatus(Loc.T("login_code_sent", "Код отправлен"), isError: false);
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(ex.Message);
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-    }
-
-    private async void OnResetClicked(object sender, EventArgs e)
-    {
-        var server = ServerEntry.Text?.Trim() ?? string.Empty;
-        var email = EmailEntry.Text?.Trim() ?? string.Empty;
-        var code = CodeEntry.Text?.Trim() ?? string.Empty;
-        var password = PasswordEntry.Text ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(server) || string.IsNullOrWhiteSpace(email) ||
-            string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(password))
-        {
-            ShowStatus("Введите сервер, e-mail, код и новый пароль.");
-            return;
-        }
-        try
-        {
-            SetBusy(true, "Сброс пароля…");
-            await _account.ResetPasswordAsync(server, email, code, password);
-            ShowStatus("Пароль сброшен. Войдите с новым паролем.", isError: false);
-        }
-        catch (Exception ex)
-        {
-            ShowStatus(ex.Message);
-        }
-        finally
-        {
-            SetBusy(false);
-        }
-    }
-
     private async void OnLoginClicked(object sender, EventArgs e)
     {
         StatusLabel.IsVisible = false;
@@ -236,9 +167,13 @@ public partial class LoginPage : ContentPage
 
         try
         {
-            await _account.LoginAsync(
-                server, username, password,
-                string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
+            var recoveryCode = await _account.LoginAsync(server, username, password);
+
+            if (!string.IsNullOrWhiteSpace(recoveryCode))
+            {
+                await PresentRecoveryCodeAsync(username, recoveryCode);
+            }
+
             await LaunchChatsAsync();
         }
         catch (Exception ex)
@@ -248,6 +183,104 @@ public partial class LoginPage : ContentPage
         finally
         {
             SetBusy(false);
+        }
+    }
+
+    /// <summary>Вход на новом устройстве по QR-коду с уже авторизованного устройства.</summary>
+    private async void OnQrLoginClicked(object? sender, EventArgs e)
+    {
+        StatusLabel.IsVisible = false;
+        var server = ServerEntry.Text?.Trim() ?? string.Empty;
+        string normalizedServer;
+        try
+        {
+            normalizedServer = AppSession.NormalizeServerUrl(server);
+        }
+        catch
+        {
+            ShowStatus(Loc.T("login_000", "Адрес сервера"));
+            return;
+        }
+
+        if (!AppSession.IsValidServerUrl(normalizedServer))
+        {
+            ShowStatus(Loc.T("login_000", "Адрес сервера"));
+            return;
+        }
+        if (!InsecureHttpCheck.IsChecked &&
+            normalizedServer.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            ShowStatus(Loc.T("login_insecure_warn",
+                "HTTP передаёт пароль и токен открытым текстом. Используйте HTTPS или поставьте галочку «Разрешить HTTP»."));
+            return;
+        }
+
+        await Navigation.PushAsync(new DevicePairingPage(normalizedServer));
+    }
+
+    /// <summary>Показывает одноразовый резервный код и предлагает скачать TXT.</summary>
+    private Task PresentRecoveryCodeAsync(string username, string code) =>
+        RecoveryCodeFile.PresentAsync(this, username, code);
+
+    /// <summary>Сброс пароля по сид-коду.</summary>
+    private async void OnRecoverByCodeClicked(object sender, EventArgs e)
+    {
+        var server = ServerEntry.Text?.Trim() ?? string.Empty;
+        var username = await DisplayPromptAsync(
+            Loc.T("recovery_title", "Резервный код"),
+            Loc.T("recovery_username_prompt", "Логин аккаунта"),
+            Loc.T("common_ok", "OK"),
+            Loc.T("common_cancel", "Отмена"));
+        if (string.IsNullOrWhiteSpace(username)) return;
+
+        var code = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("recovery_title", "Резервный код"),
+            Loc.T("recovery_code_prompt", "Введите резервный код из TXT-файла"),
+            Loc.T("recovery_next", "Далее"));
+        if (string.IsNullOrWhiteSpace(code)) return;
+
+        var password = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("recovery_title", "Резервный код"),
+            Loc.T("recovery_new_password", "Новый пароль (не менее 8 символов)"),
+            Loc.T("recovery_next", "Далее"));
+        if (string.IsNullOrWhiteSpace(password)) return;
+
+        var confirm = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("recovery_title", "Резервный код"),
+            Loc.T("recovery_repeat_password", "Повторите новый пароль"),
+            Loc.T("recovery_apply", "Сбросить пароль"));
+        if (string.IsNullOrWhiteSpace(confirm)) return;
+
+        if (!string.Equals(password, confirm, StringComparison.Ordinal))
+        {
+            ShowStatus(Loc.T("login_005", "Пароли не совпадают."));
+            return;
+        }
+
+        try
+        {
+            var normalizedServer = AppSession.NormalizeServerUrl(server);
+            if (!InsecureHttpCheck.IsChecked &&
+                normalizedServer.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                ShowStatus(Loc.T("login_insecure_warn",
+                    "HTTP передаёт пароль и токен открытым текстом. Используйте HTTPS или поставьте галочку «Разрешить HTTP»."));
+                return;
+            }
+
+            SetBusy(true, Loc.T("recovery_busy", "Сброс пароля…"));
+            var newCode = await _account.RecoverAsync(server, username, code, password);
+            SetBusy(false);
+            await PresentRecoveryCodeAsync(username, newCode);
+            ShowStatus(Loc.T("recovery_done", "Пароль изменён. Войдите с новым паролем."), isError: false);
+        }
+        catch (Exception ex)
+        {
+            SetBusy(false);
+            ShowStatus(ex.Message);
         }
     }
 
@@ -286,9 +319,13 @@ public partial class LoginPage : ContentPage
 
         try
         {
-            await _account.RegisterAsync(
-                server, username, EmailEntry.Text?.Trim(), password,
-                string.IsNullOrWhiteSpace(CodeEntry.Text) ? null : CodeEntry.Text!.Trim());
+            var recoveryCode = await _account.RegisterAsync(server, username, password);
+
+            if (!string.IsNullOrWhiteSpace(recoveryCode))
+            {
+                await PresentRecoveryCodeAsync(username, recoveryCode);
+            }
+
             await LaunchChatsAsync();
         }
         catch (Exception ex)
@@ -306,7 +343,18 @@ public partial class LoginPage : ContentPage
         PasswordEntry.Text = string.Empty;
         ConfirmEntry.Text = string.Empty;
         await _chatManager.StartAsync();
-        App.SetRoot(App.CreateMainPage());
+        if (await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            AppLockService.MarkLocked();
+            App.SetRoot(new LockPage());
+        }
+        else
+        {
+            AppLockService.MarkUnlocked();
+            App.SetRoot(App.CreateMainPage());
+            _ = MessageNotificationActionService.TryFlushPendingAsync();
+        }
+
         AppServices.Get<NotificationService>().EnsurePermission();
     }
 
@@ -334,6 +382,7 @@ public partial class LoginPage : ContentPage
             ? (Color)Application.Current!.Resources["Danger"]
             : (Color)Application.Current!.Resources["Muted"];
         StatusLabel.IsVisible = true;
+        _ = UiMotion.ShowAsync(StatusLabel, UiMotion.Fast);
     }
 
     /// <summary>Подсказывает адреса сервера, доступные с телефона или эмулятора.</summary>

@@ -8,14 +8,19 @@
         <Border.StrokeShape>
             <RoundRectangle CornerRadius="12" />
         </Border.StrokeShape>
-        <ScrollView MaximumHeightRequest="220">
-            <VerticalStackLayout Spacing="6">
-                <Label x:Name="EmptyLabel"
-                       Text="{DynamicResource s_ui_048}"
-                       FontSize="12"
-                       TextColor="{DynamicResource TextMuted}" />
-                <VerticalStackLayout x:Name="Container" Spacing="4" />
-            </VerticalStackLayout>
-        </ScrollView>
+        <VerticalStackLayout Spacing="6">
+            <ScrollView Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
+                <HorizontalStackLayout x:Name="SetsRow" Spacing="4" />
+            </ScrollView>
+            <ScrollView MaximumHeightRequest="196">
+                <VerticalStackLayout Spacing="6">
+                    <Label x:Name="StatusLabel"
+                           FontSize="12"
+                           TextColor="{DynamicResource TextMuted}"
+                           IsVisible="False" />
+                    <VerticalStackLayout x:Name="Container" Spacing="4" />
+                </VerticalStackLayout>
+            </ScrollView>
+        </VerticalStackLayout>
     </Border>
 </ContentView>

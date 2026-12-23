@@ -2,24 +2,247 @@
 <ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="SecureChat.App.Pages.SettingsHubPage"
+             Shell.NavBarIsVisible="False"
              Title="{DynamicResource s_common_settings}">
     <ScrollView>
-        <VerticalStackLayout Padding="16" Spacing="10" MaximumWidthRequest="820">
-            <Label Text="{DynamicResource s_settings_title}"
-                   FontSize="24"
-                   FontAttributes="Bold"
-                   TextColor="{DynamicResource TextPrimary}"
-                   Margin="0,4,0,8" />
+        <VerticalStackLayout Padding="{OnPlatform Android='16,28,16,28', WinUI='16,14,16,28'}" Spacing="14" MaximumWidthRequest="760">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="4" Margin="0,0,0,6">
+                <Button x:Name="BackButton"
+                        ImageSource="icon_back_light.png"
+                        Style="{DynamicResource IconButton}"
+                        WidthRequest="40"
+                        HeightRequest="40"
+                        Padding="8"
+                        VerticalOptions="Center"
+                        Clicked="OnBackClicked"
+                        ToolTipProperties.Text="{DynamicResource ui_071}"
+                        SemanticProperties.Description="{DynamicResource ui_071}" />
+                <Label Grid.Column="1"
+                       Text="{DynamicResource s_settings_title}"
+                       Style="{DynamicResource H1}"
+                       VerticalOptions="Center" />
+            </Grid>
 
-            <Button x:Name="ProfileButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="profile" />
-            <Button x:Name="PrivacyButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="privacy" />
-            <Button x:Name="ServerButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="server" />
-            <Button x:Name="DiagnosticsButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="diagnostics" />
-            <Button x:Name="AccountButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="account" />
-            <Button x:Name="AppearanceButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="appearance" />
-            <Button x:Name="WallpaperButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="wallpaper" />
-            <Button x:Name="MediaButton" Style="{DynamicResource SecondaryButton}" Clicked="OnSectionClicked" CommandParameter="media" />
-            <Button x:Name="UpdateButton" Style="{DynamicResource PrimaryButton}" Clicked="OnUpdateClicked" />
+            <!-- Профиль: карточка как в настройках мессенджера -->
+            <Border Style="{DynamicResource Card}" Padding="12">
+                <Border.GestureRecognizers>
+                    <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="profile" />
+                </Border.GestureRecognizers>
+                <Grid ColumnDefinitions="56,*,Auto" ColumnSpacing="12">
+                    <Border Grid.Column="0"
+                            WidthRequest="56"
+                            HeightRequest="56"
+                            BackgroundColor="{DynamicResource Accent}"
+                            StrokeThickness="0"
+                            VerticalOptions="Center">
+                        <Border.StrokeShape>
+                            <Ellipse />
+                        </Border.StrokeShape>
+                        <Grid>
+                            <Label x:Name="HubAvatarInitial"
+                                   Text="?"
+                                   FontSize="21"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource AccentText}"
+                                   HorizontalOptions="Center"
+                                   VerticalOptions="Center" />
+                            <Image x:Name="HubAvatarImage"
+                                   WidthRequest="56"
+                                   HeightRequest="56"
+                                   Aspect="AspectFill"
+                                   IsVisible="False" />
+                        </Grid>
+                    </Border>
+                    <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                        <Label x:Name="HubNicknameLabel"
+                               FontSize="17"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               LineBreakMode="TailTruncation" />
+                        <Label x:Name="HubUsernameLabel"
+                               FontSize="13"
+                               TextColor="{DynamicResource TextSecondary}"
+                               LineBreakMode="TailTruncation" />
+                    </VerticalStackLayout>
+                    <Image Grid.Column="2"
+                           Source="icon_chevron_right.png"
+                           WidthRequest="18"
+                           HeightRequest="18"
+                           Opacity="0.7"
+                           VerticalOptions="Center" />
+                </Grid>
+            </Border>
+
+            <Border Style="{DynamicResource Card}" Padding="6">
+                <VerticalStackLayout Spacing="0">
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="profile" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_profile.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_settings_profile}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="privacy" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_shield.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_settings_privacy}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="account" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_key.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_set_013}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="devices" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_shield.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource sessions_title}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="server" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_server.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_settings_server}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+
+            <Border Style="{DynamicResource Card}" Padding="6">
+                <VerticalStackLayout Spacing="0">
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="appearance" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_palette.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_settings_appearance}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="wallpaper" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_wallpaper.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_set_095}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+
+            <Border Style="{DynamicResource Card}" Padding="6">
+                <VerticalStackLayout Spacing="0">
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="media" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_storage.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_set_075}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="sync" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_sync.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_sync_title}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnSectionTapped" CommandParameter="diagnostics" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="set_health.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource s_crash_log_title}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- Версия клиента, версия сервера и статус обновлений -->
+            <Border Style="{DynamicResource Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="{DynamicResource s_update_title}"
+                           Style="{DynamicResource H2}" />
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="{DynamicResource s_version_client}"
+                               Style="{DynamicResource Caption}"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="ClientVersionLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="{DynamicResource s_settings_server}"
+                               Style="{DynamicResource Caption}"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="ServerVersionLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}"
+                            StrokeThickness="0"
+                            Padding="10,8">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="10" />
+                        </Border.StrokeShape>
+                        <Label x:Name="VersionStatusLabel"
+                               FontSize="12"
+                               TextColor="{DynamicResource TextMuted}"
+                               LineBreakMode="WordWrap" />
+                    </Border>
+                    <Button x:Name="UpdateButton"
+                            Style="{DynamicResource SecondaryButton}"
+                            Text="{DynamicResource s_update_check}"
+                            ImageSource="icon_reload_light.png"
+                            ContentLayout="Left,6"
+                            Clicked="OnUpdateClicked" />
+                </VerticalStackLayout>
+            </Border>
         </VerticalStackLayout>
     </ScrollView>
 </ContentPage>

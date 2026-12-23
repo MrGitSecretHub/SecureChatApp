@@ -26,8 +26,11 @@
                         SelectionChanged="OnResultSelected">
             <CollectionView.EmptyView>
                 <VerticalStackLayout Style="{DynamicResource EmptyStateCard}">
-                    <Label Text="🔍"
-                           Style="{DynamicResource EmptyStateIcon}" />
+                    <Image Source="icon_search_light.png"
+                           WidthRequest="46"
+                           HeightRequest="46"
+                           Opacity="0.8"
+                           HorizontalOptions="Center" />
                     <Label Text="{DynamicResource s_ui_087}"
                            Style="{DynamicResource EmptyStateTitle}" />
                     <Label Text="{DynamicResource s_ui_117}"

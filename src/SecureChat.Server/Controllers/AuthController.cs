@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Logging.Abstractions;
 using SecureChat.Core.Contracts;
 using SecureChat.Core.Crypto;
 using SecureChat.Server.Data;
@@ -23,116 +24,43 @@ public sealed class AuthController : ControllerBase
     private readonly ChatRepository _repository;
     private readonly PasswordHasher _hasher;
     private readonly JwtTokenService _tokens;
-    private readonly EmailCodeService _emailCodes;
     private readonly LoginGuard _guard;
     private readonly ILogger<AuthController> _logger;
+    private readonly DeviceSessionRepository _sessions;
+    private readonly LiveConnectionRegistry? _live;
 
     public AuthController(
         ChatRepository repository,
         PasswordHasher hasher,
         JwtTokenService tokens,
-        EmailCodeService emailCodes,
         LoginGuard guard,
-        ILogger<AuthController> logger)
+        ILogger<AuthController> logger,
+        DeviceSessionRepository? deviceSessions = null,
+        LiveConnectionRegistry? liveConnections = null)
     {
         _repository = repository;
         _hasher = hasher;
         _tokens = tokens;
-        _emailCodes = emailCodes;
         _guard = guard;
         _logger = logger;
+        // Fallback-репозиторий для прямого создания контроллера в тестах без DI.
+        _sessions = deviceSessions ?? new DeviceSessionRepository(
+            repository.ConnectionString,
+            NullLogger<DeviceSessionRepository>.Instance);
+        _live = liveConnections;
     }
 
     private IActionResult? CheckLocked(string key)
     {
         if (!_guard.IsLocked(key, out var until)) return null;
         var minutes = Math.Max(1, (int)Math.Ceiling((until - DateTimeOffset.UtcNow).TotalMinutes));
+        _logger.LogWarning(
+            "Попытка входа/восстановления заблокирована: {Key}, IP {Ip}",
+            key, HttpContext.Connection.RemoteIpAddress);
         return StatusCode(StatusCodes.Status423Locked, new ApiError
         {
             Error = $"Слишком много неудачных попыток. Повторите через {minutes} мин."
         });
-    }
-
-    [HttpPost("email/request")]
-    [AllowAnonymous]
-    public async Task<IActionResult> RequestEmailCode(
-        [FromBody] EmailCodeRequest request,
-        CancellationToken cancellationToken)
-    {
-        var email = (request.Email ?? string.Empty).Trim();
-        var purpose = request.Purpose?.Trim() ?? string.Empty;
-        if (!IsValidEmail(email))
-        {
-            return BadRequest(new ApiError { Error = "Некорректный e-mail." });
-        }
-        if (purpose is not ("register" or "login" or "reset"))
-        {
-            return BadRequest(new ApiError { Error = "Неизвестная цель кода." });
-        }
-        if (!_emailCodes.IsConfigured)
-        {
-            return BadRequest(new ApiError { Error = "SMTP-сервер не настроен на сервере." });
-        }
-
-        var existing = await _repository.GetUserByEmailAsync(email, cancellationToken);
-        if (purpose == "register" && existing is not null)
-            return Conflict(new ApiError { Error = "Этот e-mail уже занят." });
-        if (purpose is "login" or "reset" && existing is null)
-            return NotFound(new ApiError { Error = "Пользователь с таким e-mail не найден." });
-
-        if (!_guard.CanRequestCode(email))
-        {
-            return StatusCode(StatusCodes.Status429TooManyRequests, new ApiError
-            {
-                Error = "Слишком много запросов кода. Повторите позже."
-            });
-        }
-
-        if (!await _emailCodes.SendAsync(email, purpose, cancellationToken))
-        {
-            return BadRequest(new ApiError
-            {
-                Error = "Не удалось отправить письмо. Проверьте SMTP-настройки и разрешённый IP-адрес сервера в Brevo."
-            });
-        }
-        return Ok(new { status = "ok" });
-    }
-
-    [HttpPost("reset")]
-    [AllowAnonymous]
-    public async Task<IActionResult> ResetPassword(
-        [FromBody] ResetPasswordRequest request,
-        CancellationToken cancellationToken)
-    {
-        var email = (request.Email ?? string.Empty).Trim();
-        var code = (request.Code ?? string.Empty).Trim();
-        if (!IsValidEmail(email) || !IsValidAuthSecret(request.NewAuthSecret))
-        {
-            return BadRequest(new ApiError { Error = "Некорректные данные." });
-        }
-
-        var codeKey = $"code:{email}:reset";
-        var locked = CheckLocked(codeKey);
-        if (locked is not null) return locked;
-
-        if (!await _emailCodes.VerifyAsync(email, "reset", code, cancellationToken))
-        {
-            _guard.RecordFailure(codeKey);
-            return BadRequest(new ApiError { Error = "Неверный или истёкший код." });
-        }
-        _guard.Reset(codeKey);
-
-        var (hash, salt) = _hasher.Hash(request.NewAuthSecret);
-        if (!await _repository.ResetPasswordAsync(email, hash, salt, cancellationToken))
-            return NotFound(new ApiError { Error = "Пользователь не найден." });
-
-        // Сброс пароля отзывает все старые сессии.
-        var resetUser = await _repository.GetUserByEmailAsync(email, cancellationToken);
-        if (resetUser is not null)
-        {
-            await _repository.IncrementTokenVersionAsync(resetUser.Id, cancellationToken);
-        }
-        return Ok(new { status = "ok" });
     }
 
     [HttpPost("register")]
@@ -149,23 +77,6 @@ public sealed class AuthController : ControllerBase
             {
                 Error = "Имя пользователя: 3–32 символа, только латиница, цифры и «_»."
             });
-        }
-
-        var email = string.IsNullOrWhiteSpace(request.Email)
-            ? null
-            : request.Email.Trim();
-
-        if (email is not null)
-        {
-            if (!IsValidEmail(email))
-            {
-                return BadRequest(new ApiError { Error = "Некорректный адрес электронной почты." });
-            }
-
-            if (await _repository.GetUserByEmailAsync(email, cancellationToken) is not null)
-            {
-                return Conflict(new ApiError { Error = "Эта почта уже зарегистрирована." });
-            }
         }
 
         if (!IsValidAuthSecret(request.AuthSecret))
@@ -188,35 +99,25 @@ public sealed class AuthController : ControllerBase
             return Conflict(new ApiError { Error = "Это имя уже занято." });
         }
 
-        var emailValue = request.Email?.Trim();
-        if (!string.IsNullOrWhiteSpace(emailValue))
-        {
-            var codeKey = $"code:{emailValue}:register";
-            var locked = CheckLocked(codeKey);
-            if (locked is not null) return locked;
-
-            if (string.IsNullOrWhiteSpace(request.EmailCode) ||
-                !await _emailCodes.VerifyAsync(emailValue, "register", request.EmailCode!, cancellationToken))
-            {
-                _guard.RecordFailure(codeKey);
-                return BadRequest(new ApiError { Error = "Неверный или истёкший код из письма." });
-            }
-            _guard.Reset(codeKey);
-        }
-
         var (hash, salt) = _hasher.Hash(request.AuthSecret);
+
+        // Резервный код восстановления: показывается один раз, на сервере — только хеш.
+        var recoveryCode = RecoveryCode.Generate();
+        var (recoveryHash, recoverySalt) = _hasher.Hash(RecoveryCode.Normalize(recoveryCode));
 
         var user = new UserRecord
         {
             Id = Guid.NewGuid().ToString("N"),
             Username = username,
-            Email = email,
+            Tag = username,
             AuthHash = hash,
             AuthSalt = salt,
             EncryptionPublicKey = request.EncryptionPublicKey,
             SigningPublicKey = request.SigningPublicKey,
             PushTopic = "sc-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant(),
-            CreatedAt = DateTimeOffset.UtcNow
+            CreatedAt = DateTimeOffset.UtcNow,
+            RecoveryHash = recoveryHash,
+            RecoverySalt = recoverySalt
         };
 
         if (!await _repository.CreateUserAsync(user, cancellationToken))
@@ -224,12 +125,19 @@ public sealed class AuthController : ControllerBase
             return Conflict(new ApiError { Error = "Это имя уже занято." });
         }
 
-        _logger.LogInformation("Зарегистрирован пользователь {Username} ({Email})", username, email);
+        _logger.LogInformation("Зарегистрирован пользователь {Username}", username);
+
+        // Новая серверная сессия устройства; повторный вход с тем же DeviceId
+        // всегда создаёт новую строку (не воскрешает отозванные).
+        var device = DeviceInfoNormalizer.Normalize(request.Device);
+        var session = await _sessions.CreateSessionAsync(user.Id, device, cancellationToken: cancellationToken);
 
         return Ok(new AuthResponse
         {
-            Token = _tokens.CreateToken(user),
-            User = ToProfile(user)
+            Token = _tokens.CreateToken(user, session.Id),
+            User = ToProfile(user),
+            RecoveryCode = recoveryCode,
+            SessionId = session.Id
         });
     }
 
@@ -244,37 +152,25 @@ public sealed class AuthController : ControllerBase
         var locked = CheckLocked(guardKey);
         if (locked is not null) return locked;
 
-        UserRecord? user;
-        if (login.Contains('@') && IsValidEmail(login))
-        {
-            user = await _repository.GetUserByEmailAsync(login, cancellationToken);
-        }
-        else
-        {
-            user = await _repository.GetUserByUsernameAsync(login, cancellationToken);
-        }
+        var user = await _repository.GetUserByUsernameAsync(login, cancellationToken);
 
         if (user is null || !IsValidAuthSecret(request.AuthSecret))
         {
             _hasher.VerifyDummy(request.AuthSecret ?? string.Empty);
             _guard.RecordFailure(guardKey);
-            return Unauthorized(new ApiError { Error = "Неверное имя пользователя/почта или пароль." });
+            _logger.LogWarning(
+                "Неудачная попытка входа: пользователь {Username}, IP {Ip}",
+                login, HttpContext.Connection.RemoteIpAddress);
+            return Unauthorized(new ApiError { Error = "Неверное имя пользователя или пароль." });
         }
 
         if (!_hasher.Verify(request.AuthSecret, user.AuthHash, user.AuthSalt))
         {
             _guard.RecordFailure(guardKey);
-            return Unauthorized(new ApiError { Error = "Неверное имя пользователя/почта или пароль." });
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.EmailCode))
-        {
-            if (string.IsNullOrWhiteSpace(user.Email) ||
-                !await _emailCodes.VerifyAsync(user.Email, "login", request.EmailCode!, cancellationToken))
-            {
-                _guard.RecordFailure(guardKey);
-                return Unauthorized(new ApiError { Error = "Неверный или истёкший код из письма." });
-            }
+            _logger.LogWarning(
+                "Неудачная попытка входа: пользователь {Username}, IP {Ip}",
+                login, HttpContext.Connection.RemoteIpAddress);
+            return Unauthorized(new ApiError { Error = "Неверное имя пользователя или пароль." });
         }
 
         _guard.Reset(guardKey);
@@ -288,11 +184,117 @@ public sealed class AuthController : ControllerBase
             await _repository.SetPushTopicAsync(user.Id, user.PushTopic, cancellationToken);
         }
 
+        // Старые аккаунты могли не иметь сид-кода: выдаём при первом входе.
+        var recoveryCode = await EnsureRecoveryCodeAsync(user, cancellationToken);
+
+        // Каждый вход создаёт новую сессию устройства.
+        var device = DeviceInfoNormalizer.Normalize(request.Device);
+        var session = await _sessions.CreateSessionAsync(user.Id, device, cancellationToken: cancellationToken);
+
         return Ok(new AuthResponse
         {
-            Token = _tokens.CreateToken(user),
-            User = ToProfile(user)
+            Token = _tokens.CreateToken(user, session.Id),
+            User = ToProfile(user),
+            RecoveryCode = recoveryCode,
+            SessionId = session.Id
         });
+    }
+
+    /// <summary>Сброс пароля по сид-коду.</summary>
+    [HttpPost("recover")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Recover(
+        [FromBody] RecoverRequest request,
+        CancellationToken cancellationToken)
+    {
+        var username = request.Username?.Trim() ?? string.Empty;
+        var guardKey = $"recover:{username.ToLowerInvariant()}";
+        var locked = CheckLocked(guardKey);
+        if (locked is not null) return locked;
+
+        if (string.IsNullOrWhiteSpace(username) ||
+            !IsValidAuthSecret(request.NewAuthSecret))
+        {
+            return BadRequest(new ApiError { Error = "Некорректные данные восстановления." });
+        }
+
+        var user = await _repository.GetUserByUsernameAsync(username, cancellationToken);
+
+        var normalized = RecoveryCode.Normalize(request.RecoveryCode);
+        if (user?.RecoveryHash is null || user.RecoverySalt is null ||
+            string.IsNullOrEmpty(normalized) ||
+            !_hasher.Verify(normalized, user.RecoveryHash, user.RecoverySalt))
+        {
+            _hasher.VerifyDummy(normalized);
+            _guard.RecordFailure(guardKey);
+            _logger.LogWarning(
+                "Неудачная попытка восстановления: пользователь {Username}, IP {Ip}",
+                username, HttpContext.Connection.RemoteIpAddress);
+            return Unauthorized(new ApiError
+            {
+                Error = "Неверный логин или резервный код."
+            });
+        }
+
+        _guard.Reset(guardKey);
+
+        var (hash, salt) = _hasher.Hash(request.NewAuthSecret);
+        await _repository.UpdateUserPasswordAsync(user.Id, hash, salt, cancellationToken);
+        await _repository.IncrementTokenVersionAsync(user.Id, cancellationToken);
+
+        // Сброс пароля завершает все активные сессии и отменяет выданные
+        // подтверждения привязки новых устройств.
+        await RevokeEverythingAsync(user.Id, "password-reset", cancellationToken);
+
+        // Код одноразовый: после успешного сброса выдаём новый.
+        var newCode = await EnsureRecoveryCodeAsync(user, cancellationToken, forceNew: true);
+
+        _logger.LogInformation("Пароль восстановлен по резервному коду: {Username}", user.Username);
+        return Ok(new RecoverResponse { RecoveryCode = newCode });
+    }
+
+    /// <summary>Перевыпуск резервного кода для действующей сессии.</summary>
+    [HttpPost("recovery/regenerate")]
+    [Authorize]
+    public async Task<IActionResult> RegenerateRecovery(
+        [FromBody] RegenerateRecoveryRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId)) return Unauthorized();
+
+        var user = await _repository.GetUserByIdAsync(userId, cancellationToken);
+        if (user is null) return NotFound();
+
+        if (!IsValidAuthSecret(request.CurrentAuthSecret) ||
+            !_hasher.Verify(request.CurrentAuthSecret, user.AuthHash, user.AuthSalt))
+        {
+            return Unauthorized(new ApiError { Error = "Текущий пароль неверен." });
+        }
+
+        var code = await EnsureRecoveryCodeAsync(user, cancellationToken, forceNew: true);
+        return Ok(new RegenerateRecoveryResponse { RecoveryCode = code });
+    }
+
+    /// <summary>
+    /// Возвращает действующий резервный код, если его ещё нет.
+    /// forceNew = true всегда перевыпускает код (старый перестаёт работать).
+    /// </summary>
+    private async Task<string?> EnsureRecoveryCodeAsync(
+        UserRecord user,
+        CancellationToken cancellationToken,
+        bool forceNew = false)
+    {
+        if (!forceNew && user.RecoveryHash is not null && user.RecoverySalt is not null)
+        {
+            // Код уже есть, но открытым текстом его никто не хранит.
+            return null;
+        }
+
+        var code = RecoveryCode.Generate();
+        var (hash, salt) = _hasher.Hash(RecoveryCode.Normalize(code));
+        await _repository.UpdateRecoveryCodeAsync(user.Id, hash, salt, cancellationToken);
+        return code;
     }
 
     [HttpPost("change-password")]
@@ -321,6 +323,9 @@ public sealed class AuthController : ControllerBase
 
         if (!_hasher.Verify(request.CurrentAuthSecret, user.AuthHash, user.AuthSalt))
         {
+            _logger.LogWarning(
+                "Неверный текущий пароль при смене пароля: пользователь {Username}, IP {Ip}",
+                user.Username, HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new ApiError { Error = "Текущий пароль неверен." });
         }
 
@@ -335,15 +340,35 @@ public sealed class AuthController : ControllerBase
             });
         }
 
+        // Текущее устройство получает токен новой версии: остальные сессии
+        // отозваны, а бэкапы можно сразу перезаписать новым паролем.
         var (hash, salt) = _hasher.Hash(request.NewAuthSecret);
         if (!await _repository.UpdateUserPasswordAsync(user.Id, hash, salt, cancellationToken))
         {
             return NotFound();
         }
+
+        var currentSessionId = JwtClaims.GetSessionId(User);
+        var currentSession = currentSessionId is null
+            ? null
+            : await _sessions.GetSessionAsync(currentSessionId, cancellationToken);
+
         await _repository.IncrementTokenVersionAsync(user.Id, cancellationToken);
+        await RevokeEverythingAsync(user.Id, "password-change", cancellationToken);
+
+        // Вместо отозванной текущей сессии создаём новую с тем же устройством.
+        var device = DeviceInfoNormalizer.FromSession(currentSession);
+        var freshSession = await _sessions.CreateSessionAsync(user.Id, device, cancellationToken: cancellationToken);
+
+        var updated = await _repository.GetUserByIdAsync(userId, cancellationToken) ?? user;
+        var token = _tokens.CreateToken(updated, freshSession.Id);
 
         _logger.LogInformation("Пользователь {Username} сменил пароль", user.Username);
-        return NoContent();
+        return Ok(new ChangePasswordResponse
+        {
+            Token = token,
+            SessionId = freshSession.Id
+        });
     }
 
     /// <summary>Отзывает все токены пользователя (выход со всех устройств).</summary>
@@ -357,9 +382,38 @@ public sealed class AuthController : ControllerBase
             return Unauthorized();
         }
 
-        return await _repository.IncrementTokenVersionAsync(userId, cancellationToken)
-            ? NoContent()
-            : NotFound();
+        if (await _repository.IncrementTokenVersionAsync(userId, cancellationToken))
+        {
+            await RevokeEverythingAsync(userId, "revoke-all", cancellationToken);
+            _logger.LogInformation("Все сессии отозваны пользователем {UserId}", userId);
+            return NoContent();
+        }
+
+        return NotFound();
+    }
+
+    /// <summary>
+    /// Выход на текущем устройстве: отзывает только текущую серверную сессию
+    /// и обрывает её живые соединения. Легаси-токен без sid — no-op.
+    /// </summary>
+    [HttpPost("logout")]
+    [Authorize]
+    public async Task<IActionResult> Logout(CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized();
+        }
+
+        var sessionId = JwtClaims.GetSessionId(User);
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            await _sessions.RevokeSessionAsync(userId, sessionId, "logout", cancellationToken);
+            _live?.AbortSession(sessionId);
+        }
+
+        return NoContent();
     }
 
     /// <summary>Удаляет аккаунт и все связанные данные без возможности восстановления.</summary>
@@ -392,26 +446,26 @@ public sealed class AuthController : ControllerBase
             return NotFound();
         }
 
+        // Явно чистим сессии и привязки (не полагаемся на FK/каскады).
+        await _sessions.DeleteAllForUserAsync(user.Id, cancellationToken);
+        _live?.AbortUser(user.Id);
+
         _logger.LogInformation("Аккаунт {Username} удалён", user.Username);
         return NoContent();
     }
 
-    private static bool IsValidEmail(string? value)
+    /// <summary>
+    /// Отзывает все активные сессии, отменяет привязки устройств пользователя
+    /// и обрывает все его живые соединения (SignalR/TCP).
+    /// </summary>
+    private async Task RevokeEverythingAsync(
+        string userId,
+        string reason,
+        CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return false;
-        }
-
-        try
-        {
-            var addr = new System.Net.Mail.MailAddress(value);
-            return addr.Address == value;
-        }
-        catch
-        {
-            return false;
-        }
+        await _sessions.RevokeAllSessionsAsync(userId, reason, cancellationToken: cancellationToken);
+        await _sessions.CancelPairingsForUserAsync(userId, cancellationToken);
+        _live?.AbortUser(userId);
     }
 
     [HttpGet("me")]
@@ -436,6 +490,7 @@ public sealed class AuthController : ControllerBase
         {
             Id = user.Id,
             Username = user.Username,
+            Tag = string.IsNullOrWhiteSpace(user.Tag) ? user.Username : user.Tag,
             EncryptionPublicKey = user.EncryptionPublicKey,
             SigningPublicKey = user.SigningPublicKey,
             Fingerprint = SecureChat.Core.Crypto.Fingerprint.Compute(user.SigningPublicKey),

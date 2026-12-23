@@ -12,7 +12,7 @@ namespace SecureChat.App.Views;
 public partial class UserProfilePage : ContentPage
 {
     private readonly ApiClient _api = AppServices.Get<ApiClient>();
-    private readonly string _username;
+    private string _username;
     private UserProfileDto? _profile;
     private readonly List<string> _avatars = new();
     private int _avatarIndex;
@@ -104,7 +104,7 @@ public partial class UserProfilePage : ContentPage
         try
         {
             var bytes = Convert.FromBase64String(_avatars[_avatarIndex]);
-            AvatarImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+            AvatarImage.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
         }
         catch { }
     }
@@ -116,30 +116,22 @@ public partial class UserProfilePage : ContentPage
     private void ApplyProfile(UserProfileDto profile)
     {
         _profile = profile;
+        _username = profile.Username;
 
-        var displayName = !string.IsNullOrWhiteSpace(profile.Nickname)
-            ? profile.Nickname!
-            : profile.Username;
+        var tag = string.IsNullOrWhiteSpace(profile.Tag) ? profile.Username : profile.Tag!;
+        var displayName = string.IsNullOrWhiteSpace(profile.Nickname)
+            ? "@" + tag
+            : profile.Nickname!;
         NicknameLabel.Text = displayName;
-        UsernameLabel.Text = "@" + profile.Username;
+        UsernameLabel.Text = "@" + tag;
         InitialLabel.Text = displayName[..1].ToUpperInvariant();
+        Title = displayName;
 
-        if (!string.IsNullOrWhiteSpace(profile.StatusMessage))
-        {
-            StatusLabel.Text = profile.StatusMessage!;
-            StatusDot.IsVisible = true;
-            StatusDot.BackgroundColor = ParseColor(profile.OnlineStatusColor, "#3BA55D");
-            if (profile.LastSeenUnixMs > 0)
-            {
-                StatusLabel.Text += $" · был в сети {FormatLastSeen(profile.LastSeenUnixMs)}";
-            }
-        }
-        else
-        {
-            StatusLabel.Text = "Онлайн";
-            StatusDot.IsVisible = true;
-            StatusDot.BackgroundColor = ParseColor(profile.OnlineStatusColor, "#3BA55D");
-        }
+        // Приватность важнее ручного статуса: показываем реальную активность
+        // по времени последнего входа, а не «неактивен/занят».
+        StatusLabel.Text = PresenceText.Format(profile.LastSeenUnixMs);
+        StatusDot.IsVisible = profile.LastSeenUnixMs > 0 &&
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - profile.LastSeenUnixMs < 5 * 60 * 1000;
 
         if (!string.IsNullOrWhiteSpace(profile.StatusText))
         {
@@ -152,7 +144,7 @@ public partial class UserProfilePage : ContentPage
             try
             {
                 var bytes = Convert.FromBase64String(profile.CoverBase64);
-                CoverImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+                CoverImage.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
                 CoverImage.IsVisible = true;
             }
             catch { }
@@ -175,7 +167,7 @@ public partial class UserProfilePage : ContentPage
             try
             {
                 var bytes = Convert.FromBase64String(profile.AvatarBase64!);
-                AvatarImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+                AvatarImage.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
             }
             catch (FormatException)
             {
@@ -222,7 +214,7 @@ public partial class UserProfilePage : ContentPage
                         var bytes = Convert.FromBase64String(item.ImageBase64);
                         content.Content = new Image
                         {
-                            Source = ImageSource.FromStream(() => new MemoryStream(bytes)),
+                            Source = SafeImageSource.FromStream(() => new MemoryStream(bytes)),
                             Aspect = Aspect.AspectFill
                         };
                     }

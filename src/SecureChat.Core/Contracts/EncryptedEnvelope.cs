@@ -26,6 +26,10 @@ public sealed class EncryptedEnvelope
 public sealed class MessagePayload
 {
     public string Text { get; set; } = string.Empty;
+
+    /// <summary>Подпись к медиа-сообщению (фото, видео, файл и т.п.).</summary>
+    public string Caption { get; set; } = string.Empty;
+
     public long SentAtUnixMs { get; set; }
     public string Kind { get; set; } = MessageKinds.Text;
     public MediaAttachment? Media { get; set; }
@@ -71,6 +75,12 @@ public sealed class MessagePayload
 
     /// <summary>Всего вложений в альбоме.</summary>
     public int AlbumCount { get; set; }
+
+    /// <summary>Получатель копии для других устройств отправителя (только в self-copy).</summary>
+    public string? SyncPeerUsername { get; set; }
+
+    /// <summary>Идентификатор получателя для других устройств отправителя.</summary>
+    public string? SyncPeerUserId { get; set; }
 }
 
 public static class MessageKinds
@@ -90,6 +100,12 @@ public static class MessageKinds
     /// <summary>Голос в опросе: текст сообщения — JSON с PollVoteData.</summary>
     public const string PollVote = "pollvote";
 
+    /// <summary>
+    /// Локальная запись о звонке (не отправляется на сервер): текст — JSON
+    /// CallLogData, отображается отдельной плашкой в переписке.
+    /// </summary>
+    public const string Call = "call";
+
 }
 
 /// <summary>
@@ -105,6 +121,18 @@ public sealed class MediaAttachment
     public required string Key { get; set; }
     public required string Nonce { get; set; }
     public required string Tag { get; set; }
+
+    /// <summary>Размеры и длительность внутри E2E — сервер их не видит.</summary>
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public long DurationMs { get; set; }
+
+    /// <summary>
+    /// Небольшая миниатюра внутри того же E2E-конверта. Позволяет показать
+    /// превью, не скачивая полный файл. Старые сообщения оставляют null.
+    /// </summary>
+    public string? ThumbnailBase64 { get; set; }
+    public string? ThumbnailContentType { get; set; }
 }
 
 public static class MediaLimits

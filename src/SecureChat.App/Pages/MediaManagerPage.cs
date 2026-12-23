@@ -162,14 +162,14 @@ public sealed class MediaManagerPage : ContentPage
     private static string DisplayName(LocalStore.MediaCacheGroup group)
     {
         if (!group.Key.StartsWith("type:", StringComparison.Ordinal))
-            return (group.IsSpace ? "🌐 " : "💬 ") + group.Name;
+            return group.Name;
 
         return group.Name switch
         {
-            "Photos" => "🖼 " + Loc.T("media_type_photos", "Photos"),
-            "Videos" => "🎬 " + Loc.T("media_type_videos", "Videos"),
-            "Voice" => "🎙 " + Loc.T("media_type_voice", "Voice"),
-            _ => "📄 " + Loc.T("media_type_files", "Files")
+            "Photos" => Loc.T("media_type_photos", "Photos"),
+            "Videos" => Loc.T("media_type_videos", "Videos"),
+            "Voice" => Loc.T("media_type_voice", "Voice"),
+            _ => Loc.T("media_type_files", "Files")
         };
     }
 

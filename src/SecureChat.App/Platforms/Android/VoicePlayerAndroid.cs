@@ -1,19 +1,45 @@
 #if ANDROID
 using System;
 using System.Threading.Tasks;
+using Android.Content;
+using Android.Media;
+using Android.Media.Session;
 
 namespace SecureChat.App.Services;
 
-/// <summary>Воспроизведение голосовых на Android через системный MediaPlayer.</summary>
+/// <summary>Воспроизведение голосовых через Android MediaPlayer + системные медиакнопки.</summary>
 public sealed class VoicePlayerAndroid : IVoicePlayer
 {
     private Android.Media.MediaPlayer? _player;
+    private AudioManager? _audioManager;
+    private MediaSession? _session;
+    private bool _focusRequested;
 
     public bool IsPlaying => _player?.IsPlaying ?? false;
     public double PositionSeconds => _player?.CurrentPosition / 1000.0 ?? 0;
     public double DurationSeconds => _player?.Duration / 1000.0 ?? 0;
 
+    private double _playbackRate = 1.0;
+    public double PlaybackRate
+    {
+        get => _playbackRate;
+        set
+        {
+            _playbackRate = Math.Clamp(value, 0.5, 3.0);
+            if (_player is not null)
+            {
+                var parameters = new Android.Media.PlaybackParams();
+                parameters.SetSpeed((float)_playbackRate);
+                parameters.SetPitch(1f);
+                _player.PlaybackParams = parameters;
+            }
+        }
+    }
+
     public event EventHandler? Completed;
+    public event EventHandler? PlayRequested;
+    public event EventHandler? PauseRequested;
+    public event EventHandler? NextRequested;
 
     public Task<bool> OpenAsync(string path)
     {
@@ -25,25 +51,90 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
         }
         catch
         {
-            try
-            {
-                player.Release();
-            }
-            catch
-            {
-            }
-
+            try { player.Release(); } catch { }
             throw;
         }
 
-        player.Completion += (_, _) => Completed?.Invoke(this, EventArgs.Empty);
+        player.Completion += (_, _) =>
+        {
+            SetPlaybackState(PlaybackStateCode.Stopped);
+            Completed?.Invoke(this, EventArgs.Empty);
+        };
         _player = player;
+
+        SetupSystemControls();
         return Task.FromResult(true);
     }
 
-    public void Play() => _player?.Start();
+    private void SetupSystemControls()
+    {
+        var context = Android.App.Application.Context;
+        _audioManager = (AudioManager?)context.GetSystemService(Context.AudioService);
+        try
+        {
+            _audioManager?.RequestAudioFocus(null, Android.Media.Stream.Music, AudioFocus.Gain);
+            _focusRequested = true;
+        }
+        catch
+        {
+            _focusRequested = false;
+        }
 
-    public void Pause() => _player?.Pause();
+        try
+        {
+            _session = new MediaSession(context, "SecureChatVoice");
+            _session.SetCallback(new SessionCallback(this));
+            _session.SetFlags(
+                MediaSession.FlagHandlesMediaButtons |
+                MediaSession.FlagHandlesTransportControls);
+            SetPlaybackState(PlaybackStateCode.Paused);
+        }
+        catch
+        {
+            // Наушники и системные кнопки не доступны — плеер работает как раньше.
+        }
+    }
+
+    private void SetPlaybackState(PlaybackStateCode state)
+    {
+        try
+        {
+            var position = _player?.CurrentPosition ?? 0;
+            var builder = new PlaybackState.Builder()
+                .SetState(state, position, 1f, 0);
+            _session?.SetPlaybackState(builder.Build());
+        }
+        catch
+        {
+            // Состояние кнопок не критично для воспроизведения.
+        }
+    }
+
+    private sealed class SessionCallback : MediaSession.Callback
+    {
+        private readonly VoicePlayerAndroid _owner;
+        public SessionCallback(VoicePlayerAndroid owner) => _owner = owner;
+
+        public override void OnPlay() => _owner.PlayRequested?.Invoke(_owner, EventArgs.Empty);
+        public override void OnPause() => _owner.PauseRequested?.Invoke(_owner, EventArgs.Empty);
+        public override void OnSkipToNext() => _owner.NextRequested?.Invoke(_owner, EventArgs.Empty);
+        public override void OnStop() => _owner.PauseRequested?.Invoke(_owner, EventArgs.Empty);
+    }
+
+    public void Play()
+    {
+        _player?.Start();
+        SetPlaybackState(PlaybackStateCode.Playing);
+    }
+
+    public void Pause()
+    {
+        if (_player?.IsPlaying ?? false)
+        {
+            _player.Pause();
+        }
+        SetPlaybackState(PlaybackStateCode.Paused);
+    }
 
     public void SeekSeconds(double seconds)
     {
@@ -60,26 +151,25 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
     {
         var player = _player;
         _player = null;
-        if (player is null)
+        if (player is not null)
         {
-            return;
+            try { player.Stop(); } catch { }
+            try { player.Release(); } catch { }
         }
 
         try
         {
-            player.Stop();
+            _session?.Release();
         }
-        catch
-        {
-        }
+        catch { }
+        _session = null;
 
         try
         {
-            player.Release();
+            _audioManager?.AbandonAudioFocus(null);
         }
-        catch
-        {
-        }
+        catch { }
+        _focusRequested = false;
     }
 }
 #endif

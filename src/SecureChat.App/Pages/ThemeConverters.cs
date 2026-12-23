@@ -48,11 +48,15 @@ public class SelectedToStrokeConverter : IValueConverter
         => throw new NotImplementedException();
 }
 
-/// <summary>Кружок выбора плитки: белый у выбранной темы, полупрозрачный у остальных.</summary>
+/// <summary>Кружок выбора плитки: контрастный у выбранной темы, полупрозрачный у остальных.</summary>
 public class SelectedToRingConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo? culture)
-        => value is true ? Colors.White : Colors.White.WithAlpha(0.35f);
+    {
+        var res = Application.Current?.Resources;
+        var baseColor = res?["TextMuted"] is Color muted ? muted : Colors.Gray;
+        return value is true ? baseColor : baseColor.WithAlpha(0.35f);
+    }
 
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo? culture)
         => throw new NotImplementedException();

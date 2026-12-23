@@ -58,7 +58,9 @@ public sealed class ScheduledPostService
     /// <summary>Отправляет все посты, чьё время пришло.</summary>
     public async Task<int> FlushDueAsync()
     {
-        if (_running || !_session.IsAuthenticated)
+        // Служба запускается раньше, чем LocalStore узнаёт аккаунт:
+        // без инициализированной истории отложенные посты недоступны.
+        if (_running || !_session.IsAuthenticated || !_localStore.IsInitialized)
         {
             return 0;
         }
@@ -112,6 +114,12 @@ public sealed class ScheduledPostService
             }
 
             return sent;
+        }
+        catch (InvalidOperationException ex)
+        {
+            // Store мог смениться во время выхода из аккаунта — это не ошибка.
+            CrashLog.Step($"scheduled flush skipped: {ex.Message}");
+            return 0;
         }
         finally
         {

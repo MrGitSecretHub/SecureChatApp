@@ -110,7 +110,7 @@ public sealed class StoriesPage : ContentPage
         {
             try
             {
-                avatar.ImageSource = ImageSource.FromStream(() =>
+                avatar.ImageSource = SafeImageSource.FromStream(() =>
                     new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
                 avatar.Text = string.Empty;
             }

@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Maui.ApplicationModel;
+using Microsoft.Maui.ApplicationModel.DataTransfer;
 using Microsoft.Maui.Controls;
 using SecureChat.App.Services;
 using SecureChat.App.Views;
@@ -16,11 +17,14 @@ public partial class SpaceSettingsPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
     private readonly ChatService _chatService = AppServices.Get<ChatService>();
+    private readonly AppSession _session = AppServices.Get<AppSession>();
+    private string? _inviteLink;
     private readonly ObservableCollection<SpaceMemberVm> _members = new();
     private readonly string _spaceId;
     private readonly string _spaceType;
     private SpaceDto? _space;
     private bool _isAdmin;
+    private string _avatarBase64 = string.Empty;
     private string? _currentWallpaperPath;
     private bool _currentWallpaperDim;
 
@@ -32,15 +36,10 @@ public partial class SpaceSettingsPage : ContentPage
 
         Title = string.Format(Loc.T("rs_079"), spaceName);
         SpaceNameLabel.Text = spaceName;
-        SpaceIconLabel.Text = spaceType switch
-        {
-            SpaceTypes.Channel => "📢",
-            SpaceTypes.Community => "🌐",
-            SpaceTypes.Forum => "🧵",
-            _ => "👥"
-        };
+        SpaceIconImage.Source = SpaceAvatar.IconSourceFor(spaceType);
 
         MembersView.ItemsSource = _memberRows;
+        UpdateAvatarPreview();
     }
 
     protected override async void OnAppearing()
@@ -69,12 +68,14 @@ public partial class SpaceSettingsPage : ContentPage
 
                 NameEntry.Text = _space.Name;
                 DescriptionEditor.Text = _space.Description;
+                _avatarBase64 = _space.AvatarBase64 ?? string.Empty;
 
                 var isAdmin = _space.MyRole is SpaceRoles.Owner or SpaceRoles.Admin;
                 _isAdmin = isAdmin;
                 DistributeKeyButton.IsVisible = isAdmin;
                 NameEntry.IsEnabled = isAdmin;
                 DescriptionEditor.IsEnabled = isAdmin;
+                ChooseAvatarButton.IsEnabled = isAdmin;
 
                 PublicRow.IsVisible = isAdmin;
                 PublicSwitch.IsToggled = _space.IsPublic;
@@ -83,7 +84,10 @@ public partial class SpaceSettingsPage : ContentPage
                 HiddenSwitch.IsToggled = _space.IsHidden;
                 SignRow.IsVisible = isAdmin && _spaceType == SpaceTypes.Channel;
                 SignSwitch.IsToggled = _space.SignMessages;
+                CallsRow.IsVisible = isAdmin;
+                CallsSwitch.IsToggled = _space.CallsEnabled;
                 DeleteButton.IsVisible = _space.MyRole == SpaceRoles.Owner;
+                UpdateAvatarPreview();
             }
 
             var members = await _spaces.GetMembersAsync(_spaceId);
@@ -100,13 +104,22 @@ public partial class SpaceSettingsPage : ContentPage
             // Секции по ролям, как в Telegram: владелец, администраторы, участники, гости.
             RebuildMemberRows();
             ErrorLabel.IsVisible = false;
+
+            try
+            {
+                ApplyInvite(await _spaces.GetInviteAsync(_spaceId));
+            }
+            catch
+            {
+                ApplyInvite(null);
+            }
         }
         catch (Exception ex)
         {
             // Ошибку связи показываем тихо, без модального окна.
             if (ConnectionErrors.IsConnectionProblem(ex.Message))
             {
-                ErrorLabel.Text = $"⚡ {ex.Message}";
+                ErrorLabel.Text = ex.Message;
                 ErrorLabel.IsVisible = true;
                 return;
             }
@@ -120,6 +133,87 @@ public partial class SpaceSettingsPage : ContentPage
         _currentWallpaperDim = await session.GetSpaceWallpaperDimAsync(_spaceId);
         UpdateWallpaperPreview();
         SpaceWallpaperDimSwitch.IsToggled = _currentWallpaperDim;
+    }
+
+    private void UpdateAvatarPreview()
+    {
+        SpaceAvatarImage.Source = null;
+        SpaceAvatarImage.IsVisible = false;
+        SpaceIconImage.IsVisible = true;
+        if (string.IsNullOrWhiteSpace(_avatarBase64))
+        {
+            RemoveAvatarButton.IsVisible = false;
+            return;
+        }
+
+        try
+        {
+            var bytes = Convert.FromBase64String(_avatarBase64);
+            SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
+            SpaceAvatarImage.IsVisible = true;
+            SpaceIconImage.IsVisible = false;
+        }
+        catch (FormatException)
+        {
+            _avatarBase64 = string.Empty;
+        }
+
+        RemoveAvatarButton.IsVisible = _isAdmin && !string.IsNullOrEmpty(_avatarBase64);
+    }
+
+    private async void OnChooseAvatarClicked(object sender, EventArgs e)
+    {
+        if (!_isAdmin)
+        {
+            return;
+        }
+
+        try
+        {
+            var file = await FilePicker.Default.PickAsync(new PickOptions
+            {
+                PickerTitle = Loc.T("s_space_avatar_choose", "Изменить фото"),
+                FileTypes = FilePickerFileType.Images
+            });
+            if (file is null)
+            {
+                return;
+            }
+
+            using var stream = await file.OpenReadAsync();
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            var cropped = await AvatarCropPage.ShowAsync(Navigation, buffer.ToArray());
+            if (cropped is null || cropped.Length == 0)
+            {
+                return;
+            }
+
+            var base64 = Convert.ToBase64String(cropped);
+            if (base64.Length > 512 * 1024)
+            {
+                throw new InvalidOperationException(Loc.T(
+                    "set_109", "Не удалось сохранить аватар: файл слишком большой."));
+            }
+
+            _avatarBase64 = base64;
+            UpdateAvatarPreview();
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+        }
+    }
+
+    private void OnRemoveAvatarClicked(object sender, EventArgs e)
+    {
+        if (!_isAdmin)
+        {
+            return;
+        }
+
+        _avatarBase64 = string.Empty;
+        UpdateAvatarPreview();
     }
 
     private async void OnRotateKeyClicked(object sender, EventArgs e)
@@ -168,7 +262,9 @@ public partial class SpaceSettingsPage : ContentPage
                 isHidden: canEdit ? HiddenSwitch.IsToggled : null,
                 signMessages: canEdit && _spaceType == SpaceTypes.Channel
                     ? SignSwitch.IsToggled
-                    : null);
+                    : null,
+                avatarBase64: canEdit ? _avatarBase64 : null,
+                callsEnabled: canEdit ? CallsSwitch.IsToggled : null);
             if (updated is not null)
             {
                 await DisplayAlert(Loc.T("set_036", "Готово"), Loc.T("uc_019", "Настройки пространства сохранены."), "OK");
@@ -182,6 +278,139 @@ public partial class SpaceSettingsPage : ContentPage
         catch (Exception ex)
         {
             await this.ShowErrorAsync(ex);
+        }
+    }
+
+    private void ApplyInvite(SpaceInviteDto? invite)
+    {
+        _inviteLink = invite is null || invite.RevokedAtUnixMs > 0
+            ? null
+            : DeepLink.BuildInviteLink(_session.ServerUrl, invite.Token);
+        InviteLinkEntry.Text = _inviteLink ?? string.Empty;
+        InviteLinkEntry.IsVisible = _inviteLink is not null;
+        CreateInviteButton.IsVisible = _inviteLink is null;
+        InviteShareRow.IsVisible = _inviteLink is not null;
+        SmsInviteButton.IsVisible = _inviteLink is not null && InviteSms.IsSupported;
+        RevokeInviteButton.IsVisible = _inviteLink is not null && _isAdmin;
+    }
+
+    private async void OnCreateInviteClicked(object sender, EventArgs e)
+    {
+        CreateInviteButton.IsEnabled = false;
+        try
+        {
+            var invite = await _spaces.CreateInviteAsync(_spaceId);
+            if (invite is null)
+            {
+                await DisplayAlert(
+                    Loc.T("rs_135", "Пригласить"),
+                    Loc.T("invite_invalid", "Приглашение недействительно или отозвано."),
+                    "OK");
+                return;
+            }
+
+            ApplyInvite(invite);
+            await ShareInviteAsync();
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("rs_135", "Пригласить"), ex.Message, "OK");
+        }
+        finally
+        {
+            CreateInviteButton.IsEnabled = true;
+        }
+    }
+
+    private async void OnShareInviteClicked(object sender, EventArgs e) =>
+        await ShareInviteAsync();
+
+    private async Task ShareInviteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_inviteLink))
+        {
+            return;
+        }
+
+        var spaceName = _space?.Name ?? NameEntry.Text?.Trim() ?? _spaceId;
+        var text = string.Format(
+            Loc.T("invite_space_text", "Вступай в «{0}» в SecureChat: {1}"),
+            spaceName,
+            _inviteLink);
+        try
+        {
+            await Share.Default.RequestAsync(new ShareTextRequest
+            {
+                Title = spaceName,
+                Text = text
+            });
+        }
+        catch
+        {
+            await Clipboard.Default.SetTextAsync(text);
+            await DisplayAlert(
+                Loc.T("rs_135", "Пригласить"),
+                Loc.T("fx_007", "Ссылка скопирована."),
+                "OK");
+        }
+    }
+
+    private async void OnCopyInviteClicked(object sender, EventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_inviteLink))
+        {
+            return;
+        }
+
+        await Clipboard.Default.SetTextAsync(_inviteLink);
+        await DisplayAlert(
+            Loc.T("rs_135", "Пригласить"),
+            Loc.T("fx_007", "Ссылка скопирована."),
+            "OK");
+    }
+
+    private async void OnSmsInviteClicked(object sender, EventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_inviteLink))
+        {
+            return;
+        }
+
+        var spaceName = _space?.Name ?? NameEntry.Text?.Trim() ?? _spaceId;
+        var text = string.Format(
+            Loc.T("invite_space_text", "Вступай в «{0}» в SecureChat: {1}"),
+            spaceName,
+            _inviteLink);
+        if (!await InviteSms.TrySendAsync(text))
+        {
+            await Clipboard.Default.SetTextAsync(text);
+            await DisplayAlert(
+                Loc.T("rs_135", "Пригласить"),
+                Loc.T("fx_007", "Ссылка скопирована."),
+                "OK");
+        }
+    }
+
+    private async void OnRevokeInviteClicked(object sender, EventArgs e)
+    {
+        var confirmed = await DisplayAlert(
+            Loc.T("invite_link_revoke", "Отозвать ссылку"),
+            Loc.T("rs_017", "Вы уверены?"),
+            Loc.T("common_yes", "Да"),
+            Loc.T("common_no", "Нет"));
+        if (!confirmed)
+        {
+            return;
+        }
+
+        try
+        {
+            await _spaces.RevokeInviteAsync(_spaceId);
+            ApplyInvite(null);
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
         }
     }
 

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:views="clr-namespace:SecureChat.App.Views"
+             x:Class="SecureChat.App.Pages.PinPage"
+             Title="{Binding Title}"
+             BackgroundColor="{DynamicResource PageBackground}">
+    <Grid Padding="20">
+        <ScrollView VerticalOptions="Fill">
+            <VerticalStackLayout VerticalOptions="Center"
+                                 HorizontalOptions="Center"
+                                 Spacing="12"
+                                 WidthRequest="320"
+                                 Padding="0,20">
+                <Label x:Name="HeadingLabel"
+                       FontSize="20"
+                       FontAttributes="Bold"
+                       TextColor="{DynamicResource TextPrimary}"
+                       HorizontalTextAlignment="Center" />
+                <Label x:Name="HintLabel"
+                       FontSize="13"
+                       TextColor="{DynamicResource TextMuted}"
+                       HorizontalTextAlignment="Center" />
+
+                <views:PinDotsView x:Name="Dots" Margin="0,4,0,0" />
+
+                <Label x:Name="ErrorLabel"
+                       FontSize="12"
+                       TextColor="{DynamicResource Danger}"
+                       HorizontalTextAlignment="Center"
+                       IsVisible="False" />
+
+                <views:PinPadView x:Name="Keypad"
+                                 DigitEntered="OnDigitEntered"
+                                 BackspacePressed="OnBackspacePressed"
+                                 Margin="0,4,0,0" />
+
+                <Button x:Name="LegacyButton"
+                        Text="{DynamicResource pin_legacy}"
+                        Style="{DynamicResource GhostButton}"
+                        FontSize="12"
+                        Clicked="OnLegacyClicked"
+                        IsVisible="False" />
+
+                <VerticalStackLayout x:Name="LegacyStack"
+                                     Spacing="8"
+                                     IsVisible="False">
+                    <Entry x:Name="LegacyEntry"
+                           IsPassword="True"
+                           Placeholder="{DynamicResource pin_legacy_hint}"
+                           ReturnType="Done"
+                           Completed="OnLegacySubmitClicked" />
+                    <Button x:Name="LegacySubmitButton"
+                            Text="{DynamicResource set_037}"
+                            Style="{DynamicResource PrimaryButton}"
+                            Clicked="OnLegacySubmitClicked" />
+                </VerticalStackLayout>
+
+                <Button x:Name="CancelButton"
+                        Text="{DynamicResource set_102}"
+                        Style="{DynamicResource GhostButton}"
+                        Clicked="OnCancelClicked" />
+            </VerticalStackLayout>
+        </ScrollView>
+    </Grid>
+</ContentPage>

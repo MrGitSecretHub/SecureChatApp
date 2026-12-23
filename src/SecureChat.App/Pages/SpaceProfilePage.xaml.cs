@@ -1,5 +1,6 @@
 using SecureChat.Core.Net;
 using SecureChat.App.Services;
+using SecureChat.App.Views;
 using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Pages;
@@ -26,7 +27,48 @@ public partial class SpaceProfilePage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        _spaces.Subscribe();
+        _spaces.SpaceUpdated += OnSpaceUpdated;
         await LoadAsync();
+    }
+
+    protected override void OnDisappearing()
+    {
+        _spaces.SpaceUpdated -= OnSpaceUpdated;
+        base.OnDisappearing();
+    }
+
+    private void OnSpaceUpdated(SpaceDto space)
+    {
+        if (space is null || !string.Equals(space.Id, _spaceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        MainThread.BeginInvokeOnMainThread(async () => await LoadAsync());
+    }
+
+    private void ApplySpaceAvatar(string? avatarBase64)
+    {
+        SpaceAvatarImage.Source = null;
+        SpaceAvatarImage.IsVisible = false;
+        SpaceIconImage.IsVisible = true;
+        if (string.IsNullOrWhiteSpace(avatarBase64))
+        {
+            return;
+        }
+
+        try
+        {
+            var bytes = Convert.FromBase64String(avatarBase64);
+            SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
+            SpaceAvatarImage.IsVisible = true;
+            SpaceIconImage.IsVisible = false;
+        }
+        catch (FormatException)
+        {
+            // Повреждённый аватар — остаётся значок типа пространства.
+        }
     }
 
     private async Task LoadAsync()
@@ -45,13 +87,15 @@ public partial class SpaceProfilePage : ContentPage
             _spaceType = dto.Type;
             Title = dto.Name;
             SpaceNameLabel.Text = dto.Name;
+            ApplySpaceAvatar(dto.AvatarBase64);
 
-            (SpaceIconLabel.Text, SpaceTypeLabel.Text) = dto.Type switch
+            SpaceIconImage.Source = SpaceAvatar.IconSourceFor(dto.Type);
+            SpaceTypeLabel.Text = dto.Type switch
             {
-                SpaceTypes.Channel => ("📢", Loc.T("rs_065", "Канал")),
-                SpaceTypes.Forum => ("🧵", Loc.T("rs_165", "Форум")),
-                SpaceTypes.Community => ("🌐", Loc.T("rs_150", "Сообщество")),
-                _ => ("👥", Loc.T("rs_040", "Группа")),
+                SpaceTypes.Channel => Loc.T("rs_065", "Канал"),
+                SpaceTypes.Forum => Loc.T("rs_165", "Форум"),
+                SpaceTypes.Community => Loc.T("rs_150", "Сообщество"),
+                _ => Loc.T("rs_040", "Группа"),
             };
 
             DescriptionLabel.Text = string.IsNullOrWhiteSpace(dto.Description)
@@ -74,7 +118,12 @@ public partial class SpaceProfilePage : ContentPage
 
             var owner = members.FirstOrDefault(item =>
                 string.Equals(item.Role, SpaceRoles.Owner, StringComparison.OrdinalIgnoreCase));
-            OwnerLabel.Text = Loc.T("uc_007", "Владелец: ") + (owner?.Username ?? dto.OwnerUsername);
+            var ownerName = owner is null
+                ? dto.OwnerUsername
+                : !string.IsNullOrWhiteSpace(owner.DisplayName)
+                    ? owner.DisplayName
+                    : "@" + (string.IsNullOrWhiteSpace(owner.Tag) ? owner.Username : owner.Tag);
+            OwnerLabel.Text = Loc.T("uc_007", "Владелец: ") + ownerName;
 
             var isModerator = dto.MyRole is SpaceRoles.Owner or SpaceRoles.Admin;
             SettingsButton.IsVisible = isModerator;
@@ -91,7 +140,7 @@ public partial class SpaceProfilePage : ContentPage
             // Ошибку связи показываем тихо, без модального окна.
             if (ConnectionErrors.IsConnectionProblem(ex.Message))
             {
-                ErrorLabel.Text = $"⚡ {ex.Message}";
+                ErrorLabel.Text = ex.Message;
                 ErrorLabel.IsVisible = true;
                 return;
             }

@@ -42,10 +42,135 @@ public partial class StickerPickerView : ContentView
     {
         InitializeComponent();
         BuildCategories();
+        BuildGiphySection();
+        Loaded += (_, _) => _ = LoadGiphyAsync();
     }
 
     /// <summary>Нажали стикер — отправляем крупный глиф.</summary>
     public event Action<string>? StickerPicked;
+
+    /// <summary>Выбран GIF-стикер GIPHY: отправляем как вложение.</summary>
+    public event Action<StickerMedia>? StickerMediaPicked;
+
+    public sealed record StickerMedia(string FileName, string ContentType, byte[] Bytes);
+
+    private readonly GiphyService _giphy = new();
+    private readonly VerticalStackLayout _giphyPanel = new() { Spacing = 4 };
+    private bool _giphyLoaded;
+
+    private void BuildGiphySection()
+    {
+        Container.Children.Add(new Label
+        {
+            Text = "GIF-стикеры (GIPHY)",
+            FontSize = 12,
+            FontAttributes = FontAttributes.Bold,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"],
+            Margin = new Thickness(4, 10, 4, 0)
+        });
+        Container.Children.Add(_giphyPanel);
+    }
+
+    private async Task LoadGiphyAsync()
+    {
+        if (_giphyLoaded)
+        {
+            return;
+        }
+        _giphyLoaded = true;
+
+        if (!GiphyService.HasApiKey)
+        {
+            _giphyPanel.Children.Add(new Label
+            {
+                Text = Loc.T("gif_need_key",
+                    "Чтобы включить бесплатные наборы, вставьте ключ GIPHY в Настройки → Медиа."),
+                FontSize = 11,
+                TextColor = (Color)Application.Current!.Resources["TextMuted"],
+                Margin = new Thickness(4, 2)
+            });
+            return;
+        }
+
+        IReadOnlyList<GiphyItem> stickers;
+        try
+        {
+            stickers = await _giphy.GetStickersAsync(string.Empty);
+        }
+        catch
+        {
+            stickers = Array.Empty<GiphyItem>();
+        }
+
+        if (stickers.Count == 0)
+        {
+            _giphyPanel.Children.Add(new Label
+            {
+                Text = Loc.T("stickers_giphy_offline", "Не удалось загрузить стикеры. Проверьте связь."),
+                FontSize = 11,
+                TextColor = (Color)Application.Current!.Resources["TextMuted"],
+                Margin = new Thickness(4, 2)
+            });
+            return;
+        }
+
+        const int columns = 5;
+        for (var start = 0; start < stickers.Count; start += columns)
+        {
+            var row = new HorizontalStackLayout { Spacing = 4 };
+            foreach (var sticker in stickers.Skip(start).Take(columns))
+            {
+                row.Children.Add(CreateGiphyCell(sticker));
+            }
+            _giphyPanel.Children.Add(row);
+        }
+    }
+
+    private View CreateGiphyCell(GiphyItem sticker)
+    {
+        var image = new Image
+        {
+            Source = sticker.PreviewUrl,
+            Aspect = Aspect.AspectFit,
+            WidthRequest = 68,
+            HeightRequest = 68
+        };
+
+        var border = new Border
+        {
+            Padding = 2,
+            StrokeThickness = 0,
+            Content = image
+        };
+
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += (_, _) => _ = SendGiphyStickerAsync(border, sticker);
+        border.GestureRecognizers.Add(tap);
+        return border;
+    }
+
+    private async Task SendGiphyStickerAsync(Border border, GiphyItem sticker)
+    {
+        try
+        {
+            border.Opacity = 0.6;
+            var bytes = await GiphyService.DownloadAsync(sticker.FullUrl);
+            if (bytes is null || bytes.Length == 0)
+            {
+                return;
+            }
+
+            var extension = sticker.ContentType == "image/webp" ? ".webp" : ".gif";
+            StickerMediaPicked?.Invoke(new StickerMedia(
+                "giphy-sticker-" + sticker.Id + extension,
+                sticker.ContentType,
+                bytes));
+        }
+        finally
+        {
+            border.Opacity = 1;
+        }
+    }
 
     private void BuildCategories()
     {

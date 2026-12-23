@@ -13,6 +13,9 @@ public sealed class SpaceMediaAttachment
     public required string Key { get; set; }
     public required string Nonce { get; set; }
     public required string Tag { get; set; }
+
+    /// <summary>Длительность аудио (голосовых сообщений) в мс; внутри E2E-полезной нагрузки.</summary>
+    public long DurationMs { get; set; }
 }
 
 /// <summary>Содержимое сообщения пространства. Шифруется общим ключом пространства целиком.</summary>
@@ -232,6 +235,22 @@ public static class SpacePayloadCodec
         {
             return JsonSerializer.Deserialize<SpaceMessagePayload>(plaintext[Prefix.Length..])
                 ?? new SpaceMessagePayload();
+        }
+
+        // Старые записи могли быть закэшированы без префикса: не показываем
+        // сырой JSON как текст сообщения или превью темы.
+        var trimmed = plaintext.TrimStart();
+        if (trimmed.StartsWith('{'))
+        {
+            try
+            {
+                return JsonSerializer.Deserialize<SpaceMessagePayload>(trimmed)
+                    ?? new SpaceMessagePayload();
+            }
+            catch (JsonException)
+            {
+                // Битый JSON ниже обрабатываем как обычный текст.
+            }
         }
 
         return new SpaceMessagePayload { Text = plaintext };

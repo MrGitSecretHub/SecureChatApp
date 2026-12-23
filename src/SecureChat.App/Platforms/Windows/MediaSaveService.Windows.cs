@@ -2,6 +2,42 @@ namespace SecureChat.App.Services;
 
 public sealed partial class MediaSaveService
 {
+    /// <summary>Диалог «Сохранить как...» Windows с выбором папки и имени файла.</summary>
+    private partial async Task<string?> SaveAsCoreAsync(string fileName, string contentType, byte[] bytes)
+    {
+        var mauiWindow = Microsoft.Maui.Controls.Application.Current?.Windows.FirstOrDefault();
+        var nativeWindow = mauiWindow?.Handler?.PlatformView as Microsoft.UI.Xaml.Window;
+        if (nativeWindow is null)
+        {
+            return await SaveCoreAsync(fileName, contentType, bytes);
+        }
+
+        var extension = Path.GetExtension(fileName);
+        if (string.IsNullOrWhiteSpace(extension))
+        {
+            extension = ".jpg";
+        }
+
+        var picker = new Windows.Storage.Pickers.FileSavePicker
+        {
+            SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary,
+            SuggestedFileName = Path.GetFileNameWithoutExtension(fileName)
+        };
+        picker.FileTypeChoices.Add(Loc.T("rs_055", "Изображение"), new List<string> { extension });
+        WinRT.Interop.InitializeWithWindow.Initialize(
+            picker,
+            WinRT.Interop.WindowNative.GetWindowHandle(nativeWindow));
+
+        var file = await picker.PickSaveFileAsync();
+        if (file is null)
+        {
+            return null;
+        }
+
+        await Windows.Storage.FileIO.WriteBytesAsync(file, bytes);
+        return file.Path;
+    }
+
     private partial async Task<string?> SaveCoreAsync(string fileName, string contentType, byte[] bytes)
     {
         var folder = SelectFolder(contentType);

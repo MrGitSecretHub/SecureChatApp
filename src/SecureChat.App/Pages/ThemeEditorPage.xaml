@@ -17,14 +17,14 @@
                 </VerticalStackLayout>
                 <Button Grid.Column="1"
                         x:Name="CloseButton"
-                        Text="✕"
+                        ImageSource="icon_close_light.png"
                         Style="{DynamicResource IconButton}"
-                        Padding="0"
+                        Padding="6"
                         WidthRequest="32"
                         HeightRequest="32"
                         VerticalOptions="Center"
                         Clicked="OnCloseClicked"
-                        ToolTipProperties.Text="Закрыть" />
+                        ToolTipProperties.Text="{DynamicResource s_ui_104}" />
             </Grid>
 
             <!-- Превью -->

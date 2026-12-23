@@ -1,7 +1,10 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Services;
@@ -14,11 +17,13 @@ namespace SecureChat.App.Services;
 public sealed class TcpTransport : IDisposable
 {
     private const int MaxFrameBytes = 1_000_000;
+    private static readonly JsonSerializerOptions FrameJsonOptions =
+        new(JsonSerializerDefaults.Web);
 
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private TcpClient? _client;
-    private NetworkStream? _stream;
+    private Stream? _stream;
     private CancellationTokenSource? _readCts;
     private string _host = "localhost";
     private int _port = 5444;
@@ -31,8 +36,14 @@ public sealed class TcpTransport : IDisposable
     public event Action<string[]>? MessagesDelivered;
     public event Action<string[]>? MessagesRead;
     public event Action<string, string>? TypingReceived;
+    public event Action<string>? PrivateMessageDeleted;
+    public event Action<string, string, string>? CallSignalReceived;
+    public event Action<UserProfileDto>? ProfileUpdated;
     public event Action<bool>? ConnectionStateChanged;
     public event Action<string>? Error;
+
+    /// <summary>На сервере появились новые события журнала синхронизации устройств.</summary>
+    public event Action? SyncAvailable;
 
     /// <summary>Событие пространства, пришедшее по TCP.</summary>
     public event Action<string, System.Text.Json.JsonElement?>? SpaceEventReceived;
@@ -67,7 +78,14 @@ public sealed class TcpTransport : IDisposable
 
             await client.ConnectAsync(host, port, cancellationToken);
             _client = client;
-            _stream = client.GetStream();
+
+            // TCP-транспорт шифруется так же, как HTTPS: JWT больше не уходит
+            // открытым текстом в первом кадре.
+            var tls = new SslStream(client.GetStream(), leaveInnerStreamOpen: false,
+                ServerCertificatePin.Validate);
+            await tls.AuthenticateAsClientAsync(host, clientCertificates: null,
+                SslProtocols.Tls12 | SslProtocols.Tls13, checkCertificateRevocation: false);
+            _stream = tls;
 
             await WriteFrameAsync(new TcpFrame { Type = "auth", Token = token }, cancellationToken);
 
@@ -88,7 +106,13 @@ public sealed class TcpTransport : IDisposable
         }
     }
 
-    public async Task SendAsync(EncryptedEnvelope envelope, CancellationToken cancellationToken = default)
+    public Task SendAsync(EncryptedEnvelope envelope, CancellationToken cancellationToken = default) =>
+        SendAsync(envelope, null, cancellationToken);
+
+    public async Task SendAsync(
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy,
+        CancellationToken cancellationToken = default)
     {
         var stream = _stream;
         if (stream is null || !IsConnected)
@@ -97,9 +121,74 @@ public sealed class TcpTransport : IDisposable
         }
 
         await WriteFrameAsync(
-            new TcpFrame { Type = "send", Envelope = envelope },
+            new TcpFrame { Type = "send", Envelope = envelope, SelfCopy = selfCopy },
             cancellationToken);
     }
+
+    /// <summary>
+    /// Отправляет конверт и ждёт ACK сервера: SendEnvelopeResult больше не
+    /// возвращает «принято» до реального подтверждения.
+    /// </summary>
+    public Task<SendEnvelopeResult> SendEnvelopeAsync(
+        EncryptedEnvelope envelope,
+        CancellationToken cancellationToken = default) =>
+        SendEnvelopeAsync(envelope, null, cancellationToken);
+
+    public async Task<SendEnvelopeResult> SendEnvelopeAsync(
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy,
+        CancellationToken cancellationToken = default)
+    {
+        if (_stream is null || !IsConnected)
+        {
+            throw new InvalidOperationException("Нет TCP-соединения.");
+        }
+
+        var source = new TaskCompletionSource<TcpFrame>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        _pending[envelope.Id] = source;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+
+        try
+        {
+            await WriteFrameAsync(
+                new TcpFrame { Type = "send", Envelope = envelope, SelfCopy = selfCopy },
+                cancellationToken);
+            using var registration = timeout.Token.Register(() => source.TrySetCanceled());
+            var ack = await source.Task.WaitAsync(timeout.Token);
+            return new SendEnvelopeResult
+            {
+                Accepted = ack.Accepted,
+                Error = ack.Message
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            return new SendEnvelopeResult { Accepted = false, Error = "Сервер не подтвердил отправку." };
+        }
+        finally
+        {
+            _pending.TryRemove(envelope.Id, out _);
+        }
+    }
+
+    public Task AckAsync(IEnumerable<string> messageIds, CancellationToken cancellationToken = default) =>
+        WriteFrameAsync(new TcpFrame
+        {
+            Type = "ack",
+            Payload = JsonSerializer.SerializeToElement(
+                messageIds.ToArray(), FrameJsonOptions)
+        }, cancellationToken);
+
+    public Task ReadAsync(IEnumerable<string> messageIds, CancellationToken cancellationToken = default) =>
+        WriteFrameAsync(new TcpFrame
+        {
+            Type = "read",
+            Payload = JsonSerializer.SerializeToElement(
+                messageIds.ToArray(), FrameJsonOptions)
+        }, cancellationToken);
 
     /// <summary>
     /// Отправляет запрос пространств по TCP и ждёт ответ с тем же id.
@@ -196,6 +285,38 @@ public sealed class TcpTransport : IDisposable
                         TypingReceived?.Invoke(frame.Message ?? string.Empty, frame.Activities ?? "typing");
                         break;
 
+                    case TcpEvents.PrivateMessageDeleted when !string.IsNullOrEmpty(frame.Message):
+                        PrivateMessageDeleted?.Invoke(frame.Message!);
+                        break;
+
+                    case "syncAvailable":
+                        SyncAvailable?.Invoke();
+                        break;
+
+                    case TcpEvents.CallSignal when frame.Payload is { } callPayload:
+                        if (TryReadCallSignal(callPayload, out var callFromId, out var callFromName, out var callSignal))
+                        {
+                            CallSignalReceived?.Invoke(callFromId, callFromName, callSignal);
+                        }
+
+                        break;
+
+                    case "profileUpdated" when frame.Payload is { } profilePayload:
+                        try
+                        {
+                            var profile = profilePayload.Deserialize<UserProfileDto>(FrameJsonOptions);
+                            if (profile is not null && !string.IsNullOrWhiteSpace(profile.Id))
+                            {
+                                ProfileUpdated?.Invoke(profile);
+                            }
+                        }
+                        catch (JsonException)
+                        {
+                            // Повреждённый кадр профиля игнорируем.
+                        }
+
+                        break;
+
                     case "joinRequest":
                     case "spaceAdded":
                     case "spaceMemberNeedKey":
@@ -205,6 +326,10 @@ public sealed class TcpTransport : IDisposable
 
                     case "ack" when !string.IsNullOrEmpty(frame.Id):
                         AckReceived?.Invoke(frame.Id, frame.Accepted);
+                        if (_pending.TryRemove(frame.Id, out var ackSource))
+                        {
+                            ackSource.TrySetResult(frame);
+                        }
                         if (!frame.Accepted && !string.IsNullOrEmpty(frame.Message))
                         {
                             Error?.Invoke(frame.Message);
@@ -256,10 +381,7 @@ public sealed class TcpTransport : IDisposable
             throw new InvalidOperationException("Нет TCP-соединения.");
         }
 
-        var payload = JsonSerializer.SerializeToUtf8Bytes(frame, new JsonSerializerOptions
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase
-        });
+        var payload = JsonSerializer.SerializeToUtf8Bytes(frame, FrameJsonOptions);
 
         var header = new byte[4];
         BinaryPrimitives.WriteInt32BigEndian(header, payload.Length);
@@ -277,7 +399,21 @@ public sealed class TcpTransport : IDisposable
         }
     }
 
-    private static async Task<TcpFrame?> ReadFrameAsync(NetworkStream stream, CancellationToken cancellationToken)
+    private static bool TryReadCallSignal(
+        JsonElement payload,
+        out string fromUserId,
+        out string fromUsername,
+        out string signal)
+    {
+        fromUserId = payload.TryGetProperty("fromUserId", out var id) ? id.GetString() ?? string.Empty : string.Empty;
+        fromUsername = payload.TryGetProperty("fromUsername", out var name) ? name.GetString() ?? string.Empty : string.Empty;
+        signal = payload.TryGetProperty("signal", out var body) ? body.GetString() ?? string.Empty : string.Empty;
+        return !string.IsNullOrEmpty(fromUserId) &&
+               !string.IsNullOrEmpty(fromUsername) &&
+               !string.IsNullOrEmpty(signal);
+    }
+
+    private static async Task<TcpFrame?> ReadFrameAsync(Stream stream, CancellationToken cancellationToken)
     {
         var header = new byte[4];
         var read = 0;
@@ -313,10 +449,7 @@ public sealed class TcpTransport : IDisposable
 
         try
         {
-            return JsonSerializer.Deserialize<TcpFrame>(payload, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            });
+            return JsonSerializer.Deserialize<TcpFrame>(payload, FrameJsonOptions);
         }
         catch (JsonException)
         {
@@ -375,6 +508,10 @@ public sealed class TcpFrame
     public string? Message { get; set; }
     public string? Activities { get; set; }
     public EncryptedEnvelope? Envelope { get; set; }
+
+    /// <summary>Копия исходящего конверта для других устройств отправителя (необязательно).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public EncryptedEnvelope? SelfCopy { get; set; }
 
     /// <summary>Данные пространств (списки, сообщения, темы).</summary>
     public System.Text.Json.JsonElement? Payload { get; set; }

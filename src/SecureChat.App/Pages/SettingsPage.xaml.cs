@@ -2,6 +2,8 @@ using SecureChat.App.Services;
 using Microsoft.Maui.ApplicationModel.DataTransfer;
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Net;
+using System.Text.RegularExpressions;
 
 namespace SecureChat.App.Pages;
 
@@ -13,12 +15,21 @@ public partial class SettingsPage : ContentPage
     private readonly ApiClient _apiClient = AppServices.Get<ApiClient>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly KeyBackupService _keyBackup = AppServices.Get<KeyBackupService>();
+    private readonly HistorySyncService _historySync = AppServices.Get<HistorySyncService>();
     private readonly WallpaperService _wallpapers = AppServices.Get<WallpaperService>();
     private readonly LocalizationService _localization = AppServices.Get<LocalizationService>();
     private readonly TranslationSettingsService _translate = AppServices.Get<TranslationSettingsService>();
+    private readonly SessionStore _sessionStore = AppServices.Get<SessionStore>();
+    private readonly UpdateService _updates = AppServices.Get<UpdateService>();
+    private bool _versionSubscribed;
 
-    private CancellationTokenSource? _profileSyncCts;
     private string _coverBase64 = string.Empty;
+
+    /// <summary>Черновик аватара: уходит на сервер только по кнопке «Сохранить».</summary>
+    private string _draftAvatarBase64 = string.Empty;
+
+    private readonly SemaphoreSlim _profileSaveLock = new(1, 1);
+
     private static readonly (string Key, string Fallback, long Ms)[] StatusDurations =
     {
         ("profile_duration_forever", "Не истекает", 0),
@@ -27,11 +38,15 @@ public partial class SettingsPage : ContentPage
         ("profile_duration_week", "1 неделя", 604_800_000)
     };
     private bool _fullyInitialized;
+    private bool _syncHasBackup;
     private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
     private bool _showAllThemes;
+    private bool _initializing;
     private bool _tcpTunnelInitialized;
     private bool _proxyInitialized;
     private readonly ObservableCollection<ThemeTileVm> _themeItems = new();
+    private static readonly Regex TagPattern =
+        new("^[A-Za-z0-9_]{3,32}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     public SettingsPage()
     {
@@ -51,11 +66,13 @@ public partial class SettingsPage : ContentPage
             ["profile"] = SectionProfile,
             ["privacy"] = SectionPrivacy,
             ["server"] = SectionServer,
+            ["sync"] = SectionSync,
             ["diagnostics"] = SectionDiagnostics,
             ["account"] = SectionAccount,
             ["appearance"] = SectionAppearance,
             ["wallpaper"] = SectionWallpaper,
             ["media"] = SectionMedia,
+            ["translator"] = SectionTranslator,
         };
 
         foreach (var card in cards.Values) card.IsVisible = false;
@@ -64,20 +81,32 @@ public partial class SettingsPage : ContentPage
 
     protected override void OnAppearing()
     {
+        _initializing = true;
         base.OnAppearing();
         UsernameLabel.Text = _session.Username;
         EndpointPicker.SelectedIndex = _session.UseMirror ? 1 : 0;
         ServerLabel.Text = _session.ServerUrl;
+        UpdateGiphyStatus();
+        _ = RefreshSyncStatusAsync();
+        _ = RefreshPinStatusAsync();
+        RefreshVersionUi();
+        if (!_versionSubscribed)
+        {
+            _versionSubscribed = true;
+            _updates.StateChanged += OnVersionStateChanged;
+        }
+        _ = RefreshVersionsAsync();
+        CallRingtoneButton.Text = CallRingtones.NameOf(_session.CallRingtoneId);
         FingerprintLabel.Text = string.Format(Loc.T("set_fmt_001"), _session.Fingerprint);
         NicknameEntry.Text = _session.Nickname;
+        TagEntry.Text = _session.Tag;
         BioEditor.Text = _session.Bio;
+        StatusTextEntry.Text = _session.User?.StatusText ?? string.Empty;
+        _coverBase64 = _session.User?.CoverBase64 ?? string.Empty;
 
-        if (!string.IsNullOrEmpty(_session.AvatarBase64))
-        {
-            var base64 = _session.AvatarBase64;
-            AvatarImage.Source = AvatarImageCache.GetOrAdd(base64, static b =>
-                ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))));
-        }
+        var avatar = _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty;
+        _draftAvatarBase64 = avatar;
+        SetAvatarPreview(_draftAvatarBase64);
 
         HideOnlineSwitch.IsToggled = _session.HideOnlineStatus;
         HideReadSwitch.IsToggled = _session.HideReadReceipts;
@@ -90,11 +119,13 @@ public partial class SettingsPage : ContentPage
         UpdateLinkPreviewHint();
         RefreshBlockedList();
         LowResourceSwitch.IsToggled = _session.LowResourceMode;
+        LoadDndUi();
 
         // Повторные открытия настроек не пересобирают все пикеры, плитки тем
         // и списки — это было главной причиной задержки при переходе.
         if (_fullyInitialized)
         {
+            _initializing = false;
             _ = RefreshMediaCacheAsync();
             return;
         }
@@ -111,7 +142,7 @@ public partial class SettingsPage : ContentPage
         ThemePicker.Items.Clear();
         foreach (var name in ThemeCatalog.Names)
         {
-            ThemePicker.Items.Add(name);
+            ThemePicker.Items.Add(ThemeLabel(name));
         }
 
         ThemePicker.SelectedIndex = Array.IndexOf(ThemeCatalog.Names, _session.Theme);
@@ -149,8 +180,8 @@ public partial class SettingsPage : ContentPage
         FontScalePicker.Items.Add(Loc.T("set_070", "Крупный"));
         FontScalePicker.SelectedIndex = _session.FontScale switch
         {
-            "Маленький" => 0,
-            "Крупный" => 2,
+            "small" or "Маленький" => 0,
+            "large" or "Крупный" => 2,
             _ => 1
         };
 
@@ -160,8 +191,8 @@ public partial class SettingsPage : ContentPage
         BubbleShapePicker.Items.Add(Loc.T("set_129", "Прямая"));
         BubbleShapePicker.SelectedIndex = _session.BubbleShape switch
         {
-            "Мягкая" => 1,
-            "Прямая" => 2,
+            "soft" or "Мягкая" => 1,
+            "straight" or "Прямая" => 2,
             _ => 0
         };
 
@@ -194,8 +225,8 @@ public partial class SettingsPage : ContentPage
         DensityPicker.Items.Add(Loc.T("set_127", "Просторная"));
         DensityPicker.SelectedIndex = _session.Density switch
         {
-            "Компактная" => 0,
-            "Просторная" => 2,
+            "compact" or "Компактная" => 0,
+            "spacious" or "Просторная" => 2,
             _ => 1
         };
 
@@ -218,24 +249,13 @@ public partial class SettingsPage : ContentPage
         MessageFontPicker.Items.Add(Loc.T("set_077", "Моноширинный"));
         MessageFontPicker.SelectedIndex = _session.MessageFont switch
         {
-            "С засечками" => 1,
-            "Моноширинный" => 2,
+            "serif" or "С засечками" => 1,
+            "mono" or "Моноширинный" => 2,
             _ => 0
         };
 
         AutoNightSwitch.IsToggled = _session.AutoNightMode;
         UpdateWallpaperUI();
-
-        StatusPicker.Items.Clear();
-        StatusPicker.Items.Add(Loc.T("set_098", "Онлайн"));
-        StatusPicker.Items.Add(Loc.T("set_086", "Неактивен"));
-        StatusPicker.Items.Add(Loc.T("set_042", "Занят"));
-        StatusPicker.SelectedIndex = _session.StatusMessage switch
-        {
-            "Неактивен" => 1,
-            "Занят" => 2,
-            _ => 0
-        };
 
         StatusTextEntry.Text = _session.User?.StatusText ?? string.Empty;
         _coverBase64 = _session.User?.CoverBase64 ?? string.Empty;
@@ -267,6 +287,7 @@ public partial class SettingsPage : ContentPage
         TranslateTargetPicker.SelectedIndex = targetIndex < 0 ? 0 : targetIndex + 1;
 
         _fullyInitialized = true;
+        _initializing = false;
     }
 
     /// <summary>Показывает активную свою тему (или подсказку, что своих тем нет).</summary>
@@ -394,6 +415,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnLanguageChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         if (LanguagePicker.SelectedIndex < 0 ||
             LanguagePicker.SelectedIndex >= LocalizationService.Languages.Count)
         {
@@ -402,15 +424,19 @@ public partial class SettingsPage : ContentPage
 
         var code = LocalizationService.Languages[LanguagePicker.SelectedIndex].Code;
         await _localization.SetLanguageAsync(code);
+
+        // Picker и подписи, созданные в коде, не обновляются DynamicResource.
+        OnAppearing();
     }
 
     private async void OnFontScaleChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.FontScale = FontScalePicker.SelectedIndex switch
         {
-            0 => Loc.T("set_074", "Маленький"),
-            2 => Loc.T("set_070", "Крупный"),
-            _ => Loc.T("set_097", "Обычный")
+            0 => "small",
+            2 => "large",
+            _ => "normal"
         };
 
         App.ApplyAppearance();
@@ -419,11 +445,12 @@ public partial class SettingsPage : ContentPage
 
     private async void OnBubbleShapeChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.BubbleShape = BubbleShapePicker.SelectedIndex switch
         {
-            1 => Loc.T("set_078", "Мягкая"),
-            2 => Loc.T("set_129", "Прямая"),
-            _ => Loc.T("set_148", "Скруглённая")
+            1 => "soft",
+            2 => "straight",
+            _ => "rounded"
         };
 
         App.ApplyAppearance();
@@ -457,11 +484,12 @@ public partial class SettingsPage : ContentPage
 
     private async void OnDensityChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.Density = DensityPicker.SelectedIndex switch
         {
-            0 => Loc.T("set_065", "Компактная"),
-            2 => Loc.T("set_127", "Просторная"),
-            _ => Loc.T("set_096", "Обычная")
+            0 => "compact",
+            2 => "spacious",
+            _ => "normal"
         };
 
         App.ApplyAppearance();
@@ -513,10 +541,19 @@ public partial class SettingsPage : ContentPage
     /// <summary>Базовые темы первого ряда, как в Telegram: Classic / Day / Tinted / Night.</summary>
     private static readonly string[] CoreThemes =
     {
-        ThemeCatalog.DefaultTheme, // Классическая
-        Loc.T("set_144", "Синяя"),                   // День
-        Loc.T("set_107", "Оттенок"),                 // Tinted
-        Loc.T("set_092", "Ночная синяя")             // Ночь
+        ThemeCatalog.DefaultTheme,
+        "Синяя",
+        "Оттенок",
+        "Ночная синяя"
+    };
+
+    /// <summary>Подпись темы для текущего языка; ID остаётся каноническим.</summary>
+    private static string ThemeLabel(string id) => id switch
+    {
+        "Синяя" => Loc.T("set_144", "Синяя"),
+        "Оттенок" => Loc.T("set_107", "Оттенок"),
+        "Ночная синяя" => Loc.T("set_092", "Ночная синяя"),
+        _ => id
     };
 
     private void OnShowAllThemesClicked(object? sender, EventArgs e)
@@ -529,17 +566,18 @@ public partial class SettingsPage : ContentPage
     /// <summary>Выбор темы в плитках: применяем оформление и сохраняем его.</summary>
     private async void OnThemeSelected(object? sender, SelectionChangedEventArgs e)
     {
+        if (_initializing) return;
         if (e.CurrentSelection.FirstOrDefault() is not ThemeTileVm tile)
         {
             return;
         }
 
-        if (string.Equals(_session.Theme, tile.Name, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(_session.Theme, tile.Id, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
-        _session.Theme = tile.Name;
+        _session.Theme = tile.Id;
 
         // Встроенная тема снимает свою тему — иначе переключение не было бы видно.
         if (_session.ActiveCustomThemeId.Length > 0)
@@ -563,9 +601,9 @@ public partial class SettingsPage : ContentPage
             ? ThemeCatalog.Themes.Select(item => item.Name).ToList()
             : CoreThemes.ToList();
 
-        foreach (var name in names)
+        foreach (var id in names)
         {
-            _themeItems.Add(new ThemeTileVm(name));
+            _themeItems.Add(new ThemeTileVm(id, ThemeLabel(id)));
         }
 
         ThemeCollectionView.ItemsSource = null;
@@ -578,7 +616,7 @@ public partial class SettingsPage : ContentPage
     {
         foreach (var tile in _themeItems)
         {
-            tile.IsSelected = string.Equals(tile.Name, _session.Theme, StringComparison.OrdinalIgnoreCase);
+            tile.IsSelected = string.Equals(tile.Id, _session.Theme, StringComparison.OrdinalIgnoreCase);
         }
 
         var selected = _themeItems.FirstOrDefault(tile => tile.IsSelected);
@@ -590,6 +628,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnThemeChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.Theme = ThemePicker.SelectedIndex >= 0 &&
             ThemePicker.SelectedIndex < ThemeCatalog.Themes.Length
             ? ThemeCatalog.Themes[ThemePicker.SelectedIndex].Name
@@ -745,6 +784,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnAutoNightToggled(object sender, ToggledEventArgs e)
     {
+        if (_initializing) return;
         _session.AutoNightMode = e.Value;
         App.ApplyAppearance();
         UpdateThemePreview();
@@ -756,9 +796,9 @@ public partial class SettingsPage : ContentPage
     {
         _session.MessageFont = MessageFontPicker.SelectedIndex switch
         {
-            1 => Loc.T("set_134", "С засечками"),
-            2 => Loc.T("set_077", "Моноширинный"),
-            _ => Loc.T("set_097", "Обычный")
+            1 => "serif",
+            2 => "mono",
+            _ => "normal"
         };
 
         App.ApplyAppearance();
@@ -855,6 +895,7 @@ public partial class SettingsPage : ContentPage
     /// <summary>Режим автозагрузки вложений.</summary>
     private async void OnAvatarShapeChanged(object? sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.AvatarShape = AvatarShapePicker.SelectedIndex switch
         {
             1 => "Rounded",
@@ -920,41 +961,165 @@ public partial class SettingsPage : ContentPage
         _ => string.Format(Loc.T("set_fmt_007"), bytes / (1024.0 * 1024))
     };
 
-    private void OnNicknameChanged(object sender, TextChangedEventArgs e)
-    {
-        _session.Nickname = e.NewTextValue ?? string.Empty;
-        ScheduleProfileSync();
-    }
+    private static string NormalizeTag(string? value) =>
+        (value ?? string.Empty).Trim().TrimStart('@').Trim();
 
-    private void OnBioChanged(object sender, TextChangedEventArgs e)
+    private void SetAvatarPreview(string? base64)
     {
-        _session.Bio = e.NewTextValue ?? string.Empty;
-        ScheduleProfileSync();
-    }
-
-    /// <summary>Отправляет публичный профиль на сервер с задержкой, чтобы не слать
-    /// запрос на каждый символ.</summary>
-    private void ScheduleProfileSync()
-    {
-        _profileSyncCts?.Cancel();
-        _profileSyncCts = new CancellationTokenSource();
-        var token = _profileSyncCts.Token;
-
-        _ = Task.Run(async () =>
+        if (string.IsNullOrWhiteSpace(base64))
         {
+            // Не показываем аватар предыдущего аккаунта.
+            AvatarImage.Source = null;
+            AvatarImageCache.Clear();
+            return;
+        }
+
+        var value = base64;
+        try
+        {
+            AvatarImage.Source = AvatarImageCache.GetOrAdd(value, static data =>
+                SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(data))));
+        }
+        catch (FormatException)
+        {
+            AvatarImage.Source = null;
+        }
+    }
+
+    private async void OnAvatarHistoryClicked(object? sender, EventArgs e)
+    {
+        if (!_session.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Token))
+        {
+            await DisplayAlert(
+                Loc.T("avatar_history_title", "История аватаров"),
+                Loc.T("uc_052", "Нет подключения к серверу — данные профиля недоступны."),
+                Loc.T("common_ok", "OK"));
+            return;
+        }
+
+        AvatarHistoryButton.IsEnabled = false;
+        try
+        {
+            var avatars = new List<SecureChat.App.Views.AvatarViewerItem>();
+            var historyLoaded = false;
             try
             {
-                await Task.Delay(800, token);
-                await SyncProfileAsync();
-            }
-            catch (OperationCanceledException)
-            {
+                var history = await _apiClient.GetAvatarHistoryEntriesAsync(
+                    _session.ServerUrl,
+                    _session.Token,
+                    _session.Username);
+                avatars.AddRange(history
+                    .Where(item => !string.IsNullOrWhiteSpace(item.Base64))
+                    .Select(item => new SecureChat.App.Views.AvatarViewerItem(
+                        item.Base64,
+                        item.CreatedAtUnixMs,
+                        item.Id)));
+                historyLoaded = true;
             }
             catch
             {
-                // Синхронизация профиля не критична для работы чата.
+                // Если история не загрузилась, покажем хотя бы текущий сохранённый аватар.
             }
-        });
+
+            var current = _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(current))
+            {
+                var existingIndex = avatars.FindIndex(item =>
+                    string.Equals(item.Base64, current, StringComparison.Ordinal));
+                if (existingIndex >= 0)
+                {
+                    var existing = avatars[existingIndex];
+                    avatars.RemoveAt(existingIndex);
+                    avatars.Insert(0, existing);
+                }
+                else
+                {
+                    avatars.Insert(0, new SecureChat.App.Views.AvatarViewerItem(current));
+                }
+            }
+
+            if (avatars.Count == 0)
+            {
+                await DisplayAlert(
+                    Loc.T("avatar_history_title", "История аватаров"),
+                    historyLoaded
+                        ? Loc.T("avatar_history_empty", "Сохранённых аватаров пока нет.")
+                        : Loc.T("uc_052", "Нет подключения к серверу — данные профиля недоступны."),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            if (!historyLoaded && avatars.Count == 1)
+            {
+                await DisplayAlert(
+                    Loc.T("avatar_history_title", "История аватаров"),
+                    Loc.T("uc_052", "Нет подключения к серверу — данные профиля недоступны."),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            var ownerLabel = !string.IsNullOrWhiteSpace(_session.Nickname)
+                ? _session.Nickname
+                : "@" + (string.IsNullOrWhiteSpace(_session.Tag)
+                    ? _session.Username
+                    : _session.Tag);
+            await Navigation.PushAsync(
+                new SecureChat.App.Views.AvatarViewerPage(
+                    avatars,
+                    0,
+                    ownerLabel,
+                    DeleteAvatarHistoryEntryAsync));
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(
+                Loc.T("avatar_history_title", "История аватаров"),
+                ex.Message,
+                Loc.T("common_ok", "OK"));
+        }
+        finally
+        {
+            AvatarHistoryButton.IsEnabled = true;
+        }
+    }
+
+    private async Task DeleteAvatarHistoryEntryAsync(SecureChat.App.Views.AvatarViewerItem item)
+    {
+        var current = _session.AvatarBase64 ?? _session.User?.AvatarBase64 ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(item.Base64) &&
+            string.Equals(item.Base64, current, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                Loc.T("avatar_delete_current",
+                    "Текущий аватар нельзя удалить из истории. Сначала установите новый аватар."));
+        }
+
+        if (string.IsNullOrWhiteSpace(item.Id))
+        {
+            throw new InvalidOperationException(
+                Loc.T("avatar_delete_unavailable",
+                    "Сервер не поддерживает удаление аватаров из истории."));
+        }
+
+        if (!_session.IsAuthenticated || string.IsNullOrWhiteSpace(_session.Token))
+        {
+            throw new InvalidOperationException(
+                Loc.T("uc_052", "Нет подключения к серверу — данные профиля недоступны."));
+        }
+
+        try
+        {
+            await _apiClient.DeleteAvatarHistoryEntryAsync(
+                _session.ServerUrl,
+                _session.Token,
+                item.Id);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(string.Format(
+                Loc.T("avatar_delete_failed", "Не удалось удалить аватар: {0}"),
+                ex.Message));
+        }
     }
 
     private async void OnCoverClicked(object? sender, EventArgs e)
@@ -984,60 +1149,141 @@ public partial class SettingsPage : ContentPage
 
     private async void OnSaveProfileClicked(object? sender, EventArgs e)
     {
-        _profileSyncCts?.Cancel();
+        await SaveProfileAsync();
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        var tag = NormalizeTag(TagEntry.Text);
+        if (!TagPattern.IsMatch(tag) || string.Equals(tag, "all", StringComparison.OrdinalIgnoreCase))
+        {
+            await DisplayAlert(
+                Loc.T("set_016", "Ошибка"),
+                Loc.T("profile_tag_invalid", "Тег: 3–32 символа, только латиница, цифры и «_»."),
+                "OK");
+            return;
+        }
+
+        // Сохраняем только по явному действию пользователя. Текст в полях и
+        // выбранный аватар до этого остаются локальным черновиком и не уходят
+        // на сервер (и не транслируются другим пользователям).
+        if (!await _profileSaveLock.WaitAsync(0))
+        {
+            return;
+        }
+
+        SaveProfileButton.IsEnabled = false;
         try
         {
-            await SyncProfileAsync();
+            await SyncProfileAsync(
+                NicknameEntry.Text?.Trim() ?? string.Empty,
+                BioEditor.Text?.Trim() ?? string.Empty,
+                _draftAvatarBase64,
+                _coverBase64,
+                tag);
+            NicknameEntry.Text = _session.Nickname;
+            BioEditor.Text = _session.Bio;
+            TagEntry.Text = _session.Tag;
             await DisplayAlert(
                 Loc.T("settings_profile", "Profile"),
                 Loc.T("profile_saved", "Profile saved"), "OK");
+        }
+        catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        {
+            await DisplayAlert(
+                Loc.T("set_016", "Ошибка"),
+                Loc.T("profile_tag_taken", "Этот тег уже занят."),
+                "OK");
+        }
+        catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.BadRequest)
+        {
+            var message = ex.Message.Contains("Тег", StringComparison.OrdinalIgnoreCase)
+                ? Loc.T("profile_tag_invalid", "Тег: 3–32 символа, только латиница, цифры и «_».")
+                : ex.Message;
+            await DisplayAlert(Loc.T("set_016", "Ошибка"), message, "OK");
         }
         catch (Exception ex)
         {
             await DisplayAlert(Loc.T("set_016", "Ошибка"), ex.Message, "OK");
         }
+        finally
+        {
+            SaveProfileButton.IsEnabled = true;
+            _profileSaveLock.Release();
+        }
     }
 
-    private async Task SyncProfileAsync()
+    private async Task SyncProfileAsync(
+        string nickname,
+        string bio,
+        string avatarBase64,
+        string coverBase64,
+        string tag)
     {
         if (!_session.IsAuthenticated || string.IsNullOrEmpty(_session.Token))
         {
             return;
         }
 
-        try
-        {
-            var durationIndex = StatusDurationPicker.SelectedIndex;
-            var expires = durationIndex > 0 && durationIndex < StatusDurations.Length
-                ? DateTimeOffset.UtcNow
-                    .AddMilliseconds(StatusDurations[durationIndex].Ms)
-                    .ToUnixTimeMilliseconds()
-                : 0;
+        var durationIndex = StatusDurationPicker.SelectedIndex;
+        var expires = durationIndex > 0 && durationIndex < StatusDurations.Length
+            ? DateTimeOffset.UtcNow
+                .AddMilliseconds(StatusDurations[durationIndex].Ms)
+                .ToUnixTimeMilliseconds()
+            : 0;
 
-            var updated = await _apiClient.UpdateProfileAsync(
-                _session.ServerUrl,
-                _session.Token!,
-                _session.Nickname,
-                _session.Bio,
-                _session.AvatarBase64 ?? string.Empty,
-                _session.StatusMessage,
-                _coverBase64,
-                StatusTextEntry.Text ?? string.Empty,
-                expires);
-
-            if (_session.User is not null)
-            {
-                _session.User.CoverBase64 = updated.CoverBase64;
-                _session.User.StatusText = updated.StatusText;
-                _session.User.StatusExpiresAtUnixMs = updated.StatusExpiresAtUnixMs;
-            }
-        }
-        catch (Exception ex)
+        var tagToSend = NormalizeTag(tag);
+        if (string.IsNullOrEmpty(tagToSend))
         {
-            await DisplayAlert(Loc.T("set_016", "Ошибка"),
-                string.Format(Loc.T("set_fmt_009", "Не удалось сохранить: {0}"), ex.Message), "OK");
+            tagToSend = _session.Username ?? string.Empty;
         }
+
+        var updated = await _apiClient.UpdateProfileAsync(
+            _session.ServerUrl,
+            _session.Token!,
+            nickname,
+            bio,
+            avatarBase64,
+            _session.StatusMessage,
+            coverBase64,
+            StatusTextEntry.Text ?? string.Empty,
+            expires,
+            tagToSend);
+
+        if (string.IsNullOrWhiteSpace(updated.Tag) ||
+            !string.Equals(updated.Tag, tagToSend, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(Loc.T(
+                "profile_tag_server_old",
+                "Сервер не поддерживает смену тега. Обновите серверное приложение."));
+        }
+
+        var resolvedTag = updated.Tag!;
+        _session.Nickname = updated.Nickname ?? string.Empty;
+        _session.Bio = updated.Bio ?? string.Empty;
+        _session.StatusMessage = updated.StatusMessage ?? _session.StatusMessage;
+        _draftAvatarBase64 = updated.AvatarBase64 ?? string.Empty;
+        _coverBase64 = updated.CoverBase64 ?? string.Empty;
+
+        if (_session.User is not null)
+        {
+            _session.User.Nickname = _session.Nickname;
+            _session.User.Tag = resolvedTag;
+            _session.User.Bio = _session.Bio;
+            _session.User.StatusMessage = _session.StatusMessage;
+            _session.User.CoverBase64 = updated.CoverBase64;
+            _session.User.StatusText = updated.StatusText;
+            _session.User.StatusExpiresAtUnixMs = updated.StatusExpiresAtUnixMs;
+            _session.User.AvatarBase64 = updated.AvatarBase64;
+        }
+        _session.AvatarBase64 = updated.AvatarBase64;
+        TagEntry.Text = resolvedTag;
+        SetAvatarPreview(_draftAvatarBase64);
+
+        // Сохраняем обновлённый профиль для офлайн-восстановления.
+        await _sessionStore.SaveProfileAsync(updated);
     }
+
     private async void OnAvatarClicked(object sender, EventArgs e)
     {
         try
@@ -1053,11 +1299,27 @@ public partial class SettingsPage : ContentPage
             using var stream = await file.OpenReadAsync();
             using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
-            var bytes = ms.ToArray();
+            var original = ms.ToArray();
 
-            _session.AvatarBase64 = Convert.ToBase64String(bytes);
-            AvatarImage.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
-            await SyncProfileAsync();
+            // Выбираем важный фрагмент в круглом окне; на сервер и в историю
+            // попадёт уже обрезанный квадратный аватар 512×512.
+            var cropped = await AvatarCropPage.ShowAsync(Navigation, original);
+            if (cropped is null || cropped.Length == 0)
+            {
+                return;
+            }
+
+            var base64 = Convert.ToBase64String(cropped);
+            if (base64.Length > 512 * 1024)
+            {
+                throw new InvalidOperationException(
+                    Loc.T("set_109", "Не удалось сохранить аватар: файл слишком большой."));
+            }
+
+            // Только локальный предпросмотр. На сервер и другим пользователям
+            // аватар уйдёт после нажатия «Сохранить изменения».
+            _draftAvatarBase64 = base64;
+            SetAvatarPreview(base64);
         }
         catch (Exception ex)
         {
@@ -1065,16 +1327,230 @@ public partial class SettingsPage : ContentPage
         }
     }
 
-    private void OnStatusChanged(object sender, EventArgs e)
-    {
-        _session.StatusMessage = StatusPicker.SelectedIndex switch
-        {
-            1 => Loc.T("set_086", "Неактивен"),
-            2 => Loc.T("set_042", "Занят"),
-            _ => Loc.T("set_098", "Онлайн")
-        };
+    // ================================================================
+    // РЕЗЕРВНЫЙ КОД
+    // ================================================================
 
-        _ = SyncProfileAsync();
+    private async void OnDownloadRecoveryCodeClicked(object sender, EventArgs e)
+    {
+        var code = await _account.GetSavedRecoveryCodeAsync();
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            await DisplayAlert(
+                Loc.T("recovery_title", "Резервный код"),
+                Loc.T("recovery_not_saved",
+                    "На этом устройстве код не сохранён. Выпустите новый — старый перестанет работать."),
+                Loc.T("common_ok", "OK"));
+            return;
+        }
+
+        await RecoveryCodeFile.PresentAsync(this, _session.Username, code!);
+    }
+
+    private async void OnRegenerateRecoveryCodeClicked(object sender, EventArgs e)
+    {
+        var password = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("recovery_regenerate", "Новый резервный код"),
+            Loc.T("recovery_current_password", "Введите текущий пароль"),
+            Loc.T("recovery_regenerate_action", "Выпустить новый код"));
+        if (string.IsNullOrEmpty(password)) return;
+
+        try
+        {
+            var code = await _account.RegenerateRecoveryCodeAsync(password);
+            await RecoveryCodeFile.PresentAsync(this, _session.Username, code);
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+        }
+    }
+
+    // ================================================================
+    // GIPHY
+    // ================================================================
+
+    private void OnGiphyKeySaveClicked(object sender, EventArgs e)
+    {
+        var key = GiphyKeyEntry.Text?.Trim() ?? string.Empty;
+        GiphyService.SetApiKey(key);
+        GiphyKeyEntry.Text = string.Empty;
+        UpdateGiphyStatus();
+    }
+
+    private void UpdateGiphyStatus()
+    {
+        GiphyKeyStatusLabel.Text = GiphyService.HasApiKey
+            ? Loc.T("s_giphy_enabled", "Наборы включены.")
+            : Loc.T("s_giphy_disabled", "Ключ не задан.");
+    }
+
+    // ================================================================
+    // СИНХРОНИЗАЦИЯ ИСТОРИИ
+    // ================================================================
+
+    private async Task RefreshSyncStatusAsync()
+    {
+        if (!_session.IsAuthenticated)
+        {
+            SyncStatusLabel.Text = Loc.T("s_sync_none", "На сервере нет резервной копии.");
+            _syncHasBackup = false;
+            SyncUploadButton.IsEnabled = false;
+            SyncDownloadButton.IsEnabled = false;
+            SyncDeleteButton.IsEnabled = false;
+            return;
+        }
+
+        SyncUploadButton.IsEnabled = true;
+        try
+        {
+            var info = await _historySync.GetInfoAsync();
+            SetSyncStatus(info);
+        }
+        catch
+        {
+            SyncStatusLabel.Text = Loc.T("s_sync_none", "На сервере нет резервной копии.");
+            _syncHasBackup = false;
+            SyncDownloadButton.IsEnabled = false;
+            SyncDeleteButton.IsEnabled = false;
+        }
+    }
+
+    private void SetSyncStatus(SecureChat.Core.Contracts.HistoryBackupInfo info)
+    {
+        if (!info.Exists || info.Size <= 0)
+        {
+            SyncStatusLabel.Text = Loc.T("s_sync_none", "На сервере нет резервной копии.");
+            _syncHasBackup = false;
+            SyncDownloadButton.IsEnabled = false;
+            SyncDeleteButton.IsEnabled = false;
+            return;
+        }
+
+        _syncHasBackup = true;
+
+        var time = DateTimeOffset.FromUnixTimeMilliseconds(info.UpdatedAtUnixMs)
+            .ToLocalTime()
+            .ToString("dd.MM HH:mm");
+        SyncStatusLabel.Text = string.Format(
+            Loc.T("s_sync_status", "Копия: {0}, обновлена {1}"),
+            FormatSyncSize(info.Size),
+            time);
+        SyncDownloadButton.IsEnabled = true;
+        SyncDeleteButton.IsEnabled = true;
+    }
+
+    private static string FormatSyncSize(long bytes) => bytes switch
+    {
+        >= 1024 * 1024 => $"{bytes / 1024d / 1024d:0.0} МБ",
+        >= 1024 => $"{bytes / 1024d:0} КБ",
+        _ => $"{bytes} Б"
+    };
+
+    private void SetSyncBusy(bool busy)
+    {
+        SyncUploadButton.IsEnabled = !busy;
+        SyncDownloadButton.IsEnabled = !busy && _syncHasBackup;
+        SyncDeleteButton.IsEnabled = !busy && _syncHasBackup;
+        if (busy)
+        {
+            SyncStatusLabel.Text = Loc.T("s_sync_busy", "Подождите…");
+        }
+    }
+
+    private async void OnSyncUploadClicked(object sender, EventArgs e)
+    {
+        var password = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("s_sync_title", "Синхронизация истории"),
+            Loc.T("s_sync_password_upload",
+                "Введите пароль аккаунта. Он нужен, чтобы зашифровать архив; сервер пароль не получает."),
+            Loc.T("s_sync_upload_action", "Выгрузить"));
+        if (string.IsNullOrEmpty(password)) return;
+
+        try
+        {
+            SetSyncBusy(true);
+            var info = await _historySync.UploadAsync(password);
+            SetSyncStatus(info);
+            await DisplayAlert(
+                Loc.T("s_sync_title", "Синхронизация истории"),
+                Loc.T("s_sync_upload_done", "История выгружена на сервер."),
+                Loc.T("common_ok", "OK"));
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+            await RefreshSyncStatusAsync();
+        }
+        finally
+        {
+            SetSyncBusy(false);
+        }
+    }
+
+    private async void OnSyncDownloadClicked(object sender, EventArgs e)
+    {
+        var password = await PasswordPromptPage.ShowAsync(
+            Navigation,
+            Loc.T("s_sync_title", "Синхронизация истории"),
+            Loc.T("s_sync_password_download",
+                "Введите пароль аккаунта, чтобы расшифровать архив истории."),
+            Loc.T("s_sync_download_action", "Загрузить"));
+        if (string.IsNullOrEmpty(password)) return;
+
+        try
+        {
+            SetSyncBusy(true);
+            var result = await _historySync.DownloadAsync(password);
+            await DisplayAlert(
+                Loc.T("s_sync_title", "Синхронизация истории"),
+                string.Format(
+                    Loc.T("s_sync_download_done",
+                        "История восстановлена: +{0} диалогов, +{1} сообщений, +{2} сообщений пространств."),
+                    result.AddedConversations,
+                    result.AddedMessages,
+                    result.AddedSpaceMessages),
+                Loc.T("common_ok", "OK"));
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+        }
+        finally
+        {
+            SetSyncBusy(false);
+        }
+    }
+
+    private async void OnSyncDeleteClicked(object sender, EventArgs e)
+    {
+        var confirmed = await DisplayAlert(
+            Loc.T("s_sync_title", "Синхронизация истории"),
+            Loc.T("s_sync_delete_confirm", "Удалить резервную копию истории с сервера?"),
+            Loc.T("s_sync_delete", "Удалить резервную копию"),
+            Loc.T("common_cancel", "Отмена"));
+        if (!confirmed) return;
+
+        try
+        {
+            SetSyncBusy(true);
+            await _historySync.DeleteAsync();
+            await RefreshSyncStatusAsync();
+            await DisplayAlert(
+                Loc.T("s_sync_title", "Синхронизация истории"),
+                Loc.T("s_sync_deleted", "Резервная копия удалена."),
+                Loc.T("common_ok", "OK"));
+        }
+        catch (Exception ex)
+        {
+            await this.ShowErrorAsync(ex);
+        }
+        finally
+        {
+            SetSyncBusy(false);
+        }
     }
 
     private async void OnEndpointChanged(object sender, EventArgs e)
@@ -1135,12 +1611,22 @@ public partial class SettingsPage : ContentPage
         await DisplayAlert(Loc.T("s_crash_log_title", "Лог ошибок"), text, "OK");
     }
 
+    private async void OnViewSecurityLogClicked(object sender, EventArgs e)
+    {
+        var text = CrashLog.ReadSecurity();
+        if (text.Length > 4000) text = text[..4000] + "…";
+        await DisplayAlert(
+            Loc.T("s_security_log_view", "Журнал безопасности"),
+            text,
+            "OK");
+    }
+
     private async void OnShareCrashLogClicked(object sender, EventArgs e)
     {
         try
         {
             var path = Path.Combine(FileSystem.CacheDirectory, "securechat-crash.log");
-            await File.WriteAllTextAsync(path, CrashLog.Read());
+            await File.WriteAllTextAsync(path, CrashLog.ReadRedacted());
             await Share.Default.RequestAsync(new ShareFileRequest
             {
                 Title = Loc.T("s_crash_log_title", "Лог ошибок"),
@@ -1162,7 +1648,81 @@ public partial class SettingsPage : ContentPage
 
     private async void OnCheckUpdateClicked(object sender, EventArgs e)
     {
-        await AppServices.Get<UpdateService>().CheckManuallyAsync(this);
+        await _updates.CheckManuallyAsync(this);
+        RefreshVersionUi();
+    }
+
+    private void OnVersionStateChanged() =>
+        MainThread.BeginInvokeOnMainThread(RefreshVersionUi);
+
+    private async Task RefreshVersionsAsync()
+    {
+        try
+        {
+            await _updates.RefreshServerInfoAsync();
+        }
+        catch
+        {
+            // Версия сервера необязательна для работы настроек.
+        }
+
+        MainThread.BeginInvokeOnMainThread(RefreshVersionUi);
+    }
+
+    private void RefreshVersionUi()
+    {
+        VersionClientLabel.Text = _updates.CurrentVersion;
+        if (_updates.ServerVersionKnown)
+        {
+            VersionServerLabel.Text = _updates.ServerVersion;
+        }
+        else if (_updates.ServerVersionChecked)
+        {
+            VersionServerLabel.Text = Loc.T("version_server_unknown", "Версия сервера не определена");
+        }
+        else
+        {
+            VersionServerLabel.Text = "…";
+        }
+
+        if (_updates.ServerRequiresNewerClient)
+        {
+            VersionStatusLabel.Text = string.Format(
+                Loc.T("version_server_requires_newer",
+                    "Сервер требует версию клиента {0} или новее. Обновите приложение."),
+                _updates.MinClientVersion);
+            VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Danger");
+            return;
+        }
+
+        switch (_updates.ClientState)
+        {
+            case UpdateClientState.UpdateAvailable:
+                VersionStatusLabel.Text = string.Format(
+                    Loc.T("version_status_update_available", "Доступно обновление {0}"),
+                    _updates.LatestVersion);
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Accent");
+                break;
+            case UpdateClientState.UpToDate:
+                VersionStatusLabel.Text = Loc.T("version_status_up_to_date", "Актуальная версия");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Success");
+                break;
+            case UpdateClientState.Failed:
+                VersionStatusLabel.Text = Loc.T("version_status_check_failed",
+                    "Не удалось проверить обновления");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "Warning");
+                break;
+            default:
+                VersionStatusLabel.Text = Loc.T("version_status_unchecked",
+                    "Версия ещё не проверялась");
+                VersionStatusLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+                break;
+        }
+    }
+
+    private async void OnSessionsClicked(object sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new SessionsPage());
     }
 
     private async void OnRevokeAllClicked(object sender, EventArgs e)
@@ -1237,7 +1797,7 @@ public partial class SettingsPage : ContentPage
             await _account.ChangePasswordAsync(current, next);
             await DisplayAlert(
                 Loc.T("set_111", "Пароль изменён"),
-                Loc.T("set_053", "Используйте новый пароль при следующем входе. Текущая сессия остаётся активной."),
+                Loc.T("set_053", "Пароль изменён. Другие устройства отозваны; на этом устройстве сессия обновлена автоматически."),
                 "OK");
         }
         catch (Exception ex)
@@ -1440,88 +2000,219 @@ public partial class SettingsPage : ContentPage
             : Loc.T("set_030", "Выберите пользователя");
     }
 
+    private void LoadDndUi()
+    {
+        var settings = DndScheduleService.Load();
+        DndEnabledSwitch.IsToggled = settings.Enabled;
+        DndOptionsPanel.IsVisible = settings.Enabled;
+        var start = Math.Clamp(settings.StartMinutes, 0, 1439);
+        var end = Math.Clamp(settings.EndMinutes, 0, 1439);
+        DndStartPicker.Time = TimeSpan.FromMinutes(start);
+        DndEndPicker.Time = TimeSpan.FromMinutes(end);
+        DndAllowPrioritySwitch.IsToggled = settings.AllowPriority;
+        DndAutoReplySwitch.IsToggled = settings.AutoReplyEnabled;
+        DndAutoReplyEntry.Text = settings.AutoReplyText;
+    }
+
+    private void OnDndEnabledToggled(object? sender, ToggledEventArgs e)
+    {
+        if (_initializing) return;
+        PersistDndUi();
+    }
+
+    private void OnDndOptionToggled(object? sender, ToggledEventArgs e)
+    {
+        if (_initializing) return;
+        PersistDndUi();
+    }
+
+    private void OnDndTimeChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (_initializing || e.PropertyName != TimePicker.TimeProperty.PropertyName) return;
+        PersistDndUi();
+    }
+
+    private void OnDndAutoReplyUnfocused(object? sender, FocusEventArgs e)
+    {
+        if (_initializing) return;
+        PersistDndUi();
+    }
+
+    private void PersistDndUi()
+    {
+        var settings = new DndSettings
+        {
+            Enabled = DndEnabledSwitch.IsToggled,
+            StartMinutes = Math.Clamp((int)DndStartPicker.Time.TotalMinutes, 0, 1439),
+            EndMinutes = Math.Clamp((int)DndEndPicker.Time.TotalMinutes, 0, 1439),
+            AllowPriority = DndAllowPrioritySwitch.IsToggled,
+            AutoReplyEnabled = DndAutoReplySwitch.IsToggled,
+            AutoReplyText = DndAutoReplyEntry.Text?.Trim() ?? string.Empty
+        };
+        DndScheduleService.Save(settings);
+        DndOptionsPanel.IsVisible = settings.Enabled;
+    }
+
     private Task SavePrivacyAsync() =>
         PrivacyStore.SaveAsync(_session, AppServices.Get<SecretStore>());
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        if (_versionSubscribed)
+        {
+            _versionSubscribed = false;
+            _updates.StateChanged -= OnVersionStateChanged;
+        }
+
+        try
+        {
+            AppServices.Get<SoundService>().StopCallRingtone();
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private async void OnCallRingtoneClicked(object? sender, EventArgs e)
+    {
+        var options = CallRingtones.Ids.Select(CallRingtones.NameOf).ToArray();
+        var cancel = Loc.T("set_102", "Отмена");
+        var choice = await DisplayActionSheet(
+            Loc.T("call_ringtone_title", "Рингтон звонка"),
+            cancel,
+            null,
+            options);
+        if (string.IsNullOrEmpty(choice) || choice == cancel)
+        {
+            return;
+        }
+
+        var index = Array.IndexOf(options, choice);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var id = CallRingtones.Ids[index];
+        _session.CallRingtoneId = id;
+        await SavePrivacyAsync();
+        CallRingtoneButton.Text = CallRingtones.NameOf(id);
+        AppServices.Get<SoundService>().PlayCallRingtonePreview(id);
+    }
+
+    private async void OnVaultClicked(object sender, EventArgs e) =>
+        await Navigation.PushAsync(new VaultPage());
 
     private async void OnChangePasswordClicked(object sender, EventArgs e)
     {
         var secrets = AppServices.Get<SecretStore>();
         var hasPasscode = await PrivacyStore.HasPasscodeAsync(secrets);
+        var changeLabel = Loc.T("pin_change", "Изменить PIN-код");
+        var disableLabel = Loc.T("pin_disable", "Выключить PIN-код");
+        var setupLabel = Loc.T("pin_setup", "Установить PIN-код");
+        var autoLockMinutes = await PrivacyStore.GetAutoLockMinutesAsync(secrets);
+        var autoLockLabel = Loc.T("pin_autolock", "Автоблокировка") + ": " + AutoLockLabel(autoLockMinutes);
+        var lockNowLabel = Loc.T("pin_lock_now", "Заблокировать");
+        var cancel = Loc.T("set_102", "Отмена");
+        var options = hasPasscode
+            ? new[] { lockNowLabel, changeLabel, disableLabel, autoLockLabel }
+            : new[] { setupLabel };
         var choice = await DisplayActionSheet(
             Loc.T("set_062", "Код-пароль приложения"),
-            Loc.T("set_102", "Отмена"),
+            cancel,
             null,
-            hasPasscode ? new[] { Loc.T("set_050", "Изменить код"), Loc.T("set_035", "Выключить код") } : new[] { Loc.T("set_172", "Установить код") });
+            options);
 
-        if (string.IsNullOrEmpty(choice) || choice == Loc.T("set_102", "Отмена"))
+        if (string.IsNullOrEmpty(choice) || choice == cancel)
         {
             return;
         }
 
-        if (hasPasscode)
+        if (!hasPasscode && choice == setupLabel)
         {
-            var current = await DisplayPromptAsync(
-                Loc.T("set_164", "Текущий код"),
-                Loc.T("set_024", "Введите текущий код-пароль:"),
-                Loc.T("set_037", "Далее"),
-                Loc.T("set_102", "Отмена"),
-                maxLength: 32,
-                keyboard: Keyboard.Text);
+            await Navigation.PushAsync(new PinPage(PinPageMode.Setup));
+            return;
+        }
 
-            if (current is null)
+        if (hasPasscode && choice == changeLabel)
+        {
+            await Navigation.PushAsync(new PinPage(PinPageMode.Change));
+            return;
+        }
+
+        if (hasPasscode && choice == lockNowLabel)
+        {
+            AppLockService.LockNow();
+            return;
+        }
+
+        if (hasPasscode && choice == disableLabel)
+        {
+            await Navigation.PushAsync(new PinPage(PinPageMode.Disable));
+            return;
+        }
+
+        if (hasPasscode && choice == autoLockLabel)
+        {
+            await ChooseAutoLockAsync(secrets);
+        }
+    }
+
+    private async Task ChooseAutoLockAsync(SecretStore secrets)
+    {
+        var options = PrivacyStore.AutoLockOptions.Select(AutoLockLabel).ToArray();
+        var cancel = Loc.T("set_102", "Отмена");
+        var choice = await DisplayActionSheet(
+            Loc.T("pin_autolock", "Автоблокировка"),
+            cancel,
+            null,
+            options);
+        if (string.IsNullOrEmpty(choice) || choice == cancel)
+        {
+            return;
+        }
+
+        var index = Array.IndexOf(options, choice);
+        if (index < 0)
+        {
+            return;
+        }
+
+        await PrivacyStore.SetAutoLockMinutesAsync(secrets, PrivacyStore.AutoLockOptions[index]);
+        await RefreshPinStatusAsync();
+    }
+
+    private static string AutoLockLabel(int minutes) => minutes switch
+    {
+        0 => Loc.T("pin_autolock_immediate", "Сразу при сворачивании"),
+        1 => Loc.T("pin_autolock_1", "Через 1 минуту"),
+        5 => Loc.T("pin_autolock_5", "Через 5 минут"),
+        15 => Loc.T("pin_autolock_15", "Через 15 минут"),
+        _ => Loc.T("pin_autolock_never", "Никогда")
+    };
+
+    private async Task RefreshPinStatusAsync()
+    {
+        try
+        {
+            var secrets = AppServices.Get<SecretStore>();
+            if (!await PrivacyStore.HasPasscodeAsync(secrets))
             {
+                PinStatusLabel.Text = Loc.T("pin_status_off", "PIN-код не установлен");
                 return;
             }
 
-            if (!await PrivacyStore.VerifyPasscodeAsync(secrets, current))
-            {
-                await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_087", "Неверный код-пароль."), "OK");
-                return;
-            }
+            var minutes = await PrivacyStore.GetAutoLockMinutesAsync(secrets);
+            PinStatusLabel.Text = string.Format(
+                Loc.T("pin_status_on", "PIN-код включён · автоблокировка: {0}"),
+                AutoLockLabel(minutes));
         }
-
-        if (choice == Loc.T("set_035", "Выключить код"))
+        catch
         {
-            await PrivacyStore.RemovePasscodeAsync(secrets);
-            await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_061", "Код-пароль выключен."), "OK");
-            return;
+            PinStatusLabel.Text = Loc.T("set_044", "Запрашивать код при запуске приложения");
         }
-
-        var newCode = await DisplayPromptAsync(
-            Loc.T("set_089", "Новый код-пароль"),
-            Loc.T("set_076", "Минимум 4 символа:"),
-            Loc.T("set_037", "Далее"),
-            Loc.T("set_102", "Отмена"),
-            maxLength: 32,
-            keyboard: Keyboard.Text);
-
-        if (string.IsNullOrEmpty(newCode))
-        {
-            return;
-        }
-
-        if (newCode.Length < 4)
-        {
-            await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_059", "Код должен содержать не менее 4 символов."), "OK");
-            return;
-        }
-
-        var repeat = await DisplayPromptAsync(
-            Loc.T("set_113", "Повторите код"),
-            Loc.T("set_020", "Введите новый код ещё раз:"),
-            "Сохранить",
-            Loc.T("set_102", "Отмена"),
-            maxLength: 32,
-            keyboard: Keyboard.Text);
-
-        if (!string.Equals(repeat, newCode, StringComparison.Ordinal))
-        {
-            await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_064", "Коды не совпадают."), "OK");
-            return;
-        }
-
-        await PrivacyStore.SetPasscodeAsync(secrets, newCode);
-        await DisplayAlert(Loc.T("set_060", "Код-пароль"), Loc.T("set_063", "Код-пароль сохранён. Он будет запрашиваться при запуске."), "OK");
     }
 
 
@@ -1643,6 +2334,7 @@ public partial class SettingsPage : ContentPage
 
     private async void OnTransportChanged(object sender, EventArgs e)
     {
+        if (_initializing) return;
         _session.TransportMode = TransportPicker.SelectedIndex switch
         {
             1 => "SignalR",

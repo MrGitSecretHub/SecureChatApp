@@ -9,7 +9,7 @@
                  HorizontalOptions="Fill"
                  VerticalOptions="Fill" />
 
-        <Button Text="💾"
+        <Button x:Name="SaveButton" ImageSource="icon_save_light.png"
                 Style="{DynamicResource SecondaryButton}"
                 FontSize="18"
                 Padding="10"
@@ -21,7 +21,7 @@
                 Clicked="OnSaveClicked"
                 ToolTipProperties.Text="{DynamicResource s_ui_156}" />
 
-        <Button Text="✕"
+        <Button ImageSource="icon_close_light.png"
                 Style="{DynamicResource SecondaryButton}"
                 FontSize="18"
                 Padding="10"

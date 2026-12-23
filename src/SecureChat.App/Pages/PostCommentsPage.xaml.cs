@@ -16,6 +16,7 @@ public partial class PostCommentsPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
+    private readonly ChatManager _chat = AppServices.Get<ChatManager>();
     private readonly ObservableCollection<SpaceMessageVm> _comments = new();
     private readonly string _spaceId;
     private readonly string? _topicId;
@@ -47,6 +48,7 @@ public partial class PostCommentsPage : ContentPage
         _spaces.Subscribe();
         _spaces.SpaceMessageReceived += OnSpaceMessageReceived;
         _spaces.SpaceMessageDeleted += OnSpaceMessageDeleted;
+        _chat.ProfileUpdated += OnProfileUpdated;
         _myUserId = AppServices.Get<AppSession>().User?.Id ?? string.Empty;
         RefreshSenderNameColors();
         await LoadAsync();
@@ -75,7 +77,53 @@ public partial class PostCommentsPage : ContentPage
         base.OnDisappearing();
         _spaces.SpaceMessageReceived -= OnSpaceMessageReceived;
         _spaces.SpaceMessageDeleted -= OnSpaceMessageDeleted;
+        _chat.ProfileUpdated -= OnProfileUpdated;
     }
+
+    private void OnProfileUpdated(UserProfileDto profile) =>
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            if (profile is null || string.IsNullOrWhiteSpace(profile.Id))
+            {
+                return;
+            }
+
+            var idx = _members.FindIndex(member =>
+                string.Equals(member.UserId, profile.Id, StringComparison.Ordinal));
+            var username = idx >= 0 ? _members[idx].Username : profile.Username;
+            if (idx >= 0)
+            {
+                var old = _members[idx];
+                _members[idx] = new SpaceMemberDto
+                {
+                    UserId = old.UserId,
+                    Username = old.Username,
+                    Tag = string.IsNullOrWhiteSpace(profile.Tag) ? old.Username : profile.Tag!,
+                    DisplayName = profile.Nickname ?? string.Empty,
+                    Role = old.Role,
+                    CanPost = old.CanPost,
+                    OnlineStatus = old.OnlineStatus,
+                    SigningPublicKey = old.SigningPublicKey,
+                    MutedUntilUnixMs = old.MutedUntilUnixMs
+                };
+                CommentEntry.SetMembers(MentionTags());
+                SpaceMessageVm.SetFallbackMembers(_spaceId, MentionTokens());
+            }
+
+            var display = idx >= 0
+                ? ResolveMemberName(username)
+                : !string.IsNullOrWhiteSpace(profile.Nickname)
+                    ? profile.Nickname!
+                    : "@" + (string.IsNullOrWhiteSpace(profile.Tag) ? username : profile.Tag!);
+            foreach (var comment in _comments)
+            {
+                if (string.Equals(comment.SenderId, profile.Id, StringComparison.Ordinal) ||
+                    string.Equals(comment.SenderUsername, username, StringComparison.OrdinalIgnoreCase))
+                {
+                    comment.SetSenderDisplay(display, display);
+                }
+            }
+        });
 
     private async Task LoadAsync()
     {
@@ -83,12 +131,10 @@ public partial class PostCommentsPage : ContentPage
         {
             var members = await _spaces.GetMembersAsync(_spaceId);
             _members = members;
-            CommentEntry.SetMembers(members.Select(member => member.Username));
+            CommentEntry.SetMembers(MentionTags());
 
             // Для подсветки @упоминаний и меню в комментариях.
-            SpaceMessageVm.SetFallbackMembers(
-                _spaceId,
-                members.Select(member => member.Username));
+            SpaceMessageVm.SetFallbackMembers(_spaceId, MentionTokens());
 
 
             _canModerate = members.Any(member =>
@@ -156,6 +202,7 @@ public partial class PostCommentsPage : ContentPage
             }
 
             EmptyLabel.IsVisible = _comments.Count == 0;
+            EmptyPanel.IsVisible = EmptyLabel.IsVisible;
             if (EmptyLabel.IsVisible)
             {
                 EmptyLabel.Text = $"Комментариев нет. Всего сообщений в пространстве: {source.Count}";
@@ -166,8 +213,9 @@ public partial class PostCommentsPage : ContentPage
             // Ошибку связи показываем тихо, без модального окна.
             if (ConnectionErrors.IsConnectionProblem(ex.Message))
             {
-                EmptyLabel.Text = $"⚡ {ex.Message}";
+                EmptyLabel.Text = ex.Message;
                 EmptyLabel.IsVisible = true;
+                EmptyPanel.IsVisible = true;
                 return;
             }
 
@@ -177,10 +225,39 @@ public partial class PostCommentsPage : ContentPage
 
     private async void OnRefreshClicked(object sender, EventArgs e) => await LoadAsync();
 
+    private List<string> MentionTags() => _members
+        .Select(member => string.IsNullOrWhiteSpace(member.Tag) ? member.Username : member.Tag)
+        .Where(tag => !string.IsNullOrWhiteSpace(tag))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private List<string> MentionTokens() => _members
+        .SelectMany(member => new[]
+        {
+            member.Username,
+            string.IsNullOrWhiteSpace(member.Tag) ? member.Username : member.Tag
+        })
+        .Where(name => !string.IsNullOrWhiteSpace(name))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private string ResolveMemberName(string username)
+    {
+        var member = _members.FirstOrDefault(item =>
+            string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+        if (member is null) return username;
+        if (!string.IsNullOrWhiteSpace(member.DisplayName)) return member.DisplayName;
+        return string.IsNullOrWhiteSpace(member.Tag) ? member.Username : "@" + member.Tag;
+    }
+
     private SpaceMessageVm CreateVm(SpaceMessageDto message, SpaceMessagePayload payload)
     {
+        var my = AppServices.Get<AppSession>();
         var vm = SpaceMessageVm.From(message, payload, _myUserId, _canModerate,
-            myUsername: AppServices.Get<AppSession>().User?.Username);
+            myUsername: my.Username, myTag: my.Tag);
+        var senderName = ResolveMemberName(message.SenderUsername);
+        vm.Sender = senderName;
+        vm.AuthorText = senderName;
         vm.MentionTapped += OnMentionTapped;
         vm.HashtagTapped += OnCommentHashtagTapped;
         vm.LinkTapped += OnLinkTapped;
@@ -215,6 +292,7 @@ public partial class PostCommentsPage : ContentPage
 
             _comments.Add(CreateVm(message, payload!));
             EmptyLabel.IsVisible = false;
+            EmptyPanel.IsVisible = false;
         });
     }
 
@@ -234,6 +312,7 @@ public partial class PostCommentsPage : ContentPage
             }
 
             EmptyLabel.IsVisible = _comments.Count == 0;
+            EmptyPanel.IsVisible = EmptyLabel.IsVisible;
         });
     }
 
@@ -257,7 +336,7 @@ public partial class PostCommentsPage : ContentPage
                 CommentToMessageId = _postId,
                 Mentions = SpaceMentions.Parse(
                     text,
-                    _members.Select(member => member.Username))
+                    MentionTags())
             };
 
             var sent = await _spaces.SendPayloadAsync(_spaceId, _topicId, payload);
@@ -270,6 +349,7 @@ public partial class PostCommentsPage : ContentPage
                 }
 
                 EmptyLabel.IsVisible = false;
+                EmptyPanel.IsVisible = false;
             });
         }
         catch (Exception ex)
@@ -343,15 +423,20 @@ public partial class PostCommentsPage : ContentPage
     /// <summary>Нажали @упоминание в комментарии: показываем профиль.</summary>
     private async void OnMentionTapped(SpaceMessageVm comment, string username)
     {
-        if (string.Equals(username, AppServices.Get<AppSession>().User?.Username,
-                StringComparison.OrdinalIgnoreCase))
+        var session = AppServices.Get<AppSession>();
+        var member = _members.FirstOrDefault(item =>
+            string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.Tag, username.TrimStart('@'), StringComparison.OrdinalIgnoreCase));
+        var targetUsername = member?.Username ?? username.TrimStart('@');
+        if (string.Equals(targetUsername, session.Username, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(targetUsername, session.Tag, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
         try
         {
-            await Navigation.PushAsync(new UserProfilePage(username));
+            await Navigation.PushAsync(new UserProfilePage(targetUsername));
         }
         catch (Exception ex)
         {

@@ -16,7 +16,34 @@ public sealed class VoicePlayerWindows : IVoicePlayer
     public double PositionSeconds => _player?.PlaybackSession.Position.TotalSeconds ?? 0;
     public double DurationSeconds => _player?.PlaybackSession.NaturalDuration.TotalSeconds ?? 0;
 
+    private double _playbackRate = 1.0;
+    public double PlaybackRate
+    {
+        get => _playbackRate;
+        set
+        {
+            _playbackRate = Math.Clamp(value, 0.5, 3.0);
+            var session = _player?.PlaybackSession;
+            if (session is not null)
+            {
+                try
+                {
+                    session.PlaybackRate = _playbackRate;
+                }
+                catch
+                {
+                    // Плеер может не поддерживать выбранную скорость.
+                }
+            }
+        }
+    }
+
     public event EventHandler? Completed;
+    public event EventHandler? PlayRequested;
+    public event EventHandler? PauseRequested;
+    public event EventHandler? NextRequested;
+
+    private Windows.Media.SystemMediaTransportControls? _smtc;
 
     public async Task<bool> OpenAsync(string path)
     {
@@ -62,11 +89,69 @@ public sealed class VoicePlayerWindows : IVoicePlayer
             player.MediaFailed -= OnFailed;
         }
 
-        player.MediaEnded += (_, _) => Completed?.Invoke(this, EventArgs.Empty);
+        player.MediaEnded += (_, _) =>
+        {
+            SetSmtcStatus(Windows.Media.MediaPlaybackStatus.Stopped);
+            Completed?.Invoke(this, EventArgs.Empty);
+        };
         player.MediaFailed += (_, _) => Completed?.Invoke(this, EventArgs.Empty);
 
         _player = player;
+        SetupSmtc(player);
         return true;
+    }
+
+    private void SetupSmtc(MediaPlayer player)
+    {
+        try
+        {
+            var smtc = player.SystemMediaTransportControls;
+            smtc.IsEnabled = true;
+            smtc.IsPlayEnabled = true;
+            smtc.IsPauseEnabled = true;
+            smtc.IsNextEnabled = true;
+            smtc.IsPreviousEnabled = false;
+            smtc.ButtonPressed += OnSmtcButtonPressed;
+            smtc.PlaybackStatus = Windows.Media.MediaPlaybackStatus.Paused;
+            _smtc = smtc;
+        }
+        catch
+        {
+            // Системные медиакнопки недоступны — плеер работает как раньше.
+        }
+    }
+
+    private void OnSmtcButtonPressed(
+        Windows.Media.SystemMediaTransportControls sender,
+        Windows.Media.SystemMediaTransportControlsButtonPressedEventArgs args)
+    {
+        switch (args.Button)
+        {
+            case Windows.Media.SystemMediaTransportControlsButton.Play:
+                PlayRequested?.Invoke(this, EventArgs.Empty);
+                break;
+            case Windows.Media.SystemMediaTransportControlsButton.Pause:
+                PauseRequested?.Invoke(this, EventArgs.Empty);
+                break;
+            case Windows.Media.SystemMediaTransportControlsButton.Next:
+                NextRequested?.Invoke(this, EventArgs.Empty);
+                break;
+        }
+    }
+
+    private void SetSmtcStatus(Windows.Media.MediaPlaybackStatus status)
+    {
+        try
+        {
+            if (_smtc is not null)
+            {
+                _smtc.PlaybackStatus = status;
+            }
+        }
+        catch
+        {
+            // Состояние кнопок не критично для воспроизведения.
+        }
     }
 
     public void Play()
@@ -75,6 +160,7 @@ public sealed class VoicePlayerWindows : IVoicePlayer
             _player.PlaybackSession.PlaybackState != MediaPlaybackState.Playing)
         {
             _player.Play();
+            SetSmtcStatus(Windows.Media.MediaPlaybackStatus.Playing);
         }
     }
 
@@ -84,6 +170,7 @@ public sealed class VoicePlayerWindows : IVoicePlayer
             _player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
         {
             _player.Pause();
+            SetSmtcStatus(Windows.Media.MediaPlaybackStatus.Paused);
         }
     }
 
@@ -104,6 +191,19 @@ public sealed class VoicePlayerWindows : IVoicePlayer
     {
         var player = _player;
         _player = null;
+        SetSmtcStatus(Windows.Media.MediaPlaybackStatus.Stopped);
+        try
+        {
+            if (_smtc is not null)
+            {
+                _smtc.ButtonPressed -= OnSmtcButtonPressed;
+                _smtc.IsEnabled = false;
+                _smtc = null;
+            }
+        }
+        catch
+        {
+        }
         if (player is null)
         {
             return;

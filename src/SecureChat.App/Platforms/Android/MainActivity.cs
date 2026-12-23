@@ -1,7 +1,9 @@
+using System.Text;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.OS;
+using Android.Provider;
 using Microsoft.Maui;
 using SecureChat.App.Services;
 
@@ -10,8 +12,9 @@ namespace SecureChat.App;
 [Activity(
     Theme = "@style/Maui.SplashTheme",
     MainLauncher = true,
-    LaunchMode = LaunchMode.SingleTop,
+    LaunchMode = LaunchMode.SingleTask,
     Exported = true,
+    SupportsPictureInPicture = true,
     ConfigurationChanges =
         ConfigChanges.ScreenSize |
         ConfigChanges.Orientation |
@@ -19,18 +22,197 @@ namespace SecureChat.App;
         ConfigChanges.ScreenLayout |
         ConfigChanges.SmallestScreenSize |
         ConfigChanges.Density)]
+[IntentFilter(
+    new[] { "android.intent.action.VIEW" },
+    Categories = new[] { "android.intent.category.DEFAULT", "android.intent.category.BROWSABLE" },
+    DataScheme = "securechat")]
+[IntentFilter(
+    new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "https",
+    DataHost = "*",
+    DataPathPrefix = "/invite/")]
+[IntentFilter(
+    new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "https",
+    DataHost = "*",
+    DataPathPrefix = "/u/")]
+[IntentFilter(
+    new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "http",
+    DataHost = "*",
+    DataPathPrefix = "/invite/")]
+[IntentFilter(
+    new[] { Intent.ActionView },
+    Categories = new[] { Intent.CategoryDefault, Intent.CategoryBrowsable },
+    DataScheme = "http",
+    DataHost = "*",
+    DataPathPrefix = "/u/")]
+[IntentFilter(
+    new[] { Intent.ActionSend },
+    Categories = new[] { Intent.CategoryDefault },
+    DataMimeTypes = new[] { "video/*", "image/*", "audio/*", "application/*", "text/plain" })]
+[IntentFilter(
+    new[] { Intent.ActionSendMultiple },
+    Categories = new[] { Intent.CategoryDefault },
+    DataMimeTypes = new[] { "video/*", "image/*", "audio/*", "application/*", "text/plain" })]
 public class MainActivity : MauiAppCompatActivity
 {
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        HandleShareIntent(Intent);
+        HandleDeepLink(Intent?.DataString);
         HandleNotificationIntent(Intent);
+        HandleCallIntent(Intent);
     }
 
     protected override void OnNewIntent(Intent? intent)
     {
         base.OnNewIntent(intent);
+        SetIntent(intent, null);
+        HandleShareIntent(intent);
+        HandleDeepLink(intent?.DataString);
         HandleNotificationIntent(intent);
+        HandleCallIntent(intent);
+    }
+
+    private static void HandleDeepLink(string? raw)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                App.HandleIncomingLink(raw);
+            }
+        }
+        catch
+        {
+            // Некорректная ссылка не должна ронять приложение.
+        }
+    }
+
+    private static void HandleShareIntent(Intent? intent)
+    {
+        if (intent?.Action is not (Intent.ActionSend or Intent.ActionSendMultiple))
+        {
+            return;
+        }
+
+        _ = ReadSharedFilesAsync(intent);
+    }
+
+    private static async Task ReadSharedFilesAsync(Intent intent)
+    {
+        var files = new List<SharedIncomingFile>();
+        try
+        {
+            if (string.Equals(intent.Action, Intent.ActionSendMultiple, StringComparison.Ordinal))
+            {
+                var clip = intent.ClipData;
+                if (clip is not null)
+                {
+                    for (var i = 0; i < clip.ItemCount; i++)
+                    {
+                        var uri = clip.GetItemAt(i)?.Uri;
+                        if (uri is not null)
+                        {
+                            await AddSharedUriAsync(files, uri, intent.Type);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                var uri = intent.GetParcelableExtra(Intent.ExtraStream) as Android.Net.Uri;
+                if (uri is not null)
+                {
+                    await AddSharedUriAsync(files, uri, intent.Type);
+                }
+                else
+                {
+                    var text = intent.GetStringExtra(Intent.ExtraText);
+                    if (!string.IsNullOrWhiteSpace(text) && !App.HandleIncomingLink(text))
+                    {
+                        files.Add(new SharedIncomingFile(
+                            "shared-text.txt",
+                            "text/plain",
+                            Encoding.UTF8.GetBytes(text)));
+                    }
+                }
+            }
+
+            if (files.Count > 0)
+            {
+                App.HandleIncomingShare(files);
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+        }
+    }
+
+    private static async Task AddSharedUriAsync(
+        List<SharedIncomingFile> files,
+        Android.Net.Uri uri,
+        string? fallbackType)
+    {
+        var resolver = Android.App.Application.Context.ContentResolver;
+        if (resolver is null)
+        {
+            return;
+        }
+
+        using var input = resolver.OpenInputStream(uri);
+        if (input is null)
+        {
+            return;
+        }
+
+        using var buffer = new MemoryStream();
+        await input.CopyToAsync(buffer);
+        var contentType = resolver.GetType(uri) ?? fallbackType ?? "application/octet-stream";
+        var fileName = ResolveDisplayName(resolver, uri)
+            ?? $"shared-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}{ExtensionFor(contentType)}";
+        files.Add(new SharedIncomingFile(fileName, contentType, buffer.ToArray()));
+    }
+
+    private static string? ResolveDisplayName(Android.Content.ContentResolver resolver, Android.Net.Uri uri)
+    {
+        try
+        {
+            using var cursor = resolver.Query(
+                uri, new[] { Android.Provider.OpenableColumns.DisplayName }, null, null, null);
+            if (cursor is null || !cursor.MoveToFirst())
+            {
+                return null;
+            }
+
+            var index = cursor.GetColumnIndex(Android.Provider.OpenableColumns.DisplayName);
+            if (index < 0)
+            {
+                return null;
+            }
+
+            var name = cursor.GetString(index);
+            return string.IsNullOrWhiteSpace(name) ? null : name;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string ExtensionFor(string contentType)
+    {
+        if (contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase)) return ".mp4";
+        if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)) return ".jpg";
+        if (contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)) return ".m4a";
+        if (contentType.Contains("pdf", StringComparison.OrdinalIgnoreCase)) return ".pdf";
+        return ".bin";
     }
 
     protected override void OnResume()
@@ -53,7 +235,6 @@ public class MainActivity : MauiAppCompatActivity
             return;
         }
 
-        // Убираем extra, чтобы повторное открытие Activity не открывало чат снова.
         intent!.RemoveExtra("open_chat");
 
         try
@@ -63,6 +244,38 @@ public class MainActivity : MauiAppCompatActivity
         catch
         {
             // Приложение ещё инициализируется — уведомление откроется после входа.
+        }
+    }
+
+    private static void HandleCallIntent(Intent? intent)
+    {
+        var callId = intent?.GetStringExtra("securechat_call_open");
+        if (string.IsNullOrWhiteSpace(callId))
+        {
+            return;
+        }
+
+        intent!.RemoveExtra("securechat_call_open");
+        try
+        {
+            AppServices.Get<CallService>().OnCallNotificationOpened(callId);
+        }
+        catch
+        {
+            // Приложение ещё инициализируется — звонок обработается при следующем сигнале.
+        }
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode, resultCode, data);
+        if (requestCode == VoiceTranscriberAndroid.RequestCode)
+        {
+            VoiceTranscriberAndroid.Complete(resultCode, data);
+        }
+        else if (requestCode == AndroidScreenShare.RequestCode)
+        {
+            AndroidScreenShare.Complete(resultCode, data);
         }
     }
 }

@@ -124,6 +124,9 @@ public sealed class SpaceService
     public event Action<string, string>? SpaceMessageDeleted;
     public event Action<TopicDto>? TopicCreated;
 
+    /// <summary>Настройки/аватар пространства изменены — обновляем шапку и списки на лету.</summary>
+    public event Action<SpaceDto>? SpaceUpdated;
+
     /// <summary>Тему переименовали, закрыли или переставили.</summary>
     public event Action<TopicDto>? TopicUpdated;
 
@@ -159,6 +162,16 @@ public sealed class SpaceService
         connection.On<SpaceMessageDto>(
             "SpaceMessage",
             message => SpaceMessageReceived?.Invoke(message));
+
+        connection.On<SpaceDto>(
+            "SpaceUpdated",
+            space =>
+            {
+                if (space is not null && !string.IsNullOrWhiteSpace(space.Id))
+                {
+                    SpaceUpdated?.Invoke(space);
+                }
+            });
 
         connection.On<SpaceMessageDto>(
             "SpaceMessageUpdated",
@@ -289,13 +302,38 @@ public sealed class SpaceService
     {
         try
         {
-            var tcp = await TryTcpAsync("spaces.rotateKey", new TcpSpaceIdRequest { SpaceId = spaceId }, CancellationToken.None);
+            if (_session.User is null || _session.Token is null)
+            {
+                return false;
+            }
+
+            var members = await GetMembersAsync(spaceId);
+            var profiles = await _apiClient.ListUsersAsync(
+                _session.ServerUrl, _session.Token, CancellationToken.None);
+            var userIds = new[] { _session.User.Id }
+                .Concat(members.Select(member => member.UserId));
+
+            var newKey = SpaceCrypto.CreateSpaceKey();
+            var envelopes = BuildKeyEnvelopes(newKey, spaceId, userIds, profiles);
+            if (!envelopes.ContainsKey(_session.User.Id))
+            {
+                return false;
+            }
+
+            var tcp = await TryTcpAsync(
+                "spaces.rotateKey",
+                new TcpSpaceKeyRotateRequest { SpaceId = spaceId, Envelopes = envelopes },
+                CancellationToken.None);
             if (!tcp.HasValue)
             {
                 var connection = await GetConnectionAsync();
-                return await connection.InvokeAsync<bool>("RotateSpaceKey", spaceId);
+                if (!await connection.InvokeAsync<bool>("RotateSpaceKey", spaceId, envelopes))
+                {
+                    return false;
+                }
             }
-            InvalidateSpaceKey(spaceId);
+
+            _spaceKeys[spaceId] = newKey;
             SpaceKeyRotated?.Invoke(spaceId);
             return true;
         }
@@ -440,6 +478,49 @@ public sealed class SpaceService
         return await connection.InvokeAsync<List<SpaceDto>>("ListSpaces", cancellationToken);
     }
 
+    /// <summary>
+    /// Шифрует новый ключ пространства для перечисленных пользователей.
+    /// Ключ и приватные ключи получателей не покидают устройство.
+    /// </summary>
+    private Dictionary<string, string> BuildKeyEnvelopes(
+        byte[] key,
+        string spaceId,
+        IEnumerable<string> userIds,
+        IReadOnlyList<UserProfileDto> profiles)
+    {
+        var byId = profiles.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        var selfId = _session.User?.Id;
+        var identity = _session.Identity;
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        foreach (var userId in userIds.Distinct(StringComparer.Ordinal))
+        {
+            string? publicKey;
+            if (string.Equals(userId, selfId, StringComparison.Ordinal))
+            {
+                publicKey = identity?.EncryptionPublicKey;
+            }
+            else if (byId.TryGetValue(userId, out var profile))
+            {
+                publicKey = profile.EncryptionPublicKey;
+            }
+            else
+            {
+                publicKey = null;
+            }
+
+            if (string.IsNullOrWhiteSpace(publicKey))
+            {
+                continue;
+            }
+
+            result[userId] = ChatJson.Serialize(
+                SpaceCrypto.EncryptSpaceKey(key, spaceId, userId, publicKey));
+        }
+
+        return result;
+    }
+
     public async Task<SpaceDto?> CreateAsync(
         string name,
         string type,
@@ -450,7 +531,40 @@ public sealed class SpaceService
         CancellationToken cancellationToken = default)
     {
         var connection = await GetConnectionAsync();
-        if (connection is null)
+        if (connection is null || _session.User is null || _session.Identity is null)
+        {
+            return null;
+        }
+
+        var spaceId = Guid.NewGuid().ToString("N");
+        var profiles = await _apiClient.ListUsersAsync(
+            _session.ServerUrl, _session.Token!, cancellationToken);
+        var byName = new Dictionary<string, UserProfileDto>(StringComparer.OrdinalIgnoreCase);
+        foreach (var profile in profiles)
+        {
+            byName[profile.Username] = profile;
+            if (!string.IsNullOrWhiteSpace(profile.Tag))
+            {
+                byName[profile.Tag!] = profile;
+            }
+        }
+
+        var memberIds = new List<string>();
+        foreach (var member in members.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(member)) continue;
+            if (byName.TryGetValue(member.TrimStart('@'), out var profile) &&
+                !string.Equals(profile.Id, _session.User.Id, StringComparison.Ordinal))
+            {
+                memberIds.Add(profile.Id);
+            }
+        }
+
+        // Ключ создаём на клиенте: сервер получит только зашифрованные конверты.
+        var key = SpaceCrypto.CreateSpaceKey();
+        var userIds = new[] { _session.User.Id }.Concat(memberIds);
+        var envelopes = BuildKeyEnvelopes(key, spaceId, userIds, profiles);
+        if (!envelopes.ContainsKey(_session.User.Id))
         {
             return null;
         }
@@ -462,10 +576,17 @@ public sealed class SpaceService
             Description = description,
             IsPublic = isPublic,
             IsHidden = isHidden,
-            Members = members.ToList()
+            Members = members.ToList(),
+            SpaceId = spaceId,
+            KeyEnvelopes = envelopes
         };
 
-        return await connection.InvokeAsync<SpaceDto?>("CreateSpace", request, cancellationToken);
+        var created = await connection.InvokeAsync<SpaceDto?>("CreateSpace", request, cancellationToken);
+        if (created is not null)
+        {
+            _spaceKeys[spaceId] = key;
+        }
+        return created;
     }
 
     public async Task<List<SpaceMemberDto>> GetMembersAsync(
@@ -535,6 +656,67 @@ public sealed class SpaceService
     }
 
     /// <summary>Подать заявку на вступление в приватное пространство.</summary>
+    public async Task<SpaceInviteDto?> GetInviteAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        var connection = await GetConnectionAsync();
+        if (connection is null)
+        {
+            return null;
+        }
+
+        return await connection.InvokeAsync<SpaceInviteDto?>(
+            "GetSpaceInvite", spaceId, cancellationToken);
+    }
+
+    public async Task<SpaceInviteDto?> CreateInviteAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        var connection = await GetConnectionAsync();
+        if (connection is null)
+        {
+            return null;
+        }
+
+        return await connection.InvokeAsync<SpaceInviteDto?>(
+            "CreateSpaceInvite", spaceId, cancellationToken);
+    }
+
+    public async Task<bool> RevokeInviteAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        var connection = await GetConnectionAsync();
+        if (connection is null)
+        {
+            return false;
+        }
+
+        return await connection.InvokeAsync<bool>(
+            "RevokeSpaceInvite", spaceId, cancellationToken);
+    }
+
+    public Task<SpaceInviteDto?> GetInviteInfoAsync(
+        string token,
+        CancellationToken cancellationToken = default) =>
+        _apiClient.GetSpaceInviteInfoAsync(_session.ServerUrl, token, cancellationToken);
+
+    public async Task<JoinSpaceByInviteResult> JoinByInviteAsync(
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        var connection = await GetConnectionAsync();
+        if (connection is null)
+        {
+            return new JoinSpaceByInviteResult { Error = "offline" };
+        }
+
+        return await connection.InvokeAsync<JoinSpaceByInviteResult>(
+            "JoinSpaceByInvite", token, cancellationToken);
+    }
+
     public async Task<bool> RequestToJoinAsync(
         string spaceId,
         string message,
@@ -880,7 +1062,8 @@ public sealed class SpaceService
         bool isForwarded = false,
         string? messageKind = null,
         CancellationToken cancellationToken = default,
-        IProgress<int>? progress = null)
+        IProgress<int>? progress = null,
+        long durationMs = 0)
     {
         if (data.Length == 0)
         {
@@ -894,7 +1077,7 @@ public sealed class SpaceService
         }
 
         var mediaId = Guid.NewGuid().ToString("N");
-        var encrypted = await Task.Run(() => MediaCrypto.Encrypt(data, mediaId), cancellationToken);
+        var encrypted = await Task.Run(() => PlatformMediaCrypto.Encrypt(data, mediaId), cancellationToken);
 
         var uploadProgress = new Progress<long>(bytes =>
         {
@@ -905,15 +1088,24 @@ public sealed class SpaceService
         });
 
         progress?.Report(5);
-        await AppServices.Get<ApiClient>().UploadMediaAsync(
-            _session.ServerUrl,
-            _session.Token!,
-            mediaId,
-            string.Empty,
-            encrypted.Ciphertext,
-            uploadProgress,
-            cancellationToken,
-            spaceId: spaceId);
+        CrashLog.Step($"space-media:upload:{mediaId}:{_session.ServerUrl}:space={spaceId}");
+        try
+        {
+            await AppServices.Get<ApiClient>().UploadMediaAsync(
+                _session.ServerUrl,
+                _session.Token!,
+                mediaId,
+                string.Empty,
+                encrypted.Ciphertext,
+                uploadProgress,
+                cancellationToken,
+                spaceId: spaceId);
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            throw;
+        }
         progress?.Report(95);
 
         var payload = new SpaceMessagePayload
@@ -935,30 +1127,22 @@ public sealed class SpaceService
                 Size = data.LongLength,
                 Key = encrypted.Key,
                 Nonce = encrypted.Nonce,
-                Tag = encrypted.Tag
+                Tag = encrypted.Tag,
+                DurationMs = durationMs
             }
         };
 
         var sent = await SendPayloadAsync(spaceId, topicId, payload, cancellationToken);
-
-        // Даже если сервер не вернул DTO (или событие SignalR не дошло),
-        // сохраняем расшифрованное вложение локально — пузырь не должен пропасть.
-        var local = sent ?? new SpaceMessageDto
+        if (sent is null)
         {
-            Id = Guid.NewGuid().ToString("N"),
-            SpaceId = spaceId,
-            TopicId = topicId,
-            SenderId = _session.User?.Id ?? string.Empty,
-            SenderUsername = _session.Username,
-            Nonce = string.Empty,
-            Tag = string.Empty,
-            Ciphertext = string.Empty,
-            Signature = string.Empty,
-            SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-        };
+            // Не фабрикуем «отправленное» сообщение: его нет на сервере,
+            // и другие участники его никогда не увидят.
+            return null;
+        }
+
         await AppServices.Get<LocalStore>().CacheSpaceMessagesAsync(
-            spaceId, new[] { (local, ChatJson.Serialize(payload)) });
-        return sent ?? local;
+            spaceId, new[] { (sent, SpacePayloadCodec.Encode(payload)) });
+        return sent;
     }
 
     /// <summary>Редактирует сообщение автора: участники получают новый шифротекст.</summary>
@@ -1112,6 +1296,8 @@ public sealed class SpaceService
         bool? isPublic = null,
         bool? isHidden = null,
         bool? signMessages = null,
+        string? avatarBase64 = null,
+        bool? callsEnabled = null,
         CancellationToken cancellationToken = default)
     {
         var connection = await GetConnectionAsync();
@@ -1122,10 +1308,24 @@ public sealed class SpaceService
 
         var tcpUpdate = await TryTcpAsync("spaces.update", new TcpSpaceUpdateRequest
         {
-            SpaceId = spaceId, Name = name, Description = description
+            SpaceId = spaceId,
+            Name = name,
+            Description = description,
+            IsPublic = isPublic,
+            IsHidden = isHidden,
+            SignMessages = signMessages,
+            AvatarBase64 = avatarBase64,
+            CallsEnabled = callsEnabled
         }, cancellationToken);
         if (tcpUpdate.HasValue)
-            return tcpUpdate.Value.Deserialize<SpaceDto>(ChatJson.Options);
+        {
+            var tcpResult = tcpUpdate.Value.Deserialize<SpaceDto>(ChatJson.Options);
+            if (tcpResult is not null)
+            {
+                SpaceUpdated?.Invoke(tcpResult);
+            }
+            return tcpResult;
+        }
 
         var request = new UpdateSpaceRequest
         {
@@ -1134,10 +1334,17 @@ public sealed class SpaceService
             Description = description,
             IsPublic = isPublic,
             IsHidden = isHidden,
-            SignMessages = signMessages
+            SignMessages = signMessages,
+            AvatarBase64 = avatarBase64,
+            CallsEnabled = callsEnabled
         };
 
-        return await connection.InvokeAsync<SpaceDto?>("UpdateSpace", request, cancellationToken);
+        var updated = await connection.InvokeAsync<SpaceDto?>("UpdateSpace", request, cancellationToken);
+        if (updated is not null)
+        {
+            SpaceUpdated?.Invoke(updated);
+        }
+        return updated;
     }
 
     /// <summary>Меняет роль участника и/или право писать (null — оставить как есть).</summary>
@@ -1331,7 +1538,7 @@ public sealed class SpaceService
             cancellationToken);
 
         return await Task.Run(
-            () => MediaCrypto.Decrypt(media.Id, ciphertext, media.Key, media.Nonce, media.Tag),
+            () => PlatformMediaCrypto.Decrypt(media.Id, ciphertext, media.Key, media.Nonce, media.Tag),
             cancellationToken);
     }
 
@@ -1347,6 +1554,79 @@ public sealed class SpaceService
             return null;
         }
 
+        // Подпись проверяем на клиенте до расшифровки: серверу нельзя доверять
+        // роль единственного валидатора (ср. Discord libdave/roster-атаки).
+        // Ключ подписи отправителя закрепляется TOFU при первом валидном сообщении.
+        var localStore = AppServices.Get<LocalStore>();
+        var pinnedKey = await localStore.GetSpaceMemberSigningKeyAsync(spaceId, message.SenderId);
+        if (!string.IsNullOrWhiteSpace(pinnedKey) &&
+            !string.IsNullOrWhiteSpace(message.SigningPublicKey) &&
+            !string.Equals(pinnedKey, message.SigningPublicKey, StringComparison.Ordinal))
+        {
+            CrashLog.Security("space", "signing_key_changed");
+            return null;
+        }
+
+        var senderSigningKey = string.IsNullOrWhiteSpace(pinnedKey)
+            ? message.SigningPublicKey
+            : pinnedKey;
+        if (string.IsNullOrWhiteSpace(senderSigningKey) &&
+            string.IsNullOrWhiteSpace(pinnedKey) &&
+            !string.IsNullOrWhiteSpace(message.SenderUsername))
+        {
+            // Совместимость со старым сервером, который ещё не присылает
+            // SigningPublicKey в DTO сообщения пространства.
+            try
+            {
+                var profile = await _apiClient.GetUserAsync(
+                    _session.ServerUrl,
+                    _session.Token!,
+                    message.SenderUsername,
+                    cancellationToken);
+                if (string.Equals(profile.Id, message.SenderId, StringComparison.Ordinal))
+                {
+                    senderSigningKey = profile.SigningPublicKey;
+                }
+            }
+            catch
+            {
+                // Ниже ключ будет отклонён как отсутствующий.
+            }
+        }
+
+        if (!PublicKeyValidator.IsValidSigningKey(senderSigningKey))
+        {
+            CrashLog.Security("space", "missing_signing_key");
+            return null;
+        }
+
+        var cipher = new SpaceCipher
+        {
+            MessageId = message.Id,
+            TopicId = message.TopicId,
+            Nonce = message.Nonce,
+            Tag = message.Tag,
+            Ciphertext = message.Ciphertext,
+            Signature = message.Signature
+        };
+
+        if (!SpaceCrypto.VerifyMessage(
+                spaceId,
+                message.Id,
+                message.SenderId,
+                cipher,
+                senderSigningKey))
+        {
+            CrashLog.Security("space", "signature_invalid");
+            return null;
+        }
+
+        if (string.IsNullOrWhiteSpace(pinnedKey))
+        {
+            await localStore.TryPinSpaceMemberSigningKeyAsync(
+                spaceId, message.SenderId, senderSigningKey);
+        }
+
         try
         {
             var plaintext = SpaceCrypto.DecryptMessage(
@@ -1354,24 +1634,31 @@ public sealed class SpaceService
                 spaceId,
                 message.Id,
                 message.SenderId,
-                new SpaceCipher
-                {
-                    MessageId = message.Id,
-                    TopicId = message.TopicId,
-                    Nonce = message.Nonce,
-                    Tag = message.Tag,
-                    Ciphertext = message.Ciphertext,
-                    Signature = message.Signature
-                });
+                cipher);
 
-            return SpacePayloadCodec.Decode(plaintext);
+            var decoded = SpacePayloadCodec.Decode(plaintext);
+            if (decoded.Media is not null)
+            {
+                decoded.Media.FileName = AttachmentSafety.SanitizeFileName(decoded.Media.FileName);
+                if (AttachmentSafety.IsDangerous(
+                        decoded.Media.FileName,
+                        decoded.Media.ContentType,
+                        out var dangerReason))
+                {
+                    CrashLog.Security("space_media", $"incoming_dangerous_attachment reason={dangerReason}");
+                }
+            }
+
+            return decoded;
         }
         catch (CryptographicException)
         {
+            CrashLog.Security("space", "decrypt_failed");
             return null;
         }
         catch (FormatException)
         {
+            CrashLog.Security("space", "decrypt_failed");
             return null;
         }
     }
@@ -1405,6 +1692,18 @@ public sealed class SpaceService
                 InvalidateSpaceKey(spaceId);
                 SpaceKeyRotated?.Invoke(spaceId);
             }
+        }
+        else if (type == "spaceUpdated" && payload.HasValue)
+        {
+            try
+            {
+                var space = payload.Value.Deserialize<SpaceDto>(ChatJson.Options);
+                if (space is not null && !string.IsNullOrWhiteSpace(space.Id))
+                {
+                    SpaceUpdated?.Invoke(space);
+                }
+            }
+            catch (JsonException) { }
         }
         else if (type == "topicUpdated" && payload.HasValue)
         {

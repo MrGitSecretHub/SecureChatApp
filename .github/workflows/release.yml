@@ -18,6 +18,35 @@ permissions:
   contents: write
 
 jobs:
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Check localization resources
+        run: python tools/check_localization.py
+      - name: Verify version matches tag
+        run: |
+          tag_version="${RELEASE_TAG#v}"
+          csproj_version=$(grep -oP '(?<=<ApplicationDisplayVersion>)[^<]+' src/SecureChat.App/SecureChat.App.csproj)
+          if [ "$tag_version" != "$csproj_version" ]; then
+            echo "::error::Tag $RELEASE_TAG does not match ApplicationDisplayVersion $csproj_version"
+            exit 1
+          fi
+      - name: Run Core and Server tests
+        run: |
+          dotnet test tests/SecureChat.Core.Tests/SecureChat.Core.Tests.csproj -c Release
+          dotnet test tests/SecureChat.Server.Tests/SecureChat.Server.Tests.csproj -c Release
+
   android:
     runs-on: ubuntu-latest
     env:
@@ -25,8 +54,11 @@ jobs:
       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
       KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -81,6 +113,7 @@ jobs:
           dotnet publish src/SecureChat.App/SecureChat.App.csproj \
             -f net9.0-android -c Release \
             -r android-arm64 -p:AndroidAbi=arm64-v8a -p:EnableWindowsTargeting=true \
+            -p:GiphyApiKey="$GIPHY_API_KEY" \
             -o artifacts/android-arm64
 
       - name: Build universal APK (arm64 + x86_64)
@@ -88,6 +121,7 @@ jobs:
           dotnet publish src/SecureChat.App/SecureChat.App.csproj \
             -f net9.0-android -c Release \
             -p:AndroidAbi=arm64-v8a%3Bx86_64 -p:EnableWindowsTargeting=true \
+            -p:GiphyApiKey="$GIPHY_API_KEY" \
             -o artifacts/android-universal
 
       - name: Collect APKs
@@ -117,8 +151,11 @@ jobs:
     runs-on: windows-latest
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -132,12 +169,16 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path artifacts\win, artifacts\release | Out-Null
           dotnet publish src\SecureChat.App\SecureChat.App.csproj `
-            -f net9.0-windows10.0.19041.0 -c Release -o artifacts\win
+            -f net9.0-windows10.0.19041.0 -c Release `
+            -p:PublishSelfContained=true `
+            -p:GiphyApiKey="$env:GIPHY_API_KEY" `
+            -o artifacts\win
 
       - name: Pack Windows build
         shell: pwsh
         run: |
           $version = $env:RELEASE_TAG -replace '^v', ''
+          Get-ChildItem -Path artifacts\win -Recurse -Filter *.pdb | Remove-Item -Force
           Compress-Archive -Path "artifacts\win\*" `
             -DestinationPath "artifacts\release\RTCH-$version-win-x64.zip"
 
@@ -148,13 +189,15 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [android, windows]
+    needs: [tests, android, windows]
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       # Нужно для body_path: docs/RELEASE_BODY.md лежит в репозитории.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - uses: actions/download-artifact@v4
         with:

@@ -9,12 +9,35 @@ namespace SecureChat.Server.Data;
 public sealed class PresenceTracker
 {
     private readonly ConcurrentDictionary<string, DateTimeOffset> _online = new();
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _connections = new();
 
-    public void Connect(string userId) =>
+    public void Connect(string userId, string connectionId)
+    {
         _online[userId] = DateTimeOffset.UtcNow;
+        var connections = _connections.GetOrAdd(
+            userId, _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal));
+        connections[connectionId] = 0;
+    }
 
-    public void Disconnect(string userId) =>
+    public void Disconnect(string userId, string connectionId)
+    {
+        if (_connections.TryGetValue(userId, out var connections))
+        {
+            connections.TryRemove(connectionId, out _);
+            if (!connections.IsEmpty)
+            {
+                return;
+            }
+        }
+
         _online.TryRemove(userId, out _);
+    }
+
+    /// <summary>Снимок SignalR-подключений пользователя (для групп и revoke).</summary>
+    public IReadOnlyList<string> GetConnections(string userId) =>
+        _connections.TryGetValue(userId, out var connections)
+            ? connections.Keys.ToList()
+            : Array.Empty<string>();
 
     private readonly ConcurrentDictionary<string, byte> _hidden = new();
 

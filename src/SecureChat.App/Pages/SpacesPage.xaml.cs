@@ -26,6 +26,7 @@ public partial class SpacesPage : ContentPage
         base.OnAppearing();
         _spaces.Subscribe();
         _spaces.JoinRequestResolved += OnJoinRequestResolved;
+        _spaces.SpaceUpdated += OnSpaceUpdated;
         await LoadAsync();
     }
 
@@ -33,7 +34,11 @@ public partial class SpacesPage : ContentPage
     {
         base.OnDisappearing();
         _spaces.JoinRequestResolved -= OnJoinRequestResolved;
+        _spaces.SpaceUpdated -= OnSpaceUpdated;
     }
+
+    private void OnSpaceUpdated(SpaceDto space) =>
+        MainThread.BeginInvokeOnMainThread(() => _ = LoadAsync());
 
     /// <summary>Заявку приняли — обновляем список пространств и показываем результат.</summary>
     private async void OnJoinRequestResolved(string spaceId, bool approved, string spaceName)
@@ -109,10 +114,8 @@ public partial class SpacesPage : ContentPage
                     WidthRequest = 38,
                     HeightRequest = 38,
                     CornerRadius = 19,
-                    Padding = 2,
-                    Text = SpaceAvatar.GlyphFor(space?.Type ?? "group"),
-                    TextColor = Colors.White,
-                    FontSize = 12,
+                    Padding = 8,
+                    ImageSource = SpaceAvatar.IconSourceFor(space?.Type ?? "group"),
                     BackgroundColor = unseen
                         ? (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue
                         : (Color?)Application.Current?.Resources["SurfaceAlt"] ?? Colors.Gray
@@ -121,8 +124,8 @@ public partial class SpacesPage : ContentPage
                 {
                     try
                     {
-                        btn.ImageSource = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
-                        btn.Text = string.Empty;
+                        btn.ImageSource = SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
+                        btn.Padding = 2;
                     }
                     catch (FormatException) { }
                 }
@@ -199,6 +202,36 @@ public partial class SpacesPage : ContentPage
 
     private void AddRow(SpaceVm space)
     {
+        var avatarContent = new Grid();
+        avatarContent.Children.Add(new Image
+        {
+            Source = SpaceAvatar.IconSourceFor(space.Type),
+            WidthRequest = 22,
+            HeightRequest = 22,
+            HorizontalOptions = LayoutOptions.Center,
+            VerticalOptions = LayoutOptions.Center
+        });
+        if (!string.IsNullOrWhiteSpace(space.AvatarBase64))
+        {
+            try
+            {
+                var image = new Image
+                {
+                    Source = SafeImageSource.FromBytes(Convert.FromBase64String(space.AvatarBase64)),
+                    Aspect = Aspect.AspectFill,
+                    WidthRequest = 44,
+                    HeightRequest = 44,
+                    HorizontalOptions = LayoutOptions.Center,
+                    VerticalOptions = LayoutOptions.Center
+                };
+                avatarContent.Children.Add(image);
+            }
+            catch (FormatException)
+            {
+                // Повреждённый base64 — оставляем стандартный значок.
+            }
+        }
+
         var avatar = new Border
         {
             WidthRequest = 44,
@@ -206,13 +239,7 @@ public partial class SpacesPage : ContentPage
             BackgroundColor = SpaceAvatar.ColorFor(string.IsNullOrEmpty(space.Id) ? space.Name : space.Id),
             VerticalOptions = LayoutOptions.Center,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.Ellipse(),
-            Content = new Label
-            {
-                Text = SpaceAvatar.GlyphFor(space.Type),
-                FontSize = 18,
-                HorizontalOptions = LayoutOptions.Center,
-                VerticalOptions = LayoutOptions.Center
-            }
+            Content = avatarContent
         };
 
         var info = new VerticalStackLayout
@@ -559,21 +586,23 @@ public partial class SpacesPage : ContentPage
             }
 
             var target = requests[index];
+            var acceptLabel = Loc.T("dg_091", "Принять");
+            var declineLabel = Loc.T("dg_092", "Отклонить");
             var decision = await DisplayActionSheet(
                 string.Format(Loc.T("dg_026"), target.Username),
                 Loc.T("common_cancel", "Отмена"),
                 null,
-                Loc.T("dg_091", "✅ Принять"),
-                Loc.T("dg_092", "❌ Отклонить"));
+                acceptLabel,
+                declineLabel);
 
-            if (decision is not ("✅ Принять" or "❌ Отклонить"))
+            if (decision != acceptLabel && decision != declineLabel)
             {
                 continue;
             }
 
             try
             {
-                var ok = await _spaces.ResolveJoinRequestAsync(target.Id, decision == "✅ Принять");
+                var ok = await _spaces.ResolveJoinRequestAsync(target.Id, decision == acceptLabel);
                 if (!ok)
                 {
                     await DisplayAlert(Loc.T("uc_022", "Не удалось"), Loc.T("uc_012", "Заявка уже обработана."), "Ок");

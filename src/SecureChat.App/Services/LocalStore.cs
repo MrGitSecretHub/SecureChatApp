@@ -1,6 +1,8 @@
+using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using SecureChat.Core.Contracts;
 using SecureChat.Core.Serialization;
 
@@ -10,6 +12,10 @@ public sealed class StoredMessage
 {
     public string Id { get; set; } = string.Empty;
     public string Text { get; set; } = string.Empty;
+
+    /// <summary>Подпись к медиа-вложению; отображается под медиа в том же пузыре.</summary>
+    public string? Caption { get; set; }
+
     public long SentAtUnixMs { get; set; }
 
     /// <summary>Время автоудаления сообщения (0 — бессрочно).</summary>
@@ -24,6 +30,11 @@ public sealed class StoredMessage
     public string MediaKey { get; set; } = string.Empty;
     public string MediaNonce { get; set; } = string.Empty;
     public string MediaTag { get; set; } = string.Empty;
+    public int MediaWidth { get; set; }
+    public int MediaHeight { get; set; }
+    public long MediaDurationMs { get; set; }
+    public string? ThumbnailBase64 { get; set; }
+    public string? ThumbnailContentType { get; set; }
     public bool MediaDownloaded { get; set; }
     public bool IsFavorite { get; set; }
     public bool IsForwarded { get; set; }
@@ -60,11 +71,53 @@ public sealed class StoredConversation
 {
     public string UserId { get; set; } = string.Empty;
     public string Username { get; set; } = string.Empty;
+
+    /// <summary>Отображаемое имя собеседника (публичный профиль).</summary>
+    public string Nickname { get; set; } = string.Empty;
+
+    /// <summary>Публичный уникальный тег (@username) для упоминаний и поиска.</summary>
+    public string Tag { get; set; } = string.Empty;
+
+    /// <summary>Локальное имя контакта: синхронизируется между своими устройствами (E2E).</summary>
+    public string LocalAlias { get; set; } = string.Empty;
+
+    /// <summary>Время последнего локального изменения имени контакта (Unix мс, 0 — не менялось).</summary>
+    public long LocalAliasUpdatedAtUnixMs { get; set; }
+
+    /// <summary>Локальная заметка о контакте: синхронизируется между своими устройствами (E2E).</summary>
+    public string LocalNote { get; set; } = string.Empty;
+
+    /// <summary>Время последнего локального изменения заметки (Unix мс, 0 — не менялось).</summary>
+    public long LocalNoteUpdatedAtUnixMs { get; set; }
+
+    /// <summary>Контакт отмечен звёздочкой в локальном списке контактов.</summary>
+    public bool IsFavorite { get; set; }
+
+    /// <summary>Время последнего локального изменения отметки «избранное» (Unix мс, 0 — не менялось).</summary>
+    public long FavoriteUpdatedAtUnixMs { get; set; }
+
+    /// <summary>Имя для показа в списках/шапке: локальное имя, иначе ник, иначе @тег, иначе логин.</summary>
+    [JsonIgnore]
+    public string DisplayName => string.Equals(Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase)
+        ? Username
+        : !string.IsNullOrWhiteSpace(LocalAlias)
+            ? LocalAlias
+            : !string.IsNullOrWhiteSpace(Nickname)
+                ? Nickname
+                : !string.IsNullOrWhiteSpace(Tag)
+                    ? "@" + Tag
+                    : Username;
+
+    /// <summary>Публичный тег с @ (с fallback на логин для старых записей).</summary>
+    [JsonIgnore]
+    public string PublicTag => "@" + (string.IsNullOrWhiteSpace(Tag) ? Username : Tag);
+
     public string EncryptionPublicKey { get; set; } = string.Empty;
     public string SigningPublicKey { get; set; } = string.Empty;
     public string Fingerprint { get; set; } = string.Empty;
     public string OnlineStatus { get; set; } = "Онлайн";
     public string OnlineStatusColor { get; set; } = "#3BA55D";
+    public long LastSeenUnixMs { get; set; }
     public string Bio { get; set; } = string.Empty;
     public string? AvatarBase64 { get; set; }
     public string DraftText { get; set; } = string.Empty;
@@ -74,6 +127,12 @@ public sealed class StoredConversation
     public bool KeysChanged { get; set; }
     public bool KeyVerified { get; set; }
     public bool IsArchived { get; set; }
+
+    /// <summary>Чат скрыт: виден только после ввода PIN-кода в разделе «Скрытые чаты».</summary>
+    public bool IsHidden { get; set; }
+
+    /// <summary>Защищённый чат: запрет скриншотов, копирования, пересылки и превью в уведомлениях.</summary>
+    public bool IsProtected { get; set; }
 
     /// <summary>TTL чата в минутах; 0 — сообщения не исчезают автоматически.</summary>
     public int TtlMinutes { get; set; }
@@ -104,6 +163,36 @@ public sealed class StoredChatFolder
     public string Color { get; set; } = string.Empty;
 }
 
+/// <summary>
+/// Снимок локальной истории для переноса на другое устройство.
+/// Перед отправкой шифруется паролем аккаунта на клиенте.
+/// </summary>
+public sealed class HistoryArchive
+{
+    public int SchemaVersion { get; set; } = 1;
+    public string Username { get; set; } = string.Empty;
+    public long CreatedAtUnixMs { get; set; }
+    public string AppVersion { get; set; } = string.Empty;
+    public List<StoredConversation> Conversations { get; set; } = new();
+    public List<StoredChatFolder> ChatFolders { get; set; } = new();
+    public List<StoredSpaceMessage> SpaceMessages { get; set; } = new();
+    public Dictionary<string, long> SpaceTopicLastRead { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
+    public List<string> SpaceMutedIds { get; set; } = new();
+}
+
+/// <summary>Итог слияния архива с локальной историей.</summary>
+public sealed class HistoryImportResult
+{
+    public int AddedConversations { get; set; }
+    public int AddedMessages { get; set; }
+    public int AddedSpaceMessages { get; set; }
+    public int AddedFolders { get; set; }
+
+    /// <summary>При слиянии обновились локальные метаданные/флаги существующих чатов.</summary>
+    public bool MetadataChanged { get; set; }
+}
+
 /// <summary>Результат поиска по локальному кэшу сообщений пространств.</summary>
 public sealed class StoredSpaceMessageSearchResult
 {
@@ -127,6 +216,16 @@ public sealed class StoredSpaceMessage
     public bool IsPinned { get; set; }
     public int ViewCount { get; set; }
     public string PayloadJson { get; set; } = string.Empty;
+}
+
+/// <summary>Локальная запись о групповом звонке в пространстве (не уходит на сервер).</summary>
+public sealed class StoredSpaceCallLog
+{
+    public string Id { get; set; } = string.Empty;
+    public string SpaceId { get; set; } = string.Empty;
+    public string? TopicId { get; set; }
+    public long SentAtUnixMs { get; set; }
+    public string Text { get; set; } = string.Empty;
 }
 
 public sealed class LocalState
@@ -154,6 +253,13 @@ public sealed class LocalState
 
     /// <summary>Кэш расшифрованных сообщений пространств.</summary>
     public List<StoredSpaceMessage> SpaceMessages { get; set; } = new();
+
+    /// <summary>Локальная история звонков в пространствах (только на устройстве).</summary>
+    public List<StoredSpaceCallLog> SpaceCallLogs { get; set; } = new();
+
+    /// <summary>TOFU-ключи подписи участников пространств: spaceId|userId → signing public key.</summary>
+    public Dictionary<string, string> SpaceMemberSigningKeys { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Последнее прочитанное сообщение темы форума: spaceId|topicId -> Unix ms.</summary>
     public Dictionary<string, long> SpaceTopicLastRead { get; set; } =
@@ -215,19 +321,39 @@ public sealed class LocalStore
     private const string DeviceKeyPrefix = "local.key";
 
     private static readonly byte[] MediaMagic = Encoding.ASCII.GetBytes("SCMD");
-    private const byte MediaVersion = 1;
+    private const byte MediaVersion = 2;
+    private const byte LegacyMediaVersion = 1;
+    private const byte PackVersion = 1;
+    private const int MediaChunkSize = 4 * 1024 * 1024;
+    private const int MediaChunkedHeaderLength = 4 + 1 + 12 + 8 + 4;
     private const string MediaDirectoryName = "securechat.media";
 
     /// <summary>Статус исходящего сообщения, которое ждёт восстановления сети.</summary>
     public const string QueuedStatus = "В очереди";
 
+    /// <summary>Максимальная длина локального имени контакта.</summary>
+    public const int LocalAliasMaxLength = 64;
+
+    /// <summary>Максимальная длина локальной заметки о контакте.</summary>
+    public const int LocalNoteMaxLength = 2000;
+
     private readonly SecretStore _secrets;
     private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
     private LocalState? _state;
     private byte[] _deviceKey = Array.Empty<byte>();
     private string _owner = string.Empty;
+    private int _saveRevision;
+    private long _lastPersistedRevision;
+    private long _storeGeneration;
+    private int _saveDirty;
+    private int _saveWorkerRunning;
+    private Task? _saveTask;
 
     public LocalStore(SecretStore secrets) => _secrets = secrets;
+
+    /// <summary>История аккаунта уже загружена и готова к работе.</summary>
+    public bool IsInitialized => _state is not null;
 
     /// <summary>Файл истории отдельный для каждого аккаунта на этом устройстве.</summary>
     private string FilePath =>
@@ -251,6 +377,18 @@ public sealed class LocalStore
         Path.Combine(MediaDirectory, messageId + ".pending");
 
     /// <summary>
+    /// Удаляет локальные файлы вложения. Ключ файла — messageId, не MediaId:
+    /// расшифровка использует messageId как AAD.
+    /// </summary>
+    private void DeleteMediaFiles(string messageId)
+    {
+        if (string.IsNullOrWhiteSpace(messageId)) return;
+        DeletePendingUploadFile(messageId);
+        try { File.Delete(MediaPath(messageId)); } catch { }
+        try { File.Delete(MediaPath(messageId) + ".thumb"); } catch { }
+    }
+
+    /// <summary>
     /// Загружает историю владельца <paramref name="username"/>. Если в памяти открыта
     /// история другого аккаунта, она заменяется историей этого пользователя.
     /// </summary>
@@ -271,6 +409,9 @@ public sealed class LocalStore
             }
 
             _state = null;
+            _storeGeneration++;
+            Volatile.Write(ref _saveDirty, 0);
+            _saveRevision++;
             _owner = owner;
             var deviceKeyName = $"{DeviceKeyPrefix}.{owner}";
 
@@ -288,11 +429,25 @@ public sealed class LocalStore
             if (File.Exists(FilePath))
             {
                 var protectedBytes = await File.ReadAllBytesAsync(FilePath);
-                _state = Decrypt(protectedBytes);
+                try
+                {
+                    // AES + JSON-десериализация большого файла не должны
+                    // блокировать UI-поток при старте.
+                    _state = await Task.Run(() => Decrypt(protectedBytes));
+                }
+                finally
+                {
+                    CryptographicOperations.ZeroMemory(protectedBytes);
+                }
             }
             else
             {
                 _state = new LocalState();
+            }
+
+            if (_state is not null)
+            {
+                NormalizeOneTimePreviews(_state);
             }
         }
         finally
@@ -308,10 +463,10 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             return _state!.Conversations
-                .Where(item => !item.IsArchived)
+                .Where(item => !item.IsArchived && !item.IsHidden)
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
-                .Select(Clone)
+                .Select(CloneHeader)
                 .ToList();
         }
         finally
@@ -327,11 +482,74 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             return _state!.Conversations
-                .Where(item => item.IsArchived)
+                .Where(item => item.IsArchived && !item.IsHidden)
                 .OrderByDescending(item => item.LastMessageAtUnixMs)
                 .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
-                .Select(Clone)
+                .Select(CloneHeader)
                 .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<IReadOnlyList<StoredConversation>> GetHiddenConversationsAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            return _state!.Conversations
+                .Where(item => item.IsHidden)
+                .OrderByDescending(item => item.LastMessageAtUnixMs)
+                .ThenBy(item => item.Username, StringComparer.OrdinalIgnoreCase)
+                .Select(CloneHeader)
+                .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<bool> SetConversationHiddenAsync(string username, bool hidden)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            conversation.IsHidden = hidden;
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    public async Task<bool> SetConversationProtectedAsync(string username, bool isProtected)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            conversation.IsProtected = isProtected;
+            await SaveAsync();
+            return true;
         }
         finally
         {
@@ -376,6 +594,350 @@ public sealed class LocalStore
             conversation.IsMuted = muted;
             await SaveAsync();
             return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Нормализует локальное имя контакта: обрезает пробелы и ограничивает длину.</summary>
+    public static string NormalizeLocalAlias(string? alias)
+    {
+        if (string.IsNullOrWhiteSpace(alias))
+        {
+            return string.Empty;
+        }
+
+        var normalized = alias.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
+        var builder = new StringBuilder(normalized.Length);
+        var previousSpace = false;
+        foreach (var ch in normalized)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!previousSpace)
+                {
+                    builder.Append(' ');
+                }
+                previousSpace = true;
+            }
+            else
+            {
+                builder.Append(ch);
+                previousSpace = false;
+            }
+        }
+
+        var result = builder.ToString().Trim();
+        return result.Length <= LocalAliasMaxLength
+            ? result
+            : result[..LocalAliasMaxLength].TrimEnd();
+    }
+
+    /// <summary>Нормализует локальную заметку: обрезает края и ограничивает длину.</summary>
+    public static string NormalizeLocalNote(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+        {
+            return string.Empty;
+        }
+
+        var normalized = note.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+        return normalized.Length <= LocalNoteMaxLength
+            ? normalized
+            : normalized[..LocalNoteMaxLength].TrimEnd();
+    }
+
+    /// <summary>Локальное имя контакта (пустая строка очищает).</summary>
+    public async Task<bool> SetConversationAliasAsync(string username, string? alias)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            var normalized = NormalizeLocalAlias(alias);
+            if (!string.Equals(conversation.LocalAlias ?? string.Empty, normalized, StringComparison.Ordinal))
+            {
+                conversation.LocalAlias = normalized;
+                conversation.LocalAliasUpdatedAtUnixMs = NextMetaTimestamp(
+                    conversation.LocalAliasUpdatedAtUnixMs);
+                await SaveAsync();
+            }
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Локальная заметка о контакте (пустая строка очищает).</summary>
+    public async Task<bool> SetConversationNoteAsync(string username, string? note)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            var normalized = NormalizeLocalNote(note);
+            if (!string.Equals(conversation.LocalNote ?? string.Empty, normalized, StringComparison.Ordinal))
+            {
+                conversation.LocalNote = normalized;
+                conversation.LocalNoteUpdatedAtUnixMs = NextMetaTimestamp(
+                    conversation.LocalNoteUpdatedAtUnixMs);
+                await SaveAsync();
+            }
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Отметка контакта «в избранном» в локальном списке контактов.</summary>
+    public async Task<bool> SetConversationFavoriteAsync(string username, bool favorite)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            if (conversation.IsFavorite != favorite)
+            {
+                conversation.IsFavorite = favorite;
+                conversation.FavoriteUpdatedAtUnixMs = NextMetaTimestamp(
+                    conversation.FavoriteUpdatedAtUnixMs);
+                await SaveAsync();
+            }
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Монотонная метка времени изменения локальных метаданных контакта.</summary>
+    private static long NextMetaTimestamp(long previousUnixMs)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return now > previousUnixMs ? now : previousUnixMs + 1;
+    }
+
+    /// <summary>
+    /// Применять ли поле метаданных: более новая метка времени перезаписывает
+    /// значение (в том числе пустым), старый формат без меток — только непустым.
+    /// </summary>
+    private static bool ShouldApplyMetaField(long incomingUnixMs, long localUnixMs, bool incomingEmpty)
+    {
+        if (incomingUnixMs > localUnixMs)
+        {
+            return true;
+        }
+
+        return incomingUnixMs == 0 && localUnixMs == 0 && !incomingEmpty;
+    }
+
+    private bool IsExcludedMetaConversation(StoredConversation conversation) =>
+        string.Equals(conversation.Username, _owner, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Снимок локальных метаданных контактов (имя, заметка, избранное) для
+    /// синхронизации между устройствами аккаунта. Служебные чаты исключаются.
+    /// </summary>
+    public async Task<ContactMetaSyncPayload> ExportContactMetaAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var payload = new ContactMetaSyncPayload();
+            long maxUpdated = 0;
+
+            foreach (var conversation in _state!.Conversations
+                         .OrderBy(item => item.Username, StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.IsNullOrWhiteSpace(conversation.Username) ||
+                    IsExcludedMetaConversation(conversation))
+                {
+                    continue;
+                }
+
+                var alias = NormalizeLocalAlias(conversation.LocalAlias);
+                var note = NormalizeLocalNote(conversation.LocalNote);
+                var hasLocalData =
+                    conversation.LocalAliasUpdatedAtUnixMs > 0 ||
+                    conversation.LocalNoteUpdatedAtUnixMs > 0 ||
+                    conversation.FavoriteUpdatedAtUnixMs > 0 ||
+                    !string.IsNullOrEmpty(alias) ||
+                    !string.IsNullOrEmpty(note) ||
+                    conversation.IsFavorite;
+                if (!hasLocalData)
+                {
+                    continue;
+                }
+
+                var updatedAt = Math.Max(
+                    conversation.LocalAliasUpdatedAtUnixMs,
+                    Math.Max(
+                        conversation.LocalNoteUpdatedAtUnixMs,
+                        conversation.FavoriteUpdatedAtUnixMs));
+                payload.Contacts[conversation.Username] = new ContactMetaEntryDto
+                {
+                    Alias = alias,
+                    Note = note,
+                    IsFavorite = conversation.IsFavorite,
+                    UpdatedAtUnixMs = updatedAt,
+                    AliasUpdatedAtUnixMs = conversation.LocalAliasUpdatedAtUnixMs,
+                    NoteUpdatedAtUnixMs = conversation.LocalNoteUpdatedAtUnixMs,
+                    FavoriteUpdatedAtUnixMs = conversation.FavoriteUpdatedAtUnixMs
+                };
+                if (updatedAt > maxUpdated)
+                {
+                    maxUpdated = updatedAt;
+                }
+            }
+
+            payload.UpdatedAtUnixMs = maxUpdated;
+            return payload;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Применяет метаданные контактов с другого устройства к существующим чатам
+    /// (новые контакты не создаются). Для каждого поля побеждает более новая
+    /// метка времени. Возвращает число контактов, у которых изменились значения.
+    /// </summary>
+    public async Task<int> ApplyContactMetaAsync(ContactMetaSyncPayload remote)
+    {
+        if (remote?.Contacts is null || remote.Contacts.Count == 0)
+        {
+            return 0;
+        }
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var changedContacts = 0;
+            var dirty = false;
+
+            foreach (var (username, entry) in remote.Contacts)
+            {
+                if (string.IsNullOrWhiteSpace(username) || entry is null)
+                {
+                    continue;
+                }
+
+                var conversation = Find(username);
+                if (conversation is null || IsExcludedMetaConversation(conversation))
+                {
+                    continue;
+                }
+
+                var legacyTs = entry.UpdatedAtUnixMs;
+                var perField = entry.AliasUpdatedAtUnixMs > 0 ||
+                               entry.NoteUpdatedAtUnixMs > 0 ||
+                               entry.FavoriteUpdatedAtUnixMs > 0;
+                var incomingAliasTs = perField ? entry.AliasUpdatedAtUnixMs : legacyTs;
+                var incomingNoteTs = perField ? entry.NoteUpdatedAtUnixMs : legacyTs;
+                var incomingFavoriteTs = perField ? entry.FavoriteUpdatedAtUnixMs : legacyTs;
+                var contactChanged = false;
+
+                var incomingAlias = NormalizeLocalAlias(entry.Alias);
+                if (ShouldApplyMetaField(
+                        incomingAliasTs,
+                        conversation.LocalAliasUpdatedAtUnixMs,
+                        string.IsNullOrEmpty(incomingAlias)))
+                {
+                    if (!string.Equals(
+                            conversation.LocalAlias ?? string.Empty,
+                            incomingAlias,
+                            StringComparison.Ordinal))
+                    {
+                        conversation.LocalAlias = incomingAlias;
+                        contactChanged = true;
+                    }
+                    if (incomingAliasTs > conversation.LocalAliasUpdatedAtUnixMs)
+                    {
+                        conversation.LocalAliasUpdatedAtUnixMs = incomingAliasTs;
+                        dirty = true;
+                    }
+                }
+
+                var incomingNote = NormalizeLocalNote(entry.Note);
+                if (ShouldApplyMetaField(
+                        incomingNoteTs,
+                        conversation.LocalNoteUpdatedAtUnixMs,
+                        string.IsNullOrEmpty(incomingNote)))
+                {
+                    if (!string.Equals(
+                            conversation.LocalNote ?? string.Empty,
+                            incomingNote,
+                            StringComparison.Ordinal))
+                    {
+                        conversation.LocalNote = incomingNote;
+                        contactChanged = true;
+                    }
+                    if (incomingNoteTs > conversation.LocalNoteUpdatedAtUnixMs)
+                    {
+                        conversation.LocalNoteUpdatedAtUnixMs = incomingNoteTs;
+                        dirty = true;
+                    }
+                }
+
+                if (ShouldApplyMetaField(
+                        incomingFavoriteTs,
+                        conversation.FavoriteUpdatedAtUnixMs,
+                        !entry.IsFavorite))
+                {
+                    if (conversation.IsFavorite != entry.IsFavorite)
+                    {
+                        conversation.IsFavorite = entry.IsFavorite;
+                        contactChanged = true;
+                    }
+                    if (incomingFavoriteTs > conversation.FavoriteUpdatedAtUnixMs)
+                    {
+                        conversation.FavoriteUpdatedAtUnixMs = incomingFavoriteTs;
+                        dirty = true;
+                    }
+                }
+
+                if (contactChanged)
+                {
+                    changedContacts++;
+                    dirty = true;
+                }
+            }
+
+            if (dirty)
+            {
+                await SaveAsync();
+            }
+            return changedContacts;
         }
         finally
         {
@@ -805,16 +1367,21 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             return _state!.Conversations
+                .Where(conversation => !conversation.IsHidden)
                 .SelectMany(conversation => conversation.Messages
                     .Where(message =>
                         !message.IsDraft &&
-                        !string.IsNullOrEmpty(message.Text) &&
-                        message.Text.Contains(needle, StringComparison.OrdinalIgnoreCase))
+                        !message.IsOnce &&
+                        message.Kind != SecureChat.Core.Contracts.MessageKinds.Call &&
+                        ((!string.IsNullOrEmpty(message.Text) &&
+                          message.Text.Contains(needle, StringComparison.OrdinalIgnoreCase)) ||
+                         (!string.IsNullOrEmpty(message.Caption) &&
+                          message.Caption.Contains(needle, StringComparison.OrdinalIgnoreCase))))
                     .Select(message => new StoredMessageSearchResult
                     {
                         Username = conversation.Username,
                         MessageId = message.Id,
-                        Text = message.Text,
+                        Text = !string.IsNullOrEmpty(message.Caption) ? message.Caption : message.Text,
                         SentAtUnixMs = message.SentAtUnixMs,
                         IsMine = message.IsMine,
                         Kind = message.Kind,
@@ -883,6 +1450,46 @@ public sealed class LocalStore
     /// Возвращает исходящие сообщения, которые не удалось отправить при потере
     /// связи. Они отправляются автоматически после переподключения.
     /// </summary>
+    /// <summary>
+    /// Сообщения, застрявшие в «Отправка» после аварийного завершения,
+    /// возвращает в очередь. Вызывается один раз при старте.
+    /// </summary>
+    public async Task<int> RequeueStaleSendingAsync(TimeSpan olderThan)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var cutoff = DateTimeOffset.UtcNow.Subtract(olderThan).ToUnixTimeMilliseconds();
+            var changed = 0;
+            foreach (var conversation in _state!.Conversations)
+            {
+                foreach (var message in conversation.Messages)
+                {
+                    if (!message.IsMine ||
+                        message.SentAtUnixMs >= cutoff ||
+                        !string.Equals(message.DeliveryStatus, "Отправка", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    message.DeliveryStatus = QueuedStatus;
+                    changed++;
+                }
+            }
+
+            if (changed > 0)
+            {
+                await SaveAsync();
+            }
+            return changed;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<PendingOutgoingMessage>> GetPendingOutgoingAsync()
     {
         await _lock.WaitAsync();
@@ -925,7 +1532,7 @@ public sealed class LocalStore
             if (removed)
             {
                 await SaveAsync();
-                DeletePendingUploadFile(messageId);
+                DeleteMediaFiles(messageId);
             }
 
             return removed;
@@ -985,7 +1592,7 @@ public sealed class LocalStore
             if (removed)
             {
                 await SaveAsync();
-                DeletePendingUploadFile(messageId);
+                DeleteMediaFiles(messageId);
             }
 
             return removed;
@@ -1258,21 +1865,35 @@ public sealed class LocalStore
         {
             EnsureInitialized();
             var conversation = Find(profile.Username);
+            var changed = false;
+            var avatar = profile.AvatarBase64 ?? string.Empty;
+            var bio = profile.Bio ?? string.Empty;
+            var status = profile.OnlineStatus ?? "Онлайн";
+            var statusColor = profile.OnlineStatusColor ?? "#3BA55D";
+            var nickname = (profile.Nickname ?? string.Empty).Trim();
+            var tag = string.IsNullOrWhiteSpace(profile.Tag)
+                ? profile.Username
+                : profile.Tag!.Trim().TrimStart('@');
+
             if (conversation is null)
             {
                 conversation = new StoredConversation
                 {
                     UserId = profile.Id,
                     Username = profile.Username,
+                    Nickname = nickname,
+                    Tag = tag,
                     EncryptionPublicKey = profile.EncryptionPublicKey,
                     SigningPublicKey = profile.SigningPublicKey,
                     Fingerprint = profile.Fingerprint,
-                    AvatarBase64 = profile.AvatarBase64 ?? string.Empty,
-                    Bio = profile.Bio ?? string.Empty,
-                    OnlineStatus = profile.OnlineStatus ?? "Онлайн",
-                    OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D"
+                    AvatarBase64 = avatar,
+                    Bio = bio,
+                    OnlineStatus = status,
+                    OnlineStatusColor = statusColor,
+                    LastSeenUnixMs = profile.LastSeenUnixMs
                 };
                 _state!.Conversations.Add(conversation);
+                changed = true;
             }
             else
             {
@@ -1287,21 +1908,40 @@ public sealed class LocalStore
                 {
                     conversation.KeysChanged = true;
                     conversation.KeyVerified = false;
+                    changed = true;
                 }
+
+                changed |= conversation.UserId != profile.Id ||
+                           !string.Equals(conversation.Nickname, nickname, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.Tag, tag, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.Fingerprint, profile.Fingerprint, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.AvatarBase64 ?? string.Empty, avatar, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.Bio, bio, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.OnlineStatus, status, StringComparison.Ordinal) ||
+                           !string.Equals(conversation.OnlineStatusColor, statusColor, StringComparison.Ordinal) ||
+                           conversation.LastSeenUnixMs != profile.LastSeenUnixMs;
 
                 conversation.UserId = profile.Id;
                 conversation.Username = profile.Username;
+                conversation.Nickname = nickname;
+                conversation.Tag = tag;
                 conversation.EncryptionPublicKey = profile.EncryptionPublicKey;
                 conversation.SigningPublicKey = profile.SigningPublicKey;
                 conversation.Fingerprint = profile.Fingerprint;
-                conversation.OnlineStatus = profile.OnlineStatus ?? "Онлайн";
-                conversation.OnlineStatusColor = profile.OnlineStatusColor ?? "#3BA55D";
-                conversation.AvatarBase64 = profile.AvatarBase64;
-                conversation.Bio = profile.Bio ?? string.Empty;
+                conversation.OnlineStatus = status;
+                conversation.OnlineStatusColor = statusColor;
+                conversation.LastSeenUnixMs = profile.LastSeenUnixMs;
+                conversation.AvatarBase64 = avatar;
+                conversation.Bio = bio;
             }
 
-            await SaveAsync();
-            return Clone(conversation);
+            // Профиль presence обновляется часто; не переписываем всю
+            // историю, если данные не изменились.
+            if (changed)
+            {
+                await SaveAsync();
+            }
+            return CloneHeader(conversation);
         }
         finally
         {
@@ -1340,6 +1980,116 @@ public sealed class LocalStore
             if (!message.IsMine && incrementUnread)
             {
                 conversation.UnreadCount++;
+            }
+
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Локальные записи о звонках из указанной переписки.</summary>
+    public async Task<IReadOnlyList<StoredMessage>> GetCallLogMessagesAsync(string username)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return Array.Empty<StoredMessage>();
+            }
+
+            return conversation.Messages
+                .Where(item => item.Kind == SecureChat.Core.Contracts.MessageKinds.Call)
+                .Select(CloneMessage)
+                .ToList();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Удаляет перенесённые записи о звонках и пересчитывает превью чата.</summary>
+    public async Task<bool> RemoveCallLogMessagesAsync(
+        string username,
+        IReadOnlyCollection<string> messageIds)
+    {
+        if (messageIds is null || messageIds.Count == 0)
+        {
+            return false;
+        }
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            if (conversation is null)
+            {
+                return false;
+            }
+
+            var ids = new HashSet<string>(messageIds, StringComparer.Ordinal);
+            var removed = conversation.Messages.RemoveAll(item =>
+                item.Kind == SecureChat.Core.Contracts.MessageKinds.Call &&
+                ids.Contains(item.Id)) > 0;
+            if (!removed)
+            {
+                return false;
+            }
+
+            var latest = conversation.Messages
+                .Where(item => !item.IsDraft &&
+                               item.Kind != SecureChat.Core.Contracts.MessageKinds.PollVote)
+                .OrderByDescending(item => item.SentAtUnixMs)
+                .FirstOrDefault();
+            conversation.LastMessage = latest is null ? string.Empty : PreviewFor(latest);
+            conversation.LastMessageAtUnixMs = latest?.SentAtUnixMs ?? 0;
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Обновляет текст локальной записи (используется для служебных
+    /// сообщений о звонках: «идёт вызов» → «завершён»/«пропущен»).
+    /// </summary>
+    public async Task<bool> UpdateMessageTextAsync(
+        string username,
+        string messageId,
+        string text)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            var message = conversation?.Messages.FirstOrDefault(item => item.Id == messageId);
+            if (conversation is null || message is null)
+            {
+                return false;
+            }
+
+            message.Text = text;
+            var latest = conversation.Messages
+                .Where(item => !item.IsDraft &&
+                               item.Kind != SecureChat.Core.Contracts.MessageKinds.PollVote)
+                .OrderByDescending(item => item.SentAtUnixMs)
+                .FirstOrDefault();
+            if (latest is not null)
+            {
+                conversation.LastMessage = PreviewFor(latest);
+                conversation.LastMessageAtUnixMs = latest.SentAtUnixMs;
             }
 
             await SaveAsync();
@@ -1398,7 +2148,11 @@ public sealed class LocalStore
                 var expired = conversation.Messages
                     .Where(m => m.ExpireAtUnixMs > 0 && m.ExpireAtUnixMs <= now)
                     .ToList();
-                foreach (var message in expired) conversation.Messages.Remove(message);
+                foreach (var message in expired)
+                {
+                    conversation.Messages.Remove(message);
+                    DeleteMediaFiles(message.Id);
+                }
                 removed += expired.Count;
             }
             if (removed > 0) await SaveAsync();
@@ -1824,9 +2578,241 @@ public sealed class LocalStore
         }
     }
 
-    public async Task<byte[]?> LoadMediaAsync(string messageId)
+    public async Task<bool> SaveMessageThumbnailAsync(
+        string username,
+        string messageId,
+        string thumbnailBase64,
+        int width,
+        int height)
     {
         await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var message = Find(username)?.Messages.FirstOrDefault(item => item.Id == messageId);
+            if (message is null)
+            {
+                return false;
+            }
+
+            message.ThumbnailBase64 = thumbnailBase64;
+            message.ThumbnailContentType = "image/jpeg";
+            message.MediaWidth = width;
+            message.MediaHeight = height;
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Возвращает закреплённый TOFU-ключ подписи участника пространства.</summary>
+    public async Task<string?> GetSpaceMemberSigningKeyAsync(string spaceId, string userId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            if (string.IsNullOrWhiteSpace(spaceId) || string.IsNullOrWhiteSpace(userId))
+            {
+                return null;
+            }
+
+            return _state!.SpaceMemberSigningKeys.TryGetValue($"{spaceId}:{userId}", out var key) &&
+                   !string.IsNullOrWhiteSpace(key)
+                ? key
+                : null;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Закрепляет TOFU-ключ подписи при первом валидном сообщении участника пространства.</summary>
+    public async Task<bool> TryPinSpaceMemberSigningKeyAsync(
+        string spaceId,
+        string userId,
+        string signingPublicKey)
+    {
+        if (string.IsNullOrWhiteSpace(spaceId) ||
+            string.IsNullOrWhiteSpace(userId) ||
+            string.IsNullOrWhiteSpace(signingPublicKey))
+        {
+            return false;
+        }
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var storeKey = $"{spaceId}:{userId}";
+            if (_state!.SpaceMemberSigningKeys.TryGetValue(storeKey, out var existing) &&
+                !string.IsNullOrWhiteSpace(existing))
+            {
+                return string.Equals(existing, signingPublicKey, StringComparison.Ordinal);
+            }
+
+            _state.SpaceMemberSigningKeys[storeKey] = signingPublicKey;
+            await SaveAsync();
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Потоково расшифровывает локальное вложение v2 сразу в файл (кеш плеера).
+    /// Не держит в памяти весь файл — нужно для больших видео на Android.
+    /// Возвращает false, если локального файла нет или это старый формат v1.
+    /// </summary>
+    public async Task<bool> ExportMediaFileAsync(
+        string messageId,
+        string destinationPath,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Guid.TryParse(messageId, out _))
+        {
+            return false;
+        }
+
+        await _lock.WaitAsync(cancellationToken);
+        try
+        {
+            EnsureInitialized();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        var sourcePath = MediaPath(messageId);
+        if (!File.Exists(sourcePath))
+        {
+            return false;
+        }
+
+        var tempPath = destinationPath + ".tmp";
+        try
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            await using var input = new FileStream(
+                sourcePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.Read,
+                128 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            var header = new byte[MediaChunkedHeaderLength];
+            var headerRead = await input.ReadAtLeastAsync(
+                header,
+                header.Length,
+                throwOnEndOfStream: false,
+                cancellationToken);
+            if (headerRead < header.Length ||
+                !header.AsSpan(0, MediaMagic.Length).SequenceEqual(MediaMagic))
+            {
+                return false;
+            }
+
+            var version = header[MediaMagic.Length];
+            if (version == LegacyMediaVersion)
+            {
+                // Старый единый AesGcm на Android не тянет большие видео:
+                // удаляем файл, чтобы вызывающий код перекачал вложение в v2.
+                if (input.Length > MediaLimits.InlineVideoMaxBytes)
+                {
+                    input.Close();
+                    try { File.Delete(sourcePath); } catch { }
+                }
+                return false;
+            }
+
+            if (version != MediaVersion)
+            {
+                return false;
+            }
+
+            var baseNonce = header.AsSpan(MediaMagic.Length + 1, 12).ToArray();
+            var originalLength = BinaryPrimitives.ReadInt64LittleEndian(
+                header.AsSpan(MediaMagic.Length + 1 + 12, 8));
+            var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(
+                header.AsSpan(MediaMagic.Length + 1 + 12 + 8, 4));
+            if (originalLength < 0 ||
+                originalLength > MediaLimits.MaxBytes ||
+                chunkSize <= 0 ||
+                chunkSize > 64 * 1024 * 1024)
+            {
+                return false;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+            await using (var output = new FileStream(
+                tempPath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                128 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan))
+            {
+                var encrypted = new byte[chunkSize];
+                var plain = new byte[chunkSize];
+                var tag = new byte[16];
+                long written = 0;
+                var chunkIndex = 0;
+                while (written < originalLength)
+                {
+                    var length = (int)Math.Min(chunkSize, originalLength - written);
+                    await input.ReadExactlyAsync(
+                        encrypted.AsMemory(0, length),
+                        cancellationToken);
+                    await input.ReadExactlyAsync(tag, cancellationToken);
+                    using var aes = new AesGcm(_deviceKey, 16);
+                    aes.Decrypt(
+                        MediaChunkNonce(baseNonce, chunkIndex),
+                        encrypted.AsSpan(0, length),
+                        tag,
+                        plain.AsSpan(0, length),
+                        MediaChunkAad(messageId, chunkIndex));
+                    await output.WriteAsync(plain.AsMemory(0, length), cancellationToken);
+                    written += length;
+                    chunkIndex++;
+                }
+
+                if (input.Position != input.Length)
+                {
+                    throw new CryptographicException("Повреждённый файл вложения.");
+                }
+            }
+
+            File.Move(tempPath, destinationPath, overwrite: true);
+            try { File.SetLastAccessTimeUtc(sourcePath, DateTime.UtcNow); } catch { }
+            return true;
+        }
+        catch (CryptographicException)
+        {
+            try { File.Delete(tempPath); } catch { }
+            try { File.Delete(sourcePath); } catch { }
+            return false;
+        }
+        catch (EndOfStreamException)
+        {
+            try { File.Delete(tempPath); } catch { }
+            return false;
+        }
+        catch
+        {
+            try { File.Delete(tempPath); } catch { }
+            throw;
+        }
+    }
+
+    public async Task<byte[]?> LoadMediaAsync(string messageId)
+    {        await _lock.WaitAsync();
         try
         {
             EnsureInitialized();
@@ -1848,7 +2834,19 @@ public sealed class LocalStore
         }
 
         var protectedBytes = await File.ReadAllBytesAsync(path);
-        return DecryptMedia(messageId, protectedBytes);
+        try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch { }
+        try
+        {
+            return DecryptMedia(messageId, protectedBytes);
+        }
+        catch (CryptographicException)
+        {
+            // Старый формат (v1, единый AesGcm на весь файл) на Android не
+            // расшифровывает большие вложения. Удаляем файл — вызывающий код
+            // перекачает его и сохранит уже в чанковом формате v2.
+            try { File.Delete(path); } catch { }
+            return null;
+        }
     }
 
     // ================================================================
@@ -1982,7 +2980,7 @@ public sealed class LocalStore
             var offset = 0;
             MediaMagic.CopyTo(result, offset);
             offset += MediaMagic.Length;
-            result[offset++] = MediaVersion;
+            result[offset++] = PackVersion;
             nonce.CopyTo(result, offset);
             offset += nonce.Length;
             tag.CopyTo(result, offset);
@@ -2035,7 +3033,7 @@ public sealed class LocalStore
 
         var offset = MediaMagic.Length;
         var version = protectedBytes[offset++];
-        if (version != MediaVersion)
+        if (version != PackVersion)
         {
             throw new CryptographicException("Неподдерживаемая версия файла пака.");
         }
@@ -2133,13 +3131,16 @@ public sealed class LocalStore
         }
 
         long removed = 0;
+        var deletedIds = new HashSet<string>(StringComparer.Ordinal);
         try
         {
             if (!Directory.Exists(MediaDirectory)) return 0;
 
             var files = new DirectoryInfo(MediaDirectory)
                 .EnumerateFiles("*.bin")
-                .OrderBy(file => file.LastWriteTimeUtc)
+                .OrderBy(file => file.LastAccessTimeUtc > DateTime.MinValue
+                    ? file.LastAccessTimeUtc
+                    : file.LastWriteTimeUtc)
                 .ToList();
             var total = files.Sum(file => file.Length);
             foreach (var file in files)
@@ -2151,11 +3152,43 @@ public sealed class LocalStore
                     file.Delete();
                     total -= length;
                     removed += length;
+                    deletedIds.Add(Path.GetFileNameWithoutExtension(file.Name));
                 }
                 catch { }
             }
         }
         catch { }
+
+        if (deletedIds.Count > 0)
+        {
+            await _lock.WaitAsync();
+            try
+            {
+                EnsureInitialized();
+                var changed = false;
+                foreach (var conversation in _state!.Conversations)
+                {
+                    foreach (var message in conversation.Messages)
+                    {
+                        if (message.MediaDownloaded &&
+                            deletedIds.Contains(message.Id))
+                        {
+                            message.MediaDownloaded = false;
+                            changed = true;
+                        }
+                    }
+                }
+
+                if (changed)
+                {
+                    await SaveAsync();
+                }
+            }
+            finally
+            {
+                _lock.Release();
+            }
+        }
 
         return removed;
     }
@@ -2382,9 +3415,20 @@ public sealed class LocalStore
         try
         {
             _state = new LocalState();
-            if (File.Exists(FilePath))
+            _storeGeneration++;
+            _saveRevision++;
+            Volatile.Write(ref _saveDirty, 0);
+            await _saveGate.WaitAsync();
+            try
             {
-                File.Delete(FilePath);
+                if (File.Exists(FilePath))
+                {
+                    File.Delete(FilePath);
+                }
+            }
+            finally
+            {
+                _saveGate.Release();
             }
 
             if (Directory.Exists(MediaDirectory))
@@ -2472,6 +3516,7 @@ public sealed class LocalStore
                 throw new CryptographicException("Невозможно прочитать историю.");
             }
 
+            NormalizeOneTimePreviews(imported);
             _state = imported;
             await SaveAsync();
         }
@@ -2494,6 +3539,357 @@ public sealed class LocalStore
         _state!.Conversations.FirstOrDefault(item =>
             string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>Снимок истории для резервной копии (без медиафайлов).</summary>
+    public async Task<HistoryArchive> ExportHistoryAsync(string username, string appVersion)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+
+            // Клонирование всей истории — тяжёлая операция, уводим с UI-потока.
+            return await Task.Run(() => new HistoryArchive
+            {
+                Username = username,
+                CreatedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                AppVersion = appVersion,
+                Conversations = _state!.Conversations.Select(Clone).ToList(),
+                ChatFolders = _state.ChatFolders.Select(folder => new StoredChatFolder
+                {
+                    Name = folder.Name,
+                    Icon = folder.Icon,
+                    Color = folder.Color,
+                    Usernames = folder.Usernames.ToList()
+                }).ToList(),
+                SpaceMessages = _state.SpaceMessages.Select(CloneSpaceMessage).ToList(),
+                SpaceTopicLastRead = new Dictionary<string, long>(
+                    _state.SpaceTopicLastRead, StringComparer.OrdinalIgnoreCase),
+                SpaceMutedIds = _state.SpaceMutedIds.ToList()
+            });
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Сливает архив с локальной историей: сообщения объединяются по Id,
+    /// диалоги — по логину. Ничего не удаляется, недостающее добавляется.
+    /// </summary>
+    public async Task<HistoryImportResult> ImportHistoryAsync(HistoryArchive archive)
+    {
+        var result = new HistoryImportResult();
+        var localChanged = false;
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+
+            foreach (var incoming in archive.Conversations)
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Username))
+                {
+                    continue;
+                }
+
+                var local = _state!.Conversations.FirstOrDefault(item =>
+                    string.Equals(item.Username, incoming.Username, StringComparison.OrdinalIgnoreCase));
+
+                if (local is null)
+                {
+                    incoming.Messages = incoming.Messages
+                        .Select(PrepareImportedMessage)
+                        .OrderBy(item => item.SentAtUnixMs)
+                        .ToList();
+                    _state.Conversations.Add(incoming);
+                    result.AddedConversations++;
+                    continue;
+                }
+
+                if (incoming.LastMessageAtUnixMs > local.LastMessageAtUnixMs)
+                {
+                    local.LastMessage = incoming.LastMessage;
+                    local.LastMessageAtUnixMs = incoming.LastMessageAtUnixMs;
+                    localChanged = true;
+                }
+
+                if (incoming.UnreadCount > local.UnreadCount)
+                {
+                    local.UnreadCount = incoming.UnreadCount;
+                    localChanged = true;
+                }
+                if (incoming.IsMuted && !local.IsMuted)
+                {
+                    local.IsMuted = true;
+                    localChanged = true;
+                }
+                if (local.TtlMinutes <= 0 && incoming.TtlMinutes > 0)
+                {
+                    local.TtlMinutes = incoming.TtlMinutes;
+                    localChanged = true;
+                }
+
+                if (string.IsNullOrWhiteSpace(local.DraftText) &&
+                    !string.IsNullOrWhiteSpace(incoming.DraftText))
+                {
+                    local.DraftText = incoming.DraftText;
+                    localChanged = true;
+                }
+
+                if (string.IsNullOrWhiteSpace(local.Bio) && !string.IsNullOrWhiteSpace(incoming.Bio))
+                {
+                    local.Bio = incoming.Bio;
+                    localChanged = true;
+                }
+                if (string.IsNullOrWhiteSpace(local.Nickname) && !string.IsNullOrWhiteSpace(incoming.Nickname))
+                {
+                    local.Nickname = incoming.Nickname;
+                    localChanged = true;
+                }
+                if (string.IsNullOrWhiteSpace(local.Tag) && !string.IsNullOrWhiteSpace(incoming.Tag))
+                {
+                    local.Tag = incoming.Tag;
+                    localChanged = true;
+                }
+
+                // Локальные метаданные контакта сливаются по времени изменения:
+                // более новое значение перезаписывает старое (включая очистку),
+                // для старых архивов без меток времени заполняем только пустое.
+                var incomingAlias = NormalizeLocalAlias(incoming.LocalAlias);
+                if (ShouldApplyMetaField(
+                        incoming.LocalAliasUpdatedAtUnixMs,
+                        local.LocalAliasUpdatedAtUnixMs,
+                        string.IsNullOrEmpty(incomingAlias)))
+                {
+                    if (!string.Equals(local.LocalAlias ?? string.Empty, incomingAlias, StringComparison.Ordinal))
+                    {
+                        local.LocalAlias = incomingAlias;
+                        localChanged = true;
+                    }
+                    if (incoming.LocalAliasUpdatedAtUnixMs > local.LocalAliasUpdatedAtUnixMs)
+                    {
+                        local.LocalAliasUpdatedAtUnixMs = incoming.LocalAliasUpdatedAtUnixMs;
+                        localChanged = true;
+                    }
+                }
+
+                var incomingNote = NormalizeLocalNote(incoming.LocalNote);
+                if (ShouldApplyMetaField(
+                        incoming.LocalNoteUpdatedAtUnixMs,
+                        local.LocalNoteUpdatedAtUnixMs,
+                        string.IsNullOrEmpty(incomingNote)))
+                {
+                    if (!string.Equals(local.LocalNote ?? string.Empty, incomingNote, StringComparison.Ordinal))
+                    {
+                        local.LocalNote = incomingNote;
+                        localChanged = true;
+                    }
+                    if (incoming.LocalNoteUpdatedAtUnixMs > local.LocalNoteUpdatedAtUnixMs)
+                    {
+                        local.LocalNoteUpdatedAtUnixMs = incoming.LocalNoteUpdatedAtUnixMs;
+                        localChanged = true;
+                    }
+                }
+
+                if (ShouldApplyMetaField(
+                        incoming.FavoriteUpdatedAtUnixMs,
+                        local.FavoriteUpdatedAtUnixMs,
+                        !incoming.IsFavorite))
+                {
+                    if (local.IsFavorite != incoming.IsFavorite)
+                    {
+                        local.IsFavorite = incoming.IsFavorite;
+                        localChanged = true;
+                    }
+                    if (incoming.FavoriteUpdatedAtUnixMs > local.FavoriteUpdatedAtUnixMs)
+                    {
+                        local.FavoriteUpdatedAtUnixMs = incoming.FavoriteUpdatedAtUnixMs;
+                        localChanged = true;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(local.Fingerprint) &&
+                    !string.IsNullOrWhiteSpace(incoming.Fingerprint))
+                {
+                    local.Fingerprint = incoming.Fingerprint;
+                    localChanged = true;
+                }
+                if (string.IsNullOrWhiteSpace(local.EncryptionPublicKey) &&
+                    !string.IsNullOrWhiteSpace(incoming.EncryptionPublicKey))
+                {
+                    local.EncryptionPublicKey = incoming.EncryptionPublicKey;
+                    local.SigningPublicKey = incoming.SigningPublicKey;
+                    localChanged = true;
+                }
+
+                result.AddedMessages += MergeMessages(local, incoming.Messages, ref localChanged);
+            }
+
+            foreach (var incoming in archive.ChatFolders)
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Name)) continue;
+                var local = _state!.ChatFolders.FirstOrDefault(item =>
+                    string.Equals(item.Name, incoming.Name, StringComparison.OrdinalIgnoreCase));
+
+                if (local is null)
+                {
+                    _state.ChatFolders.Add(new StoredChatFolder
+                    {
+                        Name = incoming.Name,
+                        Icon = incoming.Icon,
+                        Color = incoming.Color,
+                        Usernames = incoming.Usernames.ToList()
+                    });
+                    result.AddedFolders++;
+                    continue;
+                }
+
+                foreach (var name in incoming.Usernames)
+                {
+                    if (!local.Usernames.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        local.Usernames.Add(name);
+                        localChanged = true;
+                    }
+                }
+            }
+
+            var knownSpaceMessages = new HashSet<string>(
+                _state!.SpaceMessages.Select(item => item.Id), StringComparer.Ordinal);
+            foreach (var incoming in archive.SpaceMessages)
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Id) ||
+                    !knownSpaceMessages.Add(incoming.Id))
+                {
+                    continue;
+                }
+
+                _state.SpaceMessages.Add(CloneSpaceMessage(incoming));
+                result.AddedSpaceMessages++;
+            }
+
+            foreach (var (key, value) in archive.SpaceTopicLastRead)
+            {
+                var current = _state.SpaceTopicLastRead.TryGetValue(key, out var existing)
+                    ? existing
+                    : 0;
+                if (value > current)
+                {
+                    _state.SpaceTopicLastRead[key] = value;
+                    localChanged = true;
+                }
+            }
+
+            foreach (var spaceId in archive.SpaceMutedIds)
+            {
+                if (!_state.SpaceMutedIds.Contains(spaceId, StringComparer.OrdinalIgnoreCase))
+                {
+                    _state.SpaceMutedIds.Add(spaceId);
+                    localChanged = true;
+                }
+            }
+
+            result.MetadataChanged = localChanged;
+            if (localChanged ||
+                result.AddedConversations > 0 ||
+                result.AddedMessages > 0 ||
+                result.AddedFolders > 0 ||
+                result.AddedSpaceMessages > 0)
+            {
+                await SaveAsync();
+            }
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        return result;
+    }
+
+    private static int MergeMessages(
+        StoredConversation local,
+        IEnumerable<StoredMessage> incoming,
+        ref bool changed)
+    {
+        var known = new Dictionary<string, StoredMessage>(StringComparer.Ordinal);
+        foreach (var message in local.Messages)
+        {
+            known[message.Id] = message;
+        }
+
+        var added = 0;
+        foreach (var message in incoming)
+        {
+            if (string.IsNullOrWhiteSpace(message.Id)) continue;
+
+            if (!known.TryGetValue(message.Id, out var existing))
+            {
+                local.Messages.Add(PrepareImportedMessage(message));
+                known[message.Id] = message;
+                added++;
+                continue;
+            }
+
+            // Редактирование не имеет отдельного времени в хранилище:
+            // предпочитаем вариант, где оно уже есть.
+            if (message.IsEdited && !existing.IsEdited)
+            {
+                existing.IsEdited = true;
+                existing.EditedText = message.EditedText;
+                existing.Text = message.Text;
+                changed = true;
+            }
+
+            if (message.IsPinned && !existing.IsPinned)
+            {
+                existing.IsPinned = true;
+                changed = true;
+            }
+            if (message.IsFavorite && !existing.IsFavorite)
+            {
+                existing.IsFavorite = true;
+                changed = true;
+            }
+            if (message.IsBookmarked && !existing.IsBookmarked)
+            {
+                existing.IsBookmarked = true;
+                changed = true;
+            }
+        }
+
+        if (added > 0)
+        {
+            local.Messages.Sort((left, right) => left.SentAtUnixMs.CompareTo(right.SentAtUnixMs));
+        }
+
+        return added;
+    }
+
+    /// <summary>Медиафайлы не переносятся, поэтому отметку «скачано» сбрасываем.</summary>
+    private static StoredMessage PrepareImportedMessage(StoredMessage source)
+    {
+        var copy = CloneMessage(source);
+        copy.MediaDownloaded = false;
+        return copy;
+    }
+
+    private static StoredSpaceMessage CloneSpaceMessage(StoredSpaceMessage source) => new()
+    {
+        Id = source.Id,
+        SpaceId = source.SpaceId,
+        TopicId = source.TopicId,
+        SenderId = source.SenderId,
+        SenderUsername = source.SenderUsername,
+        SentAtUnixMs = source.SentAtUnixMs,
+        EditedAtUnixMs = source.EditedAtUnixMs,
+        IsPinned = source.IsPinned,
+        ViewCount = source.ViewCount,
+        PayloadJson = source.PayloadJson
+    };
+
     private void EnsureInitialized()
     {
         if (_state is null)
@@ -2505,33 +3901,149 @@ public sealed class LocalStore
     private async Task SaveAsync()
     {
         EnsureInitialized();
-        var plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
-        var nonce = RandomNumberGenerator.GetBytes(12);
-        var tag = new byte[16];
-        var ciphertext = new byte[plain.Length];
-
-        using (var aes = new AesGcm(_deviceKey, 16))
+        _saveRevision++;
+        Volatile.Write(ref _saveDirty, 1);
+        if (Interlocked.CompareExchange(ref _saveWorkerRunning, 1, 0) == 0)
         {
-            aes.Encrypt(nonce, plain, ciphertext, tag, Aad);
+            Interlocked.Exchange(ref _saveTask, Task.Run(SaveWorkerAsync));
+        }
+        await Task.CompletedTask;
+    }
+
+    /// <summary>Принудительно сохраняет актуальное состояние (выход, сворачивание).</summary>
+    public async Task FlushAsync()
+    {
+        await _lock.WaitAsync();
+        byte[] plain;
+        byte[] key;
+        long generation;
+        long revision;
+        string path;
+        try
+        {
+            if (_state is null) return;
+            _saveRevision++;
+            revision = _saveRevision;
+            generation = _storeGeneration;
+            key = _deviceKey;
+            path = FilePath;
+            plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
+        }
+        finally
+        {
+            _lock.Release();
         }
 
-        var result = new byte[Magic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
-        var offset = 0;
-        Magic.CopyTo(result, offset);
-        offset += Magic.Length;
-        result[offset++] = Version;
-        nonce.CopyTo(result, offset);
-        offset += nonce.Length;
-        tag.CopyTo(result, offset);
-        offset += tag.Length;
-        ciphertext.CopyTo(result, offset);
+        await PersistSnapshotAsync(plain, key, generation, revision, path);
+    }
 
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        var tempPath = FilePath + ".tmp";
-        await File.WriteAllBytesAsync(tempPath, result);
-        File.Move(tempPath, FilePath, overwrite: true);
+    private async Task SaveWorkerAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(120);
+                if (Volatile.Read(ref _saveDirty) == 0)
+                {
+                    Interlocked.Exchange(ref _saveWorkerRunning, 0);
+                    if (Volatile.Read(ref _saveDirty) == 0 ||
+                        Interlocked.CompareExchange(ref _saveWorkerRunning, 1, 0) != 0)
+                    {
+                        return;
+                    }
+                    continue;
+                }
 
-        CryptographicOperations.ZeroMemory(plain);
+                byte[]? plain = null;
+                byte[] key = Array.Empty<byte>();
+                long generation;
+                long revision;
+                string path;
+                await _lock.WaitAsync();
+                try
+                {
+                    if (_state is null)
+                    {
+                        Volatile.Write(ref _saveDirty, 0);
+                        continue;
+                    }
+
+                    Volatile.Write(ref _saveDirty, 0);
+                    generation = _storeGeneration;
+                    revision = _saveRevision;
+                    key = _deviceKey;
+                    path = FilePath;
+                    plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
+                }
+                finally
+                {
+                    _lock.Release();
+                }
+
+                await PersistSnapshotAsync(plain!, key, generation, revision, path);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"LocalStore save failed: {ex.GetType().Name}");
+            Interlocked.Exchange(ref _saveWorkerRunning, 0);
+            if (Volatile.Read(ref _saveDirty) != 0)
+            {
+                Volatile.Write(ref _saveDirty, 1);
+            }
+        }
+    }
+
+    private async Task PersistSnapshotAsync(
+        byte[] plain, byte[] key, long generation, long revision, string path)
+    {
+        byte[] protectedBytes = await Task.Run(() => EncryptSnapshot(plain, key));
+        await _saveGate.WaitAsync();
+        try
+        {
+            if (generation != _storeGeneration || revision < _lastPersistedRevision)
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tempPath = path + ".tmp";
+            await File.WriteAllBytesAsync(tempPath, protectedBytes);
+            File.Move(tempPath, path, overwrite: true);
+            _lastPersistedRevision = revision;
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
+    }
+
+    private static byte[] EncryptSnapshot(byte[] plain, byte[] key)
+    {
+        try
+        {
+            var nonce = RandomNumberGenerator.GetBytes(12);
+            var tag = new byte[16];
+            var ciphertext = new byte[plain.Length];
+            using var aes = new AesGcm(key, 16);
+            aes.Encrypt(nonce, plain, ciphertext, tag, Aad);
+            var buffer = new byte[Magic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
+            var offset = 0;
+            Magic.CopyTo(buffer, offset);
+            offset += Magic.Length;
+            buffer[offset++] = Version;
+            nonce.CopyTo(buffer, offset);
+            offset += nonce.Length;
+            tag.CopyTo(buffer, offset);
+            offset += tag.Length;
+            ciphertext.CopyTo(buffer, offset);
+            return buffer;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
+        }
     }
 
     private async Task SaveMediaFileAsync(string messageId, byte[] plaintext)
@@ -2541,63 +4053,149 @@ public sealed class LocalStore
             throw new ArgumentException("Некорректный идентификатор сообщения.", nameof(messageId));
         }
 
-        var nonce = RandomNumberGenerator.GetBytes(12);
-        var tag = new byte[16];
-        var ciphertext = new byte[plaintext.Length];
-        var aad = MediaAad(messageId);
-
-        using (var aes = new AesGcm(_deviceKey, 16))
-        {
-            aes.Encrypt(nonce, plaintext, ciphertext, tag, aad);
-        }
-
-        var result = new byte[MediaMagic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
-        var offset = 0;
-        MediaMagic.CopyTo(result, offset);
-        offset += MediaMagic.Length;
-        result[offset++] = MediaVersion;
-        nonce.CopyTo(result, offset);
-        offset += nonce.Length;
-        tag.CopyTo(result, offset);
-        offset += tag.Length;
-        ciphertext.CopyTo(result, offset);
+        var baseNonce = RandomNumberGenerator.GetBytes(12);
+        var header = new byte[MediaChunkedHeaderLength];
+        MediaMagic.CopyTo(header, 0);
+        header[MediaMagic.Length] = MediaVersion;
+        baseNonce.CopyTo(header, MediaMagic.Length + 1);
+        BinaryPrimitives.WriteInt64LittleEndian(
+            header.AsSpan(MediaMagic.Length + 1 + 12, 8), plaintext.LongLength);
+        BinaryPrimitives.WriteInt32LittleEndian(
+            header.AsSpan(MediaMagic.Length + 1 + 12 + 8, 4), MediaChunkSize);
 
         Directory.CreateDirectory(MediaDirectory);
         var path = MediaPath(messageId);
         var tempPath = path + ".tmp";
-        await File.WriteAllBytesAsync(tempPath, result);
-        File.Move(tempPath, path, overwrite: true);
+        try
+        {
+            await using (var stream = new FileStream(
+                tempPath,
+                FileMode.Create,
+                FileAccess.Write,
+                FileShare.None,
+                128 * 1024,
+                FileOptions.Asynchronous))
+            {
+                await stream.WriteAsync(header);
+                if (plaintext.Length > 0)
+                {
+                    var ciphertext = new byte[Math.Min(MediaChunkSize, plaintext.Length)];
+                    var tag = new byte[16];
+                    var index = 0;
+                    for (var offset = 0; offset < plaintext.Length; offset += MediaChunkSize, index++)
+                    {
+                        var length = Math.Min(MediaChunkSize, plaintext.Length - offset);
+                        var nonce = MediaChunkNonce(baseNonce, index);
+                        using var aes = new AesGcm(_deviceKey, 16);
+                        aes.Encrypt(
+                            nonce,
+                            plaintext.AsSpan(offset, length),
+                            ciphertext.AsSpan(0, length),
+                            tag,
+                            MediaChunkAad(messageId, index));
+                        await stream.WriteAsync(ciphertext.AsMemory(0, length));
+                        await stream.WriteAsync(tag.AsMemory());
+                    }
+                }
+            }
+
+            File.Move(tempPath, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(tempPath); } catch { }
+            throw;
+        }
     }
 
     private byte[] DecryptMedia(string messageId, byte[] protectedBytes)
     {
-        if (protectedBytes.Length < MediaMagic.Length + 1 + 12 + 16 ||
+        if (protectedBytes.Length < MediaMagic.Length + 2 ||
             !protectedBytes.AsSpan(0, MediaMagic.Length).SequenceEqual(MediaMagic))
         {
             throw new CryptographicException("Повреждённый файл вложения.");
         }
 
-        var offset = MediaMagic.Length;
-        var version = protectedBytes[offset++];
-        if (version != MediaVersion)
+        var version = protectedBytes[MediaMagic.Length];
+        if (version == LegacyMediaVersion)
+        {
+            if (protectedBytes.Length < MediaMagic.Length + 1 + 12 + 16)
+            {
+                throw new CryptographicException("Повреждённый файл вложения.");
+            }
+
+            var offset = MediaMagic.Length + 1;
+            var nonce = protectedBytes.AsSpan(offset, 12);
+            offset += 12;
+            var tag = protectedBytes.AsSpan(offset, 16);
+            offset += 16;
+            var ciphertext = protectedBytes.AsSpan(offset);
+
+            var legacyPlaintext = new byte[ciphertext.Length];
+            using var legacyAes = new AesGcm(_deviceKey, 16);
+            legacyAes.Decrypt(nonce, ciphertext, tag, legacyPlaintext, MediaAad(messageId));
+            return legacyPlaintext;
+        }
+
+        if (version != MediaVersion || protectedBytes.Length < MediaChunkedHeaderLength)
         {
             throw new CryptographicException("Неподдерживаемая версия файла вложения.");
         }
 
-        var nonce = protectedBytes.AsSpan(offset, 12);
-        offset += 12;
-        var tag = protectedBytes.AsSpan(offset, 16);
-        offset += 16;
-        var ciphertext = protectedBytes.AsSpan(offset);
-
-        var plaintext = new byte[ciphertext.Length];
-        using (var aes = new AesGcm(_deviceKey, 16))
+        var baseNonce = protectedBytes.AsSpan(MediaMagic.Length + 1, 12).ToArray();
+        var originalLength = BinaryPrimitives.ReadInt64LittleEndian(
+            protectedBytes.AsSpan(MediaMagic.Length + 1 + 12, 8));
+        var chunkSize = BinaryPrimitives.ReadInt32LittleEndian(
+            protectedBytes.AsSpan(MediaMagic.Length + 1 + 12 + 8, 4));
+        if (originalLength < 0 || originalLength > int.MaxValue ||
+            chunkSize <= 0 || chunkSize > 64 * 1024 * 1024)
         {
-            aes.Decrypt(nonce, ciphertext, tag, plaintext, MediaAad(messageId));
+            throw new CryptographicException("Повреждённый файл вложения.");
+        }
+
+        var plaintext = new byte[(int)originalLength];
+        var readOffset = MediaChunkedHeaderLength;
+        var written = 0L;
+        var chunkIndex = 0;
+        while (written < originalLength)
+        {
+            var length = (int)Math.Min(chunkSize, originalLength - written);
+            if (readOffset + length + 16 > protectedBytes.Length)
+            {
+                throw new CryptographicException("Повреждённый файл вложения.");
+            }
+
+            var tag = protectedBytes.AsSpan(readOffset + length, 16);
+            using var aes = new AesGcm(_deviceKey, 16);
+            aes.Decrypt(
+                MediaChunkNonce(baseNonce, chunkIndex),
+                protectedBytes.AsSpan(readOffset, length),
+                tag,
+                plaintext.AsSpan((int)written, length),
+                MediaChunkAad(messageId, chunkIndex));
+            readOffset += length + 16;
+            written += length;
+            chunkIndex++;
+        }
+
+        if (readOffset != protectedBytes.Length)
+        {
+            throw new CryptographicException("Повреждённый файл вложения.");
         }
 
         return plaintext;
     }
+
+    private static byte[] MediaChunkNonce(byte[] baseNonce, int chunkIndex)
+    {
+        var nonce = new byte[12];
+        baseNonce.AsSpan(0, 4).CopyTo(nonce);
+        BinaryPrimitives.WriteInt64BigEndian(nonce.AsSpan(4, 8), chunkIndex);
+        return nonce;
+    }
+
+    private static byte[] MediaChunkAad(string messageId, int chunkIndex) =>
+        Encoding.UTF8.GetBytes($"SecureChat.LocalMedia.v2|{messageId}|{chunkIndex}");
 
     private static byte[] MediaAad(string messageId) =>
         Encoding.UTF8.GetBytes($"RTCH.LocalMedia.v1|{messageId}");
@@ -2637,15 +4235,30 @@ public sealed class LocalStore
         return ChatJson.Deserialize<LocalState>(json);
     }
 
-    private static StoredConversation Clone(StoredConversation source) => new()
+    private static StoredConversation Clone(StoredConversation source)
+    {
+        var clone = CloneHeader(source);
+        clone.Messages = source.Messages.Select(CloneMessage).ToList();
+        return clone;
+    }
+
+    /// <summary>
+    /// Копия без переписки: списку чатов нужны только шапка, последнее
+    /// сообщение и счётчики. Глубокое клонирование всей истории здесь
+    /// стоило десятки миллисекунд на каждое входящее сообщение.
+    /// </summary>
+    private static StoredConversation CloneHeader(StoredConversation source) => new()
     {
         UserId = source.UserId,
         Username = source.Username,
+        Nickname = source.Nickname,
+        Tag = source.Tag,
         EncryptionPublicKey = source.EncryptionPublicKey,
         SigningPublicKey = source.SigningPublicKey,
         Fingerprint = source.Fingerprint,
         OnlineStatus = source.OnlineStatus,
         OnlineStatusColor = source.OnlineStatusColor,
+        LastSeenUnixMs = source.LastSeenUnixMs,
         Bio = source.Bio,
         AvatarBase64 = source.AvatarBase64,
         DraftText = source.DraftText,
@@ -2655,15 +4268,23 @@ public sealed class LocalStore
         KeysChanged = source.KeysChanged,
         KeyVerified = source.KeyVerified,
         IsArchived = source.IsArchived,
+        IsHidden = source.IsHidden,
+        IsProtected = source.IsProtected,
         IsMuted = source.IsMuted,
         TtlMinutes = source.TtlMinutes,
-        Messages = source.Messages.Select(CloneMessage).ToList()
+        LocalAlias = source.LocalAlias ?? string.Empty,
+        LocalAliasUpdatedAtUnixMs = source.LocalAliasUpdatedAtUnixMs,
+        LocalNote = source.LocalNote ?? string.Empty,
+        LocalNoteUpdatedAtUnixMs = source.LocalNoteUpdatedAtUnixMs,
+        IsFavorite = source.IsFavorite,
+        FavoriteUpdatedAtUnixMs = source.FavoriteUpdatedAtUnixMs
     };
 
     private static StoredMessage CloneMessage(StoredMessage source) => new()
     {
         Id = source.Id,
         Text = source.Text,
+        Caption = source.Caption,
         SentAtUnixMs = source.SentAtUnixMs,
         ExpireAtUnixMs = source.ExpireAtUnixMs,
         IsMine = source.IsMine,
@@ -2676,6 +4297,11 @@ public sealed class LocalStore
         MediaKey = source.MediaKey,
         MediaNonce = source.MediaNonce,
         MediaTag = source.MediaTag,
+        MediaWidth = source.MediaWidth,
+        MediaHeight = source.MediaHeight,
+        MediaDurationMs = source.MediaDurationMs,
+        ThumbnailBase64 = source.ThumbnailBase64,
+        ThumbnailContentType = source.ThumbnailContentType,
         MediaDownloaded = source.MediaDownloaded,
         IsFavorite = source.IsFavorite,
         IsForwarded = source.IsForwarded,
@@ -2767,24 +4393,76 @@ public sealed class LocalStore
     /// <summary>Подпись сообщения в списке чатов: для опросов — читаемый текст, не JSON.</summary>
     private static string PreviewFor(StoredMessage message)
     {
+        // Одноразовое сообщение не должно раскрывать текст/подпись в списке чатов.
+        if (message.IsOnce)
+        {
+            return Loc.T("view_once_preview", "👁 Одноразовое сообщение");
+        }
+
+        if (message.Kind == SecureChat.Core.Contracts.MessageKinds.Call)
+        {
+            try
+            {
+                var call = System.Text.Json.JsonSerializer.Deserialize<CallLogData>(
+                    message.Text,
+                    new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                return CallLogText.Describe(call).Preview;
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return Loc.T("call_log_title", "📞 Звонок");
+            }
+        }
+
         if (message.Kind != SecureChat.Core.Contracts.MessageKinds.Poll &&
             message.Kind != SecureChat.Core.Contracts.MessageKinds.PollVote)
         {
-            return message.Text;
+            return message.Kind != SecureChat.Core.Contracts.MessageKinds.Text &&
+                   !string.IsNullOrWhiteSpace(message.Caption)
+                ? message.Caption!
+                : message.Text;
         }
 
         try
         {
             if (message.Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
             {
-                var poll = System.Text.Json.JsonSerializer.Deserialize<SecureChat.Core.Contracts.PollData>(message.Text);
-                return poll is null ? Loc.T("poll_preview", "📊 Опрос") : "📊 " + poll.Question;
+                var poll = SecureChat.Core.Contracts.PollLogic.ParsePoll(message.Text);
+                if (poll is null)
+                {
+                    return Loc.T("poll_preview", "📊 Опрос");
+                }
+                return (poll.IsQuiz ? "🧠 " : "📊 ") + poll.Question;
             }
             return Loc.T("poll_vote_preview", "🗳 Голос в опросе");
         }
         catch (System.Text.Json.JsonException)
         {
             return Loc.T("poll_preview", "📊 Опрос");
+        }
+    }
+
+    /// <summary>
+    /// Маскирует превью последнего сообщения в списке чатов, если это
+    /// одноразовое сообщение (в том числе сохранённое старой версией).
+    /// </summary>
+    private static void NormalizeOneTimePreviews(LocalState state)
+    {
+        foreach (var conversation in state.Conversations)
+        {
+            if (conversation.Messages is not { Count: > 0 })
+            {
+                continue;
+            }
+
+            var last = conversation.Messages
+                .Where(m => !m.IsDraft)
+                .OrderByDescending(m => m.SentAtUnixMs)
+                .FirstOrDefault();
+            if (last is { IsOnce: true })
+            {
+                conversation.LastMessage = PreviewFor(last);
+            }
         }
     }
     /// <summary>Сохраняет расшифрованные сообщения пространства в локальный кэш.</summary>
@@ -2796,10 +4474,17 @@ public sealed class LocalStore
         try
         {
             EnsureInitialized();
+            // Индекс по id строится один раз: RemoveAll в цикле давал O(N²)
+            // на каждую пачку входящих сообщений пространства.
+            var positions = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var i = 0; i < _state!.SpaceMessages.Count; i++)
+            {
+                positions[_state.SpaceMessages[i].Id] = i;
+            }
+
             foreach (var item in items)
             {
-                _state!.SpaceMessages.RemoveAll(m => m.Id == item.Message.Id);
-                _state.SpaceMessages.Add(new StoredSpaceMessage
+                var stored = new StoredSpaceMessage
                 {
                     Id = item.Message.Id,
                     SpaceId = spaceId,
@@ -2811,7 +4496,17 @@ public sealed class LocalStore
                     IsPinned = item.Message.IsPinned,
                     ViewCount = item.Message.ViewCount,
                     PayloadJson = item.PayloadJson
-                });
+                };
+
+                if (positions.TryGetValue(stored.Id, out var position))
+                {
+                    _state.SpaceMessages[position] = stored;
+                }
+                else
+                {
+                    positions[stored.Id] = _state.SpaceMessages.Count;
+                    _state.SpaceMessages.Add(stored);
+                }
             }
 
             // Ограничиваем кэш 1000 сообщений на пространство.
@@ -2820,6 +4515,86 @@ public sealed class LocalStore
                 _state.SpaceMessages.Remove(old);
 
             await SaveAsync();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Создаёт или обновляет локальную запись о звонке в пространстве.</summary>
+    public async Task<StoredSpaceCallLog> UpsertSpaceCallLogAsync(
+        string spaceId,
+        string? topicId,
+        string id,
+        long sentAtUnixMs,
+        string text)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            _state!.SpaceCallLogs ??= new List<StoredSpaceCallLog>();
+            var existing = _state.SpaceCallLogs.FirstOrDefault(item =>
+                string.Equals(item.Id, id, StringComparison.Ordinal) &&
+                string.Equals(item.SpaceId, spaceId, StringComparison.Ordinal));
+            if (existing is null)
+            {
+                existing = new StoredSpaceCallLog
+                {
+                    Id = id,
+                    SpaceId = spaceId,
+                    TopicId = topicId,
+                    SentAtUnixMs = sentAtUnixMs,
+                    Text = text
+                };
+                _state.SpaceCallLogs.Add(existing);
+            }
+            else
+            {
+                existing.TopicId = topicId;
+                existing.SentAtUnixMs = sentAtUnixMs;
+                existing.Text = text;
+            }
+
+            await SaveAsync();
+            return new StoredSpaceCallLog
+            {
+                Id = existing.Id,
+                SpaceId = existing.SpaceId,
+                TopicId = existing.TopicId,
+                SentAtUnixMs = existing.SentAtUnixMs,
+                Text = existing.Text
+            };
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
+    /// <summary>Локальные записи о звонках пространства/темы (по времени).</summary>
+    public async Task<IReadOnlyList<StoredSpaceCallLog>> GetSpaceCallLogsAsync(
+        string spaceId,
+        string? topicId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            return (_state!.SpaceCallLogs ?? new List<StoredSpaceCallLog>())
+                .Where(item => string.Equals(item.SpaceId, spaceId, StringComparison.Ordinal) &&
+                               string.Equals(item.TopicId, topicId, StringComparison.Ordinal))
+                .OrderBy(item => item.SentAtUnixMs)
+                .Select(item => new StoredSpaceCallLog
+                {
+                    Id = item.Id,
+                    SpaceId = item.SpaceId,
+                    TopicId = item.TopicId,
+                    SentAtUnixMs = item.SentAtUnixMs,
+                    Text = item.Text
+                })
+                .ToList();
         }
         finally
         {

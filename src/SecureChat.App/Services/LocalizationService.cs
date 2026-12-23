@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 
@@ -14,6 +15,10 @@ public static class Loc
 {
     public static string T(string key, string? russianFallback = null) =>
         AppServices.Get<LocalizationService>().T(key, russianFallback);
+
+    /// <summary>Культура выбранного языка для дат и чисел.</summary>
+    public static CultureInfo Culture =>
+        AppServices.Get<LocalizationService>().Culture;
 }
 
 public sealed class LocalizationService
@@ -44,6 +49,27 @@ public sealed class LocalizationService
     public event Action? LanguageChanged;
 
     public string Language { get; private set; } = "ru";
+
+    public CultureInfo Culture => CultureInfo.GetCultureInfo(Language switch
+    {
+        "ru" => "ru-RU",
+        "de" => "de-DE",
+        "fr" => "fr-FR",
+        "es" => "es-ES",
+        "it" => "it-IT",
+        "pt" => "pt-PT",
+        "tr" => "tr-TR",
+        "hi" => "hi-IN",
+        "zh" => "zh-CN",
+        "ar" => "ar-SA",
+        _ => "en-US"
+    });
+
+    /// <summary>Направление интерфейса для текущего языка.</summary>
+    public static FlowDirection CurrentFlow =>
+        string.Equals(AppServices.Get<LocalizationService>().Language, "ar", StringComparison.Ordinal)
+            ? FlowDirection.RightToLeft
+            : FlowDirection.LeftToRight;
 
     public LocalizationService(SecretStore secrets)
     {
@@ -144,6 +170,15 @@ public sealed class LocalizationService
         }
 
         app.Resources.MergedDictionaries.Add(_dictionary);
+
+        // Арабский — RTL. FlowDirection наследуют страницы и новые окна;
+        // уже открытые окна обновляем отдельно.
+        var flow = CurrentFlow;
+        foreach (var window in app.Windows)
+        {
+            window.FlowDirection = flow;
+        }
+
         LanguageChanged?.Invoke();
     }
 

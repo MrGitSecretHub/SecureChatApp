@@ -14,26 +14,46 @@ public partial class ChatsPage : ContentPage
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
     private readonly AccountService _account = AppServices.Get<AccountService>();
     private readonly AppSession _session = AppServices.Get<AppSession>();
+    private readonly UpdateService _updates = AppServices.Get<UpdateService>();
     private readonly ObservableCollection<ConversationVm> _conversations = new();
     // Полный список нужен для бейджей вкладок даже когда показан архив.
     private IReadOnlyList<StoredConversation> _regular = Array.Empty<StoredConversation>();
     private IReadOnlyList<StoredConversation> _archived = Array.Empty<StoredConversation>();
     private IReadOnlyList<StoredChatFolder> _folders = Array.Empty<StoredChatFolder>();
     private bool _subscribed;
+    private bool _linkSubscribed;
+    private bool _shareSubscribed;
+    private readonly ToolbarItem _transfersToolbarItem;
+    private bool _processingLink;
+    private bool _processingShare;
     private bool _firstLoad = true;
     private string _lastConversationsSignature = string.Empty;
     private string _lastFoldersSignature = string.Empty;
     private CancellationTokenSource? _hintCts;
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
+    private CancellationTokenSource? _refreshDebounceCts;
 
     public ChatsPage()
     {
         InitializeComponent();
         ConversationsView.ItemsSource = _conversations;
+
+        _transfersToolbarItem = new ToolbarItem
+        {
+            Text = "⇩",
+            Priority = 1,
+            Command = new Command(async () =>
+                await Navigation.PushAsync(new MediaTransfersPage()))
+        };
+        ToolbarItems.Add(_transfersToolbarItem);
+        _chatManager.TransfersChanged += OnTransfersChanged;
+        OnTransfersChanged();
     }
 
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        AppServices.Get<VoiceMiniPlayer>().AttachTo(ChatsRoot);
         _ = RefreshStoriesStripAsync();
         _ = RefreshContactAvatarsAsync();
 
@@ -44,10 +64,24 @@ public partial class ChatsPage : ContentPage
             _chatManager.ConversationDeleted += OnConversationDeleted;
             _chatManager.Error += OnError;
             _chatManager.ConnectionStateChanged += OnConnectionStateChanged;
+            _updates.StateChanged += OnVersionStateChanged;
+        }
+
+        if (!_linkSubscribed)
+        {
+            _linkSubscribed = true;
+            App.PendingLinkChanged += OnPendingLinkChanged;
+        }
+
+        if (!_shareSubscribed)
+        {
+            _shareSubscribed = true;
+            App.PendingShareChanged += OnPendingShareChanged;
         }
 
         await RefreshAsync();
         UpdateConnectionStatus(!_chatManager.IsOffline);
+        RefreshUpdateBanner();
 
         // Android 13+: разрешение на уведомления запрашиваем и при автовходе,
         // когда экран логина не показывался.
@@ -60,6 +94,9 @@ public partial class ChatsPage : ContentPage
             await Navigation.PushAsync(new ChatPage(pending));
         }
 
+        await ProcessPendingLinkAsync();
+        await ProcessPendingShareAsync();
+
         // Автопроверка обновлений не чаще раза в сутки.
         _ = AppServices.Get<UpdateService>().CheckOnStartupAsync(this);
     }
@@ -67,6 +104,8 @@ public partial class ChatsPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        AppServices.Get<VoiceMiniPlayer>().DetachFrom(ChatsRoot);
+        _refreshDebounceCts?.Cancel();
 
         if (_subscribed)
         {
@@ -75,11 +114,105 @@ public partial class ChatsPage : ContentPage
             _chatManager.ConversationDeleted -= OnConversationDeleted;
             _chatManager.Error -= OnError;
             _chatManager.ConnectionStateChanged -= OnConnectionStateChanged;
+            _updates.StateChanged -= OnVersionStateChanged;
+        }
+
+        if (_linkSubscribed)
+        {
+            _linkSubscribed = false;
+            App.PendingLinkChanged -= OnPendingLinkChanged;
+        }
+
+        if (_shareSubscribed)
+        {
+            _shareSubscribed = false;
+            App.PendingShareChanged -= OnPendingShareChanged;
         }
     }
 
-    private void OnConversationsChanged() =>
-        MainThread.BeginInvokeOnMainThread(async () => await RefreshAsync());
+    private void OnPendingLinkChanged() =>
+        MainThread.BeginInvokeOnMainThread(() => _ = ProcessPendingLinkAsync());
+
+    private void OnPendingShareChanged() =>
+        MainThread.BeginInvokeOnMainThread(() => _ = ProcessPendingShareAsync());
+
+    private async Task ProcessPendingShareAsync()
+    {
+        if (_processingShare || !App.HasPendingShare)
+        {
+            return;
+        }
+
+        _processingShare = true;
+        try
+        {
+            var files = App.TakePendingShare();
+            if (files is null || files.Count == 0)
+            {
+                return;
+            }
+
+            var conversations = await _chatManager.GetConversationsAsync();
+            if (conversations.Count == 0)
+            {
+                await DisplayAlert(
+                    Loc.T("share_pick_chat", "Отправить в чат"),
+                    Loc.T("share_no_contacts", "Сначала добавьте контакт, затем поделитесь файлом."),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            var cancel = Loc.T("common_cancel", "Отмена");
+            var labels = conversations.Select(item => item.DisplayName).ToArray();
+            var choice = await DisplayActionSheet(
+                Loc.T("share_pick_chat", "Отправить в чат"),
+                cancel,
+                null,
+                labels);
+            if (string.IsNullOrWhiteSpace(choice) || string.Equals(choice, cancel, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            var target = conversations.FirstOrDefault(item =>
+                string.Equals(item.DisplayName, choice, StringComparison.Ordinal));
+            if (target is not null)
+            {
+                await Navigation.PushAsync(new ChatPage(target.Username, sharedFiles: files));
+            }
+        }
+        finally
+        {
+            _processingShare = false;
+        }
+    }
+
+    private async Task ProcessPendingLinkAsync()
+    {
+        if (_processingLink || !App.HasPendingLink)
+        {
+            return;
+        }
+
+        _processingLink = true;
+        try
+        {
+            await InviteLinkHandler.TryProcessPendingAsync(this, AppServices.Get<SpaceService>());
+        }
+        finally
+        {
+            _processingLink = false;
+        }
+    }
+
+    private void OnTransfersChanged() =>
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            var count = _chatManager.ActiveTransfers.Count;
+            _transfersToolbarItem.Text = count > 0 ? $"⇩{count}" : "⇩";
+        });
+
+    private void OnConversationsChanged() => ScheduleRefresh();
 
     private void OnError(string message) =>
         MainThread.BeginInvokeOnMainThread(() => ShowStatus(message));
@@ -87,10 +220,83 @@ public partial class ChatsPage : ContentPage
     private void OnConnectionStateChanged(bool connected) =>
         MainThread.BeginInvokeOnMainThread(() => UpdateConnectionStatus(connected));
 
-    private void OnConversationDeleted(string username) =>
-        MainThread.BeginInvokeOnMainThread(async () => await RefreshAsync());
+    private void OnVersionStateChanged() =>
+        MainThread.BeginInvokeOnMainThread(RefreshUpdateBanner);
+
+    private async void OnUpdateBannerTapped(object? sender, TappedEventArgs e) =>
+        await _updates.CheckManuallyAsync(this);
+
+    private void RefreshUpdateBanner()
+    {
+        if (_updates.ServerRequiresNewerClient)
+        {
+            UpdateBannerLabel.Text = string.Format(
+                Loc.T("version_server_requires_newer",
+                    "Сервер требует версию клиента {0} или новее. Обновите приложение."),
+                _updates.MinClientVersion);
+            UpdateBanner.SetDynamicResource(Border.BackgroundColorProperty, "DangerSoft");
+            UpdateBanner.SetDynamicResource(Border.StrokeProperty, "Danger");
+            UpdateBannerLabel.SetDynamicResource(Label.TextColorProperty, "Danger");
+            UpdateBanner.IsVisible = true;
+            return;
+        }
+
+        if (_updates.IsUpdateAvailable)
+        {
+            UpdateBannerLabel.Text = string.Format(
+                Loc.T("version_status_update_available", "Доступно обновление {0}"),
+                _updates.LatestVersion);
+            UpdateBanner.SetDynamicResource(Border.BackgroundColorProperty, "AccentSoft");
+            UpdateBanner.SetDynamicResource(Border.StrokeProperty, "Accent");
+            UpdateBannerLabel.SetDynamicResource(Label.TextColorProperty, "Accent");
+            UpdateBanner.IsVisible = true;
+            return;
+        }
+
+        UpdateBanner.IsVisible = false;
+    }
+
+    private void OnConversationDeleted(string username) => ScheduleRefresh();
+
+    /// <summary>
+    /// Пачка событий (например, синхронизация после офлайна) не должна
+    /// перестраивать список на каждое сообщение.
+    /// </summary>
+    private void ScheduleRefresh()
+    {
+        _refreshDebounceCts?.Cancel();
+        _refreshDebounceCts = new CancellationTokenSource();
+        _ = DebounceRefreshAsync(_refreshDebounceCts.Token);
+    }
+
+    private async Task DebounceRefreshAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(120, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        await MainThread.InvokeOnMainThreadAsync(RefreshAsync);
+    }
 
     /// <summary>Переключение вкладки списка чатов («Все», «Непрочитанные», …).</summary>
+    private void OnMenuClicked(object? sender, EventArgs e)
+    {
+        if (Shell.Current is not null)
+        {
+            Shell.Current.FlyoutIsPresented = true;
+        }
+    }
+
     private void OnFolderClicked(object sender, EventArgs e)
     {
         if (sender is not Button { CommandParameter: string folder })
@@ -120,7 +326,8 @@ public partial class ChatsPage : ContentPage
                 : ChatFolders.TabText(folder, _regular, _archived.Count);
             var selected = string.Equals(folder, active, StringComparison.Ordinal);
             button.BackgroundColor = selected ? Res("Accent") : Res("SurfaceAlt");
-            button.TextColor = selected ? Res("AccentText") : Res("TextMuted");
+            button.TextColor = selected ? Res("AccentText") : Res("TextSecondary");
+            button.BorderWidth = 0;
         }
     }
 
@@ -153,8 +360,12 @@ public partial class ChatsPage : ContentPage
         var priorityAction = rules.IsPriority(vm.Username)
             ? Loc.T("notif_priority_on", "⭐ Приоритетный: вкл")
             : Loc.T("notif_priority_off", "⭐ Приоритетный: выкл");
-        var choice = await DisplayActionSheet(vm.Username, "Отмена", null,
-            archiveAction, muteAction, keywordsAction, priorityAction,
+        var protectAction = vm.IsProtected
+            ? Loc.T("chat_protect_off", "🔓 Снять защиту")
+            : Loc.T("chat_protect_on", "🛡 Сделать защищённым");
+        var hideAction = Loc.T("chat_hide", "🙈 Скрыть чат");
+        var choice = await DisplayActionSheet(vm.DisplayName, "Отмена", null,
+            archiveAction, muteAction, protectAction, hideAction, keywordsAction, priorityAction,
             Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
 
         if (choice == archiveAction)
@@ -165,6 +376,15 @@ public partial class ChatsPage : ContentPage
         {
             await _chatManager.SetConversationMutedAsync(vm.Username, !vm.IsMuted);
             await RefreshAsync();
+        }
+        else if (choice == protectAction)
+        {
+            await _chatManager.SetConversationProtectedAsync(vm.Username, !vm.IsProtected);
+            await RefreshAsync();
+        }
+        else if (choice == hideAction)
+        {
+            await HideConversationAsync(vm.Username);
         }
         else if (choice == keywordsAction)
         {
@@ -187,6 +407,31 @@ public partial class ChatsPage : ContentPage
                 vm.Username,
                 clearHistory: choice == Loc.T("dg_098", "🧽 Очистить историю"));
         }
+    }
+
+    private async Task HideConversationAsync(string username)
+    {
+        if (!await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            await DisplayAlert(
+                Loc.T("pin_required_title", "Нужен PIN-код"),
+                Loc.T("pin_required_hidden", "Установите PIN-код в настройках, чтобы скрывать чаты."),
+                "OK");
+            return;
+        }
+
+        await _chatManager.SetConversationHiddenAsync(username, true);
+        await RefreshAsync();
+    }
+
+    private async void OnHiddenChatsClicked(object? sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new HiddenChatsPage());
+    }
+
+    private async void OnVaultClicked(object? sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new VaultPage());
     }
 
     /// <summary>
@@ -268,6 +513,7 @@ public partial class ChatsPage : ContentPage
 
     private async Task RefreshAsync()
     {
+        await _refreshLock.WaitAsync();
         var showLoading = _firstLoad && _session.IsAuthenticated;
         if (showLoading)
         {
@@ -284,8 +530,9 @@ public partial class ChatsPage : ContentPage
                 var regularTask = _chatManager.GetConversationsAsync();
                 var selfTask = _chatManager.GetOrCreateSelfConversationAsync();
                 var archivedTask = _chatManager.GetArchivedConversationsAsync();
+                var hiddenTask = _chatManager.GetHiddenConversationsAsync();
                 var foldersTask = _chatManager.GetChatFoldersAsync();
-                await Task.WhenAll(regularTask, selfTask, archivedTask, foldersTask);
+                await Task.WhenAll(regularTask, selfTask, archivedTask, hiddenTask, foldersTask);
 
                 var regular = await regularTask;
                 var self = await selfTask;
@@ -294,7 +541,12 @@ public partial class ChatsPage : ContentPage
                     .Where(c => c.Username != ChatManager.SelfChatUsername))
                     .ToList();
                 _archived = await archivedTask;
+                var hiddenAll = await hiddenTask;
                 _folders = await foldersTask;
+                HiddenChatsButton.IsVisible = hiddenAll.Count > 0;
+                HiddenChatsButton.Text = hiddenAll.Count > 0
+                    ? $"{Loc.T("hidden_chats_title", "Скрытые чаты")} ({hiddenAll.Count})"
+                    : Loc.T("hidden_chats_title", "Скрытые чаты");
                 RebuildFolderChips();
 
                 var folder = _session.ChatFolder;
@@ -327,11 +579,7 @@ public partial class ChatsPage : ContentPage
                 if (signature != _lastConversationsSignature)
                 {
                     _lastConversationsSignature = signature;
-                    _conversations.Clear();
-                    foreach (var conversation in visible)
-                    {
-                        _conversations.Add(ConversationVm.From(conversation));
-                    }
+                    ApplyConversations(visible);
                 }
 
                 UpdateFolderTabs();
@@ -345,6 +593,62 @@ public partial class ChatsPage : ContentPage
                 ChatsLoadingOverlay.IsVisible = false;
                 ChatsLoadingSpinner.IsRunning = false;
             }
+
+            _refreshLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Обновляет строки списка на месте: существующие VM получают новые
+    /// данные, добавляются/удаляются только изменившиеся строки.
+    /// </summary>
+    private void ApplyConversations(IReadOnlyList<StoredConversation> visible)
+    {
+        var desired = new HashSet<string>(
+            visible.Select(item => item.Username),
+            StringComparer.OrdinalIgnoreCase);
+
+        for (var i = _conversations.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(_conversations[i].Username))
+            {
+                _conversations.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var source = visible[i];
+            var current = -1;
+            for (var j = i; j < _conversations.Count; j++)
+            {
+                if (string.Equals(
+                        _conversations[j].Username,
+                        source.Username,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    current = j;
+                    break;
+                }
+            }
+
+            if (current < 0)
+            {
+                _conversations.Insert(i, ConversationVm.From(source));
+                continue;
+            }
+
+            if (current != i)
+            {
+                _conversations.Move(current, i);
+            }
+
+            _conversations[i].UpdateFrom(source);
+        }
+
+        while (_conversations.Count > visible.Count)
+        {
+            _conversations.RemoveAt(_conversations.Count - 1);
         }
     }
 
@@ -359,6 +663,11 @@ public partial class ChatsPage : ContentPage
               .Append(item.KeysChanged ? '1' : '0').Append(':')
               .Append(item.IsMuted ? '1' : '0').Append(':')
               .Append(item.LastMessage?.Length ?? 0).Append(':')
+              .Append(item.Nickname).Append(':')
+              .Append(item.LocalAlias).Append(':')
+              .Append(item.LocalNote?.Length ?? 0).Append(':')
+              .Append(item.IsFavorite ? '1' : '0').Append(':')
+              .Append(item.Tag).Append(':')
               .Append(item.AvatarBase64?.Length ?? 0).Append('|');
         }
         return sb.ToString();
@@ -373,17 +682,28 @@ public partial class ChatsPage : ContentPage
         _lastFoldersSignature = signature;
 
         UserFolderChips.Children.Clear();
+        var chipStyle = Application.Current?.Resources.TryGetValue("ChipButton", out var styleValue) == true
+            ? styleValue as Style
+            : null;
         foreach (var folder in _folders)
         {
             var chip = new Button
             {
                 Text = folder.Name,
                 CommandParameter = folder.Name,
-                FontSize = 11,
-                HeightRequest = 30,
-                Padding = new Thickness(8, 2),
-                CornerRadius = 14,
+                FontSize = 13,
+                HeightRequest = 34,
+                Padding = new Thickness(14, 4),
+                CornerRadius = 17,
+                BorderWidth = 0,
             };
+            if (chipStyle is not null)
+            {
+                chip.Style = chipStyle;
+                chip.HeightRequest = 34;
+                chip.Padding = new Thickness(14, 4);
+                chip.CornerRadius = 17;
+            }
             chip.Clicked += OnFolderClicked;
             UserFolderChips.Children.Add(chip);
         }
@@ -426,6 +746,42 @@ public partial class ChatsPage : ContentPage
 
         ConversationsView.SelectedItem = null;
         await Navigation.PushAsync(new ChatPage(conversation.Username));
+    }
+
+    private void OnNavPressed(object? sender, EventArgs e)
+    {
+        if (sender is VisualElement element)
+        {
+            _ = UiMotion.PressAsync(element, 0.92);
+        }
+    }
+
+    private void OnNavReleased(object? sender, EventArgs e)
+    {
+        if (sender is VisualElement element)
+        {
+            _ = UiMotion.ReleaseAsync(element);
+        }
+    }
+
+    /// <summary>Активная вкладка «Чаты»: возвращает список к началу.</summary>
+    private void OnChatsTabClicked(object sender, EventArgs e)
+    {
+        if (_conversations.Count > 0)
+        {
+            ConversationsView.ScrollTo(0, position: ScrollToPosition.Start, animate: true);
+        }
+    }
+
+    private async void OnLockClicked(object? sender, EventArgs e)
+    {
+        if (await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            AppLockService.LockNow();
+            return;
+        }
+
+        await Navigation.PushAsync(new PinPage(PinPageMode.Setup));
     }
 
     private async void OnAddContactClicked(object sender, EventArgs e)
@@ -524,11 +880,42 @@ public partial class ChatsPage : ContentPage
     }
 
 
+    private DateTimeOffset _lastProfileRefreshAt;
+    private string _profileRefreshUsername = string.Empty;
+
     private async Task RefreshContactAvatarsAsync()
     {
+        var session = AppServices.Get<AppSession>();
+        if (!session.IsAuthenticated || !_chatManager.IsOnline)
+        {
+            return;
+        }
+
+        // Частые возвраты в список чатов не должны запускать до 30 сетевых
+        // запросов профилей каждый раз — обновляем не чаще раза в 5 минут
+        // (свежие изменения всё равно приходят push-событием ProfileUpdated).
+        var now = DateTimeOffset.UtcNow;
+        if (string.Equals(_profileRefreshUsername, session.Username, StringComparison.OrdinalIgnoreCase) &&
+            now - _lastProfileRefreshAt < TimeSpan.FromMinutes(5))
+        {
+            return;
+        }
+
+        _profileRefreshUsername = session.Username;
+        _lastProfileRefreshAt = now;
         var items = await _chatManager.GetConversationsAsync();
-        foreach (var item in items.Take(30))
+        foreach (var item in items
+                     .Where(entry => !string.Equals(
+                         entry.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+                     .OrderByDescending(entry => entry.LastMessageAtUnixMs)
+                     .Take(20))
+        {
+            if (!_chatManager.IsOnline)
+            {
+                break;
+            }
             await _chatManager.RefreshContactProfileAsync(item.Username);
+        }
     }
 
     private async Task RefreshStoriesStripAsync()
@@ -542,17 +929,13 @@ public partial class ChatsPage : ContentPage
             var groups = items.GroupBy(s => s.OwnerUsername, StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Max(s => s.CreatedAtUnixMs));
 
-            if (!groups.Any())
+            var any = groups.Any();
+            StoriesRow.IsVisible = any;
+            if (!any)
             {
-                ChatsStoriesStrip.Add(new Label
-                {
-                    Text = "🔑 " + Loc.T("stories_empty", "No stories yet"),
-                    FontSize = 12,
-                    TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
-                    VerticalOptions = LayoutOptions.Center
-                });
                 return;
             }
+
             foreach (var group in groups)
             {
                 var list = group.OrderByDescending(s => s.CreatedAtUnixMs).ToList();
@@ -560,20 +943,22 @@ public partial class ChatsPage : ContentPage
                 var unseen = list.Any(s => !s.ViewedByMe);
                 var btn = new Button
                 {
-                    WidthRequest = 46,
-                    HeightRequest = 46,
-                    CornerRadius = 23,
+                    WidthRequest = 48,
+                    HeightRequest = 48,
+                    MinimumWidthRequest = 48,
+                    MinimumHeightRequest = 48,
+                    CornerRadius = 24,
                     Padding = 0,
                     Text = string.IsNullOrEmpty(first.Text) ? "◉" : first.Text[..1].ToUpperInvariant(),
                     TextColor = Colors.White,
-                    FontSize = 12,
+                    FontSize = 13,
                     BackgroundColor = ContactAvatar.ColorFor(first.OwnerUsername)
                 };
                 if (!string.IsNullOrEmpty(first.AvatarBase64))
                 {
                     try
                     {
-                        btn.ImageSource = ImageSource.FromStream(() =>
+                        btn.ImageSource = SafeImageSource.FromStream(() =>
                             new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
                         btn.Text = string.Empty;
                     }
@@ -581,22 +966,44 @@ public partial class ChatsPage : ContentPage
                 }
                 btn.Clicked += async (_, _) =>
                     await Navigation.PushAsync(new StoryViewerPage(list, 0));
+
+                Brush ringBrush;
+                if (unseen)
+                {
+                    var gradient = new LinearGradientBrush
+                    {
+                        StartPoint = new Point(0, 0),
+                        EndPoint = new Point(1, 1),
+                        GradientStops = new GradientStopCollection
+                        {
+                            new GradientStop((Color)Application.Current!.Resources["Accent"], 0f),
+                            new GradientStop(Color.FromArgb("#A855F7"), 1f)
+                        }
+                    };
+                    ringBrush = gradient;
+                }
+                else
+                {
+                    ringBrush = new SolidColorBrush((Color)Application.Current!.Resources["BorderColor"]);
+                }
+
                 var ring = new Border
                 {
-                    WidthRequest = 54,
-                    HeightRequest = 54,
+                    WidthRequest = 56,
+                    HeightRequest = 56,
                     Padding = 3,
-                    StrokeThickness = unseen ? 3 : 1,
-                    Stroke = unseen
-                        ? (Color)Application.Current!.Resources["Accent"]
-                        : (Color)Application.Current!.Resources["BorderColor"],
-                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 27 },
+                    StrokeThickness = unseen ? 2.5 : 1,
+                    Stroke = ringBrush,
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 28 },
                     Content = btn
                 };
                 ChatsStoriesStrip.Add(ring);
             }
         }
-        catch { }
+        catch
+        {
+            StoriesRow.IsVisible = false;
+        }
     }
 
     private async void OnStoriesAddClicked(object? sender, EventArgs e)

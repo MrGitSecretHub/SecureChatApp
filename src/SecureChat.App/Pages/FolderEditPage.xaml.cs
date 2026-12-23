@@ -66,7 +66,8 @@ public partial class FolderEditPage : ContentPage
         {
             _items.Add(new FolderChatItem(
                 conversation.Username,
-                members.Contains(conversation.Username, StringComparer.OrdinalIgnoreCase)));
+                members.Contains(conversation.Username, StringComparer.OrdinalIgnoreCase),
+                conversation.DisplayName));
         }
     }
 

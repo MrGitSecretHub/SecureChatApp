@@ -1,8 +1,11 @@
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Data.Sqlite;
 using SecureChat.Core.Contracts;
+using SecureChat.Server.Services;
 
 namespace SecureChat.Server.Data;
 
@@ -15,6 +18,8 @@ public sealed class SpaceRepository
     private readonly string _connectionString;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly ILogger<SpaceRepository> _logger;
+    private readonly InviteTokenProtection _inviteTokens;
+    private readonly int _inviteLifetimeDays;
 
     public SpaceRepository(
         IConfiguration configuration,
@@ -33,6 +38,10 @@ public sealed class SpaceRepository
         }
 
         _connectionString = builder.ToString();
+        _inviteTokens = new InviteTokenProtection(configuration, environment);
+        _inviteLifetimeDays = int.TryParse(configuration["Invites:LifetimeDays"], out var days)
+            ? Math.Max(0, days)
+            : 30;
     }
 
     private static async Task EnsureViewTableAsync(
@@ -68,7 +77,9 @@ public sealed class SpaceRepository
                 IsHidden    INTEGER NOT NULL DEFAULT 0,
                 OwnerId     TEXT NOT NULL,
                 CreatedAt   TEXT NOT NULL,
-                SignMessages INTEGER NOT NULL DEFAULT 0
+                SignMessages INTEGER NOT NULL DEFAULT 0,
+                AvatarBase64 TEXT NOT NULL DEFAULT '',
+                CallsEnabled INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS SpaceMembers (
@@ -92,6 +103,18 @@ public sealed class SpaceRepository
                 UNIQUE (SpaceId, UserId),
                 FOREIGN KEY (SpaceId) REFERENCES Spaces(Id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS SpaceInvites (
+                Token        TEXT PRIMARY KEY,
+                SpaceId      TEXT NOT NULL,
+                CreatedBy    TEXT NOT NULL,
+                CreatedAt    INTEGER NOT NULL,
+                RevokedAt    INTEGER,
+                FOREIGN KEY (SpaceId) REFERENCES Spaces(Id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS IX_SpaceInvites_Space
+                ON SpaceInvites (SpaceId, RevokedAt);
 
             CREATE TABLE IF NOT EXISTS Topics (
                 Id          TEXT PRIMARY KEY,
@@ -142,11 +165,19 @@ public sealed class SpaceRepository
             CREATE INDEX IF NOT EXISTS IX_SpaceMessages_Space
                 ON SpaceMessages (SpaceId, SentAtUnixMs);
 
+            CREATE INDEX IF NOT EXISTS IX_SpaceMessages_Topic
+                ON SpaceMessages (TopicId, SentAtUnixMs);
+
+            CREATE INDEX IF NOT EXISTS IX_SpaceMembers_User
+                ON SpaceMembers (UserId);
+
             CREATE INDEX IF NOT EXISTS IX_Topics_Space
                 ON Topics (SpaceId, CreatedAt);
             """;
 
         await command.ExecuteNonQueryAsync(cancellationToken);
+        await EnsureInviteColumnsAsync(connection, cancellationToken);
+        await MigrateInviteTokensAsync(connection, cancellationToken);
         await EnsureMessageColumnsAsync(connection, cancellationToken);
         await EnsureMemberColumnsAsync(connection, cancellationToken);
         await EnsureSpaceColumnsAsync(connection, cancellationToken);
@@ -195,10 +226,21 @@ public sealed class SpaceRepository
 
     /// <summary>Добавляет колонки шифротекста в уже созданную базу.</summary>
     public async Task RecordViewsAsync(
+        string spaceId,
         IEnumerable<string> messageIds,
         string userId,
         CancellationToken cancellationToken = default)
     {
+        var ids = messageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .Take(200)
+            .ToList();
+        if (ids.Count == 0)
+        {
+            return;
+        }
+
         await _writeLock.WaitAsync(cancellationToken);
         try
         {
@@ -206,18 +248,20 @@ public sealed class SpaceRepository
             await connection.OpenAsync(cancellationToken);
             await EnsureViewTableAsync(connection, cancellationToken);
             var now = DateTimeOffset.UtcNow.ToString("O");
-            foreach (var id in messageIds.Distinct().Take(200))
-            {
-                await using var command = connection.CreateCommand();
-                command.CommandText = """
-                    INSERT OR IGNORE INTO SpaceMessageViews (MessageId, UserId, ViewedAt)
-                    VALUES ($id, $user, $at);
-                    """;
-                command.Parameters.AddWithValue("$id", id);
-                command.Parameters.AddWithValue("$user", userId);
-                command.Parameters.AddWithValue("$at", now);
-                await command.ExecuteNonQueryAsync(cancellationToken);
-            }
+            // Один INSERT вместо 200 автокоммитов: не блокируем запись
+            // сообщений в других пространствах на сотни миллисекунд.
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT OR IGNORE INTO SpaceMessageViews (MessageId, UserId, ViewedAt)
+                SELECT m.Id, $user, $at
+                FROM json_each($ids) AS ids
+                JOIN SpaceMessages m ON m.Id = ids.value AND m.SpaceId = $spaceId;
+                """;
+            command.Parameters.AddWithValue("$spaceId", spaceId);
+            command.Parameters.AddWithValue("$user", userId);
+            command.Parameters.AddWithValue("$at", now);
+            command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+            await command.ExecuteNonQueryAsync(cancellationToken);
         }
         finally { _writeLock.Release(); }
     }
@@ -255,16 +299,102 @@ public sealed class SpaceRepository
         await using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT MessageId, COUNT(*) FROM SpaceMessageViews
-            WHERE MessageId IN ($ids)
+            WHERE MessageId IN (SELECT value FROM json_each($ids))
             GROUP BY MessageId;
             """;
-        command.Parameters.AddWithValue("$ids", string.Join(",", messages.Select(m => $"'{m.Id}'")));
+        command.Parameters.AddWithValue("$ids",
+            JsonSerializer.Serialize(messages.Select(m => m.Id).ToList()));
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
             counts[reader.GetString(0)] = Convert.ToInt32(reader.GetInt64(1));
         foreach (var message in messages)
             message.ViewCount = counts.TryGetValue(message.Id, out var count) ? count : 0;
+    }
+
+    private static async Task EnsureInviteColumnsAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await using var info = connection.CreateCommand();
+        info.CommandText = "PRAGMA table_info(SpaceInvites);";
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var reader = await info.ExecuteReaderAsync(cancellationToken))
+        {
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                existing.Add(reader.GetString(1));
+            }
+        }
+
+        var columns = new (string Name, string Definition)[]
+        {
+            ("TokenEncrypted", "TEXT NOT NULL DEFAULT ''"),
+            ("ExpiresAtUnixMs", "INTEGER NOT NULL DEFAULT 0")
+        };
+
+        foreach (var column in columns)
+        {
+            if (existing.Contains(column.Name))
+            {
+                continue;
+            }
+
+            await using var alter = connection.CreateCommand();
+            alter.CommandText =
+                $"ALTER TABLE SpaceInvites ADD COLUMN {column.Name} {column.Definition};";
+            await alter.ExecuteNonQueryAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Одноразовая миграция старых приглашений: открытый токен заменяется
+    /// его SHA-256 хэшем, а для администратора сохраняется зашифрованная копия.
+    /// </summary>
+    private async Task MigrateInviteTokensAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var select = connection.CreateCommand();
+            select.CommandText = """
+                SELECT Token FROM SpaceInvites
+                WHERE Token <> '' AND LENGTH(Token) <> 64;
+                """;
+            var oldTokens = new List<string>();
+            await using (var reader = await select.ExecuteReaderAsync(cancellationToken))
+            {
+                while (await reader.ReadAsync(cancellationToken))
+                {
+                    oldTokens.Add(reader.GetString(0));
+                }
+            }
+
+            foreach (var raw in oldTokens)
+            {
+                await using var update = connection.CreateCommand();
+                update.CommandText = """
+                    UPDATE SpaceInvites
+                    SET Token = $hash, TokenEncrypted = $encrypted
+                    WHERE Token = $raw;
+                    """;
+                update.Parameters.AddWithValue("$hash", _inviteTokens.Hash(raw));
+                update.Parameters.AddWithValue("$encrypted", _inviteTokens.Encrypt(raw));
+                update.Parameters.AddWithValue("$raw", raw);
+                await update.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            if (oldTokens.Count > 0)
+            {
+                _logger.LogInformation("Мигрировано приглашений: {Count}", oldTokens.Count);
+            }
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
     }
 
     private static async Task EnsureMessageColumnsAsync(
@@ -381,6 +511,20 @@ public sealed class SpaceRepository
             enable.CommandText = "UPDATE Spaces SET SignMessages = 1 WHERE Type = 'channel';";
             await enable.ExecuteNonQueryAsync(cancellationToken);
         }
+
+        if (!existing.Contains("AvatarBase64"))
+        {
+            await using var alterAvatar = connection.CreateCommand();
+            alterAvatar.CommandText = "ALTER TABLE Spaces ADD COLUMN AvatarBase64 TEXT NOT NULL DEFAULT '';";
+            await alterAvatar.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        if (!existing.Contains("CallsEnabled"))
+        {
+            await using var alterCalls = connection.CreateCommand();
+            alterCalls.CommandText = "ALTER TABLE Spaces ADD COLUMN CallsEnabled INTEGER NOT NULL DEFAULT 1;";
+            await alterCalls.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     /// <summary>Добавляет колонку мута в уже созданную таблицу SpaceMembers.</summary>
@@ -483,7 +627,17 @@ public sealed class SpaceRepository
         CreateSpaceRequest request,
         CancellationToken cancellationToken = default)
     {
-        var id = Guid.NewGuid().ToString("N");
+        // ID задаёт клиент: конверты ключа зашифрованы с привязкой к spaceId.
+        // Для прямых вызовов (тесты, миграции) допускаем генерацию на сервере.
+        if (!string.IsNullOrWhiteSpace(request.SpaceId) &&
+            !Guid.TryParse(request.SpaceId, out _))
+        {
+            throw new ArgumentException("Некорректный ID пространства.", nameof(request));
+        }
+
+        var id = Guid.TryParse(request.SpaceId, out var parsedId)
+            ? parsedId.ToString("N")
+            : Guid.NewGuid().ToString("N");
         var now = DateTimeOffset.UtcNow;
 
         await _writeLock.WaitAsync(cancellationToken);
@@ -495,8 +649,10 @@ public sealed class SpaceRepository
             await using (var insert = connection.CreateCommand())
             {
                 insert.CommandText = """
-                    INSERT INTO Spaces (Id, Name, Type, Description, IsPublic, OwnerId, CreatedAt, SignMessages)
-                    VALUES ($id, $name, $type, $description, $isPublic, $ownerId, $createdAt, $signMessages);
+                    INSERT INTO Spaces
+                        (Id, Name, Type, Description, IsPublic, IsHidden, OwnerId, CreatedAt, SignMessages, AvatarBase64, CallsEnabled)
+                    VALUES
+                        ($id, $name, $type, $description, $isPublic, $isHidden, $ownerId, $createdAt, $signMessages, '', 1);
                     """;
                 insert.Parameters.AddWithValue("$id", id);
                 insert.Parameters.AddWithValue("$name", request.Name.Trim());
@@ -549,7 +705,7 @@ public sealed class SpaceRepository
                    (SELECT COUNT(*) FROM SpaceMembers sm WHERE sm.SpaceId = s.Id),
                    (SELECT COUNT(*) FROM Topics t WHERE t.SpaceId = s.Id),
                    (SELECT Username FROM Users WHERE Users.Id = s.OwnerId),
-                   s.SignMessages
+                   s.SignMessages, s.AvatarBase64, s.CallsEnabled
             FROM Spaces s
             LEFT JOIN SpaceMembers m ON m.SpaceId = s.Id AND m.UserId = $viewerId
             WHERE s.Id = $spaceId
@@ -581,7 +737,9 @@ public sealed class SpaceRepository
             CanPost = !reader.IsDBNull(8) && reader.GetInt64(8) == 1,
             MemberCount = reader.GetInt32(9),
             TopicCount = reader.GetInt32(10),
-            SignMessages = reader.GetInt64(12) == 1
+            SignMessages = reader.GetInt64(12) == 1,
+            AvatarBase64 = reader.IsDBNull(13) ? string.Empty : reader.GetString(13),
+            CallsEnabled = reader.IsDBNull(14) || reader.GetInt64(14) == 1
         };
     }
 
@@ -602,7 +760,7 @@ public sealed class SpaceRepository
                    (SELECT COALESCE(Text, '') FROM SpaceMessages sm
                        WHERE sm.SpaceId = s.Id ORDER BY SentAtUnixMs DESC LIMIT 1),
                    (SELECT Username FROM Users WHERE Users.Id = s.OwnerId),
-                   s.SignMessages
+                   s.SignMessages, s.AvatarBase64, s.CallsEnabled
             FROM Spaces s
             LEFT JOIN SpaceMembers m ON m.SpaceId = s.Id AND m.UserId = $userId
             WHERE m.UserId IS NOT NULL OR (s.IsPublic = 1 AND s.IsHidden = 0)
@@ -630,11 +788,83 @@ public sealed class SpaceRepository
                 LastMessageAtUnixMs = reader.GetInt64(11),
                 LastMessageText = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
                 OwnerUsername = reader.IsDBNull(13) ? reader.GetString(6) : reader.GetString(13),
-                SignMessages = reader.GetInt64(14) == 1
+                SignMessages = reader.GetInt64(14) == 1,
+                AvatarBase64 = reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
+                CallsEnabled = reader.IsDBNull(16) || reader.GetInt64(16) == 1
             });
         }
 
         return result;
+    }
+
+    /// <summary>Только пространства, где пользователь реально состоит.</summary>
+    public async Task<List<SpaceDto>> ListMemberSpacesAsync(
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT s.Id, s.Name, s.Type, s.Description, s.IsPublic, s.IsHidden, s.OwnerId,
+                   COALESCE(m.Role, ''), COALESCE(m.CanPost, 0),
+                   (SELECT COUNT(*) FROM SpaceMembers sm WHERE sm.SpaceId = s.Id),
+                   (SELECT COUNT(*) FROM Topics t WHERE t.SpaceId = s.Id),
+                   (SELECT COALESCE(MAX(SentAtUnixMs), 0) FROM SpaceMessages sm WHERE sm.SpaceId = s.Id),
+                   (SELECT COALESCE(Text, '') FROM SpaceMessages sm
+                       WHERE sm.SpaceId = s.Id ORDER BY SentAtUnixMs DESC LIMIT 1),
+                   (SELECT Username FROM Users WHERE Users.Id = s.OwnerId),
+                   s.SignMessages, s.AvatarBase64, s.CallsEnabled
+            FROM Spaces s
+            INNER JOIN SpaceMembers m ON m.SpaceId = s.Id AND m.UserId = $userId
+            ORDER BY 11 DESC, s.Name COLLATE NOCASE;
+            """;
+        command.Parameters.AddWithValue("$userId", userId);
+
+        var result = new List<SpaceDto>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(new SpaceDto
+            {
+                Id = reader.GetString(0),
+                Name = reader.GetString(1),
+                Type = reader.GetString(2),
+                Description = reader.GetString(3),
+                IsPublic = reader.GetInt64(4) == 1,
+                IsHidden = reader.GetInt64(5) == 1,
+                OwnerId = reader.GetString(6),
+                MyRole = reader.IsDBNull(7) ? string.Empty : reader.GetString(7),
+                CanPost = !reader.IsDBNull(8) && reader.GetInt64(8) == 1,
+                MemberCount = reader.GetInt32(9),
+                TopicCount = reader.GetInt32(10),
+                LastMessageAtUnixMs = reader.GetInt64(11),
+                LastMessageText = reader.IsDBNull(12) ? string.Empty : reader.GetString(12),
+                OwnerUsername = reader.IsDBNull(13) ? reader.GetString(6) : reader.GetString(13),
+                SignMessages = reader.GetInt64(14) == 1,
+                AvatarBase64 = reader.IsDBNull(15) ? string.Empty : reader.GetString(15),
+                CallsEnabled = reader.IsDBNull(16) || reader.GetInt64(16) == 1
+            });
+        }
+        return result;
+    }
+
+    /// <summary>Реальное членство в пространстве — пропуск только для участников.</summary>
+    public async Task<bool> IsMemberAsync(
+        string spaceId,
+        string userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM SpaceMembers WHERE SpaceId = $spaceId AND UserId = $userId);
+            """;
+        command.Parameters.AddWithValue("$spaceId", spaceId);
+        command.Parameters.AddWithValue("$userId", userId);
+        return Convert.ToInt64(await command.ExecuteScalarAsync(cancellationToken)) != 0;
     }
 
     public async Task<List<SpaceMemberDto>> GetMembersAsync(
@@ -646,11 +876,11 @@ public sealed class SpaceRepository
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT u.Id, u.Username, m.Role, m.CanPost, m.MutedUntilUnixMs
+            SELECT u.Id, u.Username, u.Tag, u.Nickname, m.Role, m.CanPost, m.MutedUntilUnixMs, u.SigningPublicKey
             FROM SpaceMembers m
             JOIN Users u ON u.Id = m.UserId
             WHERE m.SpaceId = $spaceId
-            ORDER BY u.Username COLLATE NOCASE;
+            ORDER BY COALESCE(NULLIF(u.Nickname, ''), NULLIF(u.Tag, ''), u.Username) COLLATE NOCASE;
             """;
         command.Parameters.AddWithValue("$spaceId", spaceId);
 
@@ -662,10 +892,15 @@ public sealed class SpaceRepository
             {
                 UserId = reader.GetString(0),
                 Username = reader.GetString(1),
-                Role = reader.GetString(2),
-                CanPost = reader.GetInt64(3) == 1,
+                Tag = reader.IsDBNull(2) || string.IsNullOrWhiteSpace(reader.GetString(2))
+                    ? reader.GetString(1)
+                    : reader.GetString(2),
+                DisplayName = reader.IsDBNull(3) ? string.Empty : reader.GetString(3),
+                Role = reader.GetString(4),
+                CanPost = reader.GetInt64(5) == 1,
                 OnlineStatus = "Онлайн",
-                MutedUntilUnixMs = reader.GetInt64(4),
+                MutedUntilUnixMs = reader.GetInt64(6),
+                SigningPublicKey = reader.IsDBNull(7) ? string.Empty : reader.GetString(7)
             });
         }
 
@@ -689,9 +924,7 @@ public sealed class SpaceRepository
             command.CommandText = """
                 INSERT INTO SpaceMembers (SpaceId, UserId, Role, CanPost)
                 VALUES ($spaceId, $userId, $role, $canPost)
-                ON CONFLICT(SpaceId, UserId) DO UPDATE SET
-                    Role = excluded.Role,
-                    CanPost = excluded.CanPost;
+                ON CONFLICT(SpaceId, UserId) DO NOTHING;
                 """;
             command.Parameters.AddWithValue("$spaceId", spaceId);
             command.Parameters.AddWithValue("$userId", userId);
@@ -709,6 +942,181 @@ public sealed class SpaceRepository
     // ============================== ЗАЯВКИ НА ВСТУПЛЕНИЕ ==============================
 
     /// <summary>Создаёт или обновляет заявку на вступление.</summary>
+    // ============================== ССЫЛКИ-ПРИГЛАШЕНИЯ ==============================
+
+    private async Task<SpaceInviteDto?> ReadInviteAsync(
+        SqliteConnection connection,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT i.Token, i.SpaceId, s.Name, s.Type, COALESCE(u.Username, ''),
+                   i.CreatedAt, COALESCE(i.RevokedAt, 0), i.TokenEncrypted,
+                   i.ExpiresAtUnixMs,
+                   (SELECT COUNT(*) FROM SpaceMembers sm WHERE sm.SpaceId = i.SpaceId)
+            FROM SpaceInvites i
+            JOIN Spaces s ON s.Id = i.SpaceId
+            LEFT JOIN Users u ON u.Id = i.CreatedBy
+            WHERE i.Token = $tokenHash
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$tokenHash", _inviteTokens.Hash(token));
+
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken))
+        {
+            return null;
+        }
+
+        var expiresAt = reader.GetInt64(8);
+        if (expiresAt > 0 && expiresAt <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+        {
+            return null;
+        }
+
+        var rawToken = _inviteTokens.Decrypt(reader.IsDBNull(7) ? null : reader.GetString(7));
+        if (string.IsNullOrWhiteSpace(rawToken))
+        {
+            return null;
+        }
+
+        return new SpaceInviteDto
+        {
+            Token = rawToken,
+            SpaceId = reader.GetString(1),
+            SpaceName = reader.GetString(2),
+            SpaceType = reader.GetString(3),
+            InviterUsername = reader.GetString(4),
+            CreatedAtUnixMs = reader.GetInt64(5),
+            RevokedAtUnixMs = reader.GetInt64(6),
+            MemberCount = reader.GetInt32(9)
+        };
+    }
+
+    public async Task<SpaceInviteDto?> GetInviteAsync(
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return null;
+        }
+
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        return await ReadInviteAsync(connection, token.Trim(), cancellationToken);
+    }
+
+    public async Task<SpaceInviteDto?> GetActiveInviteAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT TokenEncrypted FROM SpaceInvites
+            WHERE SpaceId = $spaceId AND RevokedAt IS NULL
+              AND (ExpiresAtUnixMs = 0 OR ExpiresAtUnixMs > $now)
+            ORDER BY CreatedAt DESC
+            LIMIT 1;
+            """;
+        command.Parameters.AddWithValue("$spaceId", spaceId);
+        command.Parameters.AddWithValue("$now", now);
+        var encrypted = await command.ExecuteScalarAsync(cancellationToken) as string;
+        var token = _inviteTokens.Decrypt(encrypted);
+        return string.IsNullOrWhiteSpace(token)
+            ? null
+            : await ReadInviteAsync(connection, token, cancellationToken);
+    }
+
+    public async Task<SpaceInviteDto?> GetOrCreateInviteAsync(
+        string spaceId,
+        string createdBy,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+
+            var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            await using (var existing = connection.CreateCommand())
+            {
+                existing.CommandText = """
+                    SELECT TokenEncrypted FROM SpaceInvites
+                    WHERE SpaceId = $spaceId AND RevokedAt IS NULL
+                      AND (ExpiresAtUnixMs = 0 OR ExpiresAtUnixMs > $now)
+                    ORDER BY CreatedAt DESC
+                    LIMIT 1;
+                    """;
+                existing.Parameters.AddWithValue("$spaceId", spaceId);
+                existing.Parameters.AddWithValue("$now", now);
+                var encrypted = await existing.ExecuteScalarAsync(cancellationToken) as string;
+                var active = _inviteTokens.Decrypt(encrypted);
+                if (!string.IsNullOrWhiteSpace(active))
+                {
+                    return await ReadInviteAsync(connection, active, cancellationToken);
+                }
+            }
+
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+            var expiresAt = _inviteLifetimeDays > 0
+                ? now + (long)_inviteLifetimeDays * 24 * 60 * 60 * 1000
+                : 0;
+            await using (var insert = connection.CreateCommand())
+            {
+                insert.CommandText = """
+                    INSERT INTO SpaceInvites
+                        (Token, SpaceId, CreatedBy, CreatedAt, RevokedAt, TokenEncrypted, ExpiresAtUnixMs)
+                    VALUES ($hash, $spaceId, $createdBy, $createdAt, NULL, $encrypted, $expiresAt);
+                    """;
+                insert.Parameters.AddWithValue("$hash", _inviteTokens.Hash(token));
+                insert.Parameters.AddWithValue("$spaceId", spaceId);
+                insert.Parameters.AddWithValue("$createdBy", createdBy);
+                insert.Parameters.AddWithValue("$createdAt", now);
+                insert.Parameters.AddWithValue("$encrypted", _inviteTokens.Encrypt(token));
+                insert.Parameters.AddWithValue("$expiresAt", expiresAt);
+                await insert.ExecuteNonQueryAsync(cancellationToken);
+            }
+
+            return await ReadInviteAsync(connection, token, cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async Task<bool> RevokeInvitesAsync(
+        string spaceId,
+        CancellationToken cancellationToken = default)
+    {
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken);
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                UPDATE SpaceInvites
+                SET RevokedAt = $now
+                WHERE SpaceId = $spaceId AND RevokedAt IS NULL;
+                """;
+            command.Parameters.AddWithValue("$spaceId", spaceId);
+            command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
     public async Task<bool> CreateJoinRequestAsync(
         string spaceId,
         string userId,
@@ -948,6 +1356,8 @@ public sealed class SpaceRepository
         bool? isPublic = null,
         bool? isHidden = null,
         bool? signMessages = null,
+        string? avatarBase64 = null,
+        bool? callsEnabled = null,
         CancellationToken cancellationToken = default)
     {
         await _writeLock.WaitAsync(cancellationToken);
@@ -963,7 +1373,9 @@ public sealed class SpaceRepository
                     Description = $description,
                     IsPublic = COALESCE($isPublic, IsPublic),
                     IsHidden = COALESCE($isHidden, IsHidden),
-                    SignMessages = COALESCE($signMessages, SignMessages)
+                    SignMessages = COALESCE($signMessages, SignMessages),
+                    AvatarBase64 = CASE WHEN $avatar IS NULL THEN AvatarBase64 ELSE $avatar END,
+                    CallsEnabled = COALESCE($callsEnabled, CallsEnabled)
                 WHERE Id = $spaceId;
                 """;
             command.Parameters.AddWithValue("$name", name);
@@ -977,6 +1389,12 @@ public sealed class SpaceRepository
             command.Parameters.AddWithValue(
                 "$signMessages",
                 signMessages.HasValue ? (signMessages.Value ? 1 : 0) : DBNull.Value);
+            command.Parameters.AddWithValue(
+                "$avatar",
+                avatarBase64 is null ? DBNull.Value : avatarBase64);
+            command.Parameters.AddWithValue(
+                "$callsEnabled",
+                callsEnabled.HasValue ? (callsEnabled.Value ? 1 : 0) : DBNull.Value);
             command.Parameters.AddWithValue("$spaceId", spaceId);
 
             return await command.ExecuteNonQueryAsync(cancellationToken) > 0;
@@ -1141,6 +1559,23 @@ public sealed class SpaceRepository
             await using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync(cancellationToken);
 
+            if (!string.IsNullOrWhiteSpace(message.TopicId))
+            {
+                await using var topic = connection.CreateCommand();
+                topic.CommandText = """
+                    SELECT 1 FROM Topics
+                    WHERE Id = $topicId AND SpaceId = $spaceId AND IsClosed = 0
+                    LIMIT 1;
+                    """;
+                topic.Parameters.AddWithValue("$topicId", message.TopicId);
+                topic.Parameters.AddWithValue("$spaceId", message.SpaceId);
+                if (await topic.ExecuteScalarAsync(cancellationToken) is null)
+                {
+                    throw new InvalidOperationException(
+                        "Тема не найдена, закрыта или принадлежит другому пространству.");
+                }
+            }
+
             await using var command = connection.CreateCommand();
             command.CommandText = """
                 INSERT INTO SpaceMessages
@@ -1185,30 +1620,33 @@ public sealed class SpaceRepository
         command.CommandText = topicId is null
             ? withoutTopicOnly
                 ? """
-                  SELECT Id, SpaceId, TopicId, SenderId, SenderUsername,
-                         Nonce, Tag, Ciphertext, Signature, SentAtUnixMs,
-                         EditedAtUnixMs, IsPinned
-                  FROM SpaceMessages
-                  WHERE SpaceId = $spaceId AND TopicId IS NULL AND Ciphertext <> ''
-                  ORDER BY SentAtUnixMs DESC
+                  SELECT m.Id, m.SpaceId, m.TopicId, m.SenderId, m.SenderUsername,
+                         m.Nonce, m.Tag, m.Ciphertext, m.Signature, m.SentAtUnixMs,
+                         m.EditedAtUnixMs, m.IsPinned, COALESCE(u.SigningPublicKey, '')
+                  FROM SpaceMessages m
+                  LEFT JOIN Users u ON u.Id = m.SenderId
+                  WHERE m.SpaceId = $spaceId AND m.TopicId IS NULL AND m.Ciphertext <> ''
+                  ORDER BY m.SentAtUnixMs DESC
                   LIMIT $limit;
                   """
                 : """
-                  SELECT Id, SpaceId, TopicId, SenderId, SenderUsername,
-                         Nonce, Tag, Ciphertext, Signature, SentAtUnixMs,
-                         EditedAtUnixMs, IsPinned
-                  FROM SpaceMessages
-                  WHERE SpaceId = $spaceId AND Ciphertext <> ''
-                  ORDER BY SentAtUnixMs DESC
+                  SELECT m.Id, m.SpaceId, m.TopicId, m.SenderId, m.SenderUsername,
+                         m.Nonce, m.Tag, m.Ciphertext, m.Signature, m.SentAtUnixMs,
+                         m.EditedAtUnixMs, m.IsPinned, COALESCE(u.SigningPublicKey, '')
+                  FROM SpaceMessages m
+                  LEFT JOIN Users u ON u.Id = m.SenderId
+                  WHERE m.SpaceId = $spaceId AND m.Ciphertext <> ''
+                  ORDER BY m.SentAtUnixMs DESC
                   LIMIT $limit;
                   """
             : """
-              SELECT Id, SpaceId, TopicId, SenderId, SenderUsername,
-                     Nonce, Tag, Ciphertext, Signature, SentAtUnixMs,
-                     EditedAtUnixMs, IsPinned
-              FROM SpaceMessages
-              WHERE SpaceId = $spaceId AND TopicId = $topicId AND Ciphertext <> ''
-              ORDER BY SentAtUnixMs DESC
+              SELECT m.Id, m.SpaceId, m.TopicId, m.SenderId, m.SenderUsername,
+                     m.Nonce, m.Tag, m.Ciphertext, m.Signature, m.SentAtUnixMs,
+                     m.EditedAtUnixMs, m.IsPinned, COALESCE(u.SigningPublicKey, '')
+              FROM SpaceMessages m
+              LEFT JOIN Users u ON u.Id = m.SenderId
+              WHERE m.SpaceId = $spaceId AND m.TopicId = $topicId AND m.Ciphertext <> ''
+              ORDER BY m.SentAtUnixMs DESC
               LIMIT $limit;
               """;
         command.Parameters.AddWithValue("$spaceId", spaceId);
@@ -1235,7 +1673,8 @@ public sealed class SpaceRepository
                 Signature = reader.GetString(8),
                 SentAtUnixMs = reader.GetInt64(9),
                 EditedAtUnixMs = reader.GetInt64(10),
-                IsPinned = reader.GetInt64(11) != 0
+                IsPinned = reader.GetInt64(11) != 0,
+                SigningPublicKey = reader.IsDBNull(12) ? string.Empty : reader.GetString(12)
             });
         }
 
@@ -1256,11 +1695,12 @@ public sealed class SpaceRepository
 
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, SpaceId, TopicId, SenderId, SenderUsername,
-                   Nonce, Tag, Ciphertext, Signature, SentAtUnixMs,
-                   EditedAtUnixMs, IsPinned
-            FROM SpaceMessages
-            WHERE SpaceId = $spaceId AND Id = $id
+            SELECT m.Id, m.SpaceId, m.TopicId, m.SenderId, m.SenderUsername,
+                   m.Nonce, m.Tag, m.Ciphertext, m.Signature, m.SentAtUnixMs,
+                   m.EditedAtUnixMs, m.IsPinned, COALESCE(u.SigningPublicKey, '')
+            FROM SpaceMessages m
+            LEFT JOIN Users u ON u.Id = m.SenderId
+            WHERE m.SpaceId = $spaceId AND m.Id = $id
             LIMIT 1;
             """;
         command.Parameters.AddWithValue("$spaceId", spaceId);
@@ -1351,6 +1791,7 @@ public sealed class SpaceRepository
 
     /// <summary>Добавляет или снимает реакцию участника на сообщение.</summary>
     public async Task SetReactionAsync(
+        string spaceId,
         string messageId,
         string userId,
         string emoji,
@@ -1365,8 +1806,17 @@ public sealed class SpaceRepository
 
             await using var command = connection.CreateCommand();
             command.CommandText = on
-                ? "INSERT OR IGNORE INTO SpaceMessageReactions (MessageId, UserId, Emoji) VALUES ($id, $userId, $emoji);"
-                : "DELETE FROM SpaceMessageReactions WHERE MessageId = $id AND UserId = $userId AND Emoji = $emoji;";
+                ? """
+                  INSERT OR IGNORE INTO SpaceMessageReactions (MessageId, UserId, Emoji)
+                  SELECT m.Id, $userId, $emoji FROM SpaceMessages m
+                  WHERE m.Id = $id AND m.SpaceId = $spaceId;
+                  """
+                : """
+                  DELETE FROM SpaceMessageReactions
+                  WHERE MessageId = $id AND UserId = $userId AND Emoji = $emoji
+                    AND MessageId IN (SELECT Id FROM SpaceMessages WHERE Id = $id AND SpaceId = $spaceId);
+                  """;
+            command.Parameters.AddWithValue("$spaceId", spaceId);
             command.Parameters.AddWithValue("$id", messageId);
             command.Parameters.AddWithValue("$userId", userId);
             command.Parameters.AddWithValue("$emoji", emoji);
@@ -1417,7 +1867,8 @@ public sealed class SpaceRepository
         Signature = reader.GetString(8),
         SentAtUnixMs = reader.GetInt64(9),
         EditedAtUnixMs = reader.GetInt64(10),
-        IsPinned = reader.GetInt64(11) != 0
+        IsPinned = reader.GetInt64(11) != 0,
+        SigningPublicKey = reader.IsDBNull(12) ? string.Empty : reader.GetString(12)
     };
 
     /// <summary>Загружает реакции для списка сообщений одним запросом.</summary>
@@ -1436,15 +1887,12 @@ public sealed class SpaceRepository
         await connection.OpenAsync(cancellationToken);
 
         await using var command = connection.CreateCommand();
-        var names = new List<string>();
-        for (var i = 0; i < messages.Count; i++)
-        {
-            names.Add($"$m{i}");
-            command.Parameters.AddWithValue($"$m{i}", messages[i].Id);
-        }
-
-        command.CommandText =
-            $"SELECT MessageId, UserId, Emoji FROM SpaceMessageReactions WHERE MessageId IN ({string.Join(", ", names)});";
+        command.CommandText = """
+            SELECT MessageId, UserId, Emoji FROM SpaceMessageReactions
+            WHERE MessageId IN (SELECT value FROM json_each($ids));
+            """;
+        command.Parameters.AddWithValue("$ids",
+            JsonSerializer.Serialize(messages.Select(m => m.Id).ToList()));
 
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -1497,15 +1945,26 @@ public sealed class SpaceRepository
                 await insert.ExecuteNonQueryAsync(cancellationToken);
             }
 
-            if (!string.IsNullOrWhiteSpace(firstMessage))
+            var hasFirstMessage = !string.IsNullOrWhiteSpace(firstMessage);
+            if (hasFirstMessage)
             {
-                await SaveMessageAsync(
-                    spaceId,
-                    id,
-                    createdBy,
-                    createdByUsername,
-                    firstMessage,
-                    cancellationToken);
+                // Вставляем здесь же, а не через SaveMessageAsync: тот берёт
+                // тот же _writeLock и навсегда блокирует репозиторий.
+                await using var message = connection.CreateCommand();
+                message.CommandText = """
+                    INSERT INTO SpaceMessages
+                        (Id, SpaceId, TopicId, SenderId, SenderUsername, Text, SentAtUnixMs)
+                    VALUES
+                        ($messageId, $spaceId, $topicId, $senderId, $senderUsername, $text, $sentAt);
+                    """;
+                message.Parameters.AddWithValue("$messageId", Guid.NewGuid().ToString("N"));
+                message.Parameters.AddWithValue("$spaceId", spaceId);
+                message.Parameters.AddWithValue("$topicId", id);
+                message.Parameters.AddWithValue("$senderId", createdBy);
+                message.Parameters.AddWithValue("$senderUsername", createdByUsername);
+                message.Parameters.AddWithValue("$text", firstMessage);
+                message.Parameters.AddWithValue("$sentAt", now.ToUnixTimeMilliseconds());
+                await message.ExecuteNonQueryAsync(cancellationToken);
             }
         }
         finally
@@ -1513,6 +1972,8 @@ public sealed class SpaceRepository
             _writeLock.Release();
         }
 
+        var createdAt = now.ToUnixTimeMilliseconds();
+        var withFirstMessage = !string.IsNullOrWhiteSpace(firstMessage);
         return new TopicDto
         {
             Id = id,
@@ -1520,9 +1981,9 @@ public sealed class SpaceRepository
             Title = title.Trim(),
             CreatedBy = createdBy,
             CreatedByUsername = createdByUsername,
-            CreatedAtUnixMs = now.ToUnixTimeMilliseconds(),
-            MessageCount = 1,
-            LastMessageAtUnixMs = now.ToUnixTimeMilliseconds()
+            CreatedAtUnixMs = createdAt,
+            MessageCount = withFirstMessage ? 1 : 0,
+            LastMessageAtUnixMs = withFirstMessage ? createdAt : 0
         };
     }
 
@@ -1706,6 +2167,7 @@ public sealed class SpaceRepository
     }
 
     public async Task<bool> DeleteTopicAsync(
+        string spaceId,
         string topicId,
         CancellationToken cancellationToken = default)
     {
@@ -1715,15 +2177,20 @@ public sealed class SpaceRepository
             await using var connection = new SqliteConnection(_connectionString);
             await connection.OpenAsync(cancellationToken);
 
-            await using var command = connection.CreateCommand();
-            command.CommandText = """
-                DELETE FROM SpaceMessages WHERE TopicId = $topicId;
-                DELETE FROM Topics WHERE Id = $topicId;
+            await using var messages = connection.CreateCommand();
+            messages.CommandText = """
+                DELETE FROM SpaceMessages
+                WHERE TopicId = $topicId AND SpaceId = $spaceId;
                 """;
-            command.Parameters.AddWithValue("$topicId", topicId);
+            messages.Parameters.AddWithValue("$topicId", topicId);
+            messages.Parameters.AddWithValue("$spaceId", spaceId);
+            await messages.ExecuteNonQueryAsync(cancellationToken);
 
-            await command.ExecuteNonQueryAsync(cancellationToken);
-            return true;
+            await using var topic = connection.CreateCommand();
+            topic.CommandText = "DELETE FROM Topics WHERE Id = $topicId AND SpaceId = $spaceId;";
+            topic.Parameters.AddWithValue("$topicId", topicId);
+            topic.Parameters.AddWithValue("$spaceId", spaceId);
+            return await topic.ExecuteNonQueryAsync(cancellationToken) > 0;
         }
         finally
         {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Threading;
+using Microsoft.Maui.ApplicationModel.DataTransfer;
 using SecureChat.App.Services;
 using SecureChat.App.Views;
 #if WINDOWS
@@ -22,6 +23,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private readonly AccountService _account = AppServices.Get<AccountService>();
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
     private readonly NotificationService _notifications = AppServices.Get<NotificationService>();
+    private readonly UpdateService _updates = AppServices.Get<UpdateService>();
     private readonly ObservableCollection<ConversationVm> _conversations = new();
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
@@ -33,6 +35,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private CancellationTokenSource? _toastCts;
     private CancellationTokenSource? _statusCts;
     private CancellationTokenSource? _hintCts;
+    private CancellationTokenSource? _filterDebounceCts;
+    private CancellationTokenSource? _refreshDebounceCts;
+    private string _lastFilterSignature = string.Empty;
     private IDisposable? _shortcuts;
     private string? _selectedUsername;
     private string? _toastUsername;
@@ -42,11 +47,22 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private bool _windowHooked;
     private bool _promptOpen;
     private bool _disposed;
+    private bool _linkSubscribed;
+    private bool _transfersSubscribed;
+    private bool _versionSubscribed;
+    private bool _processingLink;
     private bool? _compactMode;
+    private double _sidebarWidth = Preferences.Get("ui.sidebarWidth", 300d);
+    private double _sidebarStartWidth;
 
     public DesktopMainPage()
     {
         InitializeComponent();
+
+        _sidebarWidth = Math.Clamp(_sidebarWidth, 260, 460);
+        var splitterPan = new PanGestureRecognizer();
+        splitterPan.PanUpdated += OnSplitterPanUpdated;
+        ChatSplitter.GestureRecognizers.Add(splitterPan);
 
         MainRoot.SizeChanged += (_, _) => ApplyResponsiveLayout();
         ApplyResponsiveLayout();
@@ -109,7 +125,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         {
             MainRoot.ColumnDefinitions = new ColumnDefinitionCollection
             {
-                new(300), new(1), new()
+                new(_sidebarWidth), new(8), new()
             };
             SidebarPanel.SetValue(Grid.ColumnProperty, 0);
             ChatSplitter.SetValue(Grid.ColumnProperty, 1);
@@ -118,6 +134,33 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             ChatSplitter.IsVisible = true;
             ChatAreaPanel.IsVisible = true;
             BackToListButton.IsVisible = false;
+        }
+    }
+
+    private void OnSplitterPanUpdated(object? sender, PanUpdatedEventArgs e)
+    {
+        if (_compactMode != false || MainRoot.Width <= 0 || _disposed)
+        {
+            return;
+        }
+
+        switch (e.StatusType)
+        {
+            case GestureStatus.Started:
+                _sidebarStartWidth = _sidebarWidth;
+                break;
+            case GestureStatus.Running:
+                var maxWidth = Math.Max(260, MainRoot.Width - 420);
+                var next = Math.Clamp(_sidebarStartWidth + e.TotalX, 260, maxWidth);
+                if (Math.Abs(next - _sidebarWidth) < 1)
+                {
+                    return;
+                }
+
+                _sidebarWidth = next;
+                MainRoot.ColumnDefinitions[0] = new ColumnDefinition(new GridLength(next));
+                Preferences.Set("ui.sidebarWidth", next);
+                break;
         }
     }
 
@@ -145,6 +188,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         base.OnAppearing();
 
         _pageVisible = true;
+        AppServices.Get<VoiceMiniPlayer>().AttachTo(MainRoot);
         UpdateHeader();
         EnsureWindowHooks();
         await RefreshAsync();
@@ -157,8 +201,58 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             await RefreshAsync();
         }
 
+        if (!_linkSubscribed)
+        {
+            _linkSubscribed = true;
+            App.PendingLinkChanged += OnPendingLinkChanged;
+        }
+        if (!_transfersSubscribed)
+        {
+            _transfersSubscribed = true;
+            _chatManager.TransfersChanged += OnTransfersChanged;
+            OnTransfersChanged();
+        }
+        await ProcessPendingLinkAsync();
+        _ = MessageNotificationActionService.TryFlushPendingAsync();
+        var pendingNotification = AppServices.Get<NotificationService>().ConsumePendingUsername();
+        if (!string.IsNullOrWhiteSpace(pendingNotification))
+        {
+            await OpenChatAsync(pendingNotification);
+        }
+
+        if (!_versionSubscribed)
+        {
+            _versionSubscribed = true;
+            _updates.StateChanged += OnVersionStateChanged;
+        }
+        RefreshUpdateBanner();
+
         // Автопроверка обновлений Windows (не чаще раза в сутки).
-        _ = AppServices.Get<UpdateService>().CheckOnStartupAsync(this);
+        _ = _updates.CheckOnStartupAsync(this);
+    }
+
+    private void OnPendingLinkChanged() =>
+        MainThread.BeginInvokeOnMainThread(() => _ = ProcessPendingLinkAsync());
+
+    private async Task ProcessPendingLinkAsync()
+    {
+        if (_processingLink || !App.HasPendingLink)
+        {
+            return;
+        }
+
+        _processingLink = true;
+        try
+        {
+            await InviteLinkHandler.TryProcessPendingAsync(
+                this,
+                AppServices.Get<SpaceService>(),
+                username => OpenChatAsync(username));
+        }
+        finally
+        {
+            _processingLink = false;
+        }
     }
 
 
@@ -172,17 +266,13 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 .Where(s => string.IsNullOrWhiteSpace(s.SpaceId)).ToList();
             var groups = items.GroupBy(x => x.OwnerUsername, StringComparer.OrdinalIgnoreCase)
                 .OrderByDescending(g => g.Max(x => x.CreatedAtUnixMs));
-            if (!groups.Any())
+            var any = groups.Any();
+            DesktopStoriesRow.IsVisible = any;
+            if (!any)
             {
-                DesktopStoriesStrip.Add(new Label
-                {
-                    Text = Loc.T("stories_empty", "No stories yet"),
-                    FontSize = 12,
-                    TextColor = (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
-                    VerticalOptions = LayoutOptions.Center
-                });
                 return;
             }
+
             foreach (var group in groups)
             {
                 var list = group.OrderByDescending(x => x.CreatedAtUnixMs).ToList();
@@ -205,7 +295,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 {
                     try
                     {
-                        btn.ImageSource = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
+                        btn.ImageSource = SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(first.AvatarBase64!)));
                         btn.Text = string.Empty;
                     }
                     catch (FormatException) { }
@@ -214,7 +304,10 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 DesktopStoriesStrip.Add(btn);
             }
         }
-        catch { }
+        catch
+        {
+            DesktopStoriesRow.IsVisible = false;
+        }
     }
 
     private async void OnStoriesAddClicked(object sender, EventArgs e) =>
@@ -224,6 +317,25 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     {
         base.OnDisappearing();
         _pageVisible = false;
+        AppServices.Get<VoiceMiniPlayer>().DetachFrom(MainRoot);
+
+        if (_linkSubscribed)
+        {
+            _linkSubscribed = false;
+            App.PendingLinkChanged -= OnPendingLinkChanged;
+        }
+
+        if (_transfersSubscribed)
+        {
+            _transfersSubscribed = false;
+            _chatManager.TransfersChanged -= OnTransfersChanged;
+        }
+
+        if (_versionSubscribed)
+        {
+            _versionSubscribed = false;
+            _updates.StateChanged -= OnVersionStateChanged;
+        }
 
         if (_selectedUsername is not null)
         {
@@ -262,6 +374,10 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         _statusCts?.Dispose();
         _hintCts?.Cancel();
         _hintCts?.Dispose();
+        _filterDebounceCts?.Cancel();
+        _filterDebounceCts?.Dispose();
+        _refreshDebounceCts?.Cancel();
+        _refreshDebounceCts?.Dispose();
 
         ChatHost.Close();
     }
@@ -307,7 +423,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     {
         var displayName = !string.IsNullOrWhiteSpace(_session.Nickname)
             ? _session.Nickname
-            : _session.Username;
+            : string.IsNullOrWhiteSpace(_session.Tag) ? _session.Username : "@" + _session.Tag;
         UserLabel.Text = displayName;
 
         var status = _session.StatusMessage;
@@ -322,7 +438,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         if (!string.IsNullOrEmpty(_session.AvatarBase64))
         {
-            HeaderAvatar.Source = ImageSource.FromStream(() =>
+            HeaderAvatar.Source = SafeImageSource.FromStream(() =>
                 new MemoryStream(Convert.FromBase64String(_session.AvatarBase64)));
         }
         else
@@ -359,6 +475,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             var regularAll = new List<StoredConversation> { selfConversation };
             regularAll.AddRange(regular.Where(c => c.Username != ChatManager.SelfChatUsername));
             var archivedAll = await _chatManager.GetArchivedConversationsAsync();
+            var hiddenAll = await _chatManager.GetHiddenConversationsAsync();
             var foldersAll = await _chatManager.GetChatFoldersAsync();
 
             await MainThread.InvokeOnMainThreadAsync(() =>
@@ -366,6 +483,10 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 _regular = regularAll;
                 _archived = archivedAll;
                 _folders = foldersAll;
+                HiddenChatsButton.IsVisible = hiddenAll.Count > 0;
+                HiddenChatsButton.Text = hiddenAll.Count > 0
+                    ? $"{Loc.T("hidden_chats_title", "Скрытые чаты")} ({hiddenAll.Count})"
+                    : Loc.T("hidden_chats_title", "Скрытые чаты");
                 RebuildFolderChips();
                 ApplyFilter();
                 UpdateWindowTitle();
@@ -383,6 +504,11 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
     private void ApplyFilter()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         var query = SearchEntry.Text?.Trim();
         var folder = _session.ChatFolder;
         var custom = ChatFolders.Find(_folders, folder);
@@ -393,10 +519,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         }
 
         var source = folder == ChatFolders.Archive ? _archived : _regular;
-
-        _suppressSelection = true;
-        _conversations.Clear();
-
+        var visible = new List<StoredConversation>(source.Count);
         foreach (var conversation in source)
         {
             if (custom is not null)
@@ -413,16 +536,36 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
             if (!string.IsNullOrWhiteSpace(query) &&
                 !conversation.Username.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !conversation.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                !(conversation.Tag?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false) &&
                 !conversation.LastMessage.Contains(query, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            var vm = ConversationVm.From(conversation);
-            vm.IsSelected = string.Equals(
-                conversation.Username, _selectedUsername, StringComparison.OrdinalIgnoreCase);
-            _conversations.Add(vm);
+            visible.Add(conversation);
         }
+
+        var signature = BuildFilterSignature(visible);
+        if (signature == _lastFilterSignature)
+        {
+            // Список не изменился: не сбрасываем CollectionView,
+            // только переносим подсветку выбранного чата.
+            foreach (var vm in _conversations)
+            {
+                vm.IsSelected = string.Equals(
+                    vm.Username, _selectedUsername, StringComparison.OrdinalIgnoreCase);
+            }
+            ConversationsView.SelectedItem = _selectedUsername is null
+                ? null
+                : _conversations.FirstOrDefault(item =>
+                    string.Equals(item.Username, _selectedUsername, StringComparison.OrdinalIgnoreCase));
+            return;
+        }
+
+        _lastFilterSignature = signature;
+        _suppressSelection = true;
+        ApplyConversations(visible);
 
         ConversationsView.SelectedItem = _selectedUsername is null
             ? null
@@ -431,6 +574,79 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         _suppressSelection = false;
         UpdateFolderTabs();
+    }
+
+    private void ApplyConversations(IReadOnlyList<StoredConversation> visible)
+    {
+        var desired = new HashSet<string>(
+            visible.Select(item => item.Username),
+            StringComparer.OrdinalIgnoreCase);
+
+        for (var i = _conversations.Count - 1; i >= 0; i--)
+        {
+            if (!desired.Contains(_conversations[i].Username))
+            {
+                _conversations.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var source = visible[i];
+            var current = -1;
+            for (var j = i; j < _conversations.Count; j++)
+            {
+                if (string.Equals(
+                        _conversations[j].Username,
+                        source.Username,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    current = j;
+                    break;
+                }
+            }
+
+            if (current < 0)
+            {
+                _conversations.Insert(i, ConversationVm.From(source));
+            }
+            else if (current != i)
+            {
+                _conversations.Move(current, i);
+            }
+
+            _conversations[i].UpdateFrom(source);
+            _conversations[i].IsSelected = string.Equals(
+                source.Username, _selectedUsername, StringComparison.OrdinalIgnoreCase);
+        }
+
+        while (_conversations.Count > visible.Count)
+        {
+            _conversations.RemoveAt(_conversations.Count - 1);
+        }
+    }
+
+    private string BuildFilterSignature(IReadOnlyList<StoredConversation> items)
+    {
+        var sb = new System.Text.StringBuilder(items.Count * 32);
+        sb.Append(_session.ChatFolder).Append('|');
+        foreach (var item in items)
+        {
+            sb.Append(item.Username).Append(':')
+              .Append(item.LastMessageAtUnixMs).Append(':')
+              .Append(item.UnreadCount).Append(':')
+              .Append(item.KeysChanged ? '1' : '0').Append(':')
+              .Append(item.IsMuted ? '1' : '0').Append(':')
+              .Append(item.IsArchived ? '1' : '0').Append(':')
+              .Append(item.LastMessage?.Length ?? 0).Append(':')
+              .Append(item.Nickname).Append(':')
+              .Append(item.LocalAlias).Append(':')
+              .Append(item.LocalNote?.Length ?? 0).Append(':')
+              .Append(item.IsFavorite ? '1' : '0').Append(':')
+              .Append(item.Tag).Append(':')
+              .Append(item.AvatarBase64?.Length ?? 0).Append('|');
+        }
+        return sb.ToString();
     }
 
     /// <summary>Чипы пользовательских папок после фиксированных вкладок.</summary>
@@ -500,7 +716,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     // ОТКРЫТИЕ / ЗАКРЫТИЕ ЧАТА
     // ================================================================
 
-    public async Task OpenChatAsync(string username)
+    public async Task OpenChatAsync(string username, string? scrollToMessageId = null)
     {
         if (_disposed || !_session.IsAuthenticated)
         {
@@ -511,10 +727,12 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         {
             _selectedUsername = username;
 
-            await ChatHost.OpenAsync(username);
+            await ChatHost.OpenAsync(username, scrollToMessageId);
 
             EmptyState.IsVisible = false;
+            ChatHost.Opacity = 0;
             ChatHost.IsVisible = true;
+            _ = UiMotion.ShowAsync(ChatHost, UiMotion.Normal);
             ShowCompactChat();
 
             await RefreshAsync();
@@ -535,14 +753,27 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         HideToast();
         ChatHost.Close();
-        ChatHost.IsVisible = false;
-        EmptyState.IsVisible = true;
+        _ = HideChatHostAsync();
         ShowCompactList();
         _selectedUsername = null;
 
         _suppressSelection = true;
         ConversationsView.SelectedItem = null;
         _suppressSelection = false;
+    }
+
+    private async Task HideChatHostAsync()
+    {
+        await UiMotion.HideAsync(ChatHost, UiMotion.Fast);
+        if (ChatHost.IsVisible)
+        {
+            // Пользователь успел открыть другой чат, пока шла анимация.
+            return;
+        }
+
+        EmptyState.Opacity = 0;
+        EmptyState.IsVisible = true;
+        await UiMotion.ShowAsync(EmptyState, UiMotion.Normal);
     }
 
     /// <summary>Собеседник удалил чат — закрываем открытую переписку.</summary>
@@ -613,6 +844,145 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private async void OnSearchUsersClicked(object sender, EventArgs e) =>
         await Navigation.PushAsync(new SearchUsersPage());
 
+    private async void OnTransfersClicked(object sender, EventArgs e) =>
+        await Navigation.PushAsync(new MediaTransfersPage());
+
+    private void OnTransfersChanged() =>
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            var count = _chatManager.ActiveTransfers.Count;
+            TransfersButton.Text = count > 0 ? $"⇩{count}" : "⇩";
+        });
+
+    private async void OnInviteClicked(object sender, EventArgs e)
+    {
+        var options = new List<string>
+        {
+            Loc.T("invite_my_chat", "Моя ссылка на чат"),
+            Loc.T("invite_app", "Пригласить в SecureChat"),
+            Loc.T("invite_copy_app_link", "Копировать ссылку на приложение"),
+            Loc.T("rs_202", "📋 Копировать ссылку"),
+            Loc.T("invite_open_link", "Открыть ссылку")
+        };
+        if (InviteSms.IsSupported)
+        {
+            options.Insert(2, Loc.T("invite_sms", "Пригласить по SMS"));
+        }
+
+        var action = await DisplayActionSheet(
+            Loc.T("rs_135", "Пригласить"),
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            options.ToArray());
+
+        if (action == Loc.T("invite_my_chat", "Моя ссылка на чат"))
+        {
+            if (string.IsNullOrWhiteSpace(_session.Username))
+            {
+                return;
+            }
+
+            var link = DeepLink.BuildUserLink(_session.ServerUrl, _session.Username);
+            await ShareOrCopyAsync(
+                Loc.T("invite_my_chat", "Моя ссылка на чат"),
+                string.Format(Loc.T("invite_chat_text", "Напиши мне в SecureChat: {0}"), link));
+            return;
+        }
+
+        if (action == Loc.T("invite_app", "Пригласить в SecureChat"))
+        {
+            await ShareOrCopyAsync(
+                Loc.T("invite_app", "Пригласить в SecureChat"),
+                string.Format(Loc.T("invite_app_text", "Присоединяйся ко мне в SecureChat: {0}"),
+                    DeepLink.AppInviteLink));
+            return;
+        }
+
+        if (action == Loc.T("invite_sms", "Пригласить по SMS"))
+        {
+            var text = string.Format(
+                Loc.T("invite_app_text", "Присоединяйся ко мне в SecureChat: {0}"),
+                DeepLink.AppInviteLink);
+            if (!await InviteSms.TrySendAsync(text))
+            {
+                await Clipboard.Default.SetTextAsync(text);
+                await DisplayAlert(
+                    Loc.T("rs_135", "Пригласить"),
+                    Loc.T("fx_007", "Ссылка скопирована."),
+                    "OK");
+            }
+            return;
+        }
+
+        if (action == Loc.T("invite_copy_app_link", "Копировать ссылку на приложение"))
+        {
+            await Clipboard.Default.SetTextAsync(DeepLink.AppInviteLink);
+            await DisplayAlert(
+                Loc.T("rs_135", "Пригласить"),
+                Loc.T("fx_007", "Ссылка скопирована."),
+                "OK");
+            return;
+        }
+
+        if (action == Loc.T("rs_202", "📋 Копировать ссылку"))
+        {
+            if (string.IsNullOrWhiteSpace(_session.Username))
+            {
+                return;
+            }
+
+            var link = DeepLink.BuildUserLink(_session.ServerUrl, _session.Username);
+            await Clipboard.Default.SetTextAsync(link);
+            await DisplayAlert(
+                Loc.T("rs_135", "Пригласить"),
+                Loc.T("fx_007", "Ссылка скопирована."),
+                "OK");
+            return;
+        }
+
+        if (action == Loc.T("invite_open_link", "Открыть ссылку"))
+        {
+            var raw = await DisplayPromptAsync(
+                Loc.T("invite_open_link", "Открыть ссылку"),
+                Loc.T("invite_open_hint", "Вставьте ссылку-приглашение или ссылку на чат."),
+                Loc.T("ui_097", "Открыть"),
+                Loc.T("common_cancel", "Отмена"),
+                keyboard: Keyboard.Url);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return;
+            }
+
+            if (!App.HandleIncomingLink(raw.Trim()))
+            {
+                await DisplayAlert(
+                    Loc.T("invite_open_link", "Открыть ссылку"),
+                    Loc.T("invite_invalid", "Приглашение недействительно или отозвано."),
+                    "OK");
+                return;
+            }
+
+            await ProcessPendingLinkAsync();
+        }
+    }
+
+    private async Task ShareOrCopyAsync(string title, string text)
+    {
+        try
+        {
+            await Share.Default.RequestAsync(new ShareTextRequest
+            {
+                Title = title,
+                Text = text
+            });
+        }
+        catch
+        {
+            await Clipboard.Default.SetTextAsync(text);
+            await DisplayAlert(title, Loc.T("fx_007", "Ссылка скопирована."), "OK");
+        }
+    }
+
     /// <summary>Переключение вкладки списка чатов («Все», «Непрочитанные», …).</summary>
     private void OnFolderClicked(object sender, EventArgs e)
     {
@@ -666,8 +1036,13 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
         var archiveAction = vm.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать");
         var muteAction = vm.IsMuted ? Loc.T("rs_217", "🔔 Включить звук") : Loc.T("rs_211", "🔇 Без звука");
-        var choice = await DisplayActionSheet(vm.Username, "Отмена", null,
-            archiveAction, muteAction, Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
+        var protectAction = vm.IsProtected
+            ? Loc.T("chat_protect_off", "🔓 Снять защиту")
+            : Loc.T("chat_protect_on", "🛡 Сделать защищённым");
+        var hideAction = Loc.T("chat_hide", "🙈 Скрыть чат");
+        var choice = await DisplayActionSheet(vm.DisplayName, "Отмена", null,
+            archiveAction, muteAction, protectAction, hideAction,
+            Loc.T("dg_097", "🧹 Удалить чат"), Loc.T("dg_098", "🧽 Очистить историю"));
 
         if (choice == archiveAction)
         {
@@ -679,10 +1054,57 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             await _chatManager.SetConversationMutedAsync(vm.Username, !vm.IsMuted);
             await RefreshAsync();
         }
+        else if (choice == protectAction)
+        {
+            await _chatManager.SetConversationProtectedAsync(vm.Username, !vm.IsProtected);
+            if (string.Equals(_selectedUsername, vm.Username, StringComparison.OrdinalIgnoreCase))
+            {
+                await OpenChatAsync(vm.Username);
+            }
+
+            await RefreshAsync();
+        }
+        else if (choice == hideAction)
+        {
+            await HideConversationAsync(vm.Username);
+        }
         else if (choice == Loc.T("dg_097", "🧹 Удалить чат") || choice == Loc.T("dg_098", "🧽 Очистить историю"))
         {
             await DeleteOrClearConversationAsync(vm.Username, clearHistory: choice == Loc.T("dg_098", "🧽 Очистить историю"));
         }
+    }
+
+    private async Task HideConversationAsync(string username)
+    {
+        if (!await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            await DisplayAlert(
+                Loc.T("pin_required_title", "Нужен PIN-код"),
+                Loc.T("pin_required_hidden", "Установите PIN-код в настройках, чтобы скрывать чаты."),
+                "OK");
+            return;
+        }
+
+        await _chatManager.SetConversationHiddenAsync(username, true);
+        if (string.Equals(_selectedUsername, username, StringComparison.OrdinalIgnoreCase))
+        {
+            CloseChat();
+        }
+
+        await RefreshAsync();
+    }
+
+    private async void OnHiddenChatsClicked(object? sender, EventArgs e)
+    {
+        await Navigation.PushAsync(new HiddenChatsPage(async username =>
+        {
+            if (Navigation.NavigationStack.Count > 1)
+            {
+                await Navigation.PopAsync();
+            }
+
+            await OpenChatAsync(username);
+        }));
     }
 
     /// <summary>
@@ -778,7 +1200,19 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         SearchEntry.Focus();
     }
 
-    private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e)
+    {
+        _filterDebounceCts?.Cancel();
+        _filterDebounceCts = new CancellationTokenSource();
+        var token = _filterDebounceCts.Token;
+        _ = Task.Delay(140, token).ContinueWith(task =>
+        {
+            if (!task.IsCanceled)
+            {
+                MainThread.BeginInvokeOnMainThread(ApplyFilter);
+            }
+        }, TaskScheduler.Default);
+    }
 
     private async void OnGlobalSearchPressed(object sender, EventArgs e)
     {
@@ -838,6 +1272,20 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         await Navigation.PushAsync(AppServices.Get<SettingsPage>());
 
     /// <summary>Клик по карточке профиля в сайдбаре — открывает профиль и настройки.</summary>
+    private async void OnLockClicked(object? sender, EventArgs e)
+    {
+        if (await PrivacyStore.HasPasscodeAsync(AppServices.Get<SecretStore>()))
+        {
+            AppLockService.LockNow();
+            return;
+        }
+
+        await Navigation.PushAsync(new PinPage(PinPageMode.Setup));
+    }
+
+    private async void OnVaultClicked(object? sender, EventArgs e) =>
+        await Navigation.PushAsync(new VaultPage());
+
     private async void OnProfileTapped(object sender, EventArgs e) =>
         await Navigation.PushAsync(AppServices.Get<SettingsPage>());
 
@@ -867,8 +1315,8 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     {
         var status = StatusPicker.SelectedIndex switch
         {
-            1 => Loc.T("vs_away", "Неактивен"),
-            2 => Loc.T("vs_busy", "Занят"),
+            1 => "Неактивен",
+            2 => "Занят",
             _ => "Онлайн"
         };
 
@@ -887,12 +1335,26 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     // СОБЫТИЯ
     // ================================================================
 
-    private void OnConversationsChanged() =>
-        MainThread.BeginInvokeOnMainThread(async () => await RefreshAsync());
+    private void OnConversationsChanged()
+    {
+        _refreshDebounceCts?.Cancel();
+        _refreshDebounceCts = new CancellationTokenSource();
+        var token = _refreshDebounceCts.Token;
+        _ = Task.Delay(120, token).ContinueWith(task =>
+        {
+            if (!task.IsCanceled)
+            {
+                MainThread.BeginInvokeOnMainThread(async () => await RefreshAsync());
+            }
+        }, TaskScheduler.Default);
+    }
 
     private void OnMessageAdded(StoredMessage message, string username)
     {
-        if (_disposed || message.IsMine || _chatManager.IsConversationMuted(username))
+        if (_disposed || message.IsMine ||
+            _chatManager.IsConversationHidden(username) ||
+            _chatManager.IsConversationMuted(username) ||
+            DndScheduleService.IsSuppressedFor(username))
         {
             return;
         }
@@ -914,12 +1376,18 @@ public partial class DesktopMainPage : ContentPage, IDisposable
                 return;
             }
 
+            var previewSource = message.IsOnce
+                ? Loc.T("view_once_preview", "👁 Одноразовое сообщение")
+                : _chatManager.IsConversationProtected(username)
+                    ? Loc.T("protected_chat_preview", "🔒 Защищённый чат")
+                    : message.Text;
             var preview = _session.ShowNotificationPreview
-                ? MessagePreview.Build(message.Text)
+                ? MessagePreview.Build(previewSource)
                 : Loc.T("rs_110", "Новое сообщение");
             if (_session.NotificationsEnabled)
             {
-                _notifications.ShowNotification(username, preview, username, 0, silent: false);
+                _notifications.ShowNotification(
+                    username, preview, username, 0, silent: false, NotificationKind.PrivateChat);
                 ShowInAppToast(username, preview);
             }
         });
@@ -930,6 +1398,42 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
     private void OnConnectionStateChanged(bool connected) =>
         MainThread.BeginInvokeOnMainThread(() => UpdateConnectionState(connected));
+
+    private void OnVersionStateChanged() =>
+        MainThread.BeginInvokeOnMainThread(RefreshUpdateBanner);
+
+    private async void OnUpdateBannerTapped(object? sender, TappedEventArgs e) =>
+        await _updates.CheckManuallyAsync(this);
+
+    private void RefreshUpdateBanner()
+    {
+        if (_updates.ServerRequiresNewerClient)
+        {
+            UpdateBannerLabel.Text = string.Format(
+                Loc.T("version_server_requires_newer",
+                    "Сервер требует версию клиента {0} или новее. Обновите приложение."),
+                _updates.MinClientVersion);
+            UpdateBanner.SetDynamicResource(Border.BackgroundColorProperty, "DangerSoft");
+            UpdateBanner.SetDynamicResource(Border.StrokeProperty, "Danger");
+            UpdateBannerLabel.SetDynamicResource(Label.TextColorProperty, "Danger");
+            UpdateBanner.IsVisible = true;
+            return;
+        }
+
+        if (_updates.IsUpdateAvailable)
+        {
+            UpdateBannerLabel.Text = string.Format(
+                Loc.T("version_status_update_available", "Доступно обновление {0}"),
+                _updates.LatestVersion);
+            UpdateBanner.SetDynamicResource(Border.BackgroundColorProperty, "AccentSoft");
+            UpdateBanner.SetDynamicResource(Border.StrokeProperty, "Accent");
+            UpdateBannerLabel.SetDynamicResource(Label.TextColorProperty, "Accent");
+            UpdateBanner.IsVisible = true;
+            return;
+        }
+
+        UpdateBanner.IsVisible = false;
+    }
 
     private void UpdateConnectionState(bool connected)
     {
@@ -1039,6 +1543,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         ToastInitial.Text = username.Length == 0 ? "?" : username[..1].ToUpperInvariant();
         ToastAvatar.Source = null;
         InAppToast.IsVisible = true;
+        _ = UiMotion.ShowAsync(InAppToast, UiMotion.Normal);
         _ = LoadToastAvatarAsync(username);
 
         _toastCts?.Cancel();
@@ -1074,7 +1579,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             if (string.IsNullOrWhiteSpace(base64)) return;
             var bytes = Convert.FromBase64String(base64!);
             MainThread.BeginInvokeOnMainThread(() =>
-                ToastAvatar.Source = ImageSource.FromStream(() => new MemoryStream(bytes)));
+                ToastAvatar.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes)));
         }
         catch { }
     }
@@ -1084,9 +1589,9 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private void HideToast()
     {
         _toastCts?.Cancel();
-        if (!_disposed)
+        if (!_disposed && InAppToast.IsVisible)
         {
-            InAppToast.IsVisible = false;
+            _ = UiMotion.HideAsync(InAppToast, UiMotion.Fast);
         }
 
         _toastUsername = null;
@@ -1117,6 +1622,10 @@ public partial class DesktopMainPage : ContentPage, IDisposable
             {
                 return;
             }
+
+            // Чат уже открывается по параметру; не оставляем его в очереди
+            // холодного запуска, иначе он откроется повторно при следующем OnAppearing.
+            AppServices.Get<NotificationService>().ConsumePendingUsername();
 
             if (!_pageVisible)
             {

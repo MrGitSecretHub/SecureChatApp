@@ -3,6 +3,7 @@ using SecureChat.App.Pages;
 using ZXing.Net.Maui.Controls;
 using SecureChat.App.Scheduling;
 using SecureChat.App.Services;
+using SecureChat.App.Views;
 
 namespace SecureChat.App;
 
@@ -18,17 +19,30 @@ public static class MauiProgram
         builder.Services.AddSingleton<StoryService>();
         builder.Services.AddSingleton<LocalizationService>();
         builder.Services.AddSingleton<SessionStore>();
+        builder.Services.AddSingleton<SessionManagementService>();
+        builder.Services.AddSingleton<DevicePairingService>();
         builder.Services.AddSingleton<KeyBackupService>();
+        builder.Services.AddSingleton<HistorySyncService>();
         builder.Services.AddSingleton<NotificationService>();
+        builder.Services.AddSingleton<MessageNotificationActionService>();
         builder.Services.AddSingleton<NotificationRulesService>();
         builder.Services.AddSingleton<SoundService>();
         builder.Services.AddSingleton<AppSession>();
         builder.Services.AddSingleton<WallpaperService>();
         builder.Services.AddSingleton<MediaSaveService>();
+        builder.Services.AddSingleton<ImageClipboardService>();
+        builder.Services.AddSingleton<VoicePlaybackService>();
+        builder.Services.AddSingleton<VoiceMiniPlayer>();
+#if WINDOWS
+        builder.Services.AddSingleton<IVoiceTranscriber, VoiceTranscriberWindows>();
+#elif ANDROID
+        builder.Services.AddSingleton<IVoiceTranscriber, VoiceTranscriberAndroid>();
+#endif
         builder.Services.AddSingleton<ApiClient>();
         builder.Services.AddSingleton<LocalStore>();
         builder.Services.AddSingleton<ChatService>();
         builder.Services.AddSingleton<ChatManager>();
+        builder.Services.AddSingleton<DeviceSyncService>();
         builder.Services.AddSingleton<LinkPreviewService>();
         builder.Services.AddSingleton<SpaceService>();
         builder.Services.AddSingleton<CustomPackService>();
@@ -56,6 +70,9 @@ public static class MauiProgram
         builder.Services.AddTransient<SettingsPage>();
         builder.Services.AddTransient<SettingsHubPage>();
         builder.Services.AddSingleton<UpdateService>();
+        builder.Services.AddSingleton<VaultService>();
+        builder.Services.AddSingleton<CallLogService>();
+        builder.Services.AddSingleton<CallService>();
         builder.Services.AddTransient<SpacesPage>();
         builder.Services.AddTransient<BrowserPage>();
 

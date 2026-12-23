@@ -14,6 +14,13 @@ jobs:
         with:
           dotnet-version: "9.0.x"
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check localization resources
+        run: python tools/check_localization.py
+
       - name: Core tests
         run: dotnet test tests/SecureChat.Core.Tests/SecureChat.Core.Tests.csproj -c Release
 
@@ -56,6 +63,8 @@ jobs:
 
   android-app:
     runs-on: ubuntu-latest
+    env:
+      GIPHY_API_KEY: ${{ secrets.GIPHY_API_KEY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -68,14 +77,18 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Android SDK уже установлен на ubuntu-latest: отдельный
+      # setup-android@v3 падает на пакете tools.
+
       - name: Install MAUI workload
         run: dotnet workload install maui-android
 
-      # Debug-сборка проверяет компиляцию без ключа подписи. Релизные
-      # подписанные APK собирает release.yml по тегу.
       - name: Build Android APK
-        run: dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Debug -p:EnableWindowsTargeting=true
+        run: dotnet build src/SecureChat.App/SecureChat.App.csproj -f net9.0-android -c Debug -p:EnableWindowsTargeting=true -p:GiphyApiKey="$GIPHY_API_KEY"
 
+      # Без ключа подписи из secrets APK подписывается отладочным ключом —
+      # такой файл годится для проверки, но не для обновления установленного
+      # приложения.
       - name: Upload Android APK
         uses: actions/upload-artifact@v4
         with:

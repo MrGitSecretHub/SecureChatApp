@@ -3,7 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:local="clr-namespace:SecureChat.App.Pages"
              x:Class="SecureChat.App.Pages.SettingsPage"
-             Title="{DynamicResource s_settings_title}">
+             Title="{DynamicResource s_settings_title}"
+              BackgroundColor="{DynamicResource PageBackground}">
     <ContentPage.Resources>
         <ResourceDictionary>
             <local:ThemeNameToBackgroundColorConverter x:Key="ThemeToBgConverter" />
@@ -91,6 +92,7 @@
                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
                         <Border WidthRequest="72"
                                 HeightRequest="72"
+                                VerticalOptions="Center"
                                 BackgroundColor="{DynamicResource AccentSoft}">
                             <Border.StrokeShape>
                                 <Ellipse />
@@ -103,13 +105,26 @@
                                    Aspect="AspectFill" />
                         </Border>
 
-                        <VerticalStackLayout Grid.Column="1" Spacing="8" VerticalOptions="Center">
+                        <VerticalStackLayout Grid.Column="1" Spacing="6" VerticalOptions="Center">
                             <Label Text="{DynamicResource s_set_007}" Style="{DynamicResource SectionTitle}" Margin="0" />
                             <Button x:Name="AvatarButton"
                                     Text="{DynamicResource s_set_031}"
                                     Style="{DynamicResource SecondaryButton}"
+                                    FontSize="12"
+                                    HeightRequest="36"
+                                    MinimumHeightRequest="36"
+                                    Padding="12,4"
                                     HorizontalOptions="Start"
                                     Clicked="OnAvatarClicked" />
+                            <Button x:Name="AvatarHistoryButton"
+                                    Text="{DynamicResource s_avatar_history_title}"
+                                    Style="{DynamicResource GhostButton}"
+                                    FontSize="12"
+                                    HeightRequest="32"
+                                    MinimumHeightRequest="32"
+                                    Padding="10,2"
+                                    HorizontalOptions="Start"
+                                    Clicked="OnAvatarHistoryClicked" />
                         </VerticalStackLayout>
                     </Grid>
 
@@ -118,7 +133,30 @@
                         <Label Text="{DynamicResource s_set_103}" Style="{DynamicResource SectionTitle}" Margin="0" />
                         <Entry x:Name="NicknameEntry"
                                Placeholder="{DynamicResource s_set_058}"
-                               TextChanged="OnNicknameChanged" />
+                               MaxLength="64" />
+                    </VerticalStackLayout>
+
+                    <!-- Публичный уникальный тег @username -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="{DynamicResource profile_tag_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                            <Label Text="@"
+                                   FontSize="18"
+                                   FontAttributes="Bold"
+                                   TextColor="{DynamicResource Accent}"
+                                   VerticalOptions="Center" />
+                            <Entry Grid.Column="1"
+                                   x:Name="TagEntry"
+                                   Placeholder="username"
+                                   MaxLength="33"
+                                   IsSpellCheckEnabled="False"
+                                   ReturnType="Done"
+                                   Completed="OnSaveProfileClicked"
+                                   Keyboard="Plain" />
+                        </Grid>
+                        <Label Text="{DynamicResource profile_tag_hint}"
+                               Style="{DynamicResource Caption}"
+                               LineBreakMode="WordWrap" />
                     </VerticalStackLayout>
 
                     <!-- Био -->
@@ -128,16 +166,12 @@
                                 Placeholder="{DynamicResource s_set_068}"
                                 PlaceholderColor="{DynamicResource TextMuted}"
                                 HeightRequest="90"
-                                AutoSize="TextChanges"
-                                TextChanged="OnBioChanged" />
+                                AutoSize="TextChanges" />
                     </VerticalStackLayout>
 
                     <!-- Статус -->
                     <VerticalStackLayout Spacing="4">
                         <Label Text="{DynamicResource s_set_161}" Style="{DynamicResource SectionTitle}" Margin="0" />
-                        <Picker x:Name="StatusPicker"
-                                SelectedIndexChanged="OnStatusChanged"
-                                TextColor="{DynamicResource TextPrimary}" />
                         <Entry x:Name="StatusTextEntry"
                                Placeholder="{DynamicResource profile_status_placeholder}"
                                MaxLength="100" />
@@ -159,7 +193,7 @@
                     <!-- Аккаунт -->
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Spacing="3">
-                            <Label Text="{DynamicResource s_set_052}" Style="{DynamicResource Caption}" />
+                            <Label Text="{DynamicResource profile_login_label}" Style="{DynamicResource Caption}" />
                             <Label x:Name="UsernameLabel" FontSize="15" FontAttributes="Bold" />
                         </VerticalStackLayout>
                         <VerticalStackLayout Grid.Column="1" Spacing="3" VerticalOptions="Center">
@@ -196,7 +230,7 @@
                                    TextColor="{DynamicResource TextPrimary}"
                                    Keyboard="Url"
                                    TextChanged="OnTcpTunnelChanged" />
-                            <Entry x:Name="TcpPortEntry"
+                            <Entry x:Name="TcpPortEntry" Grid.Column="1"
                                    Placeholder="{DynamicResource s_set_181}"
                                    TextColor="{DynamicResource TextPrimary}"
                                    Keyboard="Numeric"
@@ -236,7 +270,7 @@
                             <Label Text="{DynamicResource s_set_126}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button x:Name="ShowFingerprintButton"
+                        <Button x:Name="ShowFingerprintButton" Grid.Column="1"
                                 Text="{DynamicResource s_set_118}"
                                 Style="{DynamicResource SecondaryButton}"
                                 Clicked="OnShowFingerprintClicked" />
@@ -249,7 +283,7 @@
                             <Label Text="{DynamicResource s_set_155}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="HideOnlineSwitch"
+                        <Switch x:Name="HideOnlineSwitch" Grid.Column="1"
                                 Toggled="OnHideOnlineToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -262,7 +296,7 @@
                             <Label Text="{DynamicResource s_set_156}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="HideReadSwitch"
+                        <Switch x:Name="HideReadSwitch" Grid.Column="1"
                                 Toggled="OnHideReadToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -275,7 +309,7 @@
                             <Label Text="{DynamicResource s_set_154}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="TypingSwitch"
+                        <Switch x:Name="TypingSwitch" Grid.Column="1"
                                 Toggled="OnTypingToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -288,7 +322,7 @@
                             <Label Text="{DynamicResource s_set_033}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="PreviewSwitch"
+                        <Switch x:Name="PreviewSwitch" Grid.Column="1"
                                 Toggled="OnPreviewToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -301,7 +335,7 @@
                             <Label Text="{DynamicResource s_set_067}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="SoundsSwitch"
+                        <Switch x:Name="SoundsSwitch" Grid.Column="1"
                                 Toggled="OnSoundsToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -314,7 +348,7 @@
                             <Label Text="{DynamicResource s_set_146}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button x:Name="RingtoneButton"
+                        <Button x:Name="RingtoneButton" Grid.Column="1"
                                 Text="{DynamicResource s_set_145}"
                                 Style="{DynamicResource SecondaryButton}"
                                 MinimumWidthRequest="150"
@@ -329,7 +363,7 @@
                             <Label Text="{DynamicResource s_set_158}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="ContactsOnlySwitch"
+                        <Switch x:Name="ContactsOnlySwitch" Grid.Column="1"
                                 Toggled="OnContactsOnlyToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -342,23 +376,100 @@
                             <Label x:Name="LinkPreviewHintLabel"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="LinkPreviewSwitch"
+                        <Switch x:Name="LinkPreviewSwitch" Grid.Column="1"
                                 Toggled="OnLinkPreviewToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
                     </Grid>
 
+                    <!-- Расписание «Не беспокоить» -->
+                    <VerticalStackLayout Spacing="8">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <VerticalStackLayout Spacing="2">
+                                <Label Text="{DynamicResource dnd_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                                <Label Text="{DynamicResource dnd_hint}" Style="{DynamicResource Caption}" />
+                            </VerticalStackLayout>
+                            <Switch x:Name="DndEnabledSwitch" Grid.Column="1"
+                                    Toggled="OnDndEnabledToggled"
+                                    HorizontalOptions="End"
+                                    VerticalOptions="Center" />
+                        </Grid>
+                        <VerticalStackLayout x:Name="DndOptionsPanel"
+                                             IsVisible="False"
+                                             Spacing="8"
+                                             Margin="0,2,0,4">
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{DynamicResource dnd_start}" Style="{DynamicResource Caption}" />
+                                    <TimePicker x:Name="DndStartPicker"
+                                                Format="HH:mm"
+                                                PropertyChanged="OnDndTimeChanged" />
+                                </VerticalStackLayout>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2">
+                                    <Label Text="{DynamicResource dnd_end}" Style="{DynamicResource Caption}" />
+                                    <TimePicker x:Name="DndEndPicker"
+                                                Format="HH:mm"
+                                                PropertyChanged="OnDndTimeChanged" />
+                                </VerticalStackLayout>
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{DynamicResource dnd_allow_priority}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                                    <Label Text="{DynamicResource dnd_allow_priority_hint}" Style="{DynamicResource Caption}" />
+                                </VerticalStackLayout>
+                                <Switch x:Name="DndAllowPrioritySwitch" Grid.Column="1"
+                                        Toggled="OnDndOptionToggled"
+                                        HorizontalOptions="End"
+                                        VerticalOptions="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                <VerticalStackLayout Spacing="2">
+                                    <Label Text="{DynamicResource dnd_auto_reply}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                                    <Label Text="{DynamicResource dnd_auto_reply_hint}" Style="{DynamicResource Caption}" />
+                                </VerticalStackLayout>
+                                <Switch x:Name="DndAutoReplySwitch" Grid.Column="1"
+                                        Toggled="OnDndOptionToggled"
+                                        HorizontalOptions="End"
+                                        VerticalOptions="Center" />
+                            </Grid>
+                            <Entry x:Name="DndAutoReplyEntry"
+                                   Placeholder="{DynamicResource dnd_auto_reply_placeholder}"
+                                   MaxLength="500"
+                                   Unfocused="OnDndAutoReplyUnfocused" />
+                        </VerticalStackLayout>
+                    </VerticalStackLayout>
+
                     <!-- Код-пароль приложения -->
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Spacing="2">
                             <Label Text="{DynamicResource s_set_062}" Style="{DynamicResource SectionTitle}" Margin="0" />
-                            <Label Text="{DynamicResource s_set_044}"
+                            <Label x:Name="PinStatusLabel"
+                                   Text="{DynamicResource s_set_044}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button x:Name="ChangePasswordButton"
+                        <Button x:Name="ChangePasswordButton" Grid.Column="1"
                                 Text="{DynamicResource s_set_060}"
                                 Style="{DynamicResource SecondaryButton}"
                                 Clicked="OnChangePasswordClicked" />
+                    </Grid>
+
+                    <Button x:Name="VaultButton"
+                            Text="{DynamicResource vault_open_button}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnVaultClicked" />
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <VerticalStackLayout Spacing="2">
+                            <Label Text="{DynamicResource call_ringtone_title}"
+                                   Style="{DynamicResource SectionTitle}"
+                                   Margin="0" />
+                            <Label Text="{DynamicResource call_ringtone_hint}"
+                                   Style="{DynamicResource Caption}" />
+                        </VerticalStackLayout>
+                        <Button x:Name="CallRingtoneButton" Grid.Column="1"
+                                Text="{DynamicResource call_ringtone_classic}"
+                                Style="{DynamicResource SecondaryButton}"
+                                Clicked="OnCallRingtoneClicked" />
                     </Grid>
 
                     <!-- Заблокированные пользователи -->
@@ -444,14 +555,77 @@
                             <x:String>Зеркало за рубежом</x:String>
                         </Picker.Items>
                     </Picker>
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="{DynamicResource s_version_client}"
+                               Style="{DynamicResource Caption}"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="VersionClientLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <Label Grid.Column="0"
+                               Text="{DynamicResource s_settings_server}"
+                               Style="{DynamicResource Caption}"
+                               VerticalOptions="Center" />
+                        <Label Grid.Column="1"
+                               x:Name="VersionServerLabel"
+                               FontSize="13"
+                               FontAttributes="Bold"
+                               TextColor="{DynamicResource TextPrimary}"
+                               VerticalOptions="Center" />
+                    </Grid>
+                    <Border BackgroundColor="{DynamicResource SurfaceAlt}"
+                            StrokeThickness="0"
+                            Padding="10,8">
+                        <Border.StrokeShape>
+                            <RoundRectangle CornerRadius="10" />
+                        </Border.StrokeShape>
+                        <Label x:Name="VersionStatusLabel"
+                               FontSize="12"
+                               TextColor="{DynamicResource TextMuted}"
+                               LineBreakMode="WordWrap" />
+                    </Border>
+
                     <Button Text="{DynamicResource s_set_125}"
                             Style="{DynamicResource SecondaryButton}"
                             HorizontalOptions="Start"
                             Clicked="OnCheckServerClicked" />
-                    <Button Text="{DynamicResource update_check}"
+                    <Button x:Name="CheckUpdateButton"
+                            Text="{DynamicResource update_check}"
+                            ImageSource="icon_reload_light.png"
+                            ContentLayout="Left,6"
                             Style="{DynamicResource SecondaryButton}"
                             HorizontalOptions="Start"
                             Clicked="OnCheckUpdateClicked" />
+                </VerticalStackLayout>
+            </Border>
+
+            <!-- СИНХРОНИЗАЦИЯ ИСТОРИИ -->
+            <Border x:Name="SectionSync" Style="{DynamicResource Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="{DynamicResource s_sync_title}" Style="{DynamicResource H2}" />
+                    <Label Text="{DynamicResource s_sync_hint}" Style="{DynamicResource Caption}" />
+                    <Label x:Name="SyncStatusLabel"
+                           Text="{DynamicResource s_sync_none}"
+                           Style="{DynamicResource Caption}" />
+                    <Button x:Name="SyncUploadButton"
+                            Text="{DynamicResource s_sync_upload}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnSyncUploadClicked" />
+                    <Button x:Name="SyncDownloadButton"
+                            Text="{DynamicResource s_sync_download}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnSyncDownloadClicked" />
+                    <Button x:Name="SyncDeleteButton"
+                            Text="{DynamicResource s_sync_delete}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnSyncDeleteClicked" />
                 </VerticalStackLayout>
             </Border>
 
@@ -471,6 +645,9 @@
                     <Button Text="{DynamicResource s_crash_log_clear}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnClearCrashLogClicked" />
+                    <Button Text="{DynamicResource s_security_log_view}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnViewSecurityLogClicked" />
                 </VerticalStackLayout>
             </Border>
 
@@ -483,6 +660,15 @@
                     <Button Text="{DynamicResource s_set_153}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnChangeAccountPasswordClicked" />
+                    <Button Text="{DynamicResource s_recovery_download_saved}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnDownloadRecoveryCodeClicked" />
+                    <Button Text="{DynamicResource s_recovery_regenerate}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnRegenerateRecoveryCodeClicked" />
+                    <Button Text="{DynamicResource sessions_title}"
+                            Style="{DynamicResource SecondaryButton}"
+                            Clicked="OnSessionsClicked" />
                     <Button Text="{DynamicResource s_auth_revoke_all}"
                             Style="{DynamicResource SecondaryButton}"
                             Clicked="OnRevokeAllClicked" />
@@ -520,7 +706,6 @@
                         <!-- Скрытый Picker оставлен для совместимости кода инициализации -->
                         <Picker x:Name="ThemePicker"
                                 IsVisible="False"
-                                SelectedIndexChanged="OnThemeChanged"
                                 TextColor="{DynamicResource TextPrimary}" />
                     </VerticalStackLayout>
 
@@ -546,8 +731,6 @@
                                 TextColor="{DynamicResource TextPrimary}" />
                     </VerticalStackLayout>
 
-                    <Label Text="{DynamicResource s_settings_theme}" Style="{DynamicResource SectionTitle}" Margin="0,10,0,0" />
-
                     <!-- Цвет вашего имени -->
                     <VerticalStackLayout Spacing="6">
                         <Label Text="{DynamicResource s_set_175}" Style="{DynamicResource SectionTitle}" Margin="0" />
@@ -563,7 +746,7 @@
                             <Label Text="{DynamicResource s_set_093}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="AutoNightSwitch"
+                        <Switch x:Name="AutoNightSwitch" Grid.Column="1"
                                 Toggled="OnAutoNightToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -613,7 +796,7 @@
                             <Label Text="{DynamicResource s_set_119}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="AvatarsSwitch"
+                        <Switch x:Name="AvatarsSwitch" Grid.Column="1"
                                 Toggled="OnAvatarsToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -626,7 +809,7 @@
                             <Label Text="{DynamicResource s_set_120}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="TimestampsSwitch"
+                        <Switch x:Name="TimestampsSwitch" Grid.Column="1"
                                 Toggled="OnTimestampsToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -639,7 +822,7 @@
                             <Label Text="{DynamicResource s_set_015}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="CompactSidebarSwitch"
+                        <Switch x:Name="CompactSidebarSwitch" Grid.Column="1"
                                 Toggled="OnCompactSidebarToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -691,9 +874,11 @@
                         <Grid BackgroundColor="{DynamicResource SurfaceAlt}">
                             <Image x:Name="WallpaperPreviewImage"
                                    Aspect="AspectFill" />
-                            <Label x:Name="WallpaperEmptyLabel"
-                                   Text="🖼"
-                                   FontSize="30"
+                            <Image x:Name="WallpaperEmptyLabel"
+                                   Source="icon_image_light.png"
+                                   WidthRequest="36"
+                                   HeightRequest="36"
+                                   Opacity="0.8"
                                    HorizontalOptions="Center"
                                    VerticalOptions="Center" />
                         </Grid>
@@ -719,7 +904,7 @@
                             <Label Text="{DynamicResource s_set_122}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="WallpaperDimSwitch"
+                        <Switch x:Name="WallpaperDimSwitch" Grid.Column="1"
                                 Toggled="OnWallpaperDimToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -736,24 +921,45 @@
 
                     <Label Text="{DynamicResource s_set_075}" Style="{DynamicResource H2}" />
 
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                        <VerticalStackLayout Grid.Column="0" Spacing="2">
+                    <Grid ColumnDefinitions="*,Auto"
+                          RowDefinitions="Auto,Auto"
+                          ColumnSpacing="12"
+                          RowSpacing="4">
+                        <VerticalStackLayout Grid.Column="0" Grid.Row="0" Spacing="2">
                             <Label Text="{DynamicResource s_set_043}" Style="{DynamicResource SectionTitle}" Margin="0" />
                             <Label x:Name="MediaCacheLabel"
                                    Text="{DynamicResource s_set_162}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Button Grid.Column="1"
+                        <Button Grid.Column="1" Grid.Row="0"
                                 x:Name="ClearMediaCacheButton"
                                 Text="{DynamicResource s_set_100}"
                                 Style="{DynamicResource SecondaryButton}"
                                 VerticalOptions="Center"
                                 Clicked="OnClearMediaCacheClicked" />
-                    <Button x:Name="OpenMediaManagerButton"
-                            Text="{DynamicResource s_media_manager_title}"
-                            Style="{DynamicResource SecondaryButton}"
-                            Clicked="OnOpenMediaManagerClicked" />
+                        <Button Grid.Row="1" Grid.ColumnSpan="2"
+                                x:Name="OpenMediaManagerButton"
+                                Text="{DynamicResource s_media_manager_title}"
+                                Style="{DynamicResource SecondaryButton}"
+                                Clicked="OnOpenMediaManagerClicked" />
                     </Grid>
+
+                    <!-- GIPHY: бесплатные наборы GIF и стикеров -->
+                    <VerticalStackLayout Spacing="4">
+                        <Label Text="{DynamicResource s_giphy_title}" Style="{DynamicResource SectionTitle}" Margin="0" />
+                        <Label Text="{DynamicResource s_giphy_hint}" Style="{DynamicResource Caption}" />
+                        <Entry x:Name="GiphyKeyEntry"
+                               Placeholder="{DynamicResource s_giphy_placeholder}"
+                               IsSpellCheckEnabled="False" />
+                        <HorizontalStackLayout Spacing="8">
+                            <Button Text="{DynamicResource s_giphy_save}"
+                                    Style="{DynamicResource SecondaryButton}"
+                                    Clicked="OnGiphyKeySaveClicked" />
+                            <Label x:Name="GiphyKeyStatusLabel"
+                                   Style="{DynamicResource Caption}"
+                                   VerticalOptions="Center" />
+                        </HorizontalStackLayout>
+                    </VerticalStackLayout>
 
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <VerticalStackLayout Grid.Column="0" Spacing="2">
@@ -774,7 +980,7 @@
                             <Label Text="{DynamicResource s_perf_low_res_hint}"
                                    Style="{DynamicResource Caption}" />
                         </VerticalStackLayout>
-                        <Switch x:Name="LowResourceSwitch"
+                        <Switch x:Name="LowResourceSwitch" Grid.Column="1"
                                 Toggled="OnLowResourceToggled"
                                 HorizontalOptions="End"
                                 VerticalOptions="Center" />
@@ -784,12 +990,12 @@
             </Border>
 
             <!-- ПЕРЕВОДЧИК -->
-            <Border Style="{DynamicResource Card}">
+            <Border x:Name="SectionTranslator" Style="{DynamicResource Card}">
                 <VerticalStackLayout Spacing="10">
                     <Label Text="{DynamicResource translate_settings_title}" Style="{DynamicResource H2}" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <Label Text="{DynamicResource translate_auto}" VerticalOptions="Center" />
-                        <Switch x:Name="TranslateAutoSwitch"
+                        <Switch x:Name="TranslateAutoSwitch" Grid.Column="1"
                                 Toggled="OnTranslateAutoToggled"
                                 HorizontalOptions="End" />
                     </Grid>
@@ -802,7 +1008,7 @@
                             Clicked="OnNeverTranslateClicked" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <Label Text="{DynamicResource translate_show_original}" VerticalOptions="Center" />
-                        <Switch x:Name="TranslateShowOriginalSwitch"
+                        <Switch x:Name="TranslateShowOriginalSwitch" Grid.Column="1"
                                 Toggled="OnTranslateShowOriginalToggled"
                                 HorizontalOptions="End" />
                     </Grid>

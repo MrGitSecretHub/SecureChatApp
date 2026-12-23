@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Services;
+
+public sealed record ServerHealthInfo(string? Version, string? MinClientVersion);
 
 public sealed class ApiException : Exception
 {
@@ -55,55 +58,21 @@ public sealed class ApiException : Exception
         previous.Dispose();
     }
 
-    public async Task RequestEmailCodeAsync(
-        string serverUrl,
-        string email,
-        string purpose,
-        CancellationToken cancellationToken = default)
-    {
-        using var response = await _http.PostAsJsonAsync(
-            BuildUri(serverUrl, "api/auth/email/request"),
-            new EmailCodeRequest { Email = email, Purpose = purpose },
-            cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
-    }
-
-    public async Task ResetPasswordAsync(
-        string serverUrl,
-        string email,
-        string code,
-        string newPassword,
-        CancellationToken cancellationToken = default)
-    {
-        using var response = await _http.PostAsJsonAsync(
-            BuildUri(serverUrl, "api/auth/reset"),
-            new ResetPasswordRequest
-            {
-                Email = email,
-                Code = code,
-                NewAuthSecret = Core.Crypto.AuthSecret.Derive(newPassword, email)
-            },
-            cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
-    }
-
     public async Task<AuthResponse> RegisterAsync(
         string serverUrl,
         string username,
-        string? email,
         string password,
         Core.Crypto.IdentityKeys identity,
-        string? emailCode = null,
+        DeviceInfoDto? device = null,
         CancellationToken cancellationToken = default)
     {
         var request = new RegisterRequest
         {
             Username = username,
-            Email = email,
-            EmailCode = emailCode,
             AuthSecret = Core.Crypto.AuthSecret.Derive(password, username),
             EncryptionPublicKey = identity.EncryptionPublicKey,
-            SigningPublicKey = identity.SigningPublicKey
+            SigningPublicKey = identity.SigningPublicKey,
+            Device = device
         };
 
         using var response = await _http.PostAsJsonAsync(
@@ -118,14 +87,14 @@ public sealed class ApiException : Exception
         string serverUrl,
         string username,
         string password,
-        string? emailCode = null,
+        DeviceInfoDto? device = null,
         CancellationToken cancellationToken = default)
     {
         var request = new LoginRequest
         {
             Username = username,
             AuthSecret = Core.Crypto.AuthSecret.Derive(password, username),
-            EmailCode = emailCode
+            Device = device
         };
 
         using var response = await _http.PostAsJsonAsync(
@@ -136,7 +105,55 @@ public sealed class ApiException : Exception
         return await ReadAsync<AuthResponse>(response, cancellationToken);
     }
 
-    public async Task ChangePasswordAsync(
+    /// <summary>Сброс пароля по сид-коду.</summary>
+    public async Task<string> RecoverAsync(
+        string serverUrl,
+        string username,
+        string recoveryCode,
+        string newPassword,
+        CancellationToken cancellationToken = default)
+    {
+        var request = new RecoverRequest
+        {
+            Username = username,
+            RecoveryCode = recoveryCode,
+            NewAuthSecret = Core.Crypto.AuthSecret.Derive(newPassword, username)
+        };
+
+        using var response = await _http.PostAsJsonAsync(
+            BuildUri(serverUrl, "api/auth/recover"),
+            request,
+            cancellationToken);
+        var result = await ReadAsync<RecoverResponse>(response, cancellationToken);
+        return result.RecoveryCode;
+    }
+
+    /// <summary>Перевыпуск резервного кода для действующей сессии.</summary>
+    public async Task<string> RegenerateRecoveryAsync(
+        string serverUrl,
+        string token,
+        string username,
+        string currentPassword,
+        CancellationToken cancellationToken = default)
+    {
+        var request = new RegenerateRecoveryRequest
+        {
+            CurrentAuthSecret = Core.Crypto.AuthSecret.Derive(currentPassword, username)
+        };
+
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post,
+            BuildUri(serverUrl, "api/auth/recovery/regenerate"));
+        message.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        message.Content = JsonContent.Create(request);
+
+        using var response = await _http.SendAsync(message, cancellationToken);
+        var result = await ReadAsync<RegenerateRecoveryResponse>(response, cancellationToken);
+        return result.RecoveryCode;
+    }
+
+    public async Task<ChangePasswordResponse> ChangePasswordAsync(
         string serverUrl,
         string token,
         string username,
@@ -160,7 +177,7 @@ public sealed class ApiException : Exception
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
 
         using var response = await _http.SendAsync(message, cancellationToken);
-        await EnsureSuccessAsync(response, cancellationToken);
+        return await ReadAsync<ChangePasswordResponse>(response, cancellationToken);
     }
 
     /// <summary>Выход со всех устройств: сервер увеличивает версию сессии.</summary>
@@ -220,6 +237,43 @@ public sealed class ApiException : Exception
         return await ReadAsync<UserProfileDto>(response, cancellationToken);
     }
 
+    /// <summary>Временные credentials для собственного STUN/TURN сервера.</summary>
+    public async Task<TurnCredentialsDto?> GetTurnCredentialsAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, "api/turn/credentials"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+        {
+            return null;
+        }
+
+        return await ReadAsync<TurnCredentialsDto>(response, cancellationToken);
+    }
+
+    public async Task<SpaceInviteDto?> GetSpaceInviteInfoAsync(
+        string serverUrl,
+        string inviteToken,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, $"api/invites/{Uri.EscapeDataString(inviteToken)}"));
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        return await ReadAsync<SpaceInviteDto>(response, cancellationToken);
+    }
+
     public async Task<UserProfileDto> GetMeAsync(
         string serverUrl,
         string token,
@@ -246,11 +300,13 @@ public sealed class ApiException : Exception
         string coverBase64 = "",
         string statusText = "",
         long statusExpiresAtUnixMs = 0,
+        string? tag = null,
         CancellationToken cancellationToken = default)
     {
         var request = new UpdateProfileRequest
         {
             Nickname = nickname,
+            Tag = tag,
             Bio = bio,
             AvatarBase64 = avatarBase64,
             StatusMessage = statusMessage,
@@ -364,6 +420,47 @@ public sealed class ApiException : Exception
         return await ReadAsync<IReadOnlyList<string>>(response, cancellationToken);
     }
 
+    /// <summary>История аватаров с датами (новые сначала); для старых серверов — fallback без дат.</summary>
+    public async Task<IReadOnlyList<AvatarHistoryEntryDto>> GetAvatarHistoryEntriesAsync(
+        string serverUrl,
+        string token,
+        string username,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, $"api/users/{Uri.EscapeDataString(username)}/avatar-history"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            var legacy = await GetAvatarHistoryAsync(serverUrl, token, username, cancellationToken);
+            return legacy
+                .Where(item => !string.IsNullOrWhiteSpace(item))
+                .Select(item => new AvatarHistoryEntryDto { Base64 = item })
+                .ToList();
+        }
+
+        return await ReadAsync<IReadOnlyList<AvatarHistoryEntryDto>>(response, cancellationToken);
+    }
+
+    /// <summary>Удаляет запись из истории аватаров текущего пользователя.</summary>
+    public async Task DeleteAvatarHistoryEntryAsync(
+        string serverUrl,
+        string token,
+        string entryId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BuildUri(serverUrl, $"api/users/me/avatar-history/{Uri.EscapeDataString(entryId)}"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<StoryDto>> GetStoriesAsync(
         string serverUrl,
         string token,
@@ -394,6 +491,41 @@ public sealed class ApiException : Exception
             ? time
             : null;
     }
+
+    public async Task<ServerHealthInfo?> GetServerHealthAsync(
+        string serverUrl,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            using var response = await _http.GetAsync(
+                BuildUri(serverUrl, "api/health"),
+                cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+
+            using var document = JsonDocument.Parse(
+                await response.Content.ReadAsStringAsync(cancellationToken));
+            var root = document.RootElement;
+            return new ServerHealthInfo(
+                ReadHealthString(root, "version"),
+                ReadHealthString(root, "minClientVersion"));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ReadHealthString(JsonElement root, string name) =>
+        root.ValueKind == JsonValueKind.Object &&
+        root.TryGetProperty(name, out var value) &&
+        value.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString()!.Trim()
+            : null;
 
     public async Task UploadMediaAsync(
         string serverUrl,
@@ -426,11 +558,97 @@ public sealed class ApiException : Exception
         request.Content.Headers.ContentType =
             new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
 
+        CrashLog.Step($"media:POST {request.RequestUri}");
         using var response = await _http.SendAsync(
             request,
             HttpCompletionOption.ResponseHeadersRead,
             cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            CrashLog.Step(
+                $"media:response {(int)response.StatusCode} " +
+                body[..Math.Min(body.Length, 300)]);
+            if (response.StatusCode == HttpStatusCode.NotFound &&
+                body.Contains("Not Found", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ApiException(
+                    response.StatusCode,
+                    Loc.T("rs_143",
+                        "Сервер работает старой версии. Обновите SecureChat.Server и проверьте адрес сервера."));
+            }
+        }
         await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    /// <summary>
+    /// Докачиваемая загрузка шифротекста. Возвращает false, если сервер — старый
+    /// и не поддерживает чанки: тогда вызывающий делает обычный POST.
+    /// </summary>
+    public async Task<bool> UploadMediaChunkedAsync(
+        string serverUrl,
+        string token,
+        string mediaId,
+        string recipientId,
+        byte[] ciphertext,
+        string sha256Hex,
+        IProgress<long>? progress,
+        CancellationToken cancellationToken,
+        string? spaceId = null)
+    {
+        const int chunkSize = 1024 * 1024;
+        var totalChunks = (ciphertext.Length + chunkSize - 1) / chunkSize;
+
+        using var initRequest = new HttpRequestMessage(
+            HttpMethod.Post, BuildUri(serverUrl, $"api/media/{mediaId}/upload-init"));
+        Authorize(initRequest, token);
+        initRequest.Content = JsonContent.Create(new
+        {
+            size = ciphertext.Length,
+            totalChunks,
+            hash = sha256Hex,
+            recipientId = spaceId is null ? recipientId : null,
+            spaceId
+        });
+        using var initResponse = await _http.SendAsync(initRequest, cancellationToken);
+        if (initResponse.StatusCode == HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+        await EnsureSuccessAsync(initResponse, cancellationToken);
+
+        using var initJson = JsonDocument.Parse(
+            await initResponse.Content.ReadAsStringAsync(cancellationToken));
+        var confirmed = new HashSet<int>(
+            initJson.RootElement.GetProperty("received").EnumerateArray()
+                .Select(item => item.GetInt32()));
+        progress?.Report(Math.Min(confirmed.Count * chunkSize, ciphertext.Length));
+
+        for (var i = 0; i < totalChunks; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (confirmed.Contains(i)) continue;
+
+            var offset = i * chunkSize;
+            var length = Math.Min(chunkSize, ciphertext.Length - offset);
+            using var chunkRequest = new HttpRequestMessage(
+                HttpMethod.Put, BuildUri(serverUrl, $"api/media/{mediaId}/chunks/{i}"));
+            Authorize(chunkRequest, token);
+            chunkRequest.Content = new ByteArrayContent(ciphertext, offset, length);
+            chunkRequest.Content.Headers.ContentType =
+                new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            using var chunkResponse = await _http.SendAsync(chunkRequest, cancellationToken);
+            await EnsureSuccessAsync(chunkResponse, cancellationToken);
+            progress?.Report(Math.Min(offset + length, ciphertext.Length));
+        }
+
+        using var completeRequest = new HttpRequestMessage(
+            HttpMethod.Post, BuildUri(serverUrl, $"api/media/{mediaId}/upload-complete"));
+        Authorize(completeRequest, token);
+        using var completeResponse = await _http.SendAsync(completeRequest, cancellationToken);
+        await EnsureSuccessAsync(completeResponse, cancellationToken);
+        progress?.Report(ciphertext.Length);
+        return true;
     }
 
     /// <summary>Поток, сообщающий о количестве переданных байт.</summary>
@@ -509,13 +727,52 @@ public sealed class ApiException : Exception
         }
 
         // Читаем поток частями, чтобы показывать прогресс и не держать
-        // в памяти две копии файла.
+        // в памяти лишние копии файла (на Android большие видео иначе дают OOM).
         var total = response.Content.Headers.ContentLength ?? 0;
+        CrashLog.Step($"media:GET total={total}");
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        using var output = new MemoryStream();
         var buffer = new byte[128 * 1024];
         long downloaded = 0;
 
+        if (total is > 0 and <= MediaLimits.MaxBytes)
+        {
+            var result = new byte[(int)total];
+            var offset = 0;
+            while (offset < result.Length)
+            {
+                var count = await stream.ReadAsync(
+                    buffer.AsMemory(0, Math.Min(buffer.Length, result.Length - offset)),
+                    cancellationToken);
+                if (count <= 0)
+                {
+                    break;
+                }
+
+                Buffer.BlockCopy(buffer, 0, result, offset, count);
+                offset += count;
+                downloaded += count;
+                progress?.Report(downloaded);
+            }
+
+            if (offset < result.Length)
+            {
+                CrashLog.Step($"media:GET short read={offset} declared={total}");
+                var shortened = new byte[offset];
+                Buffer.BlockCopy(result, 0, shortened, 0, offset);
+                return shortened;
+            }
+
+            // Сервер не должен присылать больше заявленного Content-Length.
+            if (await stream.ReadAsync(buffer.AsMemory(0, 1), cancellationToken) > 0)
+            {
+                throw new ApiException(response.StatusCode, "Некорректный размер вложения.");
+            }
+
+            CrashLog.Step($"media:GET done={downloaded} declared={total}");
+            return result;
+        }
+
+        using var output = new MemoryStream(1024 * 1024);
         while (true)
         {
             var count = await stream.ReadAsync(buffer, cancellationToken);
@@ -534,8 +791,435 @@ public sealed class ApiException : Exception
             progress?.Report(downloaded);
         }
 
-        return output.ToArray();
+        var bytes = output.GetBuffer();
+        return downloaded == bytes.Length
+            ? bytes
+            : bytes.AsSpan(0, (int)downloaded).ToArray();
     }
+
+    /// <summary>Удаляет вложение на сервере (в том числе для view-once).</summary>
+    public async Task DeleteMediaAsync(
+        string serverUrl,
+        string token,
+        string mediaId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, BuildUri(serverUrl, $"api/media/{Uri.EscapeDataString(mediaId)}"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (!response.IsSuccessStatusCode && response.StatusCode != HttpStatusCode.NotFound)
+        {
+            await EnsureSuccessAsync(response, cancellationToken);
+        }
+    }
+
+    // ================================================================
+    // РЕЗЕРВНАЯ КОПИЯ КЛЮЧЕЙ (МУЛЬТИУСТРОЙСТВА)
+    // ================================================================
+
+    /// <summary>Скачивает зашифрованный бэкап Identity; null — бэкапа нет.</summary>
+    public async Task<byte[]?> DownloadIdentityBackupAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/identity"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NoContent) return null;
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    /// <summary>Сохраняет зашифрованный бэкап Identity на сервере.</summary>
+    public async Task UploadIdentityBackupAsync(
+        string serverUrl,
+        string token,
+        byte[] backup,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildUri(serverUrl, "api/users/me/identity"));
+        Authorize(request, token);
+        request.Content = new ByteArrayContent(backup);
+        request.Content.Headers.ContentType =
+            new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", AppServices.Get<AppSession>().Fingerprint);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    // ================================================================
+    // РЕЗЕРВНАЯ КОПИЯ ИСТОРИИ
+    // ================================================================
+
+    /// <summary>Сведения о резервной копии истории на сервере.</summary>
+    public async Task<HistoryBackupInfo> GetHistoryInfoAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/history/info"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<HistoryBackupInfo>(response, cancellationToken);
+    }
+
+    /// <summary>Скачивает зашифрованный архив истории; null — копии нет.</summary>
+    public async Task<byte[]?> DownloadHistoryAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/history"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            return null;
+        }
+
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    /// <summary>Загружает зашифрованный архив истории на сервер.</summary>
+    public async Task<HistoryBackupInfo> UploadHistoryAsync(
+        string serverUrl,
+        string token,
+        byte[] archive,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildUri(serverUrl, "api/users/me/history"));
+        Authorize(request, token);
+        request.Content = new ByteArrayContent(archive);
+        request.Content.Headers.ContentType =
+            new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", AppServices.Get<AppSession>().Fingerprint);
+
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<HistoryBackupInfo>(response, cancellationToken);
+    }
+
+    public async Task DeleteHistoryAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, BuildUri(serverUrl, "api/users/me/history"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    // ================================================================
+    // СИНХРОНИЗАЦИЯ УСТРОЙСТВ
+    // ================================================================
+
+    /// <summary>События журнала синхронизации после указанного номера (по возрастанию Seq).</summary>
+    public async Task<SyncEventsResponse> GetSyncEventsAsync(
+        string serverUrl,
+        string token,
+        long afterSeq,
+        int limit = 200,
+        CancellationToken cancellationToken = default)
+    {
+        var seq = afterSeq < 0 ? 0 : afterSeq;
+        if (limit <= 0) limit = 200;
+        var relative =
+            $"api/sync/events?afterSeq={seq.ToString(CultureInfo.InvariantCulture)}" +
+            $"&limit={limit.ToString(CultureInfo.InvariantCulture)}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, BuildUri(serverUrl, relative));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<SyncEventsResponse>(response, cancellationToken);
+    }
+
+    /// <summary>Зашифрованные локальные метаданные контактов; null — ещё не загружались.</summary>
+    public async Task<ContactMetaRecord?> GetContactMetaAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/contact-meta"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+        return await ReadAsync<ContactMetaRecord>(response, cancellationToken);
+    }
+
+    /// <summary>Сохраняет зашифрованные метаданные контактов текущего аккаунта.</summary>
+    public async Task<ContactMetaRecord> PutContactMetaAsync(
+        string serverUrl,
+        string token,
+        string payload,
+        string identityFingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildUri(serverUrl, "api/users/me/contact-meta"))
+        {
+            Content = JsonContent.Create(new ContactMetaPutRequest { Payload = payload })
+        };
+        Authorize(request, token);
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", identityFingerprint);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<ContactMetaRecord>(response, cancellationToken);
+    }
+
+    public async Task DeleteContactMetaAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, BuildUri(serverUrl, "api/users/me/contact-meta"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return;
+        }
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    /// <summary>Сведения об автоматическом архиве истории для синхронизации устройств.</summary>
+    public async Task<DeviceSyncArchiveInfo> GetSyncArchiveInfoAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/history/sync/info"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<DeviceSyncArchiveInfo>(response, cancellationToken);
+    }
+
+    /// <summary>Скачивает зашифрованный архив синхронизации; null — архива нет (204).</summary>
+    public async Task<byte[]?> DownloadSyncArchiveAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/history/sync"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            return null;
+        }
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadAsByteArrayAsync(cancellationToken);
+    }
+
+    /// <summary>Загружает зашифрованный архив синхронизации (не более 32 МБ).</summary>
+    public async Task<DeviceSyncArchiveInfo> UploadSyncArchiveAsync(
+        string serverUrl,
+        string token,
+        byte[] archive,
+        string identityFingerprint,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildUri(serverUrl, "api/users/me/history/sync"));
+        Authorize(request, token);
+        request.Content = new ByteArrayContent(archive);
+        request.Content.Headers.ContentType =
+            new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", identityFingerprint);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<DeviceSyncArchiveInfo>(response, cancellationToken);
+    }
+
+    public async Task DeleteSyncArchiveAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete, BuildUri(serverUrl, "api/users/me/history/sync"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return;
+        }
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    // ================================================================
+    // УСТРОЙСТВА, СЕССИИ И QR-ПРИВЯЗКА
+    // ================================================================
+
+    public async Task LogoutAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, BuildUri(serverUrl, "api/auth/logout"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public async Task<SessionListResponse> GetSessionsAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/auth/sessions"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<SessionListResponse>(response, cancellationToken);
+    }
+
+    public async Task RevokeSessionAsync(
+        string serverUrl,
+        string token,
+        string sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BuildUri(serverUrl, $"api/auth/sessions/{Uri.EscapeDataString(sessionId)}"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public async Task<RevokeOtherSessionsResponse> RevokeOtherSessionsAsync(
+        string serverUrl,
+        string token,
+        DeviceInfoDto? device = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, BuildUri(serverUrl, "api/auth/sessions/revoke-others"))
+        {
+            Content = JsonContent.Create(device)
+        };
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<RevokeOtherSessionsResponse>(response, cancellationToken);
+    }
+
+    public async Task<DevicePairingCreateResponse> CreateDevicePairingAsync(
+        string serverUrl,
+        DevicePairingCreateRequest requestBody,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.PostAsJsonAsync(
+            BuildUri(serverUrl, "api/device-pairing/requests"),
+            requestBody,
+            cancellationToken);
+        return await ReadAsync<DevicePairingCreateResponse>(response, cancellationToken);
+    }
+
+    public async Task<DevicePairingInfoDto> GetDevicePairingInfoAsync(
+        string serverUrl,
+        string token,
+        string pairingId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}/info"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<DevicePairingInfoDto>(response, cancellationToken);
+    }
+
+    public async Task<DevicePairingApproveResponse> ApproveDevicePairingAsync(
+        string serverUrl,
+        string token,
+        string pairingId,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}/approve"));
+        Authorize(request, token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<DevicePairingApproveResponse>(response, cancellationToken);
+    }
+
+    public async Task UploadDevicePairingBundleAsync(
+        string serverUrl,
+        string token,
+        string pairingId,
+        string identityFingerprint,
+        DevicePairingBundleRequest bundle,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}/bundle"))
+        {
+            Content = JsonContent.Create(bundle)
+        };
+        Authorize(request, token);
+        request.Headers.TryAddWithoutValidation("X-Identity-Fingerprint", identityFingerprint);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    /// <summary>Опрос статуса привязки новым устройством; null — запрос не найден/истёк.</summary>
+    public async Task<DevicePairingStatusResponse?> GetDevicePairingStatusAsync(
+        string serverUrl,
+        string pairingId,
+        string pollSecretBase64,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}"));
+        request.Headers.TryAddWithoutValidation("X-Pairing-Secret", pollSecretBase64);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            return null;
+        }
+        return await ReadAsync<DevicePairingStatusResponse>(response, cancellationToken);
+    }
+
+    public async Task CancelDevicePairingAsync(
+        string serverUrl,
+        string pairingId,
+        string pollSecretBase64,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Delete,
+            BuildUri(serverUrl, $"api/device-pairing/requests/{Uri.EscapeDataString(pairingId)}"));
+        request.Headers.TryAddWithoutValidation("X-Pairing-Secret", pollSecretBase64);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+        {
+            return;
+        }
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    private static void Authorize(HttpRequestMessage request, string token) =>
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
 
     private static async Task EnsureSuccessAsync(
         HttpResponseMessage response,

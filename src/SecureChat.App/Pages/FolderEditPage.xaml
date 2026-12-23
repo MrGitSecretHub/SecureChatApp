@@ -55,7 +55,7 @@
                         <CheckBox IsChecked="{Binding IsChecked}"
                                   VerticalOptions="Center" />
                         <Label Grid.Column="1"
-                               Text="{Binding Username}"
+                               Text="{Binding DisplayName}"
                                FontSize="14"
                                TextColor="{DynamicResource TextPrimary}"
                                VerticalOptions="Center"

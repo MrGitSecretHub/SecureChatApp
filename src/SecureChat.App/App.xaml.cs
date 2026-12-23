@@ -2,6 +2,7 @@ using SecureChat.App.Pages;
 using SecureChat.App.Services;
 using SecureChat.Core.Serialization;
 #if WINDOWS
+using Microsoft.Win32;
 using SecureChat.App.WinUI;
 #endif
 
@@ -28,6 +29,115 @@ public partial class App : Application
     private const string CustomThemesKey = "ui.customThemes";
     private const string ActiveCustomThemeKey = "ui.activeCustomTheme";
 
+    public sealed record PendingLinkData(
+        string? InviteToken,
+        string? Username,
+        DeepLinkTarget? Target,
+        string? InvalidRaw);
+
+    public static string? PendingInviteToken { get; private set; }
+    public static string? PendingChatUsername { get; private set; }
+    public static DeepLinkTarget? PendingTarget { get; private set; }
+    public static string? PendingInvalidLink { get; private set; }
+    public static event Action? PendingLinkChanged;
+
+    public static bool HasPendingLink =>
+        !string.IsNullOrWhiteSpace(PendingInviteToken) ||
+        !string.IsNullOrWhiteSpace(PendingChatUsername) ||
+        PendingTarget is not null ||
+        !string.IsNullOrWhiteSpace(PendingInvalidLink);
+
+    /// <summary>Разбирает входящую ссылку securechat:// или https://.../invite|u/...</summary>
+    public static bool HandleIncomingLink(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var text = raw.Trim();
+        PendingInviteToken = null;
+        PendingChatUsername = null;
+        PendingTarget = null;
+        PendingInvalidLink = null;
+
+        if (DeepLink.TryParseInviteToken(text, out var token))
+        {
+            PendingInviteToken = token;
+        }
+        else if (DeepLink.TryParseUserLink(text, out var username))
+        {
+            PendingChatUsername = username;
+        }
+        else if (Uri.TryCreate(text, UriKind.Absolute, out var uri) &&
+                 DeepLink.TryParse(uri, out var target) &&
+                 target is not null)
+        {
+            PendingTarget = target;
+        }
+        else if (text.StartsWith("securechat://", StringComparison.OrdinalIgnoreCase))
+        {
+            PendingInvalidLink = text;
+        }
+        else
+        {
+            return false;
+        }
+
+        MainThread.BeginInvokeOnMainThread(() => PendingLinkChanged?.Invoke());
+        return true;
+    }
+
+    public static PendingLinkData? TakePendingLink()
+    {
+        var data = new PendingLinkData(
+            PendingInviteToken,
+            PendingChatUsername,
+            PendingTarget,
+            PendingInvalidLink);
+        PendingInviteToken = null;
+        PendingChatUsername = null;
+        PendingTarget = null;
+        PendingInvalidLink = null;
+        return data;
+    }
+
+    private static readonly object ShareSync = new();
+    private static List<SharedIncomingFile>? _pendingSharedFiles;
+
+    /// <summary>Появились файлы, отправленные в SecureChat из другого приложения.</summary>
+    public static event Action? PendingShareChanged;
+
+    public static bool HasPendingShare
+    {
+        get { lock (ShareSync) return _pendingSharedFiles is { Count: > 0 }; }
+    }
+
+    public static void HandleIncomingShare(IEnumerable<SharedIncomingFile> files)
+    {
+        var list = files.Where(file => file.Bytes.Length > 0).ToList();
+        if (list.Count == 0)
+        {
+            return;
+        }
+
+        lock (ShareSync)
+        {
+            _pendingSharedFiles = list;
+        }
+        MainThread.BeginInvokeOnMainThread(() => PendingShareChanged?.Invoke());
+    }
+
+    public static IReadOnlyList<SharedIncomingFile>? TakePendingShare()
+    {
+        lock (ShareSync)
+        {
+            var result = _pendingSharedFiles;
+            _pendingSharedFiles = null;
+            return result;
+        }
+    }
+
     /// <summary>Пресеты акцентного цвета в духе Telegram / Discord / Signal.</summary>
     public static readonly (string Name, string Color)[] AccentPresets =
     {
@@ -42,6 +152,10 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+
+        // Расшифрованные временные копии одноразовых вложений не должны
+        // переживать перезапуск приложения (например, если процесс убили).
+        SafeMediaPath.ClearViewOnceCache();
 
         // Падения на физическом устройстве без adb: стек пишется в файл,
         // который можно открыть или отправить из настроек.
@@ -72,6 +186,14 @@ public partial class App : Application
         // независимо от того, какие страницы открыты.
         AppServices.Get<SpaceMentionNotifier>();
 
+        // Блокировка PIN-кодом при сворачивании/возврате в приложение.
+        AppLockService.Initialize();
+        AppLifecycle.EnteredBackground += () =>
+            _ = AppServices.Get<LocalStore>().FlushAsync();
+
+        // Входящие WebRTC-звонки.
+        AppServices.Get<CallService>().Initialize();
+
         // Отложенные посты пространств: таймер проверяет очередь и отправляет
         // посты, чьё время пришло.
         AppServices.Get<SecureChat.App.Scheduling.ScheduledPostService>().Start();
@@ -85,9 +207,29 @@ public partial class App : Application
 
             if (!session.NotificationsEnabled) return;
 
-            // В «беззвучном» чате не показываем ни звук, ни уведомление.
-            if (AppServices.Get<ChatManager>().IsConversationMuted(username))
+            var chatManager = AppServices.Get<ChatManager>();
+
+            // Скрытые чаты не должны себя выдавать уведомлениями и звуком.
+            if (chatManager.IsConversationHidden(username))
             {
+                return;
+            }
+
+            // В «беззвучном» чате не показываем ни звук, ни уведомление.
+            if (chatManager.IsConversationMuted(username))
+            {
+                return;
+            }
+
+            // Расписание «Не беспокоить»: без звука/уведомлений; при настроенном
+            // автоответе один раз за окно отвечаем собеседнику (не на голоса опросов).
+            if (DndScheduleService.IsSuppressedFor(username))
+            {
+                if (DndScheduleService.ShouldAutoReply(username) &&
+                    !string.Equals(message.Kind, SecureChat.Core.Contracts.MessageKinds.PollVote, StringComparison.Ordinal))
+                {
+                    _ = DndScheduleService.MaybeSendAutoReplyAsync(username, message.Text);
+                }
                 return;
             }
 
@@ -103,8 +245,13 @@ public partial class App : Application
 
             if (isAndroidBackground)
             {
+                var previewSource = message.IsOnce
+                    ? Loc.T("view_once_preview", "👁 Одноразовое сообщение")
+                    : chatManager.IsConversationProtected(username)
+                        ? Loc.T("protected_chat_preview", "🔒 Защищённый чат")
+                        : message.Text;
                 var preview = session.ShowNotificationPreview
-                    ? MessagePreview.Build(message.Text)
+                    ? MessagePreview.Build(previewSource)
                     : "Новое сообщение";
 
                 var unread = 1;
@@ -205,9 +352,9 @@ public partial class App : Application
         res["TextDisabled"] = palette.TextDisabledColor;
         res["Muted"] = palette.TextMutedColor;
         res["Success"] = palette.SuccessColor;
-        res["SuccessSoft"] = palette.SuccessColor.WithAlpha(0x22);
+        res["SuccessSoft"] = palette.SuccessColor.WithAlpha(0x22 / 255f);
         res["Danger"] = palette.DangerColor;
-        res["DangerSoft"] = palette.DangerColor.WithAlpha(0x22);
+        res["DangerSoft"] = palette.DangerColor.WithAlpha(0x22 / 255f);
         res["Warning"] = palette.WarningColor;
         res["MessageThem"] = palette.MessageThemColor;
         res["MessageThemText"] = palette.MessageThemTextColor;
@@ -218,9 +365,26 @@ public partial class App : Application
         ApplyAccent(res, session.Accent, palette);
         ApplyCustomTheme(res, session);
         ApplyColorOverrides(res, extraOverrides);
+        ApplyDerivedTokens(res, palette);
         ApplyFontScale(res, session.FontScale);
         ApplyDensity(res, session.Density);
         ApplyBubbleShape(res, session.BubbleShape);
+
+        try
+        {
+            if (Shell.Current is { } shell)
+            {
+                Shell.SetBackgroundColor(shell, (Color)res["Surface"]);
+                Shell.SetForegroundColor(shell, (Color)res["TextPrimary"]);
+                Shell.SetTitleColor(shell, (Color)res["TextPrimary"]);
+                Shell.SetDisabledColor(shell, (Color)res["TextDisabled"]);
+                Shell.SetUnselectedColor(shell, (Color)res["TextMuted"]);
+            }
+        }
+        catch
+        {
+            // Цвета оболочки — best-effort до создания Shell.
+        }
 
         res["ShowAvatars"] = session.ShowAvatarsInChat;
         res["ShowTimestamps"] = session.ShowTimestamps;
@@ -239,8 +403,8 @@ public partial class App : Application
         var isAndroid = DeviceInfo.Platform == DevicePlatform.Android;
         res["FontFamilyMessage"] = session.MessageFont switch
         {
-            "С засечками" => isWindows ? "Georgia" : isAndroid ? "serif" : "Georgia",
-            "Моноширинный" => isWindows ? "Consolas" : isAndroid ? "monospace" : "Menlo",
+            "serif" or "С засечками" => isWindows ? "Georgia" : isAndroid ? "serif" : "Georgia",
+            "mono" or "Моноширинный" => isWindows ? "Consolas" : isAndroid ? "monospace" : "Menlo",
             _ => isWindows ? "Segoe UI Variable" : isAndroid ? "sans-serif" : "SF Pro Text"
         };
 
@@ -340,23 +504,38 @@ public partial class App : Application
     {
         var (me, them) = shape switch
         {
-            "Прямая" => ("0,0,0,0", "0,0,0,0"),
-            "Мягкая" => ("8,8,0,8", "8,8,8,0"),
+            "straight" or "Прямая" => ("0,0,0,0", "0,0,0,0"),
+            "soft" or "Мягкая" => ("8,8,0,8", "8,8,8,0"),
             _ => ("16,16,0,16", "16,16,16,0")
         };
+
+        var padding = res.TryGetValue("BubblePadding", out var value) && value is Thickness thickness
+            ? thickness
+            : new Thickness(12, 9);
+        // На широком окне пузырь должен быть читаемой колонкой, а не полоской 320 px.
+        var maxWidth = DeviceInfo.Platform == DevicePlatform.WinUI ? 560d : 320d;
 
         res["MessageBubbleMe"] = BuildBubbleStyle(
             (Color)res["MessageMe"],
             me,
-            LayoutOptions.End);
+            LayoutOptions.End,
+            padding,
+            maxWidth);
 
         res["MessageBubbleThem"] = BuildBubbleStyle(
             (Color)res["MessageThem"],
             them,
-            LayoutOptions.Start);
+            LayoutOptions.Start,
+            padding,
+            maxWidth);
     }
 
-    private static Style BuildBubbleStyle(Color background, string radius, LayoutOptions alignment)
+    private static Style BuildBubbleStyle(
+        Color background,
+        string radius,
+        LayoutOptions alignment,
+        Thickness padding,
+        double maxWidth)
     {
         var corners = radius
             .Split(',')
@@ -381,8 +560,13 @@ public partial class App : Application
             Property = Border.StrokeShapeProperty,
             Value = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = round }
         });
-        style.Setters.Add(new Setter { Property = Border.PaddingProperty, Value = new Thickness(12, 9) });
-        style.Setters.Add(new Setter { Property = Border.MaximumWidthRequestProperty, Value = 320d });
+        style.Setters.Add(new Setter { Property = Border.PaddingProperty, Value = padding });
+        style.Setters.Add(new Setter { Property = Border.MaximumWidthRequestProperty, Value = maxWidth });
+        style.Setters.Add(new Setter
+        {
+            Property = Border.MarginProperty,
+            Value = new Thickness(0, 2, 0, 3)
+        });
         style.Setters.Add(new Setter { Property = Layout.HorizontalOptionsProperty, Value = alignment });
 
         return style;
@@ -392,8 +576,8 @@ public partial class App : Application
     {
         (Thickness bubble, Thickness row) = density switch
         {
-            "Компактная" => (new Thickness(10, 6), new Thickness(12, 2)),
-            "Просторная" => (new Thickness(16, 12), new Thickness(16, 5)),
+            "compact" or "Компактная" => (new Thickness(10, 6), new Thickness(12, 2)),
+            "spacious" or "Просторная" => (new Thickness(16, 12), new Thickness(16, 5)),
             _ => (new Thickness(12, 9), new Thickness(14, 3))
         };
 
@@ -408,10 +592,69 @@ public partial class App : Application
             : ParseColor(accent, palette.Accent);
 
         res["Accent"] = color;
-        res["AccentText"] = Colors.White;
-        res["AccentSoft"] = color.WithAlpha(0x22);
-        res["SelectionOverlay"] = color.WithAlpha(0x33);
-        res["MessageMe"] = color;
+        res["AccentHover"] = accent == UseThemeAccent || string.IsNullOrWhiteSpace(accent)
+            ? palette.AccentHoverColor
+            : Shift(color, 0.08);
+        res["AccentText"] = TextOn(color);
+        res["AccentSoft"] = color.WithAlpha(0x22 / 255f);
+        res["SelectionOverlay"] = color.WithAlpha(0x33 / 255f);
+        res["FocusRing"] = color.WithAlpha(0x66 / 255f);
+
+        // Свой пузырь берёт цвет из палитры (как в превью темы), а не из акцента.
+        var messageMe = palette.MessageMeColor;
+        res["MessageMe"] = messageMe;
+        res["MessageMeText"] = TextOn(messageMe);
+    }
+
+    /// <summary>Производные токены из итоговой палитры (включая кастомную тему).</summary>
+    private static void ApplyDerivedTokens(ResourceDictionary res, ThemePalette palette)
+    {
+        try
+        {
+            var surface = (Color)res["Surface"];
+            var accent = (Color)res["Accent"];
+            var warning = (Color)res["Warning"];
+            res["SurfaceElevated"] = palette.IsDark ? Shift(surface, 0.04) : surface;
+            res["SurfacePressed"] = Shift(surface, palette.IsDark ? 0.10 : -0.06);
+            res["Scrim"] = palette.IsDark ? Color.FromArgb("#99000000") : Color.FromArgb("#660F172A");
+            res["WarningSoft"] = warning.WithAlpha(0x22 / 255f);
+            res["FocusRing"] = accent.WithAlpha(0x66 / 255f);
+            if (!res.ContainsKey("TextOnDanger"))
+            {
+                res["TextOnDanger"] = Colors.White;
+            }
+        }
+        catch
+        {
+            // Производные токены не должны ломать применение темы.
+        }
+    }
+
+    /// <summary>Выбирает белый или тёмный текст с максимальным контрастом на фоне.</summary>
+    private static Color TextOn(Color background)
+    {
+        var white = Colors.White;
+        var dark = Color.FromArgb("#10151C");
+        return Contrast(background, white) >= Contrast(background, dark) ? white : dark;
+    }
+
+    private static double Contrast(Color first, Color second)
+    {
+        var a = RelativeLuminance(first);
+        var b = RelativeLuminance(second);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+    }
+
+    private static double RelativeLuminance(Color color)
+    {
+        static double Channel(float value)
+        {
+            var v = value;
+            return v <= 0.03928f ? v / 12.92f : Math.Pow((v + 0.055f) / 1.055f, 2.4);
+        }
+        return 0.2126 * Channel(color.Red) +
+               0.7152 * Channel(color.Green) +
+               0.0722 * Channel(color.Blue);
     }
 
     /// <summary>Значение акцента, означающее «использовать акцент темы».</summary>
@@ -445,8 +688,9 @@ public partial class App : Application
         if (applied.Contains("Accent"))
         {
             var accent = (Color)res["Accent"];
-            res["AccentSoft"] = accent.WithAlpha(0x22);
-            res["SelectionOverlay"] = accent.WithAlpha(0x33);
+            res["AccentSoft"] = accent.WithAlpha(0x22 / 255f);
+            res["SelectionOverlay"] = accent.WithAlpha(0x33 / 255f);
+            res["AccentText"] = TextOn(accent);
 
             if (!applied.Contains("MessageMe"))
             {
@@ -454,15 +698,20 @@ public partial class App : Application
             }
         }
 
+        if (applied.Contains("MessageMe"))
+        {
+            res["MessageMeText"] = TextOn((Color)res["MessageMe"]);
+        }
+
         // Полупрозрачные варианты статусов следуют за своим цветом.
         if (applied.Contains("Success"))
         {
-            res["SuccessSoft"] = ((Color)res["Success"]).WithAlpha(0x22);
+            res["SuccessSoft"] = ((Color)res["Success"]).WithAlpha(0x22 / 255f);
         }
 
         if (applied.Contains("Danger"))
         {
-            res["DangerSoft"] = ((Color)res["Danger"]).WithAlpha(0x22);
+            res["DangerSoft"] = ((Color)res["Danger"]).WithAlpha(0x22 / 255f);
         }
 
         // Цвета наведения — чуть светлее/темнее своей базы.
@@ -520,17 +769,18 @@ public partial class App : Application
 
     private static void ApplyFontScale(ResourceDictionary res, string scale)
     {
-        (double body, double caption, double message, double title, double heading) = scale switch
+        (double body, double caption, double message, double title, double h2, double heading) = scale switch
         {
-            "Маленький" => (13, 11, 14, 15, 18),
-            "Крупный" => (16, 13, 17, 18, 22),
-            _ => (14, 12, 15, 16, 20)
+            "small" or "Маленький" => (13, 11, 14, 15, 16, 19),
+            "large" or "Крупный" => (16, 13, 17, 18, 20, 25),
+            _ => (14, 12, 15, 16, 18, 22)
         };
 
         res["FontSizeBody"] = body;
         res["FontSizeCaption"] = caption;
         res["FontSizeMessage"] = message;
         res["FontSizeTitle"] = title;
+        res["FontSizeH2"] = h2;
         res["FontSizeHeading"] = heading;
     }
 
@@ -571,23 +821,47 @@ public partial class App : Application
             var secrets = AppServices.Get<SecretStore>();
             var session = AppServices.Get<AppSession>();
 
-            var theme = await secrets.GetAsync(ThemeKey);
-            var accent = await secrets.GetAsync(AccentKey);
-            var font = await secrets.GetAsync(FontKey);
-            var density = await secrets.GetAsync(DensityKey);
-            var nameColor = await secrets.GetAsync(NameColorKey);
-            var messageFont = await secrets.GetAsync(MessageFontKey);
-            var autoNight = await secrets.GetAsync(AutoNightKey);
-            var avatarShape = await secrets.GetAsync(AvatarShapeKey);
-            var notificationsEnabled = await secrets.GetAsync(NotificationsEnabledKey);
-            var wallpaper = await secrets.GetAsync(WallpaperKey);
-            var wallpaperDim = await secrets.GetAsync(WallpaperDimKey);
-            var customThemes = await secrets.GetAsync(CustomThemesKey);
-            var activeCustomTheme = await secrets.GetAsync(ActiveCustomThemeKey);
-            var tcpHost = await secrets.GetAsync(TcpHostKey);
-            var tcpPort = await secrets.GetAsync(TcpPortKey);
-            var transport = await secrets.GetAsync(TransportKey);
-            var proxy = await secrets.GetAsync(ProxyKey);
+            var values = await secrets.GetManyAsync(new[]
+            {
+                ThemeKey,
+                AccentKey,
+                FontKey,
+                DensityKey,
+                NameColorKey,
+                MessageFontKey,
+                AutoNightKey,
+                AvatarShapeKey,
+                NotificationsEnabledKey,
+                WallpaperKey,
+                WallpaperDimKey,
+                CustomThemesKey,
+                ActiveCustomThemeKey,
+                TcpHostKey,
+                TcpPortKey,
+                TransportKey,
+                ProxyKey
+            });
+
+            string? Get(string key) =>
+                values.TryGetValue(key, out var value) ? value : null;
+
+            var theme = Get(ThemeKey);
+            var accent = Get(AccentKey);
+            var font = Get(FontKey);
+            var density = Get(DensityKey);
+            var nameColor = Get(NameColorKey);
+            var messageFont = Get(MessageFontKey);
+            var autoNight = Get(AutoNightKey);
+            var avatarShape = Get(AvatarShapeKey);
+            var notificationsEnabled = Get(NotificationsEnabledKey);
+            var wallpaper = Get(WallpaperKey);
+            var wallpaperDim = Get(WallpaperDimKey);
+            var customThemes = Get(CustomThemesKey);
+            var activeCustomTheme = Get(ActiveCustomThemeKey);
+            var tcpHost = Get(TcpHostKey);
+            var tcpPort = Get(TcpPortKey);
+            var transport = Get(TransportKey);
+            var proxy = Get(ProxyKey);
 
             session.TcpHost = tcpHost ?? string.Empty;
             if (int.TryParse(tcpPort, out var parsedPort) && parsedPort > 0)
@@ -688,23 +962,27 @@ public partial class App : Application
             var secrets = AppServices.Get<SecretStore>();
             var session = AppServices.Get<AppSession>();
 
-            await secrets.SetAsync(ThemeKey, session.Theme);
-            await secrets.SetAsync(AccentKey, session.Accent);
-            await secrets.SetAsync(FontKey, session.FontScale);
-            await secrets.SetAsync(DensityKey, session.Density);
-            await secrets.SetAsync(NameColorKey, session.NameColor);
-            await secrets.SetAsync(MessageFontKey, session.MessageFont);
-            await secrets.SetAsync(AutoNightKey, session.AutoNightMode ? "1" : "0");
-            await secrets.SetAsync(AvatarShapeKey, session.AvatarShape);
-            await secrets.SetAsync(NotificationsEnabledKey, session.NotificationsEnabled ? "1" : "0");
-            await secrets.SetAsync(WallpaperKey, session.WallpaperPath);
-            await secrets.SetAsync(WallpaperDimKey, session.WallpaperDim ? "1" : "0");
-            await secrets.SetAsync(CustomThemesKey, ChatJson.Serialize(session.CustomThemes));
-            await secrets.SetAsync(ActiveCustomThemeKey, session.ActiveCustomThemeId);
-            await secrets.SetAsync(TcpHostKey, session.TcpHost);
-            await secrets.SetAsync(TcpPortKey, session.TcpPort.ToString());
-            await secrets.SetAsync(TransportKey, session.TransportMode);
-            await secrets.SetAsync(ProxyKey, session.ProxyUrl);
+            var payload = new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                [ThemeKey] = session.Theme,
+                [AccentKey] = session.Accent,
+                [FontKey] = session.FontScale,
+                [DensityKey] = session.Density,
+                [NameColorKey] = session.NameColor,
+                [MessageFontKey] = session.MessageFont,
+                [AutoNightKey] = session.AutoNightMode ? "1" : "0",
+                [AvatarShapeKey] = session.AvatarShape,
+                [NotificationsEnabledKey] = session.NotificationsEnabled ? "1" : "0",
+                [WallpaperKey] = session.WallpaperPath,
+                [WallpaperDimKey] = session.WallpaperDim ? "1" : "0",
+                [CustomThemesKey] = ChatJson.Serialize(session.CustomThemes),
+                [ActiveCustomThemeKey] = session.ActiveCustomThemeId,
+                [TcpHostKey] = session.TcpHost,
+                [TcpPortKey] = session.TcpPort.ToString(),
+                [TransportKey] = session.TransportMode,
+                [ProxyKey] = session.ProxyUrl
+            };
+            await secrets.SetManyAsync(payload);
         }
         catch
         {
@@ -712,13 +990,53 @@ public partial class App : Application
         }
     }
 
+#if WINDOWS
+    private static void RegisterUriScheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Classes\securechat");
+            if (key is null) return;
+            key.SetValue(string.Empty, "URL:SecureChat Protocol");
+            key.SetValue("URL Protocol", string.Empty);
+            using var command = key.CreateSubKey(@"shell\open\command");
+            command?.SetValue(string.Empty, $"\"{Environment.ProcessPath}\" \"%1\"");
+        }
+        catch
+        {
+            // Регистрация протокола не критична для работы приложения.
+        }
+    }
+#endif
+
     protected override Window CreateWindow(IActivationState? activationState)
     {
         AppServices.Get<NotificationService>().Initialize();
 
+#if WINDOWS
+        RegisterUriScheme();
+        try
+        {
+            foreach (var arg in Environment.GetCommandLineArgs().Skip(1))
+            {
+                if (arg.StartsWith("securechat:", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Contains("/invite/", StringComparison.OrdinalIgnoreCase) ||
+                    arg.Contains("/u/", StringComparison.OrdinalIgnoreCase))
+                {
+                    HandleIncomingLink(arg);
+                }
+            }
+        }
+        catch
+        {
+            // Некорректные аргументы запуска игнорируем.
+        }
+#endif
+
         var window = new Window(new NavigationPage(AppServices.Get<LoginPage>()))
         {
-            Title = "РТЧ"
+            Title = "РТЧ",
+            FlowDirection = LocalizationService.CurrentFlow
         };
         _trayWindow = window;
 

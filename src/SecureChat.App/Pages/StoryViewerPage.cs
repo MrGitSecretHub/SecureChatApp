@@ -20,7 +20,7 @@ public sealed class StoryViewerPage : ContentPage
         SurfaceHex = "#000000",
         IsVisible = false
     };
-    private readonly Button _highlight = MakeGhost("⭐");
+    private readonly Button _highlight = MakeGhostIcon("icon_star_light.png");
     private readonly Grid _segments = new() { ColumnSpacing = 4, HeightRequest = 4, Margin = new Thickness(12, 10, 12, 0) };
     private readonly Label _name = new() { TextColor = Colors.White, FontAttributes = FontAttributes.Bold, FontSize = 15 };
     private readonly Label _time = new() { TextColor = Color.FromArgb("#CCFFFFFF"), FontSize = 11 };
@@ -41,12 +41,12 @@ public sealed class StoryViewerPage : ContentPage
         BackgroundColor = Color.FromArgb("#CC0B1220"),
         StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 16 }
     };
-    private readonly Button _views = MakeGhost("👁 0");
-    private readonly Button _openLink = MakeGhost("🔗");
-    private readonly Button _pause = MakeGhost("⏸");
-    private readonly Button _save = MakeGhost("💾");
-    private readonly Button _delete = MakeGhost("🗑 " + Loc.T("stories_delete", "Удалить историю"));
-    private readonly Button _reply = MakeAction("↩ " + Loc.T("stories_reply", "Reply"));
+    private readonly Button _views = MakeGhostWithText("icon_eye_light.png", "0");
+    private readonly Button _openLink = MakeGhostIcon("icon_link_light.png");
+    private readonly Button _pause = MakeGhostIcon("icon_pause_light.png");
+    private readonly Button _save = MakeGhostIcon("icon_save_light.png");
+    private readonly Button _delete = MakeGhostWithText("icon_trash_light.png", Loc.T("stories_delete", "Удалить историю"));
+    private readonly Button _reply = MakeGhostWithText("icon_reply_light.png", Loc.T("stories_reply", "Ответить"));
     private readonly Entry _replyEntry = new()
     {
         Placeholder = Loc.T("stories_reply_hint", "Reply to story…"),
@@ -84,9 +84,12 @@ public sealed class StoryViewerPage : ContentPage
         StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
         IsVisible = false
     };
+    private const int StoryDurationMs = 5000;
+
     private CancellationTokenSource? _cts;
     private bool _paused;
     private int _index;
+    private int _storyVersion;
 
     private static FormattedString BuildCaption(string text, double fontSize, Color color)
     {
@@ -136,14 +139,42 @@ public sealed class StoryViewerPage : ContentPage
         Padding = new Thickness(10, 0)
     };
 
-    private static Button MakeGhost(string text) => new()
+    private static Button MakeGhostIcon(string iconSource) => new()
+    {
+        ImageSource = iconSource,
+        BackgroundColor = Color.FromArgb("#44000000"),
+        WidthRequest = 34,
+        HeightRequest = 34,
+        Padding = 8,
+        MinimumWidthRequest = 34,
+        MinimumHeightRequest = 34,
+        CornerRadius = 17
+    };
+
+    private static Button MakeGhostWithText(string iconSource, string text) => new()
     {
         Text = text,
-        TextColor = Color.FromArgb("#CCFFFFFF"),
-        BackgroundColor = Color.FromArgb("#33000000"),
-        FontSize = 12,
+        ImageSource = iconSource,
+        ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 5),
+        TextColor = Color.FromArgb("#E6FFFFFF"),
+        BackgroundColor = Color.FromArgb("#44000000"),
+        FontSize = 11,
         HeightRequest = 34,
-        Padding = new Thickness(8, 0)
+        Padding = new Thickness(11, 0),
+        MinimumHeightRequest = 34,
+        CornerRadius = 17
+    };
+
+    private static Button MakeIconAction(string iconSource) => new()
+    {
+        ImageSource = iconSource,
+        BackgroundColor = Color.FromArgb("#66000000"),
+        WidthRequest = 34,
+        HeightRequest = 34,
+        Padding = 8,
+        MinimumWidthRequest = 34,
+        MinimumHeightRequest = 34,
+        CornerRadius = 17
     };
 
     public StoryViewerPage(StoryItem story) : this(new List<StoryItem> { story }, 0) { }
@@ -162,13 +193,14 @@ public sealed class StoryViewerPage : ContentPage
 
         var close = new Button
         {
-            Text = "✕",
-            TextColor = Colors.White,
-            BackgroundColor = Colors.Transparent,
-            FontSize = 18,
-            WidthRequest = 40,
-            HeightRequest = 40,
-            Padding = 0
+            ImageSource = "icon_close_light.png",
+            BackgroundColor = Color.FromArgb("#33000000"),
+            WidthRequest = 36,
+            HeightRequest = 36,
+            Padding = 8,
+            MinimumWidthRequest = 36,
+            MinimumHeightRequest = 36,
+            CornerRadius = 18
         };
         close.Clicked += async (_, _) => await Navigation.PopAsync();
 
@@ -327,8 +359,8 @@ public sealed class StoryViewerPage : ContentPage
         }
     }
 
-    /// <summary>Плавно заполняет текущий сегмент за 5 секунд.</summary>
-    private void AnimateCurrentSegment(CancellationToken token)
+    /// <summary>Плавно заполняет текущий сегмент за оставшееся время.</summary>
+    private void AnimateCurrentSegment(CancellationToken token, double from = 0, int remainingMs = StoryDurationMs)
     {
         if (_index < 0 || _index >= _segments.Children.Count ||
             _segments.Children[_index] is not Grid track ||
@@ -337,18 +369,26 @@ public sealed class StoryViewerPage : ContentPage
             return;
         }
 
-        fill.ScaleX = 0;
-        var animation = new Animation(v => fill.ScaleX = v, 0, 1, Easing.Linear);
-        animation.Commit(this, "story_progress", 16, 5000, Easing.Linear);
-        _ = CompleteAfterAsync(token);
+        from = Math.Clamp(from, 0, 1);
+        remainingMs = Math.Max(1, remainingMs);
+        fill.ScaleX = from;
+        var animation = new Animation(v => fill.ScaleX = v, from, 1, Easing.Linear);
+        animation.Commit(this, "story_progress", 16, (uint)remainingMs, Easing.Linear);
+        _ = CompleteAfterAsync(token, remainingMs);
     }
 
-    private async Task CompleteAfterAsync(CancellationToken token)
+    private async Task CompleteAfterAsync(CancellationToken token, int delayMs)
     {
         try
         {
-            await Task.Delay(5000, token);
-            MainThread.BeginInvokeOnMainThread(Next);
+            await Task.Delay(delayMs, token);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (!token.IsCancellationRequested)
+                {
+                    Next();
+                }
+            });
         }
         catch (TaskCanceledException) { }
     }
@@ -361,7 +401,7 @@ public sealed class StoryViewerPage : ContentPage
         _avatar.IsVisible = avatarSource is not null;
         if (avatarSource is not null)
         {
-            try { _avatar.Source = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(avatarSource))); }
+            try { _avatar.Source = SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(avatarSource))); }
             catch (FormatException) { _avatar.IsVisible = false; }
         }
 
@@ -391,22 +431,34 @@ public sealed class StoryViewerPage : ContentPage
         _video.MediaContentType = string.IsNullOrWhiteSpace(story.VideoContentType)
             ? "video/mp4"
             : story.VideoContentType;
+        if (hasVideo)
+        {
+            _video.Opacity = 0;
+            _ = UiMotion.ShowAsync(_video, UiMotion.Fast);
+        }
         _save.IsVisible = hasImage || hasVideo;
         _highlight.IsVisible = story.IsMine;
         _openLink.IsVisible = !string.IsNullOrWhiteSpace(story.LinkUrl);
         _paused = false;
-        _pause.Text = "⏸";
-        _image.Source = null;
+        _pause.ImageSource = "icon_pause_light.png";
         var bg = Color.FromArgb(string.IsNullOrEmpty(story.BackgroundHex) ? "#3B6FE8" : story.BackgroundHex);
         _backdropTop.Color = bg;
         _backdropBottom.Color = Color.FromArgb("#0B1220");
         if (hasImage)
         {
-            try { _image.Source = ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(story.ImageBase64))); }
+            try
+            {
+                // Не обнуляем Source заранее: иначе между историями
+                // появляется пустой кадр.
+                _image.Source = SafeImageSource.FromStream(
+                    () => new MemoryStream(Convert.FromBase64String(story.ImageBase64)));
+                _image.Opacity = 0;
+                _ = UiMotion.ShowAsync(_image, UiMotion.Fast);
+            }
             catch (FormatException) { _image.IsVisible = false; }
         }
 
-        _views.Text = $"👁 {story.ViewCount}";
+        _views.Text = story.ViewCount.ToString();
         _delete.IsVisible = story.IsMine;
         _reply.IsVisible = !story.IsMine;
         _reactions.IsVisible = !story.IsMine;
@@ -414,8 +466,9 @@ public sealed class StoryViewerPage : ContentPage
         _replyEntry.IsVisible = false;
         _replyEntry.Text = string.Empty;
         UpdateSegmentColors();
-        _ = LoadInteractionsAsync(story);
-        _ = RenderStickerAsync(story);
+        var version = ++_storyVersion;
+        _ = LoadInteractionsAsync(story, version);
+        _ = RenderStickerAsync(story, version);
 
         if (!story.ViewedByMe)
         {
@@ -462,7 +515,7 @@ public sealed class StoryViewerPage : ContentPage
     private void OnPauseClicked(object? sender, EventArgs e)
     {
         _paused = !_paused;
-        _pause.Text = _paused ? "▶" : "⏸";
+        _pause.ImageSource = _paused ? "icon_play_light.png" : "icon_pause_light.png";
         if (_paused)
         {
             _cts?.Cancel();
@@ -470,7 +523,7 @@ public sealed class StoryViewerPage : ContentPage
         }
         else
         {
-            RestartTimer();
+            ResumeTimer();
         }
     }
 
@@ -549,7 +602,7 @@ public sealed class StoryViewerPage : ContentPage
         RestartTimer();
     }
 
-    private async Task RenderStickerAsync(StoryItem story)
+    private async Task RenderStickerAsync(StoryItem story, int version)
     {
         _stickerPanel.Children.Clear();
         var sticker = story.Sticker;
@@ -572,6 +625,11 @@ public sealed class StoryViewerPage : ContentPage
         if (story.IsMine)
         {
             var stats = await _stories.GetStickerResponsesAsync(story.Id);
+            if (version != _storyVersion)
+            {
+                return;
+            }
+
             var summary = sticker.Type switch
             {
                 "poll" => string.Join("  ", stats.PollVotes
@@ -614,7 +672,7 @@ public sealed class StoryViewerPage : ContentPage
                 BackgroundColor = Color.FromArgb("#33FFFFFF"),
                 WidthRequest = 260
             };
-            var send = MakeAction("➤");
+            var send = MakeIconAction("icon_send_white.png");
             send.Clicked += async (_, _) =>
             {
                 if (!string.IsNullOrWhiteSpace(answer.Text))
@@ -629,7 +687,7 @@ public sealed class StoryViewerPage : ContentPage
         else
         {
             var slider = new Slider { Minimum = 0, Maximum = 100, Value = 50, WidthRequest = 240 };
-            var send = MakeAction("➤");
+            var send = MakeIconAction("icon_send_white.png");
             send.Clicked += async (_, _) =>
                 await SendStickerAsync(story, "slider", ((int)slider.Value).ToString());
             _stickerPanel.Children.Add(slider);
@@ -651,7 +709,7 @@ public sealed class StoryViewerPage : ContentPage
         }
     }
 
-    private async Task LoadInteractionsAsync(StoryItem story)
+    private async Task LoadInteractionsAsync(StoryItem story, int version)
     {
         if (!story.IsMine)
         {
@@ -661,6 +719,11 @@ public sealed class StoryViewerPage : ContentPage
         try
         {
             var (reactions, replies) = await _stories.GetInteractionsAsync(story.Id);
+            if (version != _storyVersion)
+            {
+                return;
+            }
+
             var lines = new List<string>();
             if (reactions.Count > 0)
             {
@@ -720,29 +783,56 @@ public sealed class StoryViewerPage : ContentPage
         {
             await DisplayAlert(Loc.T("stories_error", "Ошибка"), ex.Message, "OK");
         }
-        RestartTimer();
+        ResumeTimer();
     }
 
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        RestartTimer();
+        ResumeTimer();
     }
 
     private void RestartTimer()
     {
-        _cts?.Cancel();
-        this.AbortAnimation("story_progress");
+        StopProgress();
         _cts = new CancellationTokenSource();
         AnimateCurrentSegment(_cts.Token);
+    }
+
+    /// <summary>Продолжает прогресс с текущей позиции, не начиная историю заново.</summary>
+    private void ResumeTimer()
+    {
+        var from = 0d;
+        if (_index >= 0 && _index < _segments.Children.Count &&
+            _segments.Children[_index] is Grid track &&
+            track.Children.LastOrDefault() is BoxView fill)
+        {
+            from = Math.Clamp(fill.ScaleX, 0, 1);
+        }
+
+        if (from >= 0.999)
+        {
+            Next();
+            return;
+        }
+
+        StopProgress();
+        _cts = new CancellationTokenSource();
+        var remaining = (int)(StoryDurationMs * (1 - from));
+        AnimateCurrentSegment(_cts.Token, from, remaining);
+    }
+
+    private void StopProgress()
+    {
+        _cts?.Cancel();
+        this.AbortAnimation("story_progress");
     }
 
 
 
     protected override void OnDisappearing()
     {
-        _cts?.Cancel();
-        this.AbortAnimation("story_progress");
+        StopProgress();
         base.OnDisappearing();
     }
 }

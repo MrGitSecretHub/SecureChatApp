@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
@@ -25,8 +26,16 @@ builder.Configuration.AddJsonFile(
     optional: true,
     reloadOnChange: true);
 
-// Cлушаем на всех сетевых интерфейсах, чтобы клиенты из LAN (Android/LDPlayer) могли подключиться.
-builder.WebHost.UseUrls("http://0.0.0.0:5080", "https://0.0.0.0:5443");
+// В production только HTTPS: HTTP-порт нужен лишь для локальной отладки,
+// иначе пароли/JWT уходят открытым текстом.
+if (builder.Environment.IsDevelopment())
+{
+    builder.WebHost.UseUrls("http://0.0.0.0:5080", "https://0.0.0.0:5443");
+}
+else
+{
+    builder.WebHost.UseUrls("https://0.0.0.0:5443");
+}
 
 var jwtSettings = JwtSettings.Load(
     builder.Configuration,
@@ -36,26 +45,26 @@ builder.Services.AddSingleton(jwtSettings);
 builder.Services.AddSingleton<JwtTokenService>();
 builder.Services.AddSingleton<PasswordHasher>();
 builder.Services.AddSingleton<ChatRepository>();
+builder.Services.AddSingleton<DeviceSessionRepository>();
+builder.Services.AddSingleton<DeviceSyncRepository>();
+builder.Services.AddSingleton<SessionValidator>();
+builder.Services.AddSingleton<LiveConnectionRegistry>();
 builder.Services.AddSingleton<SpaceRepository>();
 builder.Services.AddSingleton<StoryRepository>();
 builder.Services.AddSingleton<EnvelopeRouter>();
 builder.Services.AddSingleton<PresenceTracker>();
+builder.Services.AddSingleton<TcpSessionRegistry>();
 builder.Services.AddSingleton<PushNotificationService>();
-builder.Services.Configure<SmtpSettings>(builder.Configuration.GetSection("Smtp"));
-builder.Services.AddSingleton<SmtpSettings>(sp =>
-    sp.GetRequiredService<IOptions<SmtpSettings>>().Value);
-builder.Services.Configure<BrevoSettings>(builder.Configuration.GetSection("Brevo"));
-builder.Services.AddSingleton<BrevoSettings>(sp =>
-    sp.GetRequiredService<IOptions<BrevoSettings>>().Value);
-builder.Services.AddSingleton<EmailCodeService>();
-builder.Services.AddSingleton<LoginGuard>();
+builder.Services.AddSingleton<TurnCredentialService>();
+builder.Services.AddSingleton(sp => new LoginGuard(
+    Path.Combine(ServerDataPaths.ResolveDataDirectory(builder.Environment), "login-guard.json")));
 builder.Services.AddHostedService<TcpChatServer>();
 
 builder.Services.AddControllers();
 builder.Services
     .AddSignalR(options =>
     {
-        options.MaximumReceiveMessageSize = 128 * 1024;
+        options.MaximumReceiveMessageSize = 1024 * 1024;
         options.MaximumParallelInvocationsPerClient = 4;
         options.EnableDetailedErrors = builder.Environment.IsDevelopment();
     })
@@ -81,28 +90,26 @@ builder.Services
             NameClaimType = ClaimTypes.Name
         };
 
-        // Токен привязан к версии сессии пользователя: после смены пароля
-        // или «выхода со всех устройств» старые токены перестают работать.
+        // Токен привязан к версии сессии пользователя и (при наличии sid)
+        // к активной строке UserSessions: после смены пароля, logout или
+        // «выхода со всех устройств» старые токены перестают работать.
         options.Events = new JwtBearerEvents
         {
             OnTokenValidated = async context =>
             {
-                var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
-                var rawVersion = context.Principal?.FindFirstValue("token_version");
-                if (string.IsNullOrEmpty(userId) ||
-                    !int.TryParse(rawVersion, out var tokenVersion))
+                var validator = context.HttpContext.RequestServices
+                    .GetRequiredService<SessionValidator>();
+                var result = await validator.ValidateAsync(
+                    context.Principal, context.HttpContext.RequestAborted);
+                if (!result.IsValid)
                 {
-                    context.Fail("Отсутствует версия сессии в токене.");
-                    return;
-                }
-
-                var repository = context.HttpContext.RequestServices
-                    .GetRequiredService<ChatRepository>();
-                var currentVersion = await repository.GetTokenVersionAsync(
-                    userId, context.HttpContext.RequestAborted);
-                if (currentVersion != tokenVersion)
-                {
-                    context.Fail("Сессия отозвана.");
+                    context.HttpContext.RequestServices
+                        .GetRequiredService<ILoggerFactory>()
+                        .CreateLogger("Security")
+                        .LogWarning(
+                            "HTTP-токен отклонён: {Reason} ({UserId})",
+                            result.Error, result.UserId);
+                    context.Fail(result.Error ?? "Сессия отозвана.");
                 }
             }
         };
@@ -134,17 +141,29 @@ builder.Services.AddRateLimiter(options =>
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0
             }));
+
+    // Создание QR-запросов привязки устройств: отдельный лимит на IP,
+    // не пересекающийся с жёстким лимитом "auth" (опрос статуса идёт чаще).
+    options.AddPolicy("pairing-create", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
 });
 
 // HTTPS для LAN: сертификат с адресами сервера в SAN (App_Data/lan-tls.pfx).
 // Без него Kestrel отдаёт dev-сертификат localhost, и клиенты по IP его отклоняют.
 var lanCertificate = LanTlsCertificate.TryLoad(ServerDataPaths.ResolveDataDirectory(builder.Environment));
 
-// Kestrel по умолчанию режет тело запроса на 30 МБ: поднимаем под лимит медиа
-// (плюс небольшой запас под обрамление HTTP-запроса).
+// Безопасный лимит по умолчанию: большие тела разрешены только эндпоинтам
+// с явным [RequestSizeLimit] (медиа, архив истории, бэкап identity).
 builder.WebHost.ConfigureKestrel(options =>
 {
-    options.Limits.MaxRequestBodySize = MediaLimits.MaxBytes + 64L * 1024;
+    options.Limits.MaxRequestBodySize = 2L * 1024 * 1024;
     if (lanCertificate is not null)
     {
         options.ConfigureHttpsDefaults(https => https.ServerCertificate = lanCertificate);
@@ -192,6 +211,11 @@ app.Use(async (context, next) =>
 
 app.UseRateLimiter();
 
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+}
+
 // Статические файлы (в том числе админский редактор БД /admin/db.html).
 app.UseStaticFiles();
 
@@ -201,13 +225,103 @@ app.UseAuthorization();
 app.MapGet("/api/health", () => Results.Ok(new
 {
     status = "ok",
-    serverTime = DateTimeOffset.UtcNow
+    serverTime = DateTimeOffset.UtcNow,
+    version = ServerVersion.Current,
+    minClientVersion = ServerVersion.MinClientVersion
 }));
+
+static string InvitePage(
+    string title,
+    string subtitle,
+    string deepLink,
+    bool valid)
+{
+    static string E(string value) => System.Net.WebUtility.HtmlEncode(value);
+    var open = valid
+        ? $"<a class=\"btn\" href=\"{E(deepLink)}\">Открыть в SecureChat</a>"
+        : "<p class=\"warn\">Приглашение недействительно или отозвано.</p>";
+    return $$"""
+        <!doctype html>
+        <html lang="ru">
+        <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <meta name="referrer" content="no-referrer">
+          <title>SecureChat</title>
+          <style>
+            :root { color-scheme: dark; }
+            body { margin: 0; min-height: 100vh; display: grid; place-items: center;
+                   font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+                   background: #0f1b1c; color: #e8f4f2; }
+            main { width: min(92vw, 420px); padding: 28px 24px; text-align: center;
+                   background: #162628; border: 1px solid #243c3f; border-radius: 18px; }
+            .logo { width: 64px; height: 64px; margin: 0 auto 16px; border-radius: 18px;
+                    display: grid; place-items: center; font-weight: 800; font-size: 22px;
+                    background: #1e88c9; color: #fff; }
+            h1 { margin: 0 0 8px; font-size: 22px; }
+            p { margin: 0 0 18px; color: #9db7b6; line-height: 1.45; }
+            .warn { color: #ffb86b; }
+            .btn { display: block; padding: 12px 16px; margin: 8px 0; border-radius: 12px;
+                   background: #1e88c9; color: #fff; text-decoration: none; font-weight: 600; }
+            .btn.secondary { background: #243c3f; }
+            .hint { margin-top: 14px; font-size: 12px; color: #7f9998; }
+          </style>
+        </head>
+        <body>
+          <main>
+            <div class="logo">SC</div>
+            <h1>{{E(title)}}</h1>
+            <p>{{E(subtitle)}}</p>
+            {{open}}
+            <a class="btn secondary" href="https://github.com/MrGitSecretHub/SecureChatApp/releases/latest">Скачать SecureChat</a>
+            <p class="hint">Если приложение не установлено, скачайте его и откройте ссылку снова.</p>
+          </main>
+        </body>
+        </html>
+        """;
+}
+
+app.MapGet("/invite/{token}", async (
+    string token,
+    [FromServices] SpaceRepository spaces,
+    CancellationToken cancellationToken) =>
+{
+    var invite = await spaces.GetInviteAsync(token, cancellationToken);
+    if (invite is null || invite.RevokedAtUnixMs > 0)
+    {
+        return Results.Content(
+            InvitePage("Приглашение недействительно", "Ссылка отозвана или пространство больше не существует.", string.Empty, false),
+            "text/html; charset=utf-8");
+    }
+
+    var title = $"Приглашение в «{invite.SpaceName}»";
+    var subtitle = string.IsNullOrWhiteSpace(invite.InviterUsername)
+        ? $"Участников: {invite.MemberCount}"
+        : $"Вас приглашает @{invite.InviterUsername} · участников: {invite.MemberCount}";
+    var deepLink = $"securechat://invite/{Uri.EscapeDataString(token)}";
+    return Results.Content(
+        InvitePage(title, subtitle, deepLink, true),
+        "text/html; charset=utf-8");
+});
+
+app.MapGet("/u/{username}", (string username) =>
+{
+    var safe = System.Net.WebUtility.HtmlEncode(username);
+    var deepLink = $"securechat://u/{Uri.EscapeDataString(username)}";
+    return Results.Content(
+        InvitePage($"Написать @{username}", "Откройте личный чат в SecureChat.", deepLink, true),
+        "text/html; charset=utf-8");
+});
+
+app.MapGet("/download", () => Results.Redirect(
+    "https://github.com/MrGitSecretHub/SecureChatApp/releases/latest"));
 
 app.MapControllers();
 app.MapHub<ChatHub>("/hubs/chat");
 
 await app.Services.GetRequiredService<ChatRepository>().InitializeAsync();
+await app.Services.GetRequiredService<DeviceSessionRepository>().InitializeAsync();
+await app.Services.GetRequiredService<DeviceSyncRepository>().InitializeAsync();
 await app.Services.GetRequiredService<SpaceRepository>().InitializeAsync();
 await app.Services.GetRequiredService<StoryRepository>().InitializeAsync();
 

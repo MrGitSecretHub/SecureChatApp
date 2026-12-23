@@ -5,68 +5,75 @@
     <Application.Resources>
         <ResourceDictionary>
             <!-- ============================================================
-                 ЦВЕТОВАЯ ПАЛИТРА (Telegram-стиль, тёмная тема по умолчанию)
+                 СОВРЕМЕННАЯ ТЁМНАЯ ПАЛИТРА (fallback; в рантайме — ThemeCatalog)
                  ============================================================ -->
-            <Color x:Key="PageBackground">#090D14</Color>
-            <Color x:Key="Surface">#111827</Color>
-            <Color x:Key="SurfaceAlt">#1A2332</Color>
-            <Color x:Key="SurfaceHover">#273447</Color>
-            <Color x:Key="BorderColor">#243247</Color>
-            <Color x:Key="BorderHover">#33455F</Color>
+            <Color x:Key="PageBackground">#0E1621</Color>
+            <Color x:Key="Surface">#17212B</Color>
+            <Color x:Key="SurfaceElevated">#1C2735</Color>
+            <Color x:Key="SurfaceAlt">#202B38</Color>
+            <Color x:Key="SurfaceHover">#2A3746</Color>
+            <Color x:Key="SurfacePressed">#263445</Color>
+            <Color x:Key="BorderColor">#263444</Color>
+            <Color x:Key="BorderHover">#35485C</Color>
 
-            <Color x:Key="TextPrimary">#ffffff</Color>
-            <Color x:Key="TextSecondary">#b3b3b3</Color>
-            <Color x:Key="TextMuted">#808080</Color>
-            <Color x:Key="TextDisabled">#666666</Color>
+            <Color x:Key="TextPrimary">#F3F6FA</Color>
+            <Color x:Key="TextSecondary">#C2CCD8</Color>
+            <Color x:Key="TextMuted">#8C9BAA</Color>
+            <Color x:Key="TextDisabled">#5F6E7D</Color>
+            <Color x:Key="TextOnDanger">#FFFFFF</Color>
 
-            <!-- Светлая тема -->
-            <Color x:Key="LightPageBackground">#ffffff</Color>
-            <Color x:Key="LightSurface">#f0f0f0</Color>
-            <Color x:Key="LightSurfaceAlt">#e5e5e5</Color>
-            <Color x:Key="LightSurfaceHover">#d9d9d9</Color>
-            <Color x:Key="LightBorderColor">#cccccc</Color>
-            <Color x:Key="LightBorderHover">#bbbbbb</Color>
+            <!-- Светлая тема (совместимость) -->
+            <Color x:Key="LightPageBackground">#F5F7FA</Color>
+            <Color x:Key="LightSurface">#FFFFFF</Color>
+            <Color x:Key="LightSurfaceAlt">#EEF2F6</Color>
+            <Color x:Key="LightSurfaceHover">#E4E9F0</Color>
+            <Color x:Key="LightBorderColor">#DDE3EA</Color>
+            <Color x:Key="LightBorderHover">#C5CFDB</Color>
 
-            <Color x:Key="LightTextPrimary">#000000</Color>
-            <Color x:Key="LightTextSecondary">#595959</Color>
-            <Color x:Key="LightTextMuted">#808080</Color>
-            <Color x:Key="LightTextDisabled">#a6a6a6</Color>
+            <Color x:Key="LightTextPrimary">#0F172A</Color>
+            <Color x:Key="LightTextSecondary">#475569</Color>
+            <Color x:Key="LightTextMuted">#64748B</Color>
+            <Color x:Key="LightTextDisabled">#94A3B8</Color>
 
-            <!-- Акцент Telegram (синий) -->
-            <Color x:Key="Accent">#3EA6FF</Color>
-            <Color x:Key="AccentHover">#2C8FE0</Color>
-            <Color x:Key="AccentSoft">#3EA6FF22</Color>
+            <!-- Акцент -->
+            <Color x:Key="Accent">#2563EB</Color>
+            <Color x:Key="AccentHover">#1D4ED8</Color>
+            <Color x:Key="AccentSoft">#222563EB</Color>
             <Color x:Key="AccentText">#FFFFFF</Color>
+            <Color x:Key="FocusRing">#662563EB</Color>
+            <Color x:Key="Scrim">#99000000</Color>
 
-            <Color x:Key="Success">#00aa00</Color>
-            <Color x:Key="SuccessSoft">#00aa001a</Color>
-            <Color x:Key="Danger">#ff4444</Color>
-            <Color x:Key="DangerSoft">#ff44441a</Color>
-            <Color x:Key="Warning">#ffaa00</Color>
+            <Color x:Key="Success">#22C55E</Color>
+            <Color x:Key="SuccessSoft">#2222C55E</Color>
+            <Color x:Key="Danger">#F87171</Color>
+            <Color x:Key="DangerSoft">#22F87171</Color>
+            <Color x:Key="Warning">#FBBF24</Color>
+            <Color x:Key="WarningSoft">#22FBBF24</Color>
 
             <!-- Пузыри сообщений -->
             <Color x:Key="MessageMe">#2563EB</Color>
             <Color x:Key="MessageMeText">#FFFFFF</Color>
-            <Color x:Key="MessageThem">#1E293B</Color>
-            <Color x:Key="MessageThemText">#E6EDF6</Color>
+            <Color x:Key="MessageThem">#202B38</Color>
+            <Color x:Key="MessageThemText">#F3F6FA</Color>
 
-            <Color x:Key="UnreadDot">#ff4444</Color>
-            <Color x:Key="OnlineDot">#00aa00</Color>
-            <Color x:Key="OfflineDot">#666666</Color>
+            <Color x:Key="UnreadDot">#F87171</Color>
+            <Color x:Key="OnlineDot">#22C55E</Color>
+            <Color x:Key="OfflineDot">#5F6E7D</Color>
 
-            <Color x:Key="Muted">#808080</Color>
-            <Color x:Key="SelectionOverlay">#0088cc33</Color>
+            <Color x:Key="Muted">#8C9BAA</Color>
+            <Color x:Key="SelectionOverlay">#332563EB</Color>
 
             <!-- Размеры шрифта -->
             <x:Double x:Key="FontSizeBody">14</x:Double>
             <x:Double x:Key="FontSizeCaption">12</x:Double>
             <x:Double x:Key="FontSizeMessage">15</x:Double>
             <x:Double x:Key="FontSizeTitle">16</x:Double>
-            <x:Double x:Key="FontSizeHeading">20</x:Double>
+            <x:Double x:Key="FontSizeH2">18</x:Double>
+            <x:Double x:Key="FontSizeHeading">22</x:Double>
 
-            <!-- Плотность сообщений (Telegram: компактно) -->
-            <Thickness x:Key="BubblePadding">10,7</Thickness>
-            <Thickness x:Key="MessageRowPadding">12,3</Thickness>
+            <!-- Плотность сообщений -->
+            <Thickness x:Key="BubblePadding">12,9</Thickness>
+            <Thickness x:Key="MessageRowPadding">14,3</Thickness>
 
             <!-- ШРИФТЫ -->
             <OnPlatform x:Key="FontFamilyRegular" x:TypeArguments="x:String">
@@ -75,9 +82,9 @@
                 <On Platform="iOS">SF Pro Text</On>
             </OnPlatform>
             <OnPlatform x:Key="FontFamilyBold" x:TypeArguments="x:String">
-                <On Platform="Windows">Segoe UI Variable Bold</On>
-                <On Platform="Android">sans-serif-medium</On>
-                <On Platform="iOS">SF Pro Text Semibold</On>
+                <On Platform="Windows">Segoe UI Variable</On>
+                <On Platform="Android">sans-serif</On>
+                <On Platform="iOS">SF Pro Text</On>
             </OnPlatform>
             <OnPlatform x:Key="FontFamilyMono" x:TypeArguments="x:String">
                 <On Platform="Windows">Consolas</On>
@@ -105,21 +112,31 @@
             <Style x:Key="H1" TargetType="Label">
                 <Setter Property="FontSize" Value="{DynamicResource FontSizeHeading}" />
                 <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
+                <Setter Property="FontAttributes" Value="Bold" />
                 <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
             </Style>
 
             <Style x:Key="H2" TargetType="Label">
-                <Setter Property="FontSize" Value="17" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeH2}" />
                 <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
+                <Setter Property="FontAttributes" Value="Bold" />
                 <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
-                <Setter Property="Margin" Value="0,0,0,10" />
+                <Setter Property="Margin" Value="0,0,0,8" />
             </Style>
 
             <Style x:Key="SectionTitle" TargetType="Label">
                 <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
                 <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
-                <Setter Property="TextColor" Value="{DynamicResource TextMuted}" />
+                <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="Margin" Value="0,0,0,8" />
+            </Style>
+
+            <Style x:Key="SettingTitle" TargetType="Label">
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
+                <Setter Property="FontAttributes" Value="Bold" />
+                <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
             </Style>
 
             <Style x:Key="Caption" TargetType="Label">
@@ -138,7 +155,7 @@
             </Style>
 
             <Style x:Key="Timestamp" TargetType="Label">
-                <Setter Property="FontSize" Value="11" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeCaption}" />
                 <Setter Property="TextColor" Value="{DynamicResource TextMuted}" />
                 <Setter Property="FontFamily" Value="{DynamicResource FontFamilyRegular}" />
             </Style>
@@ -146,70 +163,101 @@
             <!-- ============================================================
                  КНОПКИ
                  ============================================================ -->
-            <Style TargetType="Button">
-                <Setter Property="BackgroundColor" Value="{DynamicResource Accent}" />
-                <Setter Property="TextColor" Value="{DynamicResource AccentText}" />
+            <Style x:Key="ModernButtonBase" TargetType="Button">
                 <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
+                <Setter Property="FontAttributes" Value="Bold" />
                 <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
-                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="CornerRadius" Value="14" />
                 <Setter Property="Padding" Value="18,12" />
                 <Setter Property="MinimumHeightRequest" Value="44" />
+                <Setter Property="VisualStateManager.VisualStateGroups">
+                    <VisualStateGroupList>
+                        <VisualStateGroup x:Name="CommonStates">
+                            <VisualState x:Name="Normal" />
+                            <VisualState x:Name="PointerOver">
+                                <VisualState.Setters>
+                                    <Setter Property="Opacity" Value="0.9" />
+                                </VisualState.Setters>
+                            </VisualState>
+                            <VisualState x:Name="Pressed">
+                                <VisualState.Setters>
+                                    <Setter Property="Opacity" Value="0.78" />
+                                </VisualState.Setters>
+                            </VisualState>
+                            <VisualState x:Name="Disabled">
+                                <VisualState.Setters>
+                                    <Setter Property="Opacity" Value="0.45" />
+                                </VisualState.Setters>
+                            </VisualState>
+                        </VisualStateGroup>
+                    </VisualStateGroupList>
+                </Setter>
             </Style>
 
-            <Style x:Key="PrimaryButton" TargetType="Button">
+            <Style TargetType="Button" BasedOn="{StaticResource ModernButtonBase}">
                 <Setter Property="BackgroundColor" Value="{DynamicResource Accent}" />
                 <Setter Property="TextColor" Value="{DynamicResource AccentText}" />
-                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
-                <Setter Property="CornerRadius" Value="12" />
-                <Setter Property="Padding" Value="18,12" />
-                <Setter Property="MinimumHeightRequest" Value="44" />
             </Style>
 
-            <Style x:Key="SecondaryButton" TargetType="Button">
+            <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource ModernButtonBase}">
+                <Setter Property="BackgroundColor" Value="{DynamicResource Accent}" />
+                <Setter Property="TextColor" Value="{DynamicResource AccentText}" />
+            </Style>
+
+            <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource ModernButtonBase}">
                 <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
                 <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="BorderColor" Value="{DynamicResource BorderColor}" />
                 <Setter Property="BorderWidth" Value="1" />
-                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
-                <Setter Property="CornerRadius" Value="12" />
-                <Setter Property="Padding" Value="18,12" />
-                <Setter Property="MinimumHeightRequest" Value="44" />
             </Style>
 
-            <Style x:Key="GhostButton" TargetType="Button">
+            <Style x:Key="GhostButton" TargetType="Button" BasedOn="{StaticResource ModernButtonBase}">
                 <Setter Property="BackgroundColor" Value="Transparent" />
                 <Setter Property="TextColor" Value="{DynamicResource TextSecondary}" />
-                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
-                <Setter Property="CornerRadius" Value="12" />
                 <Setter Property="Padding" Value="14,10" />
+                <Setter Property="MinimumHeightRequest" Value="40" />
             </Style>
 
-            <Style x:Key="DangerButton" TargetType="Button">
+            <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource ModernButtonBase}">
                 <Setter Property="BackgroundColor" Value="{DynamicResource Danger}" />
-                <Setter Property="TextColor" Value="{DynamicResource AccentText}" />
-                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBold}" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="16,10" />
+                <Setter Property="TextColor" Value="{DynamicResource TextOnDanger}" />
             </Style>
 
-            <Style x:Key="IconButton" TargetType="Button">
+            <Style x:Key="IconButton" TargetType="Button" BasedOn="{StaticResource ModernButtonBase}">
                 <Setter Property="BackgroundColor" Value="Transparent" />
                 <Setter Property="TextColor" Value="{DynamicResource TextSecondary}" />
                 <Setter Property="FontSize" Value="18" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="10" />
-                <Setter Property="MinimumHeightRequest" Value="36" />
-                <Setter Property="MinimumWidthRequest" Value="36" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="8" />
+                <Setter Property="MinimumHeightRequest" Value="40" />
+                <Setter Property="MinimumWidthRequest" Value="40" />
             </Style>
 
-            <Style x:Key="IconButtonActive" TargetType="Button">
+            <Style x:Key="IconButtonActive" TargetType="Button" BasedOn="{StaticResource ModernButtonBase}">
                 <Setter Property="BackgroundColor" Value="{DynamicResource AccentSoft}" />
                 <Setter Property="TextColor" Value="{DynamicResource Accent}" />
                 <Setter Property="FontSize" Value="18" />
-                <Setter Property="CornerRadius" Value="8" />
-                <Setter Property="Padding" Value="10" />
-                <Setter Property="MinimumHeightRequest" Value="36" />
-                <Setter Property="MinimumWidthRequest" Value="36" />
+                <Setter Property="CornerRadius" Value="12" />
+                <Setter Property="Padding" Value="8" />
+                <Setter Property="MinimumHeightRequest" Value="40" />
+                <Setter Property="MinimumWidthRequest" Value="40" />
+            </Style>
+
+            <Style x:Key="ChipButton" TargetType="Button" BasedOn="{StaticResource ModernButtonBase}">
+                <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+                <Setter Property="TextColor" Value="{DynamicResource TextSecondary}" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="CornerRadius" Value="17" />
+                <Setter Property="Padding" Value="14,6" />
+                <Setter Property="MinimumHeightRequest" Value="34" />
+                <Setter Property="HeightRequest" Value="34" />
+            </Style>
+
+            <Style x:Key="ChipButtonActive" TargetType="Button" BasedOn="{StaticResource ChipButton}">
+                <Setter Property="BackgroundColor" Value="{DynamicResource AccentSoft}" />
+                <Setter Property="TextColor" Value="{DynamicResource Accent}" />
+                <Setter Property="BorderColor" Value="{DynamicResource Accent}" />
+                <Setter Property="BorderWidth" Value="1" />
             </Style>
 
             <!-- ============================================================
@@ -229,6 +277,63 @@
                 <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
                 <Setter Property="FontFamily" Value="{DynamicResource FontFamilyRegular}" />
                 <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+                <Setter Property="CancelButtonColor" Value="{DynamicResource Accent}" />
+            </Style>
+
+            <Style TargetType="Editor">
+                <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
+                <Setter Property="PlaceholderColor" Value="{DynamicResource TextMuted}" />
+                <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyRegular}" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+            </Style>
+
+            <Style TargetType="Picker">
+                <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
+                <Setter Property="TitleColor" Value="{DynamicResource TextMuted}" />
+                <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyRegular}" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+                <Setter Property="MinimumHeightRequest" Value="44" />
+            </Style>
+
+            <Style TargetType="Switch">
+                <Setter Property="OnColor" Value="{DynamicResource Accent}" />
+                <Setter Property="ThumbColor" Value="{DynamicResource Surface}" />
+            </Style>
+
+            <Style TargetType="CheckBox">
+                <Setter Property="Color" Value="{DynamicResource Accent}" />
+            </Style>
+
+            <Style TargetType="ProgressBar">
+                <Setter Property="ProgressColor" Value="{DynamicResource Accent}" />
+                <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+                <Setter Property="HeightRequest" Value="4" />
+            </Style>
+
+            <Style TargetType="ActivityIndicator">
+                <Setter Property="Color" Value="{DynamicResource Accent}" />
+            </Style>
+
+            <Style TargetType="Slider">
+                <Setter Property="MinimumTrackColor" Value="{DynamicResource Accent}" />
+                <Setter Property="MaximumTrackColor" Value="{DynamicResource BorderColor}" />
+                <Setter Property="ThumbColor" Value="{DynamicResource Accent}" />
+            </Style>
+
+            <Style TargetType="DatePicker">
+                <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
+                <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyRegular}" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
+            </Style>
+
+            <Style TargetType="TimePicker">
+                <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
+                <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyRegular}" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
             </Style>
 
             <!-- ============================================================
@@ -238,16 +343,16 @@
                 <Setter Property="BackgroundColor" Value="{DynamicResource Surface}" />
                 <Setter Property="Stroke" Value="{DynamicResource BorderColor}" />
                 <Setter Property="StrokeThickness" Value="1" />
-                <Setter Property="StrokeShape" Value="RoundRectangle 18" />
-                <Setter Property="Padding" Value="18" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 20" />
+                <Setter Property="Padding" Value="16" />
             </Style>
 
             <Style x:Key="CardHover" TargetType="Border">
                 <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceHover}" />
                 <Setter Property="Stroke" Value="{DynamicResource BorderHover}" />
                 <Setter Property="StrokeThickness" Value="1" />
-                <Setter Property="StrokeShape" Value="RoundRectangle 10" />
-                <Setter Property="Padding" Value="16" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 20" />
+                <Setter Property="Padding" Value="14" />
             </Style>
 
             <Style x:Key="SidebarItem" TargetType="Border">
@@ -259,9 +364,19 @@
             <Style x:Key="SidebarItemActive" TargetType="Border">
                 <Setter Property="BackgroundColor" Value="{DynamicResource AccentSoft}" />
                 <Setter Property="StrokeShape" Value="RoundRectangle 14" />
-                <Setter Property="Padding" Value="14,10" />
+                <Setter Property="Padding" Value="12,10" />
                 <Setter Property="Stroke" Value="{DynamicResource Accent}" />
                 <Setter Property="StrokeThickness" Value="1" />
+            </Style>
+
+            <Style x:Key="IconTile" TargetType="Border">
+                <Setter Property="WidthRequest" Value="38" />
+                <Setter Property="HeightRequest" Value="38" />
+                <Setter Property="BackgroundColor" Value="{DynamicResource AccentSoft}" />
+                <Setter Property="StrokeThickness" Value="0" />
+                <Setter Property="StrokeShape" Value="RoundRectangle 12" />
+                <Setter Property="Padding" Value="8" />
+                <Setter Property="VerticalOptions" Value="Center" />
             </Style>
 
             <!-- ============================================================
@@ -351,7 +466,7 @@
                 <Setter Property="HorizontalOptions" Value="Center" />
                 <Setter Property="VerticalOptions" Value="Center" />
                 <Setter Property="MaximumWidthRequest" Value="420" />
-                <Setter Property="BackgroundColor" Value="{DynamicResource SurfaceAlt}" />
+                <Setter Property="BackgroundColor" Value="Transparent" />
             </Style>
 
             <Style x:Key="EmptyState" TargetType="Label">
@@ -372,9 +487,9 @@
 
             <!-- Заголовок пустого состояния -->
             <Style x:Key="EmptyStateTitle" TargetType="Label">
-                <Setter Property="FontSize" Value="17" />
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeH2}" />
                 <Setter Property="FontAttributes" Value="Bold" />
-                <Setter Property="TextColor" Value="{DynamicResource TextSecondary}" />
+                <Setter Property="TextColor" Value="{DynamicResource TextPrimary}" />
                 <Setter Property="HorizontalTextAlignment" Value="Center" />
                 <Setter Property="HorizontalOptions" Value="Center" />
             </Style>

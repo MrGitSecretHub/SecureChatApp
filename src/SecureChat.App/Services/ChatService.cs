@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using SecureChat.Core.Contracts;
 
@@ -32,6 +33,14 @@ public sealed class ChatService : IDisposable
             MessagesRead?.Invoke(ids);
         _tcp.TypingReceived += (username, activity) =>
             TypingReceived?.Invoke(username, activity);
+        _tcp.PrivateMessageDeleted += messageId =>
+            PrivateMessageDeleted?.Invoke(messageId);
+        _tcp.CallSignalReceived += (fromId, fromName, signal) =>
+            CallSignalReceived?.Invoke(fromId, fromName, signal);
+        _tcp.ProfileUpdated += profile =>
+            ProfileUpdated?.Invoke(profile);
+        _tcp.SyncAvailable += () =>
+            SyncAvailable?.Invoke();
         _tcp.ConnectionStateChanged += state =>
             ConnectionStateChanged?.Invoke(state);
         _tcp.Error += message =>
@@ -51,6 +60,15 @@ public sealed class ChatService : IDisposable
     public event Action<string>? PrivateConversationDeleted;
 
     public event Action<string>? PrivateConversationCleared;
+
+    /// <summary>Сигналинг WebRTC-звонка: fromUserId, fromUsername, JSON сигнала.</summary>
+    public event Action<string, string, string>? CallSignalReceived;
+
+    /// <summary>На сервере появились новые события журнала синхронизации устройств.</summary>
+    public event Action? SyncAvailable;
+
+    /// <summary>Публичный профиль пользователя изменился (имя, тег, аватар и т.п.).</summary>
+    public event Action<UserProfileDto>? ProfileUpdated;
 
     public bool IsConnected => _usingTcp
         ? _tcp.IsConnected
@@ -243,6 +261,20 @@ public sealed class ChatService : IDisposable
         _connection.On<string>(
             "PrivateConversationCleared",
             userId => PrivateConversationCleared?.Invoke(userId));
+        _connection.On<string, string, string>(
+            "CallSignal",
+            (fromUserId, fromUsername, signal) =>
+                CallSignalReceived?.Invoke(fromUserId, fromUsername, signal));
+        _connection.On<UserProfileDto>(
+            "ProfileUpdated",
+            profile =>
+            {
+                if (profile is not null && !string.IsNullOrWhiteSpace(profile.Id))
+                {
+                    ProfileUpdated?.Invoke(profile);
+                }
+            });
+        _connection.On("SyncAvailable", () => SyncAvailable?.Invoke());
         _connection.Reconnecting += _ =>
         {
             ConnectionStateChanged?.Invoke(false);
@@ -308,8 +340,14 @@ public sealed class ChatService : IDisposable
         return (host, port);
     }
 
+    public Task<SendEnvelopeResult> SendEnvelopeAsync(
+        EncryptedEnvelope envelope,
+        CancellationToken cancellationToken = default) =>
+        SendEnvelopeAsync(envelope, null, cancellationToken);
+
     public async Task<SendEnvelopeResult> SendEnvelopeAsync(
         EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy,
         CancellationToken cancellationToken = default)
     {
         if (!IsConnected)
@@ -319,12 +357,30 @@ public sealed class ChatService : IDisposable
 
         if (_usingTcp && _tcp.IsConnected)
         {
-            await _tcp.SendAsync(envelope, cancellationToken);
-            return new SendEnvelopeResult { Accepted = true };
+            return await _tcp.SendEnvelopeAsync(envelope, selfCopy, cancellationToken);
         }
 
         var connection = _connection
             ?? throw new InvalidOperationException("Нет подключения к серверу.");
+
+        if (selfCopy is not null)
+        {
+            try
+            {
+                return await connection.InvokeAsync<SendEnvelopeResult>(
+                    "SendEnvelopeWithSync",
+                    envelope,
+                    selfCopy,
+                    cancellationToken);
+            }
+            catch (Exception ex) when (
+                (ex is HubException or InvalidOperationException) &&
+                !cancellationToken.IsCancellationRequested)
+            {
+                // Старый сервер не знает метода с self-copy — отправляем как раньше,
+                // без копии для других устройств.
+            }
+        }
 
         return await connection.InvokeAsync<SendEnvelopeResult>(
             "SendEnvelope",
@@ -341,6 +397,12 @@ public sealed class ChatService : IDisposable
             return;
         }
 
+        if (_usingTcp && _tcp.IsConnected)
+        {
+            await _tcp.AckAsync(messageIds, cancellationToken);
+            return;
+        }
+
         await _connection!.InvokeAsync<int>(
             "AckMessages",
             messageIds.ToArray(),
@@ -353,6 +415,12 @@ public sealed class ChatService : IDisposable
     {
         if (!IsConnected)
         {
+            return;
+        }
+
+        if (_usingTcp && _tcp.IsConnected)
+        {
+            await _tcp.ReadAsync(messageIds, cancellationToken);
             return;
         }
 
@@ -392,24 +460,123 @@ public sealed class ChatService : IDisposable
     }
 
     /// <summary>Сообщает серверу, что одноразовое сообщение просмотрено.</summary>
-    public async Task<bool> ConsumeViewOnceAsync(string messageId, CancellationToken cancellationToken = default)
+    public async Task<bool> ConsumeViewOnceAsync(
+        string messageId,
+        string? mediaId = null,
+        CancellationToken cancellationToken = default)
     {
         if (!IsConnected)
         {
             await ConnectAsync(cancellationToken);
         }
 
+        if (_usingTcp)
+        {
+            if (!_tcp.IsConnected)
+            {
+                return false;
+            }
+
+            var response = await _tcp.RequestAsync(
+                TcpMethods.ChatConsumeViewOnce,
+                new TcpViewOnceRequest { MessageId = messageId, MediaId = mediaId },
+                cancellationToken);
+            return response?.ValueKind == JsonValueKind.True;
+        }
+
         var connection = _connection
             ?? throw new InvalidOperationException("Нет подключения к серверу.");
 
-        if (_usingTcp)
+        try
         {
-            return false;
+            return await connection.InvokeAsync<bool>(
+                "ConsumeViewOnceWithMedia",
+                messageId,
+                mediaId,
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Старый сервер без метода с mediaId — используем совместимый вызов;
+            // медиафайл тогда удалит клиент через HTTP DELETE.
+            return await connection.InvokeAsync<bool>(
+                "ConsumeViewOnce",
+                messageId,
+                cancellationToken);
+        }
+    }
+
+    /// <summary>Подтверждает серверу обработку событий удаления сообщений.</summary>
+    public async Task AcknowledgeMessageDeletionsAsync(
+        IEnumerable<string> messageIds,
+        CancellationToken cancellationToken = default)
+    {
+        var ids = messageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (ids.Length == 0)
+        {
+            return;
         }
 
+        try
+        {
+            if (_usingTcp)
+            {
+                if (_tcp.IsConnected)
+                {
+                    await _tcp.RequestAsync(
+                        TcpMethods.ChatAckDeleted,
+                        new TcpMessageIdsRequest { Ids = ids.ToList() },
+                        cancellationToken);
+                }
+            }
+            else if (_connection?.State == HubConnectionState.Connected)
+            {
+                await _connection.InvokeAsync(
+                    "AcknowledgeMessageDeletions",
+                    ids,
+                    cancellationToken);
+            }
+        }
+        catch
+        {
+            // Повторно получим событие при следующем подключении — удаление идемпотентно.
+        }
+    }
+
+    /// <summary>Отправляет сигналинг WebRTC-звонка целевому пользователю.</summary>
+    public async Task<bool> SendCallSignalAsync(
+        string targetUserId,
+        string signalJson,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsConnected)
+        {
+            await ConnectAsync(cancellationToken);
+        }
+
+        if (_usingTcp)
+        {
+            if (!_tcp.IsConnected)
+            {
+                return false;
+            }
+
+            var response = await _tcp.RequestAsync(
+                TcpMethods.CallSignal,
+                new TcpCallSignalRequest { TargetUserId = targetUserId, Signal = signalJson },
+                cancellationToken);
+            return response?.ValueKind == JsonValueKind.True;
+        }
+
+        var connection = _connection
+            ?? throw new InvalidOperationException("Нет подключения к серверу.");
         return await connection.InvokeAsync<bool>(
-            "ConsumeViewOnce",
-            messageId,
+            "SendCallSignal",
+            targetUserId,
+            signalJson,
             cancellationToken);
     }
 

@@ -93,7 +93,9 @@ public sealed class AccountEndpointsTests : IAsyncLifetime
             },
             CancellationToken.None);
 
-        Assert.IsType<NoContentResult>(result);
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var response = Assert.IsType<ChangePasswordResponse>(ok.Value);
+        Assert.False(string.IsNullOrWhiteSpace(response.Token));
 
         var updated = await _chats.GetUserByIdAsync(user.Id);
         Assert.NotNull(updated);
@@ -199,17 +201,10 @@ public sealed class AccountEndpointsTests : IAsyncLifetime
 
         Assert.True(await _chats.CreateUserAsync(user));
 
-        var emailCodes = new EmailCodeService(
-            new SmtpSettings(),
-            new BrevoSettings(),
-            _chats,
-            NullLogger<EmailCodeService>.Instance);
-
         var controller = new AuthController(
             _chats,
             _hasher,
             _tokens,
-            emailCodes,
             new LoginGuard(),
             NullLogger<AuthController>.Instance)
         {

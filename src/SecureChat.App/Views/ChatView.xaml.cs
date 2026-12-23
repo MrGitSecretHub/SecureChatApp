@@ -3,7 +3,6 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -32,14 +31,13 @@ public partial class ChatView : ContentView
     private const string ProfileTab = "profile";
     private const string MediaTab = "media";
     private const string PinnedTab = "pinned";
+    private string _mediaFilter = "all";
+    private string _mediaQuery = string.Empty;
+    private bool _mediaGridMode;
 
     private static readonly string[] ReactionEmojis = { "👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏" };
 
-    private static readonly CultureInfo RuCulture = new("ru-RU");
-
-    // Кэш аватаров: base64 → ImageSource, чтобы не переконвертировать
-    // одинаковый аватар для каждого сообщения при прокрутке.
-    private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
+    // Общий bounded LRU-кэш аватаров (см. AvatarImageCache).
 
     // Ограничение параллельной догрузки медиа, чтобы не перегрузить диск и сеть.
     private static readonly SemaphoreSlim MediaLoadLimiter = new(2);
@@ -61,6 +59,7 @@ public partial class ChatView : ContentView
     private readonly List<MessageVm> _allPollVotes = new();
     private readonly ObservableCollection<MediaListItemVm> _mediaItems = new();
     private readonly ObservableCollection<MessageVm> _pinnedItems = new();
+    private readonly HashSet<string> _mediaActionInProgress = new();
 
     private string? _username;
     private bool _subscribed;
@@ -70,9 +69,13 @@ public partial class ChatView : ContentView
 
     /// <summary>Следующее сообщение (или вложение) будет одноразовым.</summary>
     private bool _viewOnceNext;
+    private bool _screenshotProtection;
     private bool _suppressDraft;
     private MessageVm? _selected;
     private int _pinnedIndex;
+    private bool _pinnedNavigated;
+    private string _pinnedSignature = string.Empty;
+    private string _pinnedSegmentsSignature = string.Empty;
     private string _messageQuery = string.Empty;
     private DateTime _lastTypingSentUtc = DateTime.MinValue;
     private CancellationTokenSource? _sendLongPressCts;
@@ -83,21 +86,41 @@ public partial class ChatView : ContentView
     private string? _editingMessageId;
     private Point _menuPosition;
     private CancellationTokenSource? _longPressCts;
-    private System.Threading.Timer? _attachHideTimer;
 
     /// <summary>Очередь отправки медиа (фото, видео, голосовые, кружки, файлы).</summary>
     private readonly ObservableCollection<PendingMediaItem> _pendingMedia = new();
     public IEnumerable<PendingMediaItem> PendingMedia => _pendingMedia;
+    private readonly ObservableCollection<StagedAttachmentVm> _stagedMedia = new();
+    public IEnumerable<StagedAttachmentVm> StagedMedia => _stagedMedia;
+    private bool _captionAllItems;
+    public bool CaptionAllItems
+    {
+        get => _captionAllItems;
+        set => _captionAllItems = value;
+    }
     private bool _processingMediaQueue;
 
     /// <summary>Один элемент очереди отправки с прогрессом и возможностью отмены.</summary>
     public sealed class PendingMediaItem : INotifyPropertyChanged
     {
         public string Id { get; } = Guid.NewGuid().ToString("N");
+
+        /// <summary>Получатель, выбранный при постановке файла в очередь.</summary>
+        public string Username { get; set; } = string.Empty;
         public string FileName { get; set; } = string.Empty;
         public string ContentType { get; set; } = string.Empty;
         public byte[] Data { get; set; } = Array.Empty<byte>();
         public string? MessageKind { get; set; }
+        public long DurationMs { get; set; }
+
+        /// <summary>Изображение уже отредактировано — не пережимать перед отправкой.</summary>
+        public bool SkipCompression { get; set; }
+
+        /// <summary>Одноразовое вложение: удалится после просмотра.</summary>
+        public bool IsOnce { get; set; }
+
+        /// <summary>Подпись к вложению; для альбома хранится только у первого элемента.</summary>
+        public string? Caption { get; set; }
 
         /// <summary>Идентификатор альбома (несколько фото одним блоком).</summary>
         public string? AlbumId { get; set; }
@@ -132,12 +155,12 @@ public partial class ChatView : ContentView
 
         public bool IsImage => ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
 
-        public string KindEmoji => ContentType switch
+        public string KindIconSource => ContentType switch
         {
-            var c when c.StartsWith("image/", StringComparison.OrdinalIgnoreCase) => "📷",
-            var c when c.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) => "🎤",
-            var c when c.StartsWith("video/", StringComparison.OrdinalIgnoreCase) => "📹",
-            _ => "📄"
+            var c when c.StartsWith("image/", StringComparison.OrdinalIgnoreCase) => "icon_image_light.png",
+            var c when c.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) => "icon_music_light.png",
+            var c when c.StartsWith("video/", StringComparison.OrdinalIgnoreCase) => "icon_video_light.png",
+            _ => "icon_file_light.png"
         };
 
         public event PropertyChangedEventHandler? PropertyChanged;
@@ -153,39 +176,79 @@ public partial class ChatView : ContentView
     private bool _loadingOlder;
     private bool _olderLoadScheduled;
     private bool _isOpening;
+    // Последний видимый индекс ленты: нужен, чтобы не дёргать скролл,
+    // когда пользователь читает историю выше.
+    private int _lastVisibleIndex = -1;
+    private int _mediaKeepFrom = -1;
+    private int _mediaKeepTo = -1;
+    private CancellationTokenSource? _loadingShowCts;
 
     private void ShowChatLoading()
     {
         CrashLog.Step("ShowChatLoading begin");
-        ChatLoadingOverlay.IsVisible = true;
-        CrashLog.Step("ShowChatLoading overlay visible");
-        ChatLoadingSpinner.IsRunning = true;
-        CrashLog.Step("ShowChatLoading spinner running");
+        // Не мигаем оверлеем, если чат открылся из локального кэша
+        // быстрее, чем за 140 мс.
+        _loadingShowCts?.Cancel();
+        _loadingShowCts = new CancellationTokenSource();
+        var token = _loadingShowCts.Token;
+        _ = Task.Delay(140, token).ContinueWith(task =>
+        {
+            if (task.IsCanceled) return;
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (token.IsCancellationRequested) return;
+                ChatLoadingOverlay.Opacity = 0;
+                ChatLoadingOverlay.IsVisible = true;
+                ChatLoadingSpinner.IsRunning = true;
+                _ = UiMotion.FadeInAsync(ChatLoadingOverlay);
+            });
+        }, TaskScheduler.Default);
+        SetConnectionStatus(
+            _chatManager.IsOnline
+                ? Loc.T("chat_status_updating", "Обновление…")
+                : Loc.T("chat_status_connecting", "Соединение…"));
     }
 
     private int MediaPrefetchCount => _session.LowResourceMode ? 2 : MediaLoadWindow;
 
     private void HideChatLoading()
     {
-        ChatLoadingOverlay.IsVisible = false;
-        ChatLoadingSpinner.IsRunning = false;
+        _loadingShowCts?.Cancel();
+        if (ChatLoadingOverlay.IsVisible)
+        {
+            _ = HideChatLoadingAsync();
+        }
+        else
+        {
+            ChatLoadingSpinner.IsRunning = false;
+        }
+
         CrashLog.Step("HideChatLoading done");
+        ApplyConnectionState(_chatManager.IsOnline, offline: _chatManager.IsOffline);
+    }
+
+    private async Task HideChatLoadingAsync()
+    {
+        await UiMotion.HideAsync(ChatLoadingOverlay, UiMotion.Fast);
+        ChatLoadingSpinner.IsRunning = false;
     }
 
 #if ANDROID || WINDOWS
-    private IVoicePlayer? _voicePlayer;
-    private string? _voicePlayingMessageId;
-    private string? _voiceProgressMessageId;
-    private System.Timers.Timer? _voiceProgressTimer;
+    private readonly VoicePlaybackService _voicePlayback = AppServices.Get<VoicePlaybackService>();
 #endif
 
     public ChatView()
     {
         InitializeComponent();
+        BindingContext = this;
         SetupSendLongPress();
         MessagesView.ItemsSource = _messages;
         MediaItemsView.ItemsSource = _mediaItems;
         PinnedItemsView.ItemsSource = _pinnedItems;
+        if (DeviceInfo.Platform == DevicePlatform.Android)
+        {
+            CloseChatButton.Text = "←";
+        }
         Loaded += OnViewLoaded;
         Unloaded += OnViewUnloaded;
     }
@@ -193,7 +256,11 @@ public partial class ChatView : ContentView
     private void OnViewLoaded(object? sender, EventArgs e)
     {
         _session.AppearanceChanged += OnAppearanceChanged;
+        _voicePlayback.StateChanged += OnGlobalVoiceStateChanged;
+        OnGlobalVoiceStateChanged(this, _voicePlayback.State);
+        AppServices.Get<VoiceMiniPlayer>().AttachTo(RootLayout);
         ApplyWallpaper();
+        UpdateScreenshotProtection();
 #if WINDOWS
         EnsureWindowHooks();
 #endif
@@ -201,7 +268,10 @@ public partial class ChatView : ContentView
 
     private void OnViewUnloaded(object? sender, EventArgs e)
     {
+        SetScreenshotProtection(false);
         _session.AppearanceChanged -= OnAppearanceChanged;
+        _voicePlayback.StateChanged -= OnGlobalVoiceStateChanged;
+        AppServices.Get<VoiceMiniPlayer>().DetachFrom(RootLayout);
 #if WINDOWS
         // Чат закрыт — файлы, брошенные в окно, больше не должны уходить сюда.
         // Если чат ещё открыт, приём остаётся включённым.
@@ -340,6 +410,47 @@ public partial class ChatView : ContentView
         }
     }
 
+    /// <summary>GIF-стикер GIPHY: отправляем как шифрованное вложение.</summary>
+    private async void OnStickerMediaPicked(StickerPickerView.StickerMedia media)
+    {
+        var user = _username;
+        if (user is null || _sendingAttachment || media.Bytes is not { Length: > 0 })
+        {
+            return;
+        }
+
+        _sendingAttachment = true;
+        try
+        {
+            MediaPanel.IsVisible = false;
+
+            var reply = _replyingTo;
+            _replyingTo = null;
+            ReplyBar.IsVisible = false;
+
+            await _chatManager.SendMediaAsync(
+                user,
+                media.FileName,
+                media.ContentType,
+                media.Bytes,
+                replyToMessageId: reply?.Id,
+                replyToText: reply?.Text,
+                replyToFileName: reply?.FileName,
+                replyToSender: reply?.ReplyAuthorName,
+                isOnce: _viewOnceNext);
+            ResetViewOnce();
+            ScrollToBottom();
+        }
+        catch (Exception ex)
+        {
+            ShowHint(string.Format(Loc.T("uc_038"), ex.Message), isError: true);
+        }
+        finally
+        {
+            _sendingAttachment = false;
+        }
+    }
+
     /// <summary>Файл из своего пака: отправляем как шифрованное вложение.</summary>
     private async void OnCustomPackItemPicked(CustomPackPickerView.PackItem item)
     {
@@ -413,8 +524,9 @@ public partial class ChatView : ContentView
                 replyToMessageId: replyTarget?.Id,
                 replyToText: replyTarget?.Text,
                 replyToFileName: replyTarget?.FileName,
-                kind: MessageKinds.Sticker,
-                replyToSender: replyTarget?.ReplyAuthorName);
+                replyToSender: replyTarget?.ReplyAuthorName,
+                kind: MessageKinds.Sticker);
+            ResetViewOnce();
 
             ScrollToBottom();
         }
@@ -455,7 +567,9 @@ public partial class ChatView : ContentView
                 replyToMessageId: reply?.Id,
                 replyToText: reply?.Text,
                 replyToFileName: reply?.FileName,
-                replyToSender: reply?.ReplyAuthorName);
+                replyToSender: reply?.ReplyAuthorName,
+                isOnce: _viewOnceNext);
+            ResetViewOnce();
             ScrollToBottom();
         }
         catch (Exception ex)
@@ -563,11 +677,16 @@ public partial class ChatView : ContentView
             CrashLog.Step("OpenAsync conversation loaded");
             _username = stored.Username;
             Subscribe();
-            await _chatManager.OpenChatAsync(_username);
-            await _chatManager.RefreshContactProfileAsync(_username);
-            _conversation = await _chatManager.GetConversationAsync(_username) ?? stored;
 
-            ContactLabel.Text = _conversation.Username;
+            // Историю показываем сразу из локального состояния, профиль
+            // обновляем в фоне: открытие чата не должно ждать сеть.
+            _conversation = stored;
+            UpdateScreenshotProtection();
+            var canCall = !string.Equals(stored.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase) &&
+                          !string.IsNullOrWhiteSpace(stored.UserId);
+            AudioCallButton.IsVisible = canCall;
+            VideoCallButton.IsVisible = canCall;
+            ContactLabel.Text = _conversation.DisplayName;
             ContactAvatar.Source = AvatarSource(_conversation.AvatarBase64);
             RefreshMessageAvatars();
             KeyWarningLabel.IsVisible = _conversation.KeysChanged;
@@ -576,6 +695,9 @@ public partial class ChatView : ContentView
             FillProfile();
             LoadMessages();
             CrashLog.Step("OpenAsync LoadMessages queued");
+
+            _ = _chatManager.OpenChatAsync(_username);
+            _ = RefreshProfileAsync(_username);
 
             _scrollToMessageId = scrollToMessageId;
             if (_scrollToMessageId is not null)
@@ -607,10 +729,119 @@ public partial class ChatView : ContentView
 
     public void Close() => ResetChat();
 
+    private async Task RefreshProfileAsync(string username)
+    {
+        try
+        {
+            await _chatManager.RefreshContactProfileAsync(username);
+            var updated = await _chatManager.GetConversationAsync(username);
+            if (updated is null)
+            {
+                return;
+            }
+
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (!string.Equals(_username, username, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                _conversation = updated;
+                UpdateScreenshotProtection();
+                ContactLabel.Text = updated.DisplayName;
+                ContactAvatar.Source = AvatarSource(updated.AvatarBase64);
+                RefreshMessageAvatars();
+                KeyWarningLabel.IsVisible = updated.KeysChanged;
+                _ = RefreshVerifyBadgeAsync();
+                FillProfile();
+            });
+        }
+        catch
+        {
+            // Профиль не критичен для чтения истории.
+        }
+    }
+
+    /// <summary>Профиль собеседника изменился на другом устройстве — обновляем шапку и профиль.</summary>
+    private void OnProfileUpdated(UserProfileDto profile)
+    {
+        if (profile is null)
+        {
+            return;
+        }
+
+        MainThread.BeginInvokeOnMainThread(async () =>
+        {
+            try
+            {
+                var current = _conversation;
+                if (current is null ||
+                    (!string.Equals(current.UserId, profile.Id, StringComparison.Ordinal) &&
+                     !string.Equals(current.Username, profile.Username, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return;
+                }
+
+                var updated = await _chatManager.GetConversationAsync(current.Username);
+                if (updated is null)
+                {
+                    return;
+                }
+
+                _conversation = updated;
+                ContactLabel.Text = updated.DisplayName;
+                ContactAvatar.Source = AvatarSource(updated.AvatarBase64);
+                RefreshMessageAvatars();
+                FillProfile();
+                _ = RefreshVerifyBadgeAsync();
+            }
+            catch
+            {
+                // Живое обновление шапки не критично для переписки.
+            }
+        });
+    }
+
+    private bool IsProtectedChat => _conversation?.IsProtected == true;
+
+    private void SetScreenshotProtection(bool enabled)
+    {
+        if (_screenshotProtection == enabled)
+        {
+            return;
+        }
+
+        _screenshotProtection = enabled;
+        if (enabled)
+        {
+            ScreenshotProtection.Enable();
+        }
+        else
+        {
+            ScreenshotProtection.Disable();
+        }
+    }
+
+    private void UpdateScreenshotProtection() => SetScreenshotProtection(IsProtectedChat);
+
+    private bool EnsureSharingAllowed()
+    {
+        if (!IsProtectedChat)
+        {
+            return true;
+        }
+
+        ShowHint(
+            Loc.T("protected_chat_action_blocked", "В защищённом чате копирование и пересылка запрещены."),
+            isError: true);
+        return false;
+    }
+
     private void ResetChat()
     {
+        SetScreenshotProtection(false);
         HideChatLoading();
-        StopVoicePlayback();
 
         if (_username is not null)
         {
@@ -624,11 +855,15 @@ public partial class ChatView : ContentView
         _conversation = null;
         _selected = null;
         _pinnedIndex = 0;
+        _pinnedNavigated = false;
+        _pinnedSignature = string.Empty;
+        _pinnedSegmentsSignature = string.Empty;
         _messageQuery = string.Empty;
         _messages.Clear();
         HideScrollToBottom();
         _mediaItems.Clear();
         _pinnedItems.Clear();
+        ClearStagedMedia();
 
         // Ответ и редактирование относятся к конкретному чату: при смене чата они сбрасываются,
         // иначе цитата из одного чата ушла бы в другой.
@@ -643,7 +878,11 @@ public partial class ChatView : ContentView
 
         MessageSearchBar.Text = string.Empty;
         MessageSearchBar.IsVisible = false;
+        UiMotion.Cancel(InfoPanel);
         InfoPanel.IsVisible = false;
+        InfoPanel.TranslationX = 0;
+        InfoPanelScrim.IsVisible = false;
+        InfoPanelScrim.Opacity = 0;
         ContextMenuOverlay.IsVisible = false;
         OfflineBanner.IsVisible = false;
         DraftLabel.IsVisible = false;
@@ -668,6 +907,8 @@ public partial class ChatView : ContentView
         _chatManager.TypingReceived += OnTypingReceived;
         _chatManager.Error += OnError;
         _chatManager.ConnectionStateChanged += OnConnectionStateChanged;
+        _chatManager.ReconnectStarted += OnReconnectStarted;
+        _chatManager.ProfileUpdated += OnProfileUpdated;
     }
 
     private void Unsubscribe()
@@ -688,6 +929,8 @@ public partial class ChatView : ContentView
         _chatManager.TypingReceived -= OnTypingReceived;
         _chatManager.Error -= OnError;
         _chatManager.ConnectionStateChanged -= OnConnectionStateChanged;
+        _chatManager.ReconnectStarted -= OnReconnectStarted;
+        _chatManager.ProfileUpdated -= OnProfileUpdated;
     }
 
     private bool IsCurrent(string username) =>
@@ -696,6 +939,9 @@ public partial class ChatView : ContentView
     private void LoadMessages()
     {
         _messages.Clear();
+        _lastVisibleIndex = -1;
+        _mediaKeepFrom = -1;
+        _mediaKeepTo = -1;
         HideScrollToBottom();
         if (_username is null || _conversation is null)
         {
@@ -813,9 +1059,12 @@ public partial class ChatView : ContentView
         return target;
     }
 
+    private readonly HashSet<string> _viewOnceTextOpening = new(StringComparer.Ordinal);
+
     private MessageVm CreateMessageVm(StoredMessage stored, string peer)
     {
         var vm = new MessageVm(stored, _session.Username, peer, _conversation?.AvatarBase64);
+        vm.CanShare = !IsProtectedChat && stored.Kind != MessageKinds.Call;
         vm.MentionTapped += OnMessageMentionTapped;
         vm.HashtagTapped += OnMessageHashtagTapped;
         vm.LinkTapped += OnMessageLinkTapped;
@@ -835,7 +1084,9 @@ public partial class ChatView : ContentView
             return;
         }
 
-        if (string.Equals(username, _session.Username, StringComparison.OrdinalIgnoreCase))
+        var self = _session;
+        if (string.Equals(username, self.Username, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(username, self.Tag, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
@@ -867,68 +1118,173 @@ public partial class ChatView : ContentView
     private void RefreshDerived()
     {
         var today = DateTime.Today;
+        var hasAlbums = false;
+        var hasReplies = false;
         for (var i = 0; i < _messages.Count; i++)
         {
             var current = _messages[i];
             var previous = i > 0 ? _messages[i - 1] : null;
             var next = i + 1 < _messages.Count ? _messages[i + 1] : null;
 
-            current.HasDateLabel = previous is null || previous.LocalDate != current.LocalDate;
-            current.DateLabel = FormatDateLabel(current.LocalDate, today);
+            var newDay = previous is null || previous.LocalDate != current.LocalDate;
+            current.HasDateLabel = newDay;
+            if (newDay)
+            {
+                current.DateLabel = FormatDateLabel(current.LocalDate, today);
+            }
             current.ShowAvatar = !current.IsMine &&
                 (next is null || next.IsMine || next.LocalDate != current.LocalDate ||
                  next.SenderDisplay != current.SenderDisplay);
             current.MatchesSearch = _messageQuery.Length == 0 ||
                 current.DisplayText.Contains(_messageQuery, StringComparison.OrdinalIgnoreCase);
+            if (current.IsAlbum) hasAlbums = true;
+            if (current.HasReplyQuote && current.ReplyToMessageId is not null) hasReplies = true;
         }
 
-        // Старые ответы сохранены без автора: берём его у цитируемого сообщения по идентификатору,
-        // если оно есть в загруженной переписке.
-        var byId = new Dictionary<string, MessageVm>(StringComparer.Ordinal);
-        foreach (var item in _messages)
+        // Старые ответы сохранены без автора: берём его у цитируемого сообщения.
+        if (hasReplies)
         {
-            byId[item.Id] = item;
-        }
-
-        foreach (var reply in _messages.Where(item => item.HasReplyQuote && item.ReplyToMessageId is not null))
-        {
-            if (byId.TryGetValue(reply.ReplyToMessageId!, out var original))
+            var byId = new Dictionary<string, MessageVm>(_messages.Count, StringComparer.Ordinal);
+            foreach (var item in _messages)
             {
-                reply.SetReplyAuthorFallback(original.ReplyAuthorName, _session.Username);
+                byId[item.Id] = item;
+            }
+
+            foreach (var reply in _messages)
+            {
+                if (reply.HasReplyQuote &&
+                    reply.ReplyToMessageId is not null &&
+                    byId.TryGetValue(reply.ReplyToMessageId, out var original))
+                {
+                    reply.SetReplyAuthorFallback(original.ReplyAuthorName, _session.Username);
+                }
             }
         }
 
-        UpdateAlbumPreviews();
+        if (hasAlbums)
+        {
+            UpdateAlbumPreviews();
+        }
         RefreshSidePanels();
     }
 
-    private List<MessageVm> GetPinned() =>
-        _messages.Where(item => item.IsPinned).OrderByDescending(item => item.SentAtUnixMs).ToList();
+    private void ApplySearchMatches()
+    {
+        var query = _messageQuery;
+        for (var i = 0; i < _messages.Count; i++)
+        {
+            var item = _messages[i];
+            item.MatchesSearch = query.Length == 0 ||
+                item.DisplayText.Contains(query, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private List<MessageVm> GetPinned()
+    {
+        var pinned = new List<MessageVm>();
+        for (var i = 0; i < _messages.Count; i++)
+        {
+            if (_messages[i].IsPinned) pinned.Add(_messages[i]);
+        }
+        if (pinned.Count > 1)
+        {
+            pinned.Sort((left, right) => right.SentAtUnixMs.CompareTo(left.SentAtUnixMs));
+        }
+        return pinned;
+    }
 
     private void RefreshSidePanels()
     {
         var pinned = GetPinned();
+        var signature = string.Join("|", pinned.Select(item => item.Id));
+        var pinnedChanged = !string.Equals(signature, _pinnedSignature, StringComparison.Ordinal);
+        if (pinnedChanged)
+        {
+            _pinnedSignature = signature;
+            _pinnedIndex = 0;
+            _pinnedNavigated = false;
+        }
         _pinnedIndex = Math.Clamp(_pinnedIndex, 0, Math.Max(0, pinned.Count - 1));
 
-        _pinnedItems.Clear();
-        foreach (var item in pinned)
+        if (pinnedChanged || _pinnedItems.Count != pinned.Count)
         {
-            _pinnedItems.Add(item);
+            _pinnedItems.Clear();
+            foreach (var item in pinned)
+            {
+                _pinnedItems.Add(item);
+            }
         }
 
         var hasPinned = pinned.Count > 0;
-        var counter = hasPinned ? PinnedCounterText(_pinnedIndex, pinned.Count) : string.Empty;
+        var selected = hasPinned ? pinned[_pinnedIndex] : null;
+        var counter = hasPinned ? $"{_pinnedIndex + 1} / {pinned.Count}" : string.Empty;
         PinnedSectionInline.IsVisible = hasPinned;
         PinnedCountLabelInline.Text = counter;
-        PinnedLabelInline.Text = hasPinned ? Shorten(pinned[_pinnedIndex].DisplayText, 80) : string.Empty;
-        PinnedCountLabel.Text = counter;
+        PinnedAuthorInline.Text = selected?.PinnedAuthorText ?? string.Empty;
+        PinnedLabelInline.Text = selected is null
+            ? string.Empty
+            : Shorten(selected.PinnedPreviewText, 80);
+        PinnedPreviewImage.Source = selected?.PinnedPreviewSource;
+        PinnedPreviewImage.IsVisible = selected?.HasPinnedPreview ?? false;
+        PinnedPreviewIcon.Source = selected?.PinnedIconSource ?? "icon_pin_light.png";
+        PinnedPreviewIcon.IsVisible = !(selected?.HasPinnedPreview ?? false);
+        PinnedShowAllButton.IsVisible = pinned.Count > 1;
         PinnedEmptyLabel.IsVisible = !hasPinned;
+        RebuildPinnedSegments(pinned);
 
-        // Медиа и файлы: сгруппированы по датам, как в Telegram.
+        // Медиа-коллекция нужна только при открытой боковой панели:
+        // не пересобираем её на каждое сообщение в скрытом состоянии.
+        if (InfoPanel.IsVisible)
+        {
+            RefreshMediaPanel();
+        }
+    }
+
+    private void RefreshMediaPanel()
+    {
+        var all = _messages.Reverse()
+            .Where(IsMediaPanelItem)
+            .ToList();
+
+        var photos = 0;
+        var videos = 0;
+        var files = 0;
+        var audio = 0;
+        foreach (var item in all)
+        {
+            switch (MediaPanelCategory(item))
+            {
+                case "photo": photos++; break;
+                case "video": videos++; break;
+                case "audio": audio++; break;
+                default: files++; break;
+            }
+        }
+
+        MediaFilterAllButton.Text = $"{Loc.T("chats_all", "Все")} · {all.Count}";
+        MediaFilterPhotoButton.Text = $"{Loc.T("media_type_photos", "Фото")} · {photos}";
+        MediaFilterVideoButton.Text = $"{Loc.T("media_type_videos", "Видео")} · {videos}";
+        MediaFilterFileButton.Text = $"{Loc.T("media_type_files", "Файлы")} · {files}";
+        MediaFilterAudioButton.Text = $"{Loc.T("media_type_voice", "Голосовые")} · {audio}";
+        UpdateMediaFilterButtons();
+
+        InfoPanelSubtitle.Text = string.Format(
+            Loc.T("media_summary", "{0} фото · {1} видео · {2} файлов · {3} аудио"),
+            photos,
+            videos,
+            files,
+            audio);
+
         _mediaItems.Clear();
-        var mediaCount = 0;
+        var shown = all.Where(item =>
+            (_mediaFilter == "all" || MediaPanelCategory(item) == _mediaFilter) &&
+            (string.IsNullOrWhiteSpace(_mediaQuery) ||
+             item.FileName.Contains(_mediaQuery, StringComparison.OrdinalIgnoreCase) ||
+             item.DisplayText.Contains(_mediaQuery, StringComparison.OrdinalIgnoreCase) ||
+             item.MediaTypeText.Contains(_mediaQuery, StringComparison.OrdinalIgnoreCase)));
         DateTime? currentDate = null;
-        foreach (var item in _messages.Reverse().Where(item => item.IsImage || item.IsFile))
+        var count = 0;
+        foreach (var item in shown)
         {
             var date = item.LocalDate;
             if (currentDate != date)
@@ -938,10 +1294,85 @@ public partial class ChatView : ContentView
             }
 
             _mediaItems.Add(MediaListItemVm.Item(item));
-            mediaCount++;
+            count++;
         }
 
-        MediaEmptyLabel.IsVisible = mediaCount == 0;
+        MediaEmptyLabel.IsVisible = count == 0;
+        UpdateProfileStats();
+    }
+
+    private static bool IsMediaPanelItem(MessageVm item) =>
+        item.IsImage || item.IsFile || item.IsVoice ||
+        item.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase);
+
+    private static string MediaPanelCategory(MessageVm item)
+    {
+        if (item.IsVoice || item.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+            return "audio";
+        if (item.IsVideoMedia || item.ContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+            return "video";
+        if (item.IsImage || item.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+            return "photo";
+        return "file";
+    }
+
+    private void OnMediaFilterClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { ClassId: { Length: > 0 } filter })
+        {
+            return;
+        }
+
+        _mediaFilter = filter;
+        RefreshMediaPanel();
+    }
+
+    private void OnMediaSearchChanged(object? sender, TextChangedEventArgs e)
+    {
+        _mediaQuery = (e.NewTextValue ?? string.Empty).Trim();
+        RefreshMediaPanel();
+    }
+
+    private void OnMediaLayoutToggleClicked(object? sender, EventArgs e)
+    {
+        _mediaGridMode = !_mediaGridMode;
+        MediaItemsView.ItemsLayout = _mediaGridMode
+            ? new GridItemsLayout(2, ItemsLayoutOrientation.Vertical)
+            {
+                HorizontalItemSpacing = 4,
+                VerticalItemSpacing = 2
+            }
+            : new LinearItemsLayout(ItemsLayoutOrientation.Vertical);
+        MediaLayoutButton.Text = _mediaGridMode ? "☰" : "▦";
+        RefreshMediaPanel();
+    }
+
+    private void UpdateMediaFilterButtons()
+    {
+        var buttons = new[]
+        {
+            MediaFilterAllButton,
+            MediaFilterPhotoButton,
+            MediaFilterVideoButton,
+            MediaFilterFileButton,
+            MediaFilterAudioButton
+        };
+        foreach (var button in buttons)
+        {
+            var active = string.Equals(button.ClassId, _mediaFilter, StringComparison.Ordinal);
+            if (active)
+            {
+                button.SetDynamicResource(Button.BackgroundColorProperty, "AccentSoft");
+                button.SetDynamicResource(Button.TextColorProperty, "Accent");
+                button.FontAttributes = FontAttributes.Bold;
+            }
+            else
+            {
+                button.BackgroundColor = Colors.Transparent;
+                button.SetDynamicResource(Button.TextColorProperty, "TextMuted");
+                button.FontAttributes = FontAttributes.None;
+            }
+        }
     }
 
     /// <summary>Заголовок группы медиа: «Сегодня», «Вчера» или дата.</summary>
@@ -964,7 +1395,78 @@ public partial class ChatView : ContentView
     }
 
     private static string PinnedCounterText(int index, int count) =>
-        count >= 4 ? "4+" : $"{index + 1}-{count}";
+        count > 0 ? $"{index + 1} / {count}" : string.Empty;
+
+    private void RebuildPinnedSegments(IReadOnlyList<MessageVm> pinned)
+    {
+        if (pinned.Count == 0)
+        {
+            if (PinnedBarSegments.Children.Count > 0)
+            {
+                PinnedBarSegments.Children.Clear();
+            }
+            _pinnedSegmentsSignature = string.Empty;
+            return;
+        }
+
+        var shown = Math.Min(pinned.Count, 5);
+        var segmentSignature = $"{pinned.Count}|{shown}|{_pinnedIndex}|{_pinnedSignature}";
+        if (string.Equals(segmentSignature, _pinnedSegmentsSignature, StringComparison.Ordinal) &&
+            PinnedBarSegments.Children.Count == shown)
+        {
+            return;
+        }
+        _pinnedSegmentsSignature = segmentSignature;
+
+        PinnedBarSegments.Children.Clear();
+        var accent = Application.Current?.Resources["Accent"] as Color
+            ?? Color.FromArgb("#F87171");
+        var segmentHeight = pinned.Count <= 4 ? 8d : 5d;
+        for (var i = 0; i < shown; i++)
+        {
+            var active = i == _pinnedIndex;
+            var segment = new BoxView
+            {
+                WidthRequest = 3,
+                HeightRequest = segmentHeight,
+                CornerRadius = 2,
+                Color = active ? accent : accent.WithAlpha(0.35f),
+                BindingContext = i
+            };
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += OnPinnedSegmentTapped;
+            segment.GestureRecognizers.Add(tap);
+            PinnedBarSegments.Children.Add(segment);
+        }
+    }
+
+    private void OnPinnedSegmentTapped(object? sender, TappedEventArgs e)
+    {
+        if ((sender as View)?.BindingContext is not int index)
+        {
+            return;
+        }
+
+        var pinned = GetPinned();
+        if (index < 0 || index >= pinned.Count)
+        {
+            return;
+        }
+
+        _pinnedIndex = index;
+        RefreshSidePanels();
+        ScrollToMessage(pinned[index]);
+    }
+
+    private void OnPinnedShowAllClicked(object? sender, EventArgs e) => ShowInfoTab(PinnedTab);
+
+    private async void OnUnpinPinnedItemClicked(object? sender, EventArgs e)
+    {
+        if (GetMessage(sender) is { } message)
+        {
+            await TogglePinAsync(message);
+        }
+    }
 
     private async Task LoadImagesAsync(IReadOnlyList<MessageVm> items, string user)
     {
@@ -1007,23 +1509,34 @@ public partial class ChatView : ContentView
         // иначе копит в памяти десятки мегабайт.
         var keepFrom = Math.Max(0, e.FirstVisibleItemIndex - 30);
         var keepTo = Math.Min(count - 1, e.LastVisibleItemIndex + 30);
-        for (var i = 0; i < count; i++)
+        // Освобождаем только элементы, которые вышли из прошлого окна:
+        // полный проход по всей ленте на каждый Scrolled был O(N).
+        var releaseFrom = _mediaKeepFrom < 0 ? 0 : _mediaKeepFrom;
+        var releaseTo = _mediaKeepFrom < 0 ? count - 1 : Math.Min(_mediaKeepTo, count - 1);
+        for (var i = releaseFrom; i <= releaseTo; i++)
         {
             if (i >= keepFrom && i <= keepTo) continue;
             _messages[i].ReleaseImage();
         }
+        _mediaKeepFrom = keepFrom;
+        _mediaKeepTo = keepTo;
 
         if (targets.Count > 0)
             _ = LoadMediaItemsAsync(targets, _username ?? string.Empty);
     }
 
     private static bool ShouldLoadMedia(MessageVm item) =>
-        item.IsImage && item.ImageSource is null;
+        item.IsImage && item.ImageSource is null && !item.IsViewOnceHidden;
 
     private async Task LoadMediaItemsAsync(List<MessageVm> targets, string user)
     {
         foreach (var item in targets)
         {
+            if (item.IsViewOnceHidden)
+            {
+                continue;
+            }
+
             await MediaLoadLimiter.WaitAsync();
             var copyItem = item;
             _ = Task.Run(async () =>
@@ -1039,14 +1552,13 @@ public partial class ChatView : ContentView
                             return;
                         }
                         var data = bytes;
-                        // В ленте показываем уменьшенную копию: оригинал
-                        // на несколько мегабайт держит в памяти всю страницу
-                        // сообщений и приводит к OOM на слабых телефонах.
-                        if (copyItem.IsStaticImage)
-                        {
-                            data = await Task.Run(() => MediaCompression.MakeThumbnail(
-                                bytes, copyItem.ContentType, 720));
-                        }
+                        // В ленте показываем лёгкий кадр: полный GIF/фото
+                        // на несколько мегабайт при повторном открытии чата
+                        // декодируется заново и роняет приложение на телефоне.
+                        data = await Task.Run(() =>
+                            MediaCompression.MakeStaticPreview(
+                                bytes, copyItem.ContentType, copyItem.IsStaticImage ? 720 : 480)
+                            ?? bytes);
                         MainThread.BeginInvokeOnMainThread(() =>
                             copyItem.SetImageBytes(data));
                     }
@@ -1137,7 +1649,7 @@ public partial class ChatView : ContentView
                 existing.ClearPreviews();
                 existing.Update(message, _session.Username, peer, _conversation?.AvatarBase64);
                 RefreshDerived();
-                if (_session.LinkPreviewEnabled && existing.HasUrls)
+                if (_session.LinkPreviewEnabled && existing.HasUrls && !existing.IsViewOnceTextHidden && !IsProtectedChat)
                 {
                     _ = EnsurePreviewAsync(existing);
                 }
@@ -1167,16 +1679,32 @@ public partial class ChatView : ContentView
                 ApplyPollVotes();
                 return;
             }
+
+            // Если пользователь читает старую переписку, новое сообщение
+            // не должно выдёргивать ленту вниз.
+            var wasAtBottom = _lastVisibleIndex < 0 ||
+                              _lastVisibleIndex >= _messages.Count - 2 ||
+                              !ScrollToBottomButton.IsVisible;
+            var animateAppear = !_isOpening && (wasAtBottom || created.IsMine);
+            created.PlayAppearMotion = animateAppear;
+
             InsertSorted(created);
-            if (!created.IsMine && created.Kind == MessageKinds.Text)
+            if (!created.IsMine && created.Kind == MessageKinds.Text && !created.IsViewOnceTextHidden)
             {
                 _ = AutoTranslateAsync(created);
             }
             RefreshDerived();
-            ScrollToBottom();
-            HideScrollToBottom();
+            if (wasAtBottom || created.IsMine)
+            {
+                ScrollToBottom();
+                HideScrollToBottom();
+            }
+            else
+            {
+                UpdateScrollToBottomButton();
+            }
             _ = LoadImagesAsync(new[] { created }, peer);
-            if (_session.LinkPreviewEnabled && created.HasUrls)
+            if (_session.LinkPreviewEnabled && created.HasUrls && !created.IsViewOnceTextHidden && !IsProtectedChat)
             {
                 _ = EnsurePreviewAsync(created);
             }
@@ -1271,6 +1799,16 @@ public partial class ChatView : ContentView
     private void OnConnectionStateChanged(bool connected) =>
         MainThread.BeginInvokeOnMainThread(() => ApplyConnectionState(connected, offline: !connected));
 
+    private void OnReconnectStarted() => MainThread.BeginInvokeOnMainThread(() =>
+        SetConnectionStatus(Loc.T("chat_status_connecting", "Соединение…")));
+
+    private void SetConnectionStatus(string text)
+    {
+        if (_username is null) return;
+        ContactStatusLabel.Text = text;
+        ContactStatusLabel.TextColor = Res("TextMuted");
+    }
+
     private void ApplyConnectionState(bool connected, bool offline)
     {
         if (_username is null)
@@ -1279,7 +1817,30 @@ public partial class ChatView : ContentView
         }
 
         OfflineBanner.IsVisible = offline;
-        ContactStatusLabel.Text = connected ? "Онлайн" : offline ? Loc.T("uc_056", "Офлайн") : Loc.T("uc_058", "Подключение…");
+
+        // Пока открывается чат или идёт переподключение — показываем
+        // понятный прогресс, как в Telegram, а не резкую смену статуса.
+        if (ChatLoadingOverlay.IsVisible)
+        {
+            SetConnectionStatus(connected
+                ? Loc.T("chat_status_updating", "Обновление…")
+                : Loc.T("chat_status_connecting", "Соединение…"));
+            return;
+        }
+
+        if (!connected && _chatManager.IsReconnecting)
+        {
+            SetConnectionStatus(Loc.T("chat_status_connecting", "Соединение…"));
+            return;
+        }
+
+        ContactStatusLabel.Text = connected
+            ? _conversation is null
+                ? Loc.T("chat_status_online", "Онлайн")
+                : PresenceText.Format(_conversation.LastSeenUnixMs)
+            : offline
+                ? Loc.T("uc_056", "Офлайн")
+                : Loc.T("chat_status_connecting", "Соединение…");
         ContactStatusLabel.TextColor = Res(offline && !connected ? "Warning" : "TextMuted");
     }
 
@@ -1291,15 +1852,8 @@ public partial class ChatView : ContentView
     }
 
     /// <summary>Аватар из кэша: одинаковый base64 конвертируется в ImageSource один раз.</summary>
-    private static ImageSource? GetCachedAvatarSource(string? base64)
-    {
-        if (string.IsNullOrWhiteSpace(base64)) return null;
-        return AvatarImageCache.GetOrAdd(base64, static b =>
-        {
-            try { return ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))); }
-            catch { return null!; }
-        }) as ImageSource;
-    }
+    private static ImageSource? GetCachedAvatarSource(string? base64) =>
+        AvatarImageCache.Get(base64);
 
     private void FillProfile()
     {
@@ -1309,14 +1863,195 @@ public partial class ChatView : ContentView
         }
 
         ProfileAvatar.Source = AvatarSource(_conversation.AvatarBase64);
-        ProfileName.Text = _conversation.Username;
+        ProfileName.Text = _conversation.DisplayName;
         ProfileStatus.Text = _conversation.OnlineStatus;
         ProfileBio.IsVisible = !string.IsNullOrWhiteSpace(_conversation.Bio);
         ProfileBio.Text = _conversation.Bio;
+        ProfileAboutLabel.IsVisible = ProfileBio.IsVisible;
+        ProfileTagLabel.Text = _conversation.PublicTag;
         ProfileFingerprint.Text = _conversation.Fingerprint;
         ProfileUserId.Text = _conversation.UserId;
         ProfileCreated.Text = "—";
+        var isSelf = string.Equals(
+            _conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase);
+        ProfileFavoriteButton.IsVisible = !isSelf;
+        ProfileEditContactButton.IsVisible = !isSelf;
+        var hasNote = !isSelf && !string.IsNullOrWhiteSpace(_conversation.LocalNote);
+        ProfileLocalNoteBorder.IsVisible = hasNote;
+        ProfileLocalNoteLabel.Text = hasNote ? _conversation.LocalNote : string.Empty;
+        UpdateProfileStats();
+        UpdateProfileActions();
         _ = LoadProfileAvatarHistoryAsync();
+    }
+
+    private void UpdateProfileStats()
+    {
+        if (_conversation is null)
+        {
+            return;
+        }
+
+        var photos = _messages.Count(item => MediaPanelCategory(item) == "photo");
+        var links = _messages.Count(item => item.HasUrls);
+        var voice = _messages.Count(item => MediaPanelCategory(item) == "audio");
+        ProfilePhotosLabel.Text = string.Format(
+            Loc.T("profile_photos_count", "{0} фотографий"), photos);
+        ProfileLinksLabel.Text = string.Format(
+            Loc.T("profile_links_count", "{0} ссылок"), links);
+        ProfileVoiceLabel.Text = string.Format(
+            Loc.T("profile_voice_count", "{0} голосовых сообщений"), voice);
+    }
+
+    private void UpdateProfileActions()
+    {
+        if (_conversation is null)
+        {
+            return;
+        }
+
+        var muted = _conversation.IsMuted;
+        ProfileSoundIcon.Source = muted ? "icon_mute_light.png" : "icon_bell_light.png";
+        ProfileSoundLabel.Text = Loc.T(muted ? "rs_211" : "rs_049", muted ? "Без звука" : "Звук");
+        ProfileFavoriteButton.Text =
+            (_conversation.IsFavorite ? "★ " : "☆ ") +
+            Loc.T("contact_favorite_action", "Избранное");
+
+        var blocked = _session.IsBlocked(_conversation.Username);
+        ProfileBlockButton.Text = Loc.T(blocked ? "set_130" : "set_040", blocked ? "Разблокировать" : "Заблокировать");
+        ProfileBlockButton.IsVisible = !string.Equals(
+            _conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async void OnProfileChatCardTapped(object? sender, TappedEventArgs e)
+    {
+        CloseInfoPanel();
+        MessageEntry.FocusInput();
+    }
+
+    private async void OnProfileSoundCardTapped(object? sender, TappedEventArgs e)
+    {
+        if (_username is null || _conversation is null)
+        {
+            return;
+        }
+
+        var next = !_conversation.IsMuted;
+        if (await _chatManager.SetConversationMutedAsync(_username, next))
+        {
+            _conversation.IsMuted = next;
+            UpdateProfileActions();
+            ShowHint(Loc.T(next ? "rs_211" : "rs_049", next ? "Без звука" : "Звук"), isError: false);
+        }
+    }
+
+    private void OnProfileSearchCardTapped(object? sender, TappedEventArgs e)
+    {
+        CloseInfoPanel();
+        MessageSearchBar.IsVisible = true;
+        MessageSearchBar.Focus();
+    }
+
+    private async void OnProfileFavoriteClicked(object? sender, EventArgs e)
+    {
+        if (_conversation is null ||
+            string.Equals(_conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var next = !_conversation.IsFavorite;
+        if (await _chatManager.SetContactFavoriteAsync(_conversation.Username, next))
+        {
+            _conversation.IsFavorite = next;
+            UpdateProfileActions();
+            ShowHint(
+                Loc.T(next ? "contact_favorite_add" : "contact_favorite_remove",
+                    next ? "В избранное" : "Убрать из избранного"),
+                isError: false);
+        }
+        else
+        {
+            ShowHint(Loc.T("contact_favorite_failed", "Не удалось изменить избранное."), isError: true);
+        }
+    }
+
+    private async void OnProfileEditContactClicked(object? sender, EventArgs e)
+    {
+        if (_conversation is null ||
+            string.Equals(_conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var navigation = HostPage?.Navigation;
+        if (navigation is null)
+        {
+            return;
+        }
+
+        var username = _conversation.Username;
+        await navigation.PushAsync(new ContactEditPage(username));
+        try
+        {
+            var updated = await _chatManager.GetConversationAsync(username);
+            if (updated is not null && string.Equals(_username, username, StringComparison.Ordinal))
+            {
+                _conversation = updated;
+                ContactLabel.Text = updated.DisplayName;
+                FillProfile();
+            }
+        }
+        catch
+        {
+            // Профиль обновится при следующем открытии/сообщении.
+        }
+    }
+
+    private async void OnProfileBlockClicked(object? sender, EventArgs e)
+    {
+        if (_conversation is null)
+        {
+            return;
+        }
+
+        var name = _conversation.Username;
+        if (string.Equals(name, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var blocked = _session.IsBlocked(name);
+        if (!blocked)
+        {
+            var host = HostPage;
+            if (host is null)
+            {
+                return;
+            }
+
+            var ok = await host.DisplayAlert(
+                Loc.T("set_018", "Блокировка"),
+                Loc.T("set_157", "Сообщения от заблокированных пользователей не будут приниматься"),
+                Loc.T("set_040", "Заблокировать"),
+                Loc.T("common_cancel", "Отмена"));
+            if (!ok)
+            {
+                return;
+            }
+        }
+
+        if (blocked)
+        {
+            _session.BlockedUsernames.RemoveAll(item =>
+                string.Equals(item, name, StringComparison.OrdinalIgnoreCase));
+        }
+        else if (!_session.IsBlocked(name))
+        {
+            _session.BlockedUsernames.Add(name);
+        }
+
+        await PrivacyStore.SaveAsync(_session, AppServices.Get<SecretStore>());
+        UpdateProfileActions();
     }
 
     private async Task LoadProfileAvatarHistoryAsync()
@@ -1359,7 +2094,7 @@ public partial class ChatView : ContentView
         try
         {
             var bytes = Convert.FromBase64String(_profileAvatars[_profileAvatarIndex]);
-            ProfileAvatar.Source = ImageSource.FromStream(() => new MemoryStream(bytes));
+            ProfileAvatar.Source = SafeImageSource.FromStream(() => new MemoryStream(bytes));
         }
         catch { }
     }
@@ -1379,6 +2114,10 @@ public partial class ChatView : ContentView
 
     private void OnMessageTextChanged(object? sender, TextChangedEventArgs e)
     {
+        var hasText = !string.IsNullOrWhiteSpace(e.NewTextValue);
+        SendButton.IsVisible = hasText;
+        MicButton.IsVisible = !hasText;
+
         AttachMenuPanel.IsVisible = false;
 
         if (_suppressDraft || _username is null)
@@ -1388,6 +2127,30 @@ public partial class ChatView : ContentView
 
         SendTypingIfNeeded();
         ScheduleDraftSave(_username, e.NewTextValue ?? string.Empty);
+    }
+
+    private async void OnMicButtonClicked(object? sender, EventArgs e)
+    {
+        var user = _username;
+        var page = HostPage;
+        if (user is null || page is null)
+        {
+            return;
+        }
+
+        var recorded = await RecordVoiceMessageAsync(page);
+        if (recorded is null)
+        {
+            return;
+        }
+
+        await SendOneAttachmentAsync(
+            user,
+            "voice.m4a",
+            recorded.Value.ContentType,
+            recorded.Value.Data,
+            MessageKinds.Voice,
+            recorded.Value.DurationMs);
     }
 
     private async Task FillMentionMembersAsync()
@@ -1400,14 +2163,18 @@ public partial class ChatView : ContentView
             var usernames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrWhiteSpace(_username))
             {
-                usernames.Add(_username);
+                var peer = rows.FirstOrDefault(item =>
+                    string.Equals(item.Username, _username, StringComparison.OrdinalIgnoreCase));
+                usernames.Add(peer is not null
+                    ? peer.PublicTag.TrimStart('@')
+                    : _username);
             }
 
             foreach (var row in rows)
             {
                 if (!string.IsNullOrWhiteSpace(row.Username))
                 {
-                    usernames.Add(row.Username);
+                    usernames.Add(row.PublicTag.TrimStart('@'));
                 }
             }
 
@@ -1434,10 +2201,10 @@ public partial class ChatView : ContentView
         var changed = (await AppServices.Get<LocalStore>().GetConversationAsync(_username))?.KeysChanged ?? false;
         var verified = await _chatManager.IsKeyVerifiedAsync(_username);
         VerifyBadge.IsVisible = true;
-        VerifyBadge.Text = changed ? "⚠️" : (verified ? "🔒" : "🔓");
-        VerifyBadge.TextColor = changed
-            ? (Color?)Application.Current?.Resources["Danger"] ?? Colors.Red
-            : (verified ? Colors.LightGreen : Colors.Gray);
+        VerifyBadge.ImageSource = changed
+            ? "icon_warning_light.png"
+            : verified ? "icon_lock.png" : "icon_unlock_light.png";
+        VerifyBadge.Opacity = changed ? 1 : verified ? 1 : 0.7;
     }
 
     private async void OnVerifyBadgeClicked(object sender, EventArgs e)
@@ -1525,7 +2292,7 @@ public partial class ChatView : ContentView
     private void StartSendLongPress()
     {
         _sendLongPressTriggered = false;
-        _ = SendButton.ScaleTo(0.88, 100, Easing.CubicOut);
+        _ = UiMotion.PressAsync(SendButton, 0.9);
         _sendLongPressCts?.Cancel();
         _sendLongPressCts = new CancellationTokenSource();
         var token = _sendLongPressCts.Token;
@@ -1546,7 +2313,7 @@ public partial class ChatView : ContentView
     {
         _sendLongPressCts?.Cancel();
         _sendLongPressCts = null;
-        _ = SendButton.ScaleTo(1, 120, Easing.CubicOut);
+        _ = UiMotion.ReleaseAsync(SendButton);
     }
 
     private async Task ShowScheduleDialogAsync()
@@ -1666,6 +2433,44 @@ public partial class ChatView : ContentView
             return;
         }
 
+        // Выбрано вложение: текст в поле ввода становится подписью к нему.
+        if (_stagedMedia.Count > 0 && _editingMessageId is null)
+        {
+            var caption = (MessageEntry.Text ?? string.Empty).Trim();
+            var staged = _stagedMedia.ToList();
+            var sendOnceStaged = _viewOnceNext;
+            _sending = true;
+            MessageEntry.Text = string.Empty;
+            ClearStagedMedia();
+            try
+            {
+                var items = staged
+                    .Select(entry => (entry.FileName, entry.Data, entry.ContentType, entry.MessageKind, 0L, entry.SkipCompression))
+                    .ToList();
+                await SendAttachmentsAsync(user, items, caption, sendOnceStaged);
+                ResetViewOnce();
+                ScrollToBottom();
+            }
+            catch (Exception ex)
+            {
+                if (IsCurrent(user))
+                {
+                    MessageEntry.Text = caption;
+                    foreach (var item in staged)
+                    {
+                        _stagedMedia.Add(item);
+                    }
+                    UpdateStagedMediaUi();
+                }
+                ShowHint(string.Format(Loc.T("rs_088"), ex.Message), isError: true);
+            }
+            finally
+            {
+                _sending = false;
+            }
+            return;
+        }
+
         var text = (MessageEntry.Text ?? string.Empty).Trim();
         if (text.Length == 0)
         {
@@ -1684,6 +2489,7 @@ public partial class ChatView : ContentView
                 await _chatManager.EditMessageAsync(user, _editingMessageId!, text);
                 _editingMessageId = null;
                 EditBar.IsVisible = false;
+                ResetViewOnce();
             }
             else
             {
@@ -1724,6 +2530,28 @@ public partial class ChatView : ContentView
             _sending = false;
         }
     }
+
+    /// <summary>
+    /// На Android до 13 системный выбор файлов возвращает обычный путь на
+    /// карте памяти — без разрешения на чтение он падает с Permission denied.
+    /// </summary>
+#if ANDROID
+    private static async Task<bool> EnsureStorageReadPermissionAsync()
+    {
+        if (Android.OS.Build.VERSION.SdkInt >= Android.OS.BuildVersionCodes.Tiramisu)
+        {
+            return true;
+        }
+
+        var status = await Permissions.CheckStatusAsync<Permissions.StorageRead>();
+        if (status != PermissionStatus.Granted)
+        {
+            status = await Permissions.RequestAsync<Permissions.StorageRead>();
+        }
+
+        return status == PermissionStatus.Granted;
+    }
+#endif
 
     /// <summary>
     /// Опции выбора файлов. На Windows фильтр расширений не ставим вовсе:
@@ -1789,42 +2617,19 @@ public partial class ChatView : ContentView
             return;
         }
 
-        AttachMenuPanel.IsVisible = !AttachMenuPanel.IsVisible;
-        CancelHideAttachMenu();
-    }
-
-    private void ShowAttachMenu()
-    {
-        CancelHideAttachMenu();
-        AttachMenuPanel.IsVisible = true;
-    }
-
-    private void HideAttachMenuDelayed()
-    {
-        _attachHideTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-        _attachHideTimer = null;
-
-        // Небольшая задержка, чтобы меню не скрылось при переводе мыши с кнопки на пункт меню.
-        _attachHideTimer = new System.Threading.Timer(_ =>
+        if (AttachMenuPanel.IsVisible)
         {
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                AttachMenuPanel.IsVisible = false;
-                _attachHideTimer = null;
-            });
-        }, null, 300, Timeout.Infinite);
-    }
+            _ = UiMotion.HideAsync(AttachMenuPanel);
+            return;
+        }
 
-    private void CancelHideAttachMenu()
-    {
-        _attachHideTimer?.Change(Timeout.Infinite, Timeout.Infinite);
-        _attachHideTimer = null;
+        AttachMenuPanel.IsVisible = true;
+        _ = UiMotion.PopInAsync(AttachMenuPanel);
     }
 
     /// <summary>Выбор пункта меню скрепки: фото/видео, файл, музыка, голосовое, кружок.</summary>
     private async void OnAttachMenuItemTapped(object? sender, EventArgs e)
     {
-        CancelHideAttachMenu();
         AttachMenuPanel.IsVisible = false;
         var user = _username;
         var page = HostPage;
@@ -1834,6 +2639,14 @@ public partial class ChatView : ContentView
         }
 
         var action = (sender as Element)?.StyleId;
+#if ANDROID
+        if (action is "photo" or "file" or "music" &&
+            !await EnsureStorageReadPermissionAsync())
+        {
+            ShowHint(Loc.T("perm_storage", "Нужен доступ к файлам устройства."), isError: true);
+            return;
+        }
+#endif
         switch (action)
         {
             case "photo":
@@ -1842,19 +2655,19 @@ public partial class ChatView : ContentView
                 // картинки сжимаются и уходят как фото, всё остальное — как файл.
                 var mediaFiles = await FilePicker.Default.PickMultipleAsync(
                     PickerOptions(Loc.T("rs_036", "Выберите фото или видео"), AttachMediaTypes));
-                await SendPickedFilesAsync(user, mediaFiles, messageKind: null);
+                await StagePickedFilesAsync(user, mediaFiles, messageKind: null);
                 break;
 
             case "file":
                 var files = await FilePicker.Default.PickMultipleAsync(
                     new PickOptions { PickerTitle = Loc.T("rs_035", "Выберите файлы") });
-                await SendPickedFilesAsync(user, files, MessageKinds.File);
+                await StagePickedFilesAsync(user, files, MessageKinds.File);
                 break;
 
             case "music":
                 var audioFiles = await FilePicker.Default.PickMultipleAsync(
                     PickerOptions(Loc.T("rs_029", "Выберите музыку"), AttachAudioTypes));
-                await SendPickedFilesAsync(user, audioFiles, MessageKinds.File);
+                await StagePickedFilesAsync(user, audioFiles, MessageKinds.File);
                 break;
 
             case "voice":
@@ -1866,7 +2679,12 @@ public partial class ChatView : ContentView
                 }
 
                 await SendOneAttachmentAsync(
-                    user, "voice.m4a", recorded.Value.ContentType, recorded.Value.Data, MessageKinds.Voice);
+                    user,
+                    "voice.m4a",
+                    recorded.Value.ContentType,
+                    recorded.Value.Data,
+                    MessageKinds.Voice,
+                    recorded.Value.DurationMs);
                 break;
 
             case "circle":
@@ -1884,10 +2702,10 @@ public partial class ChatView : ContentView
     }
 
     /// <summary>
-    /// Читает выбранные файлы и отправляет их одной очередью: фото
-    /// пережимаются, слишком большие пропускаются с подсказкой.
+    /// Выбирает файлы и складывает их в панель вложений, не отправляя сразу:
+    /// пользователь может добавить подпись в поле ввода и нажать «Отправить».
     /// </summary>
-    private async Task SendPickedFilesAsync(
+    private async Task StagePickedFilesAsync(
         string user, IEnumerable<FileResult>? files, string? messageKind)
     {
         var picked = files?.ToList() ?? new List<FileResult>();
@@ -1896,7 +2714,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var items = new List<(string FileName, byte[] Data, string ContentType, string? Kind)>();
+        var added = 0;
         foreach (var file in picked)
         {
             var data = await ReadAttachmentAsync(file);
@@ -1913,16 +2731,174 @@ public partial class ChatView : ContentView
                 ?? (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
                     ? null
                     : MessageKinds.File);
-            items.Add((file.FileName, data, contentType, kind));
+            var entry = new StagedAttachmentVm
+            {
+                FileName = file.FileName,
+                ContentType = contentType,
+                Data = data,
+                MessageKind = kind
+            };
+            _stagedMedia.Add(entry);
+            _ = entry.PreparePreviewAsync();
+            added++;
         }
 
-        await SendAttachmentsAsync(user, items);
+        if (added > 0)
+        {
+            UpdateStagedMediaUi();
+            MessageEntry.FocusInput();
+        }
+    }
+
+    /// <summary>Добавляет файлы, полученные из другого приложения, в очередь вложений.</summary>
+    public async Task StageSharedFilesAsync(IReadOnlyList<SharedIncomingFile>? files)
+    {
+        if (files is null || files.Count == 0 || _username is null)
+        {
+            return;
+        }
+
+        var added = 0;
+        foreach (var file in files)
+        {
+            if (file.Bytes is not { Length: > 0 } || file.Bytes.LongLength > MediaLimits.MaxBytes)
+            {
+                continue;
+            }
+
+            var contentType = string.IsNullOrWhiteSpace(file.ContentType)
+                ? "application/octet-stream"
+                : file.ContentType;
+            var kind = contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : MessageKinds.File;
+            var entry = new StagedAttachmentVm
+            {
+                FileName = file.FileName,
+                ContentType = contentType,
+                Data = file.Bytes,
+                MessageKind = kind
+            };
+            _stagedMedia.Add(entry);
+            _ = entry.PreparePreviewAsync();
+            added++;
+        }
+
+        if (added > 0)
+        {
+            UpdateStagedMediaUi();
+            MessageEntry.FocusInput();
+        }
+    }
+
+    private void UpdateStagedMediaUi()
+    {
+        StagedMediaPanel.IsVisible = _stagedMedia.Count > 0;
+    }
+
+    private void ClearStagedMedia()
+    {
+        _stagedMedia.Clear();
+        UpdateStagedMediaUi();
+    }
+
+    private void OnRemoveStagedMediaClicked(object? sender, EventArgs e)
+    {
+        if (sender is Button { CommandParameter: string id })
+        {
+            var item = _stagedMedia.FirstOrDefault(entry => entry.Id == id);
+            if (item is not null)
+            {
+                _stagedMedia.Remove(item);
+                UpdateStagedMediaUi();
+            }
+        }
+    }
+
+    private async void OnEditStagedMediaClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string id } || _sending || _sendingAttachment)
+        {
+            return;
+        }
+
+        var item = _stagedMedia.FirstOrDefault(entry => entry.Id == id);
+        if (item is null || !item.CanEditImage)
+        {
+            return;
+        }
+
+        var user = _username;
+        var page = HostPage;
+        INavigation? navigation = null;
+        try
+        {
+            navigation = page?.Navigation ?? Shell.Current?.Navigation;
+        }
+        catch
+        {
+            navigation = null;
+        }
+
+        if (navigation is null)
+        {
+            ShowHint(Loc.T("image_editor_unavailable", "Редактор фото недоступен на этом устройстве."), isError: true);
+            return;
+        }
+
+        ImageEditResult? result;
+        try
+        {
+            result = await ImageEditorPage.ShowAsync(navigation, item.Data, item.FileName, item.ContentType);
+        }
+        catch
+        {
+            ShowHint(Loc.T("image_editor_unavailable", "Редактор фото недоступен на этом устройстве."), isError: true);
+            return;
+        }
+
+        if (result is null || result.Data.Length == 0 || user is null || !IsCurrent(user))
+        {
+            return;
+        }
+
+        var index = _stagedMedia.IndexOf(item);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var replacement = new StagedAttachmentVm
+        {
+            Id = item.Id,
+            FileName = result.FileName,
+            ContentType = result.ContentType,
+            Data = result.Data,
+            MessageKind = item.MessageKind,
+            SkipCompression = true
+        };
+        _stagedMedia[index] = replacement;
+        _ = replacement.PreparePreviewAsync();
+        UpdateStagedMediaUi();
+        MessageEntry.FocusInput();
     }
 
     /// <summary>Отправка одного вложения (записанные голосовое/кружок).</summary>
     private Task SendOneAttachmentAsync(
-        string user, string fileName, string contentType, byte[] data, string? messageKind) =>
-        SendAttachmentsAsync(user, new[] { (fileName, data, contentType, messageKind) });
+        string user,
+        string fileName,
+        string contentType,
+        byte[] data,
+        string? messageKind,
+        long durationMs = 0)
+    {
+        var isOnce = _viewOnceNext;
+        ResetViewOnce();
+        return SendAttachmentsAsync(
+            user,
+            new[] { (fileName, data, contentType, messageKind, durationMs, false) },
+            isOnce: isOnce);
+    }
 
     /// <summary>
     /// Ставит вложения в очередь отправки: фото пережимаются, слишком большие
@@ -1931,7 +2907,9 @@ public partial class ChatView : ContentView
     /// </summary>
     private async Task SendAttachmentsAsync(
         string user,
-        IReadOnlyList<(string FileName, byte[] Data, string ContentType, string? Kind)> items)
+        IReadOnlyList<(string FileName, byte[] Data, string ContentType, string? Kind, long DurationMs, bool SkipCompression)> items,
+        string? caption = null,
+        bool isOnce = false)
     {
         if (items.Count == 0 || !IsCurrent(user))
         {
@@ -1942,30 +2920,34 @@ public partial class ChatView : ContentView
         try
         {
             // Несколько фото отправляются альбомом: у них общий идентификатор
-            // и номер в альбоме (как в Telegram).
-            var albumId = items.Count > 1 ? Guid.NewGuid().ToString("N") : null;
+            // и номер в альбоме (как в Telegram). Одноразовые вложения не
+            // группируем в альбом, чтобы каждое открывалось и удалялось отдельно.
+            var isAlbum = !isOnce && items.Count > 1;
+            var albumId = isAlbum ? Guid.NewGuid().ToString("N") : null;
             var albumIndex = 0;
+            var normalizedCaption = string.IsNullOrWhiteSpace(caption) ? null : caption.Trim();
 
             // Ответ на сообщение уходит вместе с вложениями, после этого панель ответа закрывается.
             var reply = _replyingTo;
             _replyingTo = null;
             ReplyBar.IsVisible = false;
 
-            foreach (var (fileName, data, contentType, kind) in items)
+            foreach (var (fileName, data, contentType, kind, durationMs, skipCompression) in items)
             {
-                var prepared = kind is null
-                    ? MediaCompression.CompressImage(data, contentType)
-                    : (Data: data, ContentType: contentType);
-
                 _pendingMedia.Add(new PendingMediaItem
                 {
+                    Username = user,
                     FileName = fileName,
-                    Data = prepared.Data,
-                    ContentType = prepared.ContentType,
+                    Data = data,
+                    ContentType = contentType,
                     MessageKind = kind,
-                    AlbumId = albumId,
-                    AlbumIndex = albumIndex,
-                    AlbumCount = items.Count,
+                    DurationMs = durationMs,
+                    SkipCompression = skipCompression,
+                    IsOnce = isOnce,
+                    Caption = albumIndex == 0 || CaptionAllItems ? normalizedCaption : null,
+                    AlbumId = isAlbum ? albumId : null,
+                    AlbumIndex = isAlbum ? albumIndex : 0,
+                    AlbumCount = isAlbum ? items.Count : 1,
                     ReplyToMessageId = reply?.Id,
                     ReplyToText = reply?.Text,
                     ReplyToFileName = reply?.FileName,
@@ -2016,13 +2998,24 @@ public partial class ChatView : ContentView
 
                 try
                 {
-                    if (_username is null)
+                    if (string.IsNullOrWhiteSpace(item.Username))
                     {
-                        break;
+                        await RemoveQueuedItemAsync(item);
+                        continue;
+                    }
+
+                    if (!item.SkipCompression && item.MessageKind is null)
+                    {
+                        var rawData = item.Data;
+                        var rawContentType = item.ContentType;
+                        var prepared = await Task.Run(
+                            () => MediaCompression.CompressImage(rawData, rawContentType));
+                        item.Data = prepared.Data;
+                        item.ContentType = prepared.ContentType;
                     }
 
                     await _chatManager.SendMediaAsync(
-                        _username,
+                        item.Username,
                         item.FileName,
                         item.ContentType,
                         item.Data,
@@ -2036,7 +3029,10 @@ public partial class ChatView : ContentView
                         replyToMessageId: item.ReplyToMessageId,
                         replyToText: item.ReplyToText,
                         replyToFileName: item.ReplyToFileName,
-                        replyToSender: item.ReplyToSender);
+                        replyToSender: item.ReplyToSender,
+                        caption: item.Caption,
+                        isOnce: item.IsOnce,
+                        durationMs: item.DurationMs);
 
                     item.Progress = 100;
                     item.Status = Loc.T("set_036", "Готово");
@@ -2082,7 +3078,7 @@ public partial class ChatView : ContentView
 
         try
         {
-            await _chatManager.DeleteMessageAsync(item.Id);
+            await _chatManager.DeleteMessageAsync(item.Id, item.Username);
         }
         catch
         {
@@ -2205,10 +3201,10 @@ public partial class ChatView : ContentView
 
             var body = message.Kind switch
             {
-                MessageKinds.Voice => "🎤 Голосовое сообщение",
-                MessageKinds.VideoCircle => "📹 Видеокружок",
-                MessageKinds.Image => "📷 Фото",
-                MessageKinds.File => $"📎 {message.FileName} ({message.FileSizeText})",
+                MessageKinds.Voice => Loc.T("rs_197", "Голосовое сообщение"),
+                MessageKinds.VideoCircle => Loc.T("rs_209", "Видеокружок"),
+                MessageKinds.Image => Loc.T("rs_208", "Фото"),
+                MessageKinds.File => $"{Loc.T("ui_169", "Файл")}: {message.FileName} ({message.FileSizeText})",
                 _ => message.DisplayText
             };
 
@@ -2525,7 +3521,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var items = new List<(string FileName, byte[] Data, string ContentType, string? Kind)>();
+        var added = 0;
         foreach (var (name, path) in files)
         {
             byte[] data;
@@ -2556,10 +3552,23 @@ public partial class ChatView : ContentView
             var kind = contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
                 ? null
                 : MessageKinds.File;
-            items.Add((name, data, contentType, kind));
+            var entry = new StagedAttachmentVm
+            {
+                FileName = name,
+                ContentType = contentType,
+                Data = data,
+                MessageKind = kind
+            };
+            _stagedMedia.Add(entry);
+            _ = entry.PreparePreviewAsync();
+            added++;
         }
 
-        await SendAttachmentsAsync(user, items);
+        if (added > 0)
+        {
+            UpdateStagedMediaUi();
+            MessageEntry.FocusInput();
+        }
     }
 
     /// <summary>Ctrl+V в поле ввода: файлы из буфера вставляются вложениями.</summary>
@@ -2695,14 +3704,14 @@ public partial class ChatView : ContentView
     private void OnMessageSearchChanged(object? sender, TextChangedEventArgs e)
     {
         _messageQuery = (e.NewTextValue ?? string.Empty).Trim();
-        RefreshDerived();
+        ApplySearchMatches();
     }
 
     private void OnInfoPanelClicked(object sender, EventArgs e)
     {
         if (InfoPanel.IsVisible)
         {
-            InfoPanel.IsVisible = false;
+            CloseInfoPanel();
             return;
         }
 
@@ -2713,6 +3722,24 @@ public partial class ChatView : ContentView
     // МЕНЮ ЧАТА (⋮)
     // ================================================================
 
+    /// <summary>Готовит общие элементы контекстного меню к повторному открытию:
+    /// после закрытия анимация скрывает Border и scrim, и без сброса меню
+    /// открывалось бы только один раз.</summary>
+    private bool PrepareContextMenu()
+    {
+        if (_contextMenuClosing)
+        {
+            return false;
+        }
+
+        ContextMenuScrim.IsVisible = true;
+        ContextMenuScrim.Opacity = 0;
+        ContextMenuBorder.IsVisible = true;
+        ContextMenuBorder.Opacity = 1;
+        ContextMenuBorder.Scale = 1;
+        return true;
+    }
+
     /// <summary>Кнопка ⋮ в шапке — меню чата в стиле Telegram.</summary>
     private void OnChatMenuClicked(object sender, EventArgs e)
     {
@@ -2722,11 +3749,22 @@ public partial class ChatView : ContentView
     /// <summary>Меню чата: профиль, обои, экспорт, настройки, очистка и удаление.</summary>
     private void ShowChatMenu()
     {
+        if (!PrepareContextMenu())
+        {
+            return;
+        }
+
         ContextMenuItems.Children.Clear();
 
         AddMenuItem(Loc.T("rs_199", "👤 Профиль, медиа и закреплённые"), () =>
         {
             OnInfoPanelClicked(this, EventArgs.Empty);
+            return Task.CompletedTask;
+        });
+
+        AddMenuItem(Loc.T("stories_title", "Истории"), () =>
+        {
+            OnStoriesClicked(this, EventArgs.Empty);
             return Task.CompletedTask;
         });
 
@@ -2747,17 +3785,20 @@ public partial class ChatView : ContentView
         // «Избранное» — служебный чат: его нельзя очистить или удалить.
         if (!string.Equals(_username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
         {
-            AddMenuItem("🧽 Очистить историю", ClearChatHistoryAsync);
+            AddMenuItem("Очистить историю", ClearChatHistoryAsync);
 
             AddMenuItem(Loc.T("rs_221", "🗑 Удалить чат"), DeleteChatAsync, isDanger: true);
         }
 
         // Панель открывается под кнопкой ⋮ в правом верхнем углу.
-        var width = 248.0;
-        var x = Math.Max(0, (Width <= 0 ? width + 12 : Width - width - 12));
-        ContextMenuBorder.WidthRequest = width;
+        const double menuWidth = 248;
+        var x = Math.Max(12, Width - menuWidth - 12);
+        ContextMenuBorder.WidthRequest = menuWidth;
         ContextMenuBorder.Margin = new Thickness(x, 62, 0, 0);
         ContextMenuOverlay.IsVisible = true;
+        ContextMenuScrim.Opacity = 0;
+        _ = UiMotion.FadeInAsync(ContextMenuScrim, UiMotion.Fast);
+        _ = UiMotion.PopInAsync(ContextMenuBorder);
     }
 
     /// <summary>Обои переписки: выбор картинки из галереи или файла.</summary>
@@ -2799,7 +3840,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var forEveryone = string.Equals(scope, "Удалить для всех", StringComparison.OrdinalIgnoreCase);
+        var forEveryone = string.Equals(scope, Loc.T("dg_074", "Удалить для всех"), StringComparison.OrdinalIgnoreCase);
 
         var confirmed = await page.DisplayAlert(
             Loc.T("dg_041", "Очистить историю"),
@@ -2839,7 +3880,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var forEveryone = string.Equals(scope, "Удалить для всех", StringComparison.OrdinalIgnoreCase);
+        var forEveryone = string.Equals(scope, Loc.T("dg_074", "Удалить для всех"), StringComparison.OrdinalIgnoreCase);
 
         var confirmed = await page.DisplayAlert(
             Loc.T("dg_080", "Удалить чат"),
@@ -2863,7 +3904,15 @@ public partial class ChatView : ContentView
         }
     }
 
-    private void OnCloseInfoPanelClicked(object sender, EventArgs e) => InfoPanel.IsVisible = false;
+    private void OnCloseInfoPanelClicked(object sender, EventArgs e) => CloseInfoPanel();
+
+    private void OnInfoPanelScrimTapped(object sender, TappedEventArgs e) => CloseInfoPanel();
+
+    private void CloseInfoPanel()
+    {
+        var distance = InfoPanel.WidthRequest > 0 ? InfoPanel.WidthRequest : 320;
+        _ = UiMotion.DrawerToggleAsync(InfoPanel, InfoPanelScrim, false, distance);
+    }
 
     private void OnProfileTabClicked(object sender, EventArgs e) => ShowInfoTab(ProfileTab);
 
@@ -2873,24 +3922,93 @@ public partial class ChatView : ContentView
 
     private void ShowInfoTab(string tab)
     {
-        InfoPanel.IsVisible = true;
         ProfileSection.IsVisible = tab == ProfileTab;
         MediaSection.IsVisible = tab == MediaTab;
         PinnedSection.IsVisible = tab == PinnedTab;
         InfoPanelTitle.Text = tab switch
         {
-            ProfileTab => "Профиль",
-            MediaTab => "Медиа и файлы",
-            _ => "Закреплённые"
+            ProfileTab => Loc.T("settings_profile", "Профиль"),
+            MediaTab => Loc.T("ui_063", "Медиа и файлы"),
+            _ => Loc.T("ui_042", "Закреплённые сообщения")
         };
+        UpdateInfoTabButtons(tab);
+
+        // Панель могла быть закрыта, пока приходили сообщения.
+        if (!InfoPanel.IsVisible)
+        {
+            RefreshMediaPanel();
+        }
+        RefreshSidePanels();
+        InfoPanelSubtitle.Text = tab switch
+        {
+            ProfileTab => _conversation?.PublicTag ?? string.Empty,
+            MediaTab => InfoPanelSubtitle.Text,
+            _ => GetPinned().Count > 0
+                ? $"{GetPinned().Count} · {Loc.T("ui_042", "Закреплённые сообщения")}"
+                : string.Empty
+        };
+
+        var distance = InfoPanel.WidthRequest > 0 ? InfoPanel.WidthRequest : 320;
+        _ = UiMotion.DrawerToggleAsync(InfoPanel, InfoPanelScrim, true, distance);
+    }
+
+    private void UpdateInfoTabButtons(string activeTab)
+    {
+        var tabs = new (string Key, Button Button)[]
+        {
+            (ProfileTab, ProfileTabButton),
+            (MediaTab, MediaTabButton),
+            (PinnedTab, PinnedTabButton)
+        };
+        foreach (var (key, button) in tabs)
+        {
+            var active = string.Equals(key, activeTab, StringComparison.Ordinal);
+            if (active)
+            {
+                button.SetDynamicResource(Button.BackgroundColorProperty, "AccentSoft");
+                button.Opacity = 1;
+                button.Scale = 1.04;
+            }
+            else
+            {
+                button.BackgroundColor = Colors.Transparent;
+                button.Opacity = 0.65;
+                button.Scale = 1;
+            }
+        }
+        ExportTabButton.Opacity = 0.65;
     }
 
     private void OnSettingsClicked(object sender, EventArgs e) => SettingsRequested?.Invoke();
 
     private void OnCloseClicked(object sender, EventArgs e) => CloseRequested?.Invoke();
 
+    private void OnBackClicked(object sender, EventArgs e) => CloseRequested?.Invoke();
+
+    protected override void OnSizeAllocated(double width, double height)
+    {
+        base.OnSizeAllocated(width, height);
+        if (width <= 0)
+        {
+            return;
+        }
+
+        // Фиксируем читаемую колонку: MaximumWidthRequest сам по себе
+        // на Windows не ограничивает CollectionView и шапку.
+        var column = Math.Min(960, width);
+        if (Math.Abs(MessagesColumn.WidthRequest - column) < 1 &&
+            Math.Abs(Composer.WidthRequest - column) < 1)
+        {
+            return;
+        }
+
+        MessagesColumn.WidthRequest = column;
+        Composer.WidthRequest = column;
+    }
+
     private void OnMessagesScrolled(object? sender, ItemsViewScrolledEventArgs e)
     {
+        _lastVisibleIndex = e.LastVisibleItemIndex;
         var lastIndex = _messages.Count - 1;
         if (lastIndex < 3)
         {
@@ -2899,7 +4017,9 @@ public partial class ChatView : ContentView
         }
         var remaining = lastIndex - e.LastVisibleItemIndex;
         ScrollToBottomButton.IsVisible = remaining > 0;
-        ScrollToBottomButton.Text = remaining > 0 ? $"↓ {remaining}" : "↓";
+        ScrollToBottomButton.Text = remaining > 99
+            ? "↓ 99+"
+            : remaining > 0 ? $"↓ {remaining}" : "↓";
 
         // Догружаем предыдущую страницу сообщений у верхней границы.
         // Откладываем на короткий интервал, чтобы не менять коллекцию
@@ -2929,18 +4049,72 @@ public partial class ChatView : ContentView
 
     private void HideScrollToBottom() => ScrollToBottomButton.IsVisible = false;
 
+    private void UpdateScrollToBottomButton()
+    {
+        var remaining = _messages.Count - 1 - Math.Max(0, _lastVisibleIndex);
+        ScrollToBottomButton.IsVisible = remaining > 0;
+        ScrollToBottomButton.Text = remaining > 99
+            ? "↓ 99+"
+            : remaining > 0 ? $"↓ {remaining}" : "↓";
+    }
+
+    private void OnMessageRowLoaded(object? sender, EventArgs e)
+    {
+        if (sender is not VisualElement row ||
+            row.BindingContext is not MessageVm message ||
+            !message.PlayAppearMotion)
+        {
+            return;
+        }
+
+        message.PlayAppearMotion = false;
+        if (_isOpening || !UiMotion.Enabled)
+        {
+            return;
+        }
+
+        _ = UiMotion.BubbleAppearAsync(row);
+    }
+
+    private void OnMessageRowUnloaded(object? sender, EventArgs e)
+    {
+        if (sender is not VisualElement row)
+        {
+            return;
+        }
+
+        UiMotion.Cancel(row);
+        row.Opacity = 1;
+        row.Scale = 1;
+        row.TranslationY = 0;
+    }
+
     private void OnBubbleTapped(object? sender, TappedEventArgs e)
     {
-        if (GetMessage(sender) is { } message)
+        if (GetMessage(sender) is not { } message)
         {
-            SelectMessage(message);
+            return;
         }
+
+        if (message.IsViewOnceTextHidden)
+        {
+            _ = OpenViewOnceTextAsync(message);
+            return;
+        }
+
+        SelectMessage(message);
     }
 
     private void OnBubblePointerPressed(object? sender, PointerEventArgs e)
     {
         if (GetMessage(sender) is not { } message)
         {
+            return;
+        }
+
+        if (message.IsViewOnceTextHidden)
+        {
+            // Контекстное меню не должно раскрывать скрытый текст до просмотра.
             return;
         }
 
@@ -2994,6 +4168,43 @@ public partial class ChatView : ContentView
         }
     }
 
+    private async void OnActionMoreClicked(object sender, EventArgs e)
+    {
+        if (GetMessage(sender) is not { } message)
+        {
+            return;
+        }
+
+        var items = BuildExtraMenuItems(message);
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        var page = HostPage;
+        if (page is null)
+        {
+            return;
+        }
+
+        var labels = items.Select(item => item.Label).ToArray();
+        var choice = await page.DisplayActionSheet(
+            Loc.T("s_ui_065", "Действия"),
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            labels);
+        if (string.IsNullOrWhiteSpace(choice))
+        {
+            return;
+        }
+
+        var chosen = items.FirstOrDefault(item => item.Label == choice);
+        if (chosen.Action is not null)
+        {
+            await chosen.Action();
+        }
+    }
+
     private async void OnActionTranslateClicked(object sender, EventArgs e)
     {
         CrashLog.Step("translate clicked");
@@ -3003,6 +4214,11 @@ public partial class ChatView : ContentView
             return;
         }
 
+        await TranslateMessageAsync(message);
+    }
+
+    private async Task TranslateMessageAsync(MessageVm message)
+    {
         var text = message.DisplayText;
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -3025,7 +4241,7 @@ public partial class ChatView : ContentView
         {
             CrashLog.Step($"translate error: {ex.Message}");
             message.SetTranslation(null);
-            var page = Application.Current?.MainPage;
+            var page = HostPage;
             if (page is not null)
             {
                 await page.DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
@@ -3045,6 +4261,11 @@ public partial class ChatView : ContentView
     {
         try
         {
+            if (vm.IsViewOnceTextHidden)
+            {
+                return;
+            }
+
             var settings = AppServices.Get<TranslationSettingsService>();
             if (!settings.AutoTranslate || string.IsNullOrWhiteSpace(vm.DisplayText)) return;
 
@@ -3081,6 +4302,33 @@ public partial class ChatView : ContentView
         if (GetMessage(sender) is { } message)
         {
             await ForwardAsync(message);
+        }
+    }
+
+    private async void OnActionRetryClicked(object sender, EventArgs e)
+    {
+        if (GetMessage(sender) is { } message)
+        {
+            await RetryAsync(message);
+        }
+    }
+
+    private async Task RetryAsync(MessageVm message)
+    {
+        var user = _username;
+        if (user is null || !message.CanRetry || !IsCurrent(user))
+        {
+            return;
+        }
+
+        try
+        {
+            await _chatManager.RetryMessageAsync(user, message.Id);
+            ShowHint(Loc.T("msg_retry_started", "Повторяем отправку…"), isError: false);
+        }
+        catch (Exception ex)
+        {
+            ShowHint(string.Format(Loc.T("rs_088"), ex.Message), isError: true);
         }
     }
 
@@ -3185,6 +4433,11 @@ public partial class ChatView : ContentView
 
     private async Task CopyUrlsAsync(MessageVm message)
     {
+        if (!EnsureSharingAllowed())
+        {
+            return;
+        }
+
         try
         {
             await Clipboard.Default.SetTextAsync(string.Join("\n", message.Urls));
@@ -3212,6 +4465,11 @@ public partial class ChatView : ContentView
 
     private async Task CopyMessageAsync(MessageVm message)
     {
+        if (!EnsureSharingAllowed())
+        {
+            return;
+        }
+
         try
         {
             await Clipboard.Default.SetTextAsync(
@@ -3332,32 +4590,29 @@ public partial class ChatView : ContentView
 
     private async Task ForwardAsync(MessageVm message)
     {
+        if (!EnsureSharingAllowed())
+        {
+            return;
+        }
+
         var page = HostPage;
         if (page is null || _username is null)
         {
             return;
         }
 
-        var targets = (await _chatManager.GetConversationsAsync())
-            .Where(item => !string.Equals(item.Username, _username, StringComparison.OrdinalIgnoreCase))
-            .ToList();
+        var targets = await ForwardPickerPage.ShowAsync(
+            page.Navigation,
+            excludeUsername: _username,
+            title: Loc.T("dg_047", "Переслать в:"));
         if (targets.Count == 0)
         {
-            ShowHint(Loc.T("rs_101", "Нет других чатов для пересылки."), isError: false);
             return;
         }
 
-        var choice = await page.DisplayActionSheet(
-            Loc.T("dg_047", "Переслать в:"),
-            Loc.T("common_cancel", "Отмена"),
-            null,
-            targets.Select(item => item.Username).ToArray());
-        var target = targets.FirstOrDefault(item => string.Equals(item.Username, choice, StringComparison.Ordinal));
-        if (target is null)
-        {
-            return;
-        }
-
+        var conversations = await _chatManager.GetConversationsAsync();
+        var sentTo = new List<string>();
+        string? error = null;
         try
         {
             // Метка «Переслано от …» — автор исходного сообщения. Если сообщение
@@ -3368,41 +4623,72 @@ public partial class ChatView : ContentView
                     ? message.SenderDisplay
                     : _username;
 
-            if (message.Kind is MessageKinds.Text or MessageKinds.Sticker)
+            var textLike = message.Kind is MessageKinds.Text or MessageKinds.Sticker;
+            byte[]? mediaBytes = null;
+            if (!textLike)
             {
-                await _chatManager.SendMessageToUserAsync(
-                    target.UserId,
-                    target.Username,
-                    message.Text,
-                    target.EncryptionPublicKey,
-                    isForwarded: true,
-                    kind: message.Kind,
-                    forwardedFrom: origin);
-            }
-            else
-            {
-                var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
-                if (bytes is null)
+                mediaBytes = await _chatManager.GetLocalMediaAsync(message.Id);
+                if (mediaBytes is null)
                 {
                     ShowHint(Loc.T("rs_022", "Вложение ещё не загружено на устройство."), isError: true);
                     return;
                 }
-
-                await _chatManager.SendMediaAsync(
-                    target.Username,
-                    message.FileName,
-                    message.ContentType,
-                    bytes,
-                    isForwarded: true,
-                    messageKind: message.Kind,
-                    forwardedFrom: origin);
             }
 
-            ShowHint(string.Format(Loc.T("rs_125"), target.Username), isError: false);
+            foreach (var username in targets)
+            {
+                var target = conversations.FirstOrDefault(item =>
+                    string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+                if (target is null)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    if (textLike)
+                    {
+                        await _chatManager.SendMessageToUserAsync(
+                            target.UserId,
+                            target.Username,
+                            message.Text,
+                            target.EncryptionPublicKey,
+                            isForwarded: true,
+                            kind: message.Kind,
+                            forwardedFrom: origin);
+                    }
+                    else
+                    {
+                        await _chatManager.SendMediaAsync(
+                            target.Username,
+                            message.FileName,
+                            message.ContentType,
+                            mediaBytes!,
+                            isForwarded: true,
+                            messageKind: message.Kind,
+                            forwardedFrom: origin,
+                            caption: message.Caption);
+                    }
+                    sentTo.Add(target.DisplayName);
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                }
+            }
         }
         catch (Exception ex)
         {
-            ShowHint(string.Format(Loc.T("rs_090"), ex.Message), isError: true);
+            error = ex.Message;
+        }
+
+        if (sentTo.Count > 0)
+        {
+            ShowHint(string.Format(Loc.T("rs_125"), string.Join(", ", sentTo)), isError: false);
+        }
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            ShowHint(string.Format(Loc.T("rs_090"), error), isError: true);
         }
     }
 
@@ -3430,11 +4716,37 @@ public partial class ChatView : ContentView
         }
     }
 
-    private async Task DeleteAsync(MessageVm message)
+    private Task DeleteForMeAsync(MessageVm message) => DeleteAsync(message, false);
+
+    private Task DeleteForEveryoneAsync(MessageVm message) => DeleteAsync(message, true);
+
+    private async Task DeleteAsync(MessageVm message, bool? directDeleteForEveryone = null)
     {
         var page = HostPage;
         if (page is null)
         {
+            return;
+        }
+
+        if (message.IsMine && directDeleteForEveryone.HasValue)
+        {
+            var directConfirm = await page.DisplayAlert(
+                Loc.T("dg_078", "Удалить сообщение?"),
+                directDeleteForEveryone.Value
+                    ? Loc.T("msg_delete_for_all", "Сообщение будет удалено у вас и у собеседника.")
+                    : Loc.T("msg_delete_for_me", "Сообщение будет удалено только у вас."),
+                Loc.T("common_delete", "Удалить"),
+                Loc.T("common_cancel", "Отмена"));
+            if (!directConfirm) return;
+
+            try
+            {
+                await _chatManager.DeleteMessageAsync(message.Id, directDeleteForEveryone.Value);
+            }
+            catch (Exception ex)
+            {
+                ShowHint(string.Format(Loc.T("rs_097"), ex.Message), isError: true);
+            }
             return;
         }
 
@@ -3475,7 +4787,7 @@ public partial class ChatView : ContentView
             return;
         }
 
-        var deleteForEveryone = string.Equals(choice, "Удалить для всех", StringComparison.OrdinalIgnoreCase);
+        var deleteForEveryone = string.Equals(choice, Loc.T("dg_074", "Удалить для всех"), StringComparison.OrdinalIgnoreCase);
 
         try
         {
@@ -3531,6 +4843,85 @@ public partial class ChatView : ContentView
         }
     }
 
+    private async void OnAudioCallClicked(object? sender, EventArgs e) =>
+        await StartCallAsync(video: false);
+
+    private async void OnVideoCallClicked(object? sender, EventArgs e) =>
+        await StartCallAsync(video: true);
+
+    private async Task StartCallAsync(bool video)
+    {
+        var conversation = _conversation;
+        if (conversation is null ||
+            string.Equals(conversation.Username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(conversation.UserId))
+        {
+            ShowHint(Loc.T("call_self_unavailable", "Звонки доступны только в личных чатах."), isError: true);
+            return;
+        }
+
+        if (!_chatManager.IsOnline)
+        {
+            ShowHint(Loc.T("call_no_connection", "Нет соединения с сервером."), isError: true);
+            return;
+        }
+
+        if (!await CallPermissions.EnsureAsync(video))
+        {
+            ShowHint(Loc.T("call_permission_denied", "Нужен доступ к микрофону и камере."), isError: true);
+            return;
+        }
+
+        var started = await AppServices.Get<CallService>().StartCallAsync(
+            conversation.Username,
+            conversation.UserId,
+            video);
+        if (!started)
+        {
+            ShowHint(Loc.T("call_no_connection", "Нет соединения с сервером."), isError: true);
+        }
+    }
+
+    private async void OnOpenViewOnceTextClicked(object? sender, EventArgs e)
+    {
+        if (GetMessage(sender) is { } message)
+        {
+            await OpenViewOnceTextAsync(message);
+        }
+    }
+
+    private async Task OpenViewOnceTextAsync(MessageVm message)
+    {
+        var page = HostPage;
+        if (page is null || !message.IsViewOnceTextHidden)
+        {
+            return;
+        }
+
+        if (!_viewOnceTextOpening.Add(message.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            await page.Navigation.PushAsync(new TextViewerPage(message.DisplayText));
+            if (message.IsOnce && !message.IsMine)
+            {
+                await _chatManager.ConsumeViewOnceAsync(message.Id);
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            ShowHint(string.Format(Loc.T("rs_086"), ex.Message), isError: true);
+        }
+        finally
+        {
+            _viewOnceTextOpening.Remove(message.Id);
+        }
+    }
+
     private async void OnOpenImageClicked(object sender, EventArgs e)
     {
         var message = GetMessage(sender);
@@ -3562,7 +4953,7 @@ public partial class ChatView : ContentView
             }
 
             await page.Navigation.PushAsync(
-                new ImageViewerPage(bytes, message.FileName));
+                new ImageViewerPage(bytes, message.FileName, message.IsOnce));
 
             // Одноразовое сообщение исчезает после закрытия просмотрщика.
             if (message.IsOnce && !message.IsMine)
@@ -3572,9 +4963,13 @@ public partial class ChatView : ContentView
         }
         catch (Exception ex)
         {
+            CrashLog.Write(ex);
             ShowHint(string.Format(Loc.T("rs_086"), ex.Message), isError: true);
         }
     }
+
+    private void OnVideoCardTapped(object? sender, TappedEventArgs e) =>
+        OnMediaActionClicked(sender, EventArgs.Empty);
 
     private async void OnMediaActionClicked(object sender, EventArgs e)
     {
@@ -3591,6 +4986,15 @@ public partial class ChatView : ContentView
             return;
         }
 
+        // Нажатие на кнопку внутри карточки может всплыть и к TapGestureRecognizer
+        // самой карточки: защищаемся от двойного открытия и параллельного экспорта.
+        if (!_mediaActionInProgress.Add(message.Id))
+        {
+            return;
+        }
+
+        try
+        {
         try
         {
             if (!message.MediaDownloaded)
@@ -3604,22 +5008,75 @@ public partial class ChatView : ContentView
                 await _chatManager.EnsureMediaAsync(user, message.Id, manual: true);
             }
 
-            var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
+            var path = message.IsOnce
+                ? SafeMediaPath.ForViewOnce(message.Id, message.FileName)
+                : SafeMediaPath.ForMessage(message.Id, message.FileName);
+            var exported = await _chatManager.ExportLocalMediaAsync(message.Id, path);
+            if (!exported)
+            {
+                var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
+                if (bytes is null && message.MediaDownloaded)
+                {
+                    // В базе помечено как загруженное, но локальный файл отсутствует
+                    // (например, после переустановки) — принудительно скачиваем заново.
+                    if (!_chatManager.IsOnline)
+                    {
+                        ShowHint(Loc.T("rs_103", "Нет подключения: вложение загрузится, когда связь восстановится."), isError: true);
+                        return;
+                    }
+
+                    message.SetMediaDownloaded(false);
+                    await _chatManager.EnsureMediaAsync(user, message.Id, manual: true, force: true);
+                    exported = await _chatManager.ExportLocalMediaAsync(message.Id, path);
+                    bytes = exported ? null : await _chatManager.GetLocalMediaAsync(message.Id);
+                }
+
+                if (bytes is not null)
+                {
+                    await File.WriteAllBytesAsync(path, bytes);
+                    exported = true;
+                }
+
+                if (!exported)
+                {
+                    ShowHint(Loc.T("uc_008", "Вложение недоступно на этом устройстве."), isError: true);
+                    return;
+                }
+            }
+
             var page = HostPage;
-            if (bytes is null || page is null)
+            if (page is null)
             {
                 ShowHint(Loc.T("uc_008", "Вложение недоступно на этом устройстве."), isError: true);
                 return;
             }
 
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + Path.GetExtension(message.FileName));
-            await File.WriteAllBytesAsync(path, bytes);
+            message.SetMediaDownloaded(true);
+
+            if (!await AttachmentSafety.ConfirmOpenAsync(page, message.FileName, message.ContentType))
+            {
+                return;
+            }
+
+            // Старые видео без превью: первый кадр можно извлечь из уже
+            // расшифрованного файла в кеше, не загружая его целиком в память.
+            if (message.IsVideoFile && !message.HasVideoThumbnail)
+            {
+                _ = EnsureVideoThumbnailAsync(message, path, user);
+            }
 
             // Видео и аудио открываем во встроенном плеере, остальное — системным приложением.
             if (IsPlayableMedia(message.ContentType, message.FileName))
             {
                 await page.Navigation.PushModalAsync(
-                    new NavigationPage(new MediaPlayerPage(path, message.FileName, message.ContentType)));
+                    new NavigationPage(new MediaPlayerPage(
+                        path,
+                        message.FileName,
+                        message.ContentType,
+                        sensitive: message.IsOnce,
+                        onClosed: message.IsOnce
+                            ? () => SafeMediaPath.DeleteViewOnceCopies(message.Id)
+                            : null)));
                 if (message.IsOnce && !message.IsMine)
                 {
                     await _chatManager.ConsumeViewOnceAsync(message.Id);
@@ -3629,6 +5086,13 @@ public partial class ChatView : ContentView
 
             await Launcher.Default.OpenAsync(new OpenFileRequest(message.FileName, new ReadOnlyFile(path)));
 
+            if (message.IsOnce)
+            {
+                // Внешнее приложение ещё может читать файл: удаляем отложенно,
+                // а при следующем запуске папка viewonce очищается целиком.
+                _ = DeleteViewOnceAfterDelayAsync(message.Id);
+            }
+
             if (message.IsOnce && !message.IsMine)
             {
                 await _chatManager.ConsumeViewOnceAsync(message.Id);
@@ -3636,161 +5100,234 @@ public partial class ChatView : ContentView
         }
         catch (Exception ex)
         {
+            CrashLog.Write(ex);
             ShowHint(string.Format(Loc.T("rs_084"), ex.Message), isError: true);
+        }
+        }
+        finally
+        {
+            _mediaActionInProgress.Remove(message.Id);
+        }
+    }
+
+    /// <summary>Отложенная очистка временной копии, открытой во внешнем приложении.</summary>
+    private static async Task DeleteViewOnceAfterDelayAsync(string messageId)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(5));
+            SafeMediaPath.DeleteViewOnceCopies(messageId);
+        }
+        catch
+        {
+            // Не критично.
+        }
+    }
+
+    private async Task EnsureVideoThumbnailAsync(MessageVm message, string path, string username)
+    {
+        try
+        {
+            if (!File.Exists(path) || message.IsViewOnceHidden)
+            {
+                return;
+            }
+
+            var (thumbBytes, thumbWidth, thumbHeight) = await Task.Run(
+                () => MediaCompression.MakeVideoThumbnailFromFile(path));
+            if (thumbBytes.Length == 0 || thumbBytes.Length > 48 * 1024)
+            {
+                return;
+            }
+
+            var thumbBase64 = Convert.ToBase64String(thumbBytes);
+            MainThread.BeginInvokeOnMainThread(() => message.SetThumbnailBytes(thumbBytes));
+            await _chatManager.SaveMessageThumbnailAsync(
+                username, message.Id, thumbBase64, thumbWidth, thumbHeight);
+        }
+        catch
+        {
+            // Превью не критично: карточка видео покажет заглушку.
         }
     }
 
     private async void OnPlayVoiceClicked(object sender, EventArgs e)
     {
-#if ANDROID || WINDOWS
-        if (GetMessage(sender) is not { } message || string.IsNullOrEmpty(_username))
+        if (GetMessage(sender) is not { } message)
         {
             return;
         }
 
-        // Нажатие на то же сообщение — пауза или продолжение воспроизведения.
-        if (_voicePlayingMessageId == message.Id && _voicePlayer != null)
+        var queue = BuildVoiceQueue();
+        await _voicePlayback.PlayAsync(queue, message.Id);
+    }
+
+    private List<VoicePlaybackItem> BuildVoiceQueue()
+    {
+        var user = _username;
+        var queue = new List<VoicePlaybackItem>();
+        foreach (var message in _messages.Where(item => item.IsVoice).ToList())
         {
-            if (_voicePlayer.IsPlaying)
-            {
-                _voicePlayer.Pause();
-                message.IsPlaying = false;
-                _voiceProgressTimer?.Stop();
-            }
-            else
-            {
-                _voicePlayer.Play();
-                message.IsPlaying = true;
-                StartVoiceProgressTimer(message);
-            }
+            var current = message;
+            var peer = user;
+            queue.Add(new VoicePlaybackItem(
+                current.Id,
+                _conversation?.DisplayName ?? peer ?? "SecureChat",
+                current.PinnedPreviewText,
+                async () =>
+                {
+                    if (string.IsNullOrWhiteSpace(peer))
+                    {
+                        return null;
+                    }
+
+                    var bytes = await _chatManager.GetLocalMediaAsync(current.Id);
+                    if (bytes is null)
+                    {
+                        if (!_chatManager.IsOnline)
+                        {
+                            ShowHint(Loc.T("rs_104", "Нет соединения: сообщение скачивается, повторите попытку."), isError: true);
+                            return null;
+                        }
+
+                        await _chatManager.EnsureMediaAsync(peer, current.Id, manual: true);
+                        bytes = await _chatManager.GetLocalMediaAsync(current.Id);
+                    }
+
+                    if (bytes is null)
+                    {
+                        ShowHint(Loc.T("rs_037", "Не удалось загрузить вложение."), isError: true);
+                        return null;
+                    }
+
+                    var path = current.IsOnce
+                        ? SafeMediaPath.ForViewOnceWithExtension(current.Id, ".m4a")
+                        : SafeMediaPath.ForMessageWithExtension(current.Id, ".m4a");
+                    await File.WriteAllBytesAsync(path, bytes);
+                    if (current.IsOnce && !current.IsMine)
+                    {
+                        await _chatManager.ConsumeViewOnceAsync(current.Id);
+                    }
+                    return path;
+                },
+                () =>
+                {
+                    if (current.IsOnce)
+                    {
+                        SafeMediaPath.DeleteViewOnceCopies(current.Id);
+                    }
+                }));
+        }
+        return queue;
+    }
+
+    private void OnGlobalVoiceStateChanged(object? sender, VoicePlaybackState state)
+    {
+        if (string.IsNullOrWhiteSpace(state.ItemId))
+        {
             return;
         }
 
-        // Останавливаем текущее воспроизведение (если играло другое сообщение).
-        StopVoicePlayback();
+        var message = _messages.FirstOrDefault(item => item.Id == state.ItemId);
+        if (message is null)
+        {
+            return;
+        }
+
+        message.IsPlaying = state.IsPlaying;
+        message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
+    }
+
+    private void OnVoiceProgressTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is View view && e.GetPosition(view) is { } point)
+        {
+            SeekVoice(view, point.X / Math.Max(1, view.Width));
+        }
+    }
+
+    private void OnVoiceSeekRequested(object? sender, VoiceSeekEventArgs e) =>
+        SeekVoice(sender as View, e.Ratio);
+
+    private void SeekVoice(View? view, double ratio)
+    {
+        if (view?.BindingContext is not MessageVm message ||
+            !string.Equals(_voicePlayback.State.ItemId, message.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _voicePlayback.SeekRatio(ratio);
+        var state = _voicePlayback.State;
+        message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
+    }
+
+    private async void OnTranscribeVoiceClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Element)?.BindingContext is not MessageVm message ||
+            string.IsNullOrEmpty(_username))
+        {
+            return;
+        }
 
         try
         {
-            if (!message.MediaDownloaded)
+            ShowHint(Loc.T("voice_transcribing", "Распознавание речи…"), isError: false);
+            var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
+            if (bytes is null)
             {
                 if (!_chatManager.IsOnline)
                 {
-                    ShowHint(Loc.T("rs_104", "Нет подключения: голосовое загрузится, когда связь восстановится."), isError: true);
+                    ShowHint(Loc.T("rs_104", "Нет соединения: сообщение скачивается, повторите попытку."), isError: true);
                     return;
                 }
 
                 await _chatManager.EnsureMediaAsync(_username, message.Id, manual: true);
+                bytes = await _chatManager.GetLocalMediaAsync(message.Id);
             }
 
-            var bytes = await _chatManager.GetLocalMediaAsync(message.Id);
             if (bytes is null)
             {
-                ShowHint(Loc.T("rs_037", "Голосовое недоступно на этом устройстве."), isError: true);
+                ShowHint(Loc.T("rs_037", "Не удалось загрузить вложение."), isError: true);
                 return;
             }
 
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + ".m4a");
-            await File.WriteAllBytesAsync(path, bytes);
+            var result = await AppServices.Get<IVoiceTranscriber>().TranscribeAsync(bytes);
+            if (!result.Success)
+            {
+                ShowHint(string.Format(
+                    Loc.T("voice_transcribe_error", "Расшифровка недоступна: {0}"),
+                    result.Error ?? Loc.T("common_error", "Ошибка")), isError: true);
+                return;
+            }
 
-            var player = CreateVoicePlayer()
-                ?? throw new InvalidOperationException(Loc.T("rs_023", "Воспроизведение не поддерживается на этой платформе."));
+            if (string.IsNullOrWhiteSpace(result.Text))
+            {
+                ShowHint(Loc.T("voice_transcript_empty", "Речь не распознана"), isError: true);
+                return;
+            }
 
-            await player.OpenAsync(path);
-            message.UpdatePlayback(0, player.DurationSeconds);
-
-            player.Completed += (_, _) =>
-                MainThread.BeginInvokeOnMainThread(StopVoicePlayback);
-
-            _voicePlayer = player;
-            _voicePlayingMessageId = message.Id;
-            _voiceProgressMessageId = message.Id;
-            message.IsPlaying = true;
-            player.Play();
-            StartVoiceProgressTimer(message);
+            message.SetVoiceTranscript(result.Text);
         }
         catch (Exception ex)
         {
-            ShowHint(string.Format(Loc.T("uc_023"), ex.Message), isError: true);
+            ShowHint(string.Format(
+                Loc.T("voice_transcribe_error", "Расшифровка недоступна: {0}"),
+                ex.Message), isError: true);
         }
-#else
-        await Task.CompletedTask;
-        ShowHint(Loc.T("uc_009", "Воспроизведение голосовых на этой платформе недоступно."), isError: true);
-#endif
     }
 
-    private static IVoicePlayer? CreateVoicePlayer()
+    private void OnVoiceTimeTapped(object? sender, TappedEventArgs e)
     {
-#if ANDROID
-        return new VoicePlayerAndroid();
-#elif WINDOWS
-        return new VoicePlayerWindows();
-#else
-        return null;
-#endif
+        ((sender as Element)?.BindingContext as MessageVm)?.TogglePlaybackTimeMode();
     }
 
-#if ANDROID || WINDOWS
-    private void StartVoiceProgressTimer(MessageVm message)
+    private void OnVoiceSpeedClicked(object? sender, EventArgs e)
     {
-        _voiceProgressTimer?.Stop();
-        _voiceProgressTimer = new System.Timers.Timer(250);
-        _voiceProgressTimer.Elapsed += (_, _) =>
-        {
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                var player = _voicePlayer;
-                if (player is null || _voicePlayingMessageId != message.Id)
-                {
-                    return;
-                }
-
-                try
-                {
-                    var duration = player.DurationSeconds;
-                    if (duration > 0)
-                    {
-                        message.UpdatePlayback(player.PositionSeconds, duration);
-                    }
-                }
-                catch
-                {
-                    // Плеер мог быть освобождён между тиками таймера.
-                }
-            });
-        };
-        _voiceProgressTimer.Start();
-    }
-#endif
-
-    private void OnVoiceProgressTapped(object sender, TappedEventArgs e)
-    {
-#if ANDROID || WINDOWS
-        if (sender is not View view ||
-            view.BindingContext is not MessageVm message ||
-            _voicePlayer is null ||
-            _voicePlayingMessageId != message.Id)
-        {
-            return;
-        }
-
-        var duration = _voicePlayer.DurationSeconds;
-        if (duration <= 0 || view.Width <= 0)
-        {
-            return;
-        }
-
-        var point = e.GetPosition(view);
-        if (point is null)
-        {
-            return;
-        }
-
-        // Перемотка по координате касания относительно ширины аудиодорожки.
-        var ratio = Math.Clamp(point.Value.X / view.Width, 0, 1);
-        var position = ratio * duration;
-        _voicePlayer.SeekSeconds(position);
-        message.UpdatePlayback(position, duration);
-#endif
+        var message = (sender as Element)?.BindingContext as MessageVm;
+        _ = VoicePlaybackSpeed.Next();
+        _voicePlayback.ApplySpeed();
+        message?.UpdatePlaybackSpeed();
     }
 
     private async void OnPlayVideoCircleClicked(object sender, EventArgs e)
@@ -3821,11 +5358,21 @@ public partial class ChatView : ContentView
                 return;
             }
 
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + ".mp4");
+            var path = message.IsOnce
+                ? SafeMediaPath.ForViewOnceWithExtension(message.Id, ".mp4")
+                : SafeMediaPath.ForMessageWithExtension(message.Id, ".mp4");
             await File.WriteAllBytesAsync(path, bytes);
 
             await page.Navigation.PushModalAsync(
-                new NavigationPage(new MediaPlayerPage(path, message.FileName, message.ContentType, isVideoCircle: true)));
+                new NavigationPage(new MediaPlayerPage(
+                    path,
+                    message.FileName,
+                    message.ContentType,
+                    isVideoCircle: true,
+                    sensitive: message.IsOnce,
+                    onClosed: message.IsOnce
+                        ? () => SafeMediaPath.DeleteViewOnceCopies(message.Id)
+                        : null)));
 
             if (message.IsOnce && !message.IsMine)
             {
@@ -3836,36 +5383,6 @@ public partial class ChatView : ContentView
         {
             ShowHint(string.Format(Loc.T("rs_083"), ex.Message), isError: true);
         }
-    }
-
-    private void StopVoicePlayback()
-    {
-#if ANDROID || WINDOWS
-        if (_voicePlayer != null)
-        {
-            try
-            {
-                _voicePlayer.Release();
-            }
-            catch
-            {
-                // Игнорируем
-            }
-            _voicePlayer = null;
-        }
-        _voicePlayingMessageId = null;
-
-        // Сбрасываем состояние воспроизведения на сообщении
-        if (_voiceProgressMessageId != null)
-        {
-            var msg = _messages.FirstOrDefault(m => m.Id == _voiceProgressMessageId);
-            msg?.ResetPlayback();
-            _voiceProgressMessageId = null;
-        }
-
-        _voiceProgressTimer?.Stop();
-        _voiceProgressTimer = null;
-#endif
     }
 
     private static bool IsPlayableMedia(string contentType, string fileName)
@@ -3890,19 +5407,48 @@ public partial class ChatView : ContentView
 
     private void OnPinnedItemTapped(object sender, TappedEventArgs e)
     {
-        if (GetMessage(sender) is { } message)
+        if (GetMessage(sender) is not { } message)
         {
-            ScrollToMessage(message);
+            return;
         }
+
+        var pinned = GetPinned();
+        var index = pinned.FindIndex(item => item.Id == message.Id);
+        if (index >= 0)
+        {
+            _pinnedIndex = index;
+            _pinnedNavigated = true;
+            RefreshSidePanels();
+        }
+        ScrollToMessage(message);
     }
 
     private void OnPinnedBannerTapped(object sender, TappedEventArgs e)
     {
         var pinned = GetPinned();
-        if (pinned.Count > 0)
+        if (pinned.Count == 0)
         {
-            ScrollToMessage(pinned[Math.Clamp(_pinnedIndex, 0, pinned.Count - 1)]);
+            return;
         }
+
+        if (!_pinnedNavigated)
+        {
+            // Первый тап — всегда к самому свежему закреплённому сообщению.
+            _pinnedIndex = 0;
+            _pinnedNavigated = true;
+        }
+        else if (pinned.Count > 1)
+        {
+            // Дальше — к предыдущему закрепу, после самого старого снова к свежему.
+            _pinnedIndex = (_pinnedIndex + 1) % pinned.Count;
+        }
+        else
+        {
+            _pinnedIndex = 0;
+        }
+
+        RefreshSidePanels();
+        ScrollToMessage(pinned[_pinnedIndex]);
     }
 
     private void OnPinnedUpClicked(object sender, EventArgs e) => MovePinned(-1);
@@ -3918,6 +5464,7 @@ public partial class ChatView : ContentView
         }
 
         _pinnedIndex = Math.Clamp(_pinnedIndex + delta, 0, pinned.Count - 1);
+        _pinnedNavigated = true;
         RefreshSidePanels();
         ScrollToMessage(pinned[_pinnedIndex]);
     }
@@ -3937,50 +5484,212 @@ public partial class ChatView : ContentView
 
     private void ShowContextMenu(MessageVm message)
     {
+        if (message.IsViewOnceTextHidden)
+        {
+            return;
+        }
+
+        if (!PrepareContextMenu())
+        {
+            return;
+        }
+
         ContextMenuItems.Children.Clear();
-        AddMenuItem(Loc.T("rs_201", "📋 Копировать"), () => CopyMessageAsync(message));
+        if (!IsProtectedChat)
+        {
+            AddMenuItem(Loc.T("rs_201", "📋 Копировать"), () => CopyMessageAsync(message));
+        }
         AddMenuItem(Loc.T("rs_185", "↩ Ответить"), () => { ReplyTo(message); return Task.CompletedTask; });
         AddMenuItem(Loc.T("rs_223", "😊 Реакция"), () => PickReactionAsync(message));
-        AddMenuItem(Loc.T("rs_210", "🔄 Переслать"), () => ForwardAsync(message));
-        AddMenuItem(message.IsPinned ? Loc.T("rs_204", "📌 Открепить") : Loc.T("rs_203", "📌 Закрепить"), () => TogglePinAsync(message));
-        AddMenuItem(message.IsBookmarked ? Loc.T("bookmark_remove", "🔖 Remove bookmark") : Loc.T("bookmark_add", "🔖 Add to bookmarks"), () => ToggleBookmarkAsync(message));
+        if (!IsProtectedChat)
+        {
+            AddMenuItem(Loc.T("rs_210", "🔄 Переслать"), () => ForwardAsync(message));
+        }
+        foreach (var item in BuildExtraMenuItems(message))
+        {
+            AddMenuItem(item.Label, item.Action, item.Danger);
+        }
+
+        ClampContextMenuPosition();
+        ContextMenuOverlay.IsVisible = true;
+        ContextMenuScrim.Opacity = 0;
+        _ = UiMotion.FadeInAsync(ContextMenuScrim, UiMotion.Fast);
+        _ = UiMotion.PopInAsync(ContextMenuBorder);
+    }
+
+    private List<(string Label, Func<Task> Action, bool Danger)> BuildExtraMenuItems(MessageVm message)
+    {
+        var items = new List<(string Label, Func<Task> Action, bool Danger)>();
+        if (message.CanRetry)
+        {
+            items.Add((Loc.T("msg_retry_send", "Повторить отправку"),
+                () => RetryAsync(message), false));
+        }
+
+        if (!IsProtectedChat)
+        {
+            items.Add((Loc.T("msg_translate", "Перевести"),
+                    () => TranslateMessageAsync(message), false));
+
+            if (!string.IsNullOrWhiteSpace(message.DisplayText))
+            {
+                items.Add((Loc.T("ai_action_summary", "Кратко о переписке"),
+                    () => AiSummarizeAsync(), false));
+                items.Add((Loc.T("ai_action_explain", "Объяснить сообщение"),
+                    () => AiExplainAsync(message), false));
+                items.Add((Loc.T("ai_action_reply", "Ответить за меня"),
+                    () => AiDraftReplyAsync(message), false));
+            }
+        }
+
+        items.Add((message.IsPinned ? Loc.T("rs_204", "Открепить") : Loc.T("rs_203", "Закрепить"),
+            () => TogglePinAsync(message), false));
+        items.Add((message.IsBookmarked ? Loc.T("bookmark_remove", "Убрать из закладок") : Loc.T("bookmark_add", "В закладки"),
+            () => ToggleBookmarkAsync(message), false));
+
         if (message.IsMine)
         {
             if (message.Kind == MessageKinds.Text)
             {
-                AddMenuItem(Loc.T("rs_192", "✏️ Редактировать"), () => { StartEdit(message); return Task.CompletedTask; });
+                items.Add((Loc.T("rs_192", "Редактировать"),
+                    () => { StartEdit(message); return Task.CompletedTask; }, false));
             }
 
-            AddMenuItem(Loc.T("rs_222", "🗑️ Удалить"), () => DeleteAsync(message));
+            items.Add((Loc.T("dg_075", "Удалить для себя"),
+                () => DeleteForMeAsync(message), true));
+            items.Add((Loc.T("dg_074", "Удалить для всех"),
+                () => DeleteForEveryoneAsync(message), true));
         }
+        else
+        {
+            items.Add((Loc.T("dg_060", "Скрыть у себя"),
+                () => DeleteForMeAsync(message), true));
+        }
+
         if (message.HasUrls)
         {
             foreach (var url in message.Urls.Take(3))
             {
                 var u = url;
-                AddMenuItem($"🔗 {Shorten(u, 38)}", () => OpenUrlAsync(u));
+                items.Add((Shorten(u, 38), () => OpenUrlAsync(u), false));
             }
-            AddMenuItem(Loc.T("rs_202", "📋 Копировать ссылку"), () => CopyUrlsAsync(message));
+            if (!IsProtectedChat)
+            {
+                items.Add((Loc.T("rs_202", "Копировать ссылку"), () => CopyUrlsAsync(message), false));
+            }
         }
-        AddMenuItem(Loc.T("rs_218", "🔗 Ссылка на сообщение"), () => CopyMessageLinkAsync(message));
-        if (message.Kind is not MessageKinds.Text and not MessageKinds.Sticker)
+
+        items.Add((Loc.T("rs_218", "Ссылка на сообщение"), () => CopyMessageLinkAsync(message), false));
+        if (!IsProtectedChat && message.Kind is not MessageKinds.Text and not MessageKinds.Sticker)
         {
-            AddMenuItem(Loc.T("rs_200", "💾 Сохранить на устройство"), () => SaveMessageMediaAsync(message));
+            items.Add((Loc.T("rs_200", "Сохранить на устройство"), () => SaveMessageMediaAsync(message), false));
         }
         if (!string.Equals(_username, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase))
         {
-            AddMenuItem(message.IsArchived ? Loc.T("rs_205", "📤 Разархивировать") : Loc.T("rs_207", "📦 Архивировать"),
-                () => ToggleArchiveAsync(message));
+            items.Add((message.IsArchived ? Loc.T("rs_205", "Разархивировать") : Loc.T("rs_207", "Архивировать"),
+                () => ToggleArchiveAsync(message), false));
         }
-        AddMenuItem(Loc.T("rs_184", "ℹ️ Информация"), () => ShowMessageInfo(message));
+        items.Add((Loc.T("rs_184", "Информация"), () => ShowMessageInfo(message), false));
+        return items;
+    }
 
-        ClampContextMenuPosition();
-        ContextMenuOverlay.IsVisible = true;
+    /// <summary>Контекст переписки для ИИ: последние сообщения в хронологическом порядке.</summary>
+    private string AiChatContext(int count)
+    {
+        var lines = _messages
+            .Where(item => item.ShowText && !string.IsNullOrWhiteSpace(item.Text))
+            .OrderByDescending(item => item.SentAtUnixMs)
+            .Take(count)
+            .Reverse()
+            .Select(item =>
+            {
+                var text = item.Text.Replace('\r', ' ').Replace('\n', ' ');
+                if (text.Length > 300) text = text[..300] + "…";
+                var author = item.IsMine
+                    ? Loc.T("ai_action_me", "я")
+                    : "@" + item.SenderDisplay;
+                return $"{author}: {text}";
+            });
+        return string.Join("\n", lines);
+    }
+
+    private async Task<bool> ConfirmAiActionAsync()
+    {
+        var provider = AppServices.Get<AiSettingsService>().Provider;
+        if (provider.Code == "ollama")
+        {
+            return true;
+        }
+
+        var page = HostPage;
+        if (page is null) return false;
+
+        return await page.DisplayAlert(
+            Loc.T("ai_action_privacy_title", "ИИ и приватность"),
+            string.Format(
+                Loc.T("ai_action_privacy_body",
+                    "Текст переписки будет отправлен провайдеру «{0}». Продолжить?"),
+                provider.Display),
+            Loc.T("ai_action_continue", "Продолжить"),
+            Loc.T("common_cancel", "Отмена"));
+    }
+
+    private async Task OpenAiActionAsync(string title, string prompt, Action<string>? onApply = null)
+    {
+        if (!await ConfirmAiActionAsync()) return;
+
+        var page = HostPage;
+        if (page is null) return;
+        HideContextMenu();
+        await page.Navigation.PushAsync(new AiActionPage(title, prompt, onApply));
+    }
+
+    private Task AiSummarizeAsync() => OpenAiActionAsync(
+        Loc.T("ai_action_summary", "Кратко о переписке"),
+        Loc.T("ai_action_summary_prompt",
+            "Кратко перескажи переписку ниже. Выдели главное, решения и открытые вопросы. Отвечай по-русски.\n\n") +
+        AiChatContext(40));
+
+    private Task AiExplainAsync(MessageVm message)
+    {
+        var text = message.Text?.Replace('\r', ' ').Replace('\n', ' ') ?? string.Empty;
+        if (text.Length > 1500) text = text[..1500] + "…";
+
+        return OpenAiActionAsync(
+            Loc.T("ai_action_explain", "Объяснить сообщение"),
+            Loc.T("ai_action_explain_prompt",
+                "Объясни сообщение простыми словами, учти контекст переписки. Отвечай по-русски.\n\nКонтекст:\n") +
+            AiChatContext(8) +
+            "\n\nСообщение: " + text);
+    }
+
+    private Task AiDraftReplyAsync(MessageVm message)
+    {
+        var text = message.Text?.Replace('\r', ' ').Replace('\n', ' ') ?? string.Empty;
+        if (text.Length > 1500) text = text[..1500] + "…";
+
+        return OpenAiActionAsync(
+            Loc.T("ai_action_reply", "Ответить за меня"),
+            Loc.T("ai_action_reply_prompt",
+                "Напиши короткий вежливый ответ на последнее сообщение. Только текст ответа, без пояснений. Учитывай контекст.\n\nКонтекст:\n") +
+            AiChatContext(10) +
+            "\n\nПоследнее сообщение: " + text,
+            answer =>
+            {
+                MessageEntry.Text = answer;
+                MessageEntry.CursorPosition = answer.Length;
+                MessageEntry.Focus();
+            });
     }
 
     /// <summary>Сохраняет вложение сообщения в галерею или в папку на устройстве.</summary>
     private async Task SaveMessageMediaAsync(MessageVm message)
     {
+        if (!EnsureSharingAllowed())
+        {
+            return;
+        }
+
         var username = _username;
         if (string.IsNullOrWhiteSpace(username))
         {
@@ -4058,7 +5767,7 @@ public partial class ChatView : ContentView
         }
 
         var x = Math.Clamp(_menuPosition.X, 0, Math.Max(0, Width - 260));
-        var y = Math.Clamp(_menuPosition.Y, 0, Math.Max(0, Height - 260));
+        var y = Math.Clamp(_menuPosition.Y, 0, Math.Max(0, Height - 400));
         ContextMenuBorder.Margin = new Thickness(x, y, 0, 0);
     }
 
@@ -4122,10 +5831,34 @@ public partial class ChatView : ContentView
         ContextMenuItems.Children.Add(button);
     }
 
+    private bool _contextMenuClosing;
+
     private void HideContextMenu()
     {
-        ContextMenuOverlay.IsVisible = false;
-        ContextMenuItems.Children.Clear();
+        if (!ContextMenuOverlay.IsVisible || _contextMenuClosing)
+        {
+            return;
+        }
+
+        // Сначала анимация, потом скрытие: иначе меню исчезает рывком.
+        _ = HideContextMenuAsync();
+    }
+
+    private async Task HideContextMenuAsync()
+    {
+        _contextMenuClosing = true;
+        try
+        {
+            await Task.WhenAll(
+                UiMotion.HideAsync(ContextMenuBorder, UiMotion.Fast),
+                UiMotion.HideAsync(ContextMenuScrim, UiMotion.Fast));
+            ContextMenuOverlay.IsVisible = false;
+            ContextMenuItems.Children.Clear();
+        }
+        finally
+        {
+            _contextMenuClosing = false;
+        }
     }
 
     private static MessageVm? GetMessage(object? sender) => sender switch
@@ -4139,10 +5872,34 @@ public partial class ChatView : ContentView
     private void ScrollToMessage(MessageVm message) =>
         MessagesView.ScrollTo(message, position: ScrollToPosition.Center, animate: true);
 
+    /// <summary>Нажатие на цитату ответа — перейти к исходному сообщению.</summary>
+    private async void OnReplyQuoteTapped(object sender, TappedEventArgs e)
+    {
+        var source = GetMessage(sender);
+        if (source?.ReplyToMessageId is not { } id || string.IsNullOrWhiteSpace(id))
+        {
+            return;
+        }
+
+        var target = await FindOrLoadMessageAsync(id);
+        if (target is null)
+        {
+            ShowHint(Loc.T("reply_origin_missing", "Исходное сообщение не найдено."), isError: true);
+            return;
+        }
+
+        ScrollToMessage(target);
+    }
+
     /// <summary>Превью для первых ссылок сообщения: загрузки идут последовательно,
     /// чтобы не создавать шквал запросов.</summary>
     private async Task EnsurePreviewAsync(MessageVm message)
     {
+        if (message.IsViewOnceTextHidden || IsProtectedChat)
+        {
+            return;
+        }
+
         foreach (var url in message.Urls.Take(MessageVm.MaxPreviews))
         {
             if (message.HasPreviewFor(url))
@@ -4161,7 +5918,7 @@ public partial class ChatView : ContentView
     /// <summary>Превью ссылок в уже открытой истории: начиная с последних сообщений.</summary>
     private async Task EnsurePreviewsForLoadedAsync()
     {
-        foreach (var vm in _messages.Where(m => m.ShowText && m.HasUrls).Reverse().Take(30).ToList())
+        foreach (var vm in _messages.Where(m => m.ShowText && m.HasUrls && !m.IsViewOnceTextHidden && !IsProtectedChat).Reverse().Take(30).ToList())
         {
             await EnsurePreviewAsync(vm);
         }
@@ -4172,6 +5929,7 @@ public partial class ChatView : ContentView
         if (_messages.Count > 0)
         {
             MessagesView.ScrollTo(_messages[^1], position: ScrollToPosition.End, animate: false);
+            _lastVisibleIndex = _messages.Count - 1;
         }
     }
 
@@ -4180,6 +5938,7 @@ public partial class ChatView : ContentView
         HintLabel.Text = text;
         HintLabel.TextColor = Res(isError ? "Danger" : "TextMuted");
         HintLabel.IsVisible = true;
+        _ = UiMotion.ShowAsync(HintLabel, UiMotion.Fast);
 
         _hintCts?.Cancel();
         _hintCts = new CancellationTokenSource();
@@ -4189,7 +5948,7 @@ public partial class ChatView : ContentView
     private void HideHint()
     {
         _hintCts?.Cancel();
-        HintLabel.IsVisible = false;
+        _ = UiMotion.HideAsync(HintLabel, UiMotion.Fast);
     }
 
     private async Task HideHintLaterAsync(int delayMs, CancellationToken token)
@@ -4197,7 +5956,7 @@ public partial class ChatView : ContentView
         try
         {
             await Task.Delay(delayMs, token);
-            MainThread.BeginInvokeOnMainThread(() => HintLabel.IsVisible = false);
+            MainThread.BeginInvokeOnMainThread(() => _ = UiMotion.HideAsync(HintLabel, UiMotion.Fast));
         }
         catch (OperationCanceledException)
         {
@@ -4207,23 +5966,8 @@ public partial class ChatView : ContentView
 
     private static Color Res(string key) => (Color)Application.Current!.Resources[key];
 
-    private static ImageSource? AvatarSource(string? base64)
-    {
-        if (string.IsNullOrWhiteSpace(base64))
-        {
-            return null;
-        }
-
-        try
-        {
-            var bytes = Convert.FromBase64String(base64);
-            return ImageSource.FromStream(() => new MemoryStream(bytes));
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-    }
+    private static ImageSource? AvatarSource(string? base64) =>
+        AvatarImageCache.Get(base64);
 
     private static string FormatDateLabel(DateTime date, DateTime today)
     {
@@ -4237,13 +5981,15 @@ public partial class ChatView : ContentView
             return Loc.T("rs_027", "Вчера");
         }
 
-        return date.ToString("d MMMM yyyy", RuCulture);
+        return date.Year == today.Year
+            ? date.ToString("d MMMM", Loc.Culture)
+            : date.ToString("d MMMM yyyy", Loc.Culture);
     }
 
     private static string Shorten(string text, int maxLength) =>
         text.Length <= maxLength ? text : text[..maxLength] + "…";
 
-    private async Task<(byte[] Data, string ContentType)?> RecordVoiceMessageAsync(Page page)
+    private async Task<(byte[] Data, string ContentType, long DurationMs)?> RecordVoiceMessageAsync(Page page)
     {
 #if WINDOWS
         if (!await WindowsRecording.EnsureMicrophoneAllowedAsync(page))
@@ -4268,161 +6014,22 @@ public partial class ChatView : ContentView
         }
 #endif
 
-        var cts = new CancellationTokenSource();
-        var recordingTask = _audioRecorder.RecordAsync(cts.Token);
-        var startedAt = DateTime.UtcNow;
-
-        var timerLabel = new Label
+        var recorded = await VoiceRecorderUi.ShowAsync(page, _audioRecorder);
+        if (recorded is null || !recorded.Send || string.IsNullOrEmpty(recorded.Path))
         {
-            Text = "0:00",
-            FontSize = 34,
-            FontAttributes = FontAttributes.Bold,
-            TextColor = Colors.White,
-            HorizontalOptions = LayoutOptions.Center
-        };
-
-        var statusLabel = new Label
-        {
-            Text = Loc.T("rs_053", "Идёт запись"),
-            FontSize = 13,
-            TextColor = Color.FromArgb("#B3FFFFFF"),
-            VerticalOptions = LayoutOptions.Center
-        };
-
-        var redDot = new BoxView
-        {
-            WidthRequest = 9,
-            HeightRequest = 9,
-            CornerRadius = 5,
-            Color = Res("Danger"),
-            VerticalOptions = LayoutOptions.Center
-        };
-
-        var sendButton = new Button
-        {
-            Text = Loc.T("rs_114", "Отправить"),
-            BackgroundColor = Res("Accent"),
-            TextColor = Colors.White,
-            CornerRadius = 18,
-            HeightRequest = 38,
-            FontSize = 13,
-            Padding = new Thickness(16, 0)
-        };
-
-        var cancelButton = new Button
-        {
-            Text = Loc.T("common_cancel", "Отмена"),
-            BackgroundColor = Colors.Transparent,
-            TextColor = Color.FromArgb("#B3FFFFFF"),
-            CornerRadius = 18,
-            HeightRequest = 38,
-            FontSize = 13,
-            Padding = new Thickness(16, 0)
-        };
-
-        var card = new Border
-        {
-            BackgroundColor = Res("Surface"),
-            StrokeThickness = 0,
-            Padding = new Thickness(24, 20),
-            HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 24 },
-            Content = new VerticalStackLayout
-            {
-                Spacing = 16,
-                Children =
-                {
-                    new HorizontalStackLayout
-                    {
-                        Spacing = 8,
-                        HorizontalOptions = LayoutOptions.Center,
-                        Children = { redDot, statusLabel }
-                    },
-                    timerLabel,
-                    new HorizontalStackLayout
-                    {
-                        Spacing = 8,
-                        HorizontalOptions = LayoutOptions.Center,
-                        Children = { cancelButton, sendButton }
-                    }
-                }
-            }
-        };
-
-        var recordingPage = new ContentPage
-        {
-            BackgroundColor = Color.FromArgb("#B3000000"),
-            Content = new Grid { Children = { card } }
-        };
-
-        var result = new TaskCompletionSource<bool>();
-        var finished = false;
-        var timer = Dispatcher.CreateTimer();
-        timer.Interval = TimeSpan.FromSeconds(1);
-        timer.Tick += (_, _) =>
-        {
-            var elapsed = DateTime.UtcNow - startedAt;
-            timerLabel.Text = elapsed.TotalHours >= 1
-                ? $"{(int)elapsed.TotalHours}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
-                : $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}";
-        };
-
-        void Finish(bool send)
-        {
-            if (finished)
-            {
-                return;
-            }
-
-            finished = true;
-            timer.Stop();
-            cts.Cancel();
-            result.TrySetResult(send);
-        }
-
-        sendButton.Clicked += (_, _) => Finish(true);
-        cancelButton.Clicked += (_, _) => Finish(false);
-        recordingPage.Disappearing += (_, _) => Finish(false);
-
-        timer.Start();
-        await page.Navigation.PushModalAsync(recordingPage);
-
-        var send = await result.Task;
-        if (recordingPage.Navigation.ModalStack.Contains(recordingPage))
-        {
-            await page.Navigation.PopModalAsync();
-        }
-        timer.Stop();
-
-        string? path = null;
-        try
-        {
-            path = await recordingTask;
-        }
-        catch (Exception ex) when (send)
-        {
-            ShowHint(string.Format(Loc.T("uc_057"), ex.Message), isError: true);
-        }
-        catch
-        {
-            // Отмена записи — ожидаемая ситуация.
-        }
-
-        if (!send || string.IsNullOrEmpty(path))
-        {
-            DeleteQuietly(path);
             return null;
         }
 
+        var path = recorded.Path;
         try
         {
             var data = await File.ReadAllBytesAsync(path);
             DeleteQuietly(path);
-            return (data, "audio/mp4");
+            return (data, "audio/mp4", _audioRecorder.LastDurationMs);
         }
         catch (Exception ex)
         {
+            DeleteQuietly(path);
             ShowHint(string.Format(Loc.T("uc_040"), ex.Message), isError: true);
             return null;
         }
@@ -4592,36 +6199,44 @@ public partial class ChatView : ContentView
     private void ApplyPollVotes()
     {
         var polls = _messages.Where(m => m.Poll is not null)
-            .ToDictionary(m => m.Poll!.Id, m => m.Poll!);
-        foreach (var vote in _allPollVotes)
+            .GroupBy(m => m.Poll!.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Poll!, StringComparer.OrdinalIgnoreCase);
+        var own = AppServices.Get<SecureChat.App.Services.AppSession>().User?.Username;
+
+        // Хронологический порядок: повторный голос того же участника заменяет предыдущий.
+        foreach (var vote in _allPollVotes.OrderBy(item => item.SentAtUnixMs))
         {
-            try
-            {
-                var data = JsonSerializer.Deserialize<PollVoteData>(vote.Text);
-                if (data is null || !polls.TryGetValue(data.PollId, out var poll)) continue;
-                var own = AppServices.Get<SecureChat.App.Services.AppSession>().User?.Username;
-                var voter = vote.IsMine ? own ?? "me" : vote.SenderDisplay;
-                poll.ApplyVote(data.OptionIndex, voter, vote.IsMine);
-            }
-            catch (JsonException) { }
+            var data = PollLogic.ParseVote(vote.Text);
+            if (data is null || !polls.TryGetValue(data.PollId, out var poll)) continue;
+
+            var voter = vote.IsMine ? own ?? "me" : vote.SenderDisplay;
+            var mine = vote.IsMine ||
+                (!string.IsNullOrWhiteSpace(own) &&
+                 string.Equals(voter, own, StringComparison.OrdinalIgnoreCase));
+            poll.ApplyVote(data.ResolveIndexes(), voter, mine);
         }
     }
 
-    private async void OnPollVoteRequested(MessageVm message, int optionIndex)
+    private async void OnPollVoteRequested(MessageVm message, IReadOnlyList<int> indexes)
     {
         var user = _username;
         var poll = message.Poll;
         if (user is null || poll is null) return;
 
-        var data = new PollVoteData { PollId = poll.Id, OptionIndex = optionIndex };
-        var ownName = AppServices.Get<SecureChat.App.Services.AppSession>().User?.Username ?? "me";
-        poll.ApplyVote(optionIndex, ownName, mine: true);
+        var data = PollVoteData.FromIndices(poll.Id, indexes);
+        var normalized = data.ResolveIndexes();
+        if (normalized.Count == 0) return; // пустой выбор из интерфейса не отправляем
+
+        var ownName = AppServices.Get<SecureChat.App.Services.AppSession>().User?.Username ?? user ?? "me";
+        var previous = poll.MySelection.ToArray();
+        poll.ApplyVote(normalized, ownName, mine: true);
         try
         {
-            await _chatManager.SendMessageAsync(user, JsonSerializer.Serialize(data), kind: MessageKinds.PollVote);
+            await _chatManager.SendMessageAsync(user!, JsonSerializer.Serialize(data), kind: MessageKinds.PollVote);
         }
         catch (Exception ex)
         {
+            poll.ApplyVote(previous, ownName, mine: true);
             ShowHint(ex.Message, isError: true);
         }
     }
@@ -4703,7 +6318,7 @@ public partial class ChatView : ContentView
     private void UpdateActionsButton()
     {
         if (ActionsButton is not null)
-            ActionsButton.Text = _ttlNext.HasValue ? "⏲" : "⚡";
+            ActionsButton.ImageSource = _ttlNext.HasValue ? "icon_clock_light.png" : "icon_more_light.png";
     }
 
     private void OnActionsClicked(object? sender, EventArgs e)

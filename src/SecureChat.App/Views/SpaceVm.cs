@@ -10,10 +10,18 @@ public sealed class SpaceVm
     public required string Name { get; init; }
     public required string Type { get; init; }
     public string Description { get; init; } = string.Empty;
+    public string AvatarBase64 { get; init; } = string.Empty;
     public string Icon { get; init; } = "👥";
     public string TypeBadge { get; init; } = Loc.T("rs_040", "Группа");
     public string MembersText { get; init; } = string.Empty;
     public string TimeText { get; init; } = string.Empty;
+
+    /// <summary>Буква-аватар для современного списка.</summary>
+    public string Initial => string.IsNullOrWhiteSpace(Name)
+        ? "?"
+        : Name.Trim()[..1].ToUpperInvariant();
+
+    public Color AvatarColor => SpaceAvatar.ColorFor(Id);
 
     /// <summary>Последнее сообщение (расшифровать нельзя — сервер хранит только текст заголовков).</summary>
     public string LastMessage { get; init; } = string.Empty;
@@ -41,10 +49,10 @@ public sealed class SpaceVm
     {
         var typeBadge = source.Type switch
         {
-            SpaceTypes.Channel => "Канал",
-            SpaceTypes.Community => "Сообщество",
-            SpaceTypes.Forum => "Форум",
-            _ => "Группа"
+            SpaceTypes.Channel => Loc.T("rs_065", "Канал"),
+            SpaceTypes.Community => Loc.T("rs_150", "Сообщество"),
+            SpaceTypes.Forum => Loc.T("rs_165", "Форум"),
+            _ => Loc.T("rs_040", "Группа")
         };
 
         var icon = source.Type switch
@@ -55,18 +63,18 @@ public sealed class SpaceVm
             _ => "👥"
         };
 
-        var members = source.MemberCount > 0
-            ? $"{source.MemberCount} участников"
-            : "Нет участников";
+        var members = source.MemberCount <= 0
+            ? Loc.T("rs_130", "Пока нет участников.")
+            : string.Format(Loc.T("uc_000", "{0} участников"), source.MemberCount);
 
         if (source.TopicCount > 0)
         {
-            members += $", {source.TopicCount} тем";
+            members += " " + string.Format(
+                Loc.T("rs_009", "· {0} тем"), source.TopicCount);
         }
 
         var time = source.LastMessageAtUnixMs > 0
-            ? DateTimeOffset.FromUnixTimeMilliseconds(source.LastMessageAtUnixMs)
-                .ToLocalTime().ToString("dd.MM HH:mm")
+            ? ConversationVm.FormatTime(source.LastMessageAtUnixMs)
             : string.Empty;
 
         return new SpaceVm
@@ -75,6 +83,7 @@ public sealed class SpaceVm
             Name = source.Name,
             Type = source.Type,
             Description = source.Description,
+            AvatarBase64 = source.AvatarBase64 ?? string.Empty,
             Icon = icon,
             TypeBadge = typeBadge,
             MembersText = members,

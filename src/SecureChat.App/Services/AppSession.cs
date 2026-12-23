@@ -8,6 +8,7 @@ public sealed class AppSession
     public UserProfileDto? User { get; private set; }
     public IdentityKeys? Identity { get; private set; }
     public string? Token { get; private set; }
+    public string? SessionId { get; private set; }
 
     private const string MirrorUrlKey = "rtch.mirror.url";
     private const string MirrorUseKey = "rtch.mirror.use";
@@ -29,7 +30,21 @@ public sealed class AppSession
 
     public void SetIdentity(IdentityKeys identity) => Identity = identity;
 
+    /// <summary>Обновляет токен текущего устройства после смены пароля/отзыва сессий.</summary>
+    public void UpdateToken(string token, string? sessionId = null)
+    {
+        Token = token;
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            SessionId = sessionId;
+        }
+    }
+
     public string Username => User?.Username ?? string.Empty;
+
+    /// <summary>Публичный уникальный тег (@username) для упоминаний и поиска.</summary>
+    public string Tag => string.IsNullOrWhiteSpace(User?.Tag) ? Username : User!.Tag!;
+
     public string Fingerprint => User?.Fingerprint ?? string.Empty;
 
     /// <summary>Локальное отображаемое имя (редактируется в профиле).</summary>
@@ -191,6 +206,9 @@ public sealed class AppSession
     /// одного из встроенных тонов (Ringtones.All).</summary>
     public string RingtoneId { get; set; } = Ringtones.DefaultId;
 
+    /// <summary>Встроенный рингтон входящего звонка (CallRingtones.Ids).</summary>
+    public string CallRingtoneId { get; set; } = CallRingtones.DefaultId;
+
     /// <summary>Принимать сообщения только от контактов.</summary>
     public bool AcceptOnlyFromContacts { get; set; } = false;
 
@@ -245,15 +263,58 @@ public sealed class AppSession
         }
     }
 
+    /// <summary>Применить публичный профиль текущего пользователя, пришедший с другого устройства.</summary>
+    public void ApplyProfileFromServer(UserProfileDto profile)
+    {
+        if (User is null || !string.Equals(User.Id, profile.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        User.Nickname = profile.Nickname ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(profile.Tag))
+        {
+            User.Tag = profile.Tag;
+        }
+
+        User.Bio = profile.Bio ?? string.Empty;
+        User.StatusMessage = profile.StatusMessage ?? "Онлайн";
+        User.StatusText = profile.StatusText ?? string.Empty;
+        User.StatusExpiresAtUnixMs = profile.StatusExpiresAtUnixMs;
+        if (profile.AvatarBase64 is not null)
+        {
+            User.AvatarBase64 = profile.AvatarBase64;
+            AvatarBase64 = profile.AvatarBase64;
+        }
+        if (profile.CoverBase64 is not null)
+        {
+            User.CoverBase64 = profile.CoverBase64;
+        }
+
+        Nickname = User.Nickname;
+        Bio = User.Bio;
+        StatusMessage = User.StatusMessage;
+    }
+
     public void SignIn(AuthResponse auth, IdentityKeys identity, string serverUrl)
     {
         User = auth.User;
         Identity = identity;
         Token = auth.Token;
+        SessionId = auth.SessionId;
         _primaryServerUrl = NormalizeServerUrl(serverUrl);
         // Выбор точки подключения запоминается между запусками.
         UseMirror = Preferences.Get(MirrorUseKey, false) &&
                     !string.IsNullOrWhiteSpace(_mirrorServerUrl);
+        // Профиль с сервера — источник аватара и публичных данных для всех экранов.
+        AvatarBase64 = auth.User?.AvatarBase64 ?? string.Empty;
+        Nickname = auth.User?.Nickname ?? string.Empty;
+        Bio = auth.User?.Bio ?? string.Empty;
+        StatusMessage = auth.User?.StatusMessage ?? "Онлайн";
+        if (User is not null && string.IsNullOrWhiteSpace(User.Tag))
+        {
+            User.Tag = User.Username;
+        }
         RestoredOffline = false;
     }
 
@@ -290,9 +351,11 @@ public sealed class AppSession
 
     public void SignOut()
     {
+        AvatarImageCache.Clear();
         User = null;
         Identity = null;
         Token = null;
+        SessionId = null;
     }
 
     public static string NormalizeServerUrl(string value) => HostAddress.Normalize(value);

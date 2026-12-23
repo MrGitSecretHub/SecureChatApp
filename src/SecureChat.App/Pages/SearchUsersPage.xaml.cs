@@ -11,12 +11,15 @@ namespace SecureChat.App.Pages;
 public sealed class SearchUserVm
 {
     public required string Username { get; init; }
+    public string Tag { get; init; } = string.Empty;
     public required string Fingerprint { get; init; }
     public required string? AvatarBase64 { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public string DisplayName { get; init; } = string.Empty;
     public string Nickname { get; init; } = string.Empty;
-    public string OnlineDot { get; init; } = string.Empty;
+    public bool IsOnline { get; init; }
+
+    public Color AvatarColor => ContactAvatar.ColorFor(Username);
 
     public string Initial =>
         string.IsNullOrWhiteSpace(Username)
@@ -26,7 +29,7 @@ public sealed class SearchUserVm
     public ImageSource? AvatarSource =>
         string.IsNullOrWhiteSpace(AvatarBase64)
             ? null
-            : ImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(AvatarBase64)));
+            : SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(AvatarBase64)));
 
     public bool HasAvatar => AvatarSource is not null;
 
@@ -48,9 +51,13 @@ public sealed class SearchUserVm
         CreatedAt.ToString("dd.MM.yyyy", CultureInfo.InvariantCulture);
 
     public string DisplayNameText =>
-        string.IsNullOrWhiteSpace(DisplayName) ? "@" + Username : DisplayName;
+        string.IsNullOrWhiteSpace(DisplayName)
+            ? PublicTag
+            : DisplayName;
 
-    public string UsernameText => "@" + Username;
+    public string PublicTag => "@" + (string.IsNullOrWhiteSpace(Tag) ? Username : Tag);
+
+    public string UsernameText => PublicTag;
 
     public string SubtitleText
     {
@@ -164,7 +171,7 @@ public partial class SearchUsersPage : ContentPage
         }
         else
         {
-            EmptyTitleLabel.Text = "🔍 Найдено";
+            EmptyTitleLabel.Text = "Найдено";
             EmptyCaptionLabel.Text = $"Результаты по запросу @{query}";
         }
     }
@@ -172,11 +179,15 @@ public partial class SearchUsersPage : ContentPage
     private static int Score(UserProfileDto user, string query)
     {
         var name = user.Username ?? string.Empty;
+        var tag = string.IsNullOrWhiteSpace(user.Tag) ? name : user.Tag!;
         var nick = user.Nickname ?? string.Empty;
-        if (string.Equals(name, query, StringComparison.OrdinalIgnoreCase)) return 0;
-        if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 1;
+        if (string.Equals(name, query, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(tag, query, StringComparison.OrdinalIgnoreCase)) return 0;
+        if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase) ||
+            tag.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 1;
         if (nick.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 2;
-        if (name.Contains(query, StringComparison.OrdinalIgnoreCase)) return 3;
+        if (name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            tag.Contains(query, StringComparison.OrdinalIgnoreCase)) return 3;
         if (nick.Contains(query, StringComparison.OrdinalIgnoreCase)) return 4;
         return 100;
     }
@@ -184,12 +195,13 @@ public partial class SearchUsersPage : ContentPage
     private static SearchUserVm ToVm(UserProfileDto profile) => new()
     {
         Username = profile.Username,
+        Tag = string.IsNullOrWhiteSpace(profile.Tag) ? profile.Username : profile.Tag!,
         Fingerprint = profile.Fingerprint,
         AvatarBase64 = profile.AvatarBase64,
         CreatedAt = profile.CreatedAt,
         DisplayName = profile.Nickname ?? string.Empty,
         Nickname = profile.Nickname ?? string.Empty,
-        OnlineDot = profile.OnlineStatus == "Онлайн" ? "🟢" : "⚪"
+        IsOnline = profile.OnlineStatus == "Онлайн"
     };
 
     private void ShowRecent()

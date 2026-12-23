@@ -30,7 +30,7 @@ public sealed class ContactQrPage : ContentPage
             var png = new PngByteQRCode(data).GetGraphic(14);
             qrImage = new Image
             {
-                Source = ImageSource.FromStream(() => new MemoryStream(png)),
+                Source = SafeImageSource.FromStream(() => new MemoryStream(png)),
                 WidthRequest = 280,
                 HeightRequest = 280,
                 HorizontalOptions = LayoutOptions.Center

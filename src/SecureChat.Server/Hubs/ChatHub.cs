@@ -19,7 +19,11 @@ public sealed class ChatHub : Hub
     private readonly EnvelopeRouter _router;
     private readonly PresenceTracker _presence;
     private readonly PushNotificationService _push;
+    private readonly TcpSessionRegistry _tcpSessions;
     private readonly ILogger<ChatHub> _logger;
+    private readonly SessionValidator? _sessionValidator;
+    private readonly LiveConnectionRegistry? _live;
+    private readonly DeviceSyncRepository _syncEvents;
 
     public ChatHub(
         ChatRepository repository,
@@ -27,14 +31,24 @@ public sealed class ChatHub : Hub
         EnvelopeRouter router,
         PresenceTracker presence,
         PushNotificationService push,
-        ILogger<ChatHub> logger)
+        TcpSessionRegistry tcpSessions,
+        ILogger<ChatHub> logger,
+        SessionValidator? sessionValidator = null,
+        LiveConnectionRegistry? liveConnections = null,
+        DeviceSyncRepository? deviceSync = null)
     {
         _repository = repository;
         _spaces = spaces;
         _router = router;
         _presence = presence;
         _push = push;
+        _tcpSessions = tcpSessions;
         _logger = logger;
+        _sessionValidator = sessionValidator;
+        _live = liveConnections;
+        _syncEvents = deviceSync ?? new DeviceSyncRepository(
+            repository.ConnectionString,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<DeviceSyncRepository>.Instance);
     }
 
     public override async Task OnConnectedAsync()
@@ -60,15 +74,40 @@ public sealed class ChatHub : Hub
             return;
         }
 
-        _presence.Connect(userId);
+        // Дополнительная проверка серверной сессии (sid) на этапе подключения:
+        // отозванная сессия не должна открывать SignalR-соединение.
+        var sessionId = JwtClaims.GetSessionId(Context.User);
+        if (_sessionValidator is not null)
+        {
+            var validation = await _sessionValidator.ValidateAsync(
+                Context.User, Context.ConnectionAborted);
+            if (!validation.IsValid)
+            {
+                _logger.LogWarning(
+                    "SignalR-подключение отклонено: {Reason} ({UserId})",
+                    validation.Error, userId);
+                Context.Abort();
+                return;
+            }
+
+            sessionId = validation.SessionId;
+        }
+
+        if (_live is not null &&
+            !_live.RegisterSignalR(userId, sessionId, Context.ConnectionId, () => Context.Abort()))
+        {
+            return;
+        }
+
+        _presence.Connect(userId, Context.ConnectionId);
         await _repository.TouchLastSeenAsync(userId);
 
         // Добавляем пользователя во все группы его пространств, чтобы
         // приглашённые участники получали сообщения в реальном времени.
-        var mySpaces = await _spaces.ListForUserAsync(userId);
+        var mySpaces = await _spaces.ListMemberSpacesAsync(userId);
         foreach (var space in mySpaces)
         {
-            await Groups.AddToGroupAsync($"space:{space.Id}", userId);
+            await Groups.AddToGroupAsync(Context.ConnectionId, $"space:{space.Id}");
         }
 
         var pending = await _repository.GetPendingAsync(userId);
@@ -90,50 +129,230 @@ public sealed class ChatHub : Hub
             }
         }
 
+        // Удаления, не доставленные, пока пользователь был офлайн (в том числе
+        // просмотр одноразовых сообщений): отправляем и ждём подтверждения.
+        var pendingDeletions = await _repository.GetPendingMessageDeletionsAsync(userId);
+        foreach (var deletedId in pendingDeletions)
+        {
+            await Clients.Caller.SendAsync("PrivateMessageDeleted", deletedId);
+        }
+
         _logger.LogInformation(
-            "Пользователь {Username} подключён, недоставленных сообщений: {Count}",
+            "Пользователь {Username} подключён, недоставленных сообщений: {Count}, удалений: {Deletions}",
             user.Username,
-            pending.Count);
+            pending.Count,
+            pendingDeletions.Count);
 
         await base.OnConnectedAsync();
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        _live?.UnregisterSignalR(Context.ConnectionId);
         var userId = Context.UserIdentifier;
         if (!string.IsNullOrEmpty(userId))
         {
-            _presence.Disconnect(userId);
+            _presence.Disconnect(userId, Context.ConnectionId);
             await _repository.TouchLastSeenAsync(userId);
         }
 
         await base.OnDisconnectedAsync(exception);
     }
 
-    public async Task<SendEnvelopeResult> SendEnvelope(EncryptedEnvelope envelope)
+    /// <summary>Доставляет кадр активным TCP-сессиям пользователя.</summary>
+    private async Task SendTcpAsync(string userId, SecureChat.Server.Services.TcpFrame frame)
     {
-        var route = await _router.RouteAsync(
-            envelope,
-            Context.User ?? new ClaimsPrincipal(new ClaimsIdentity()));
+        foreach (var session in _tcpSessions.Get(userId))
+        {
+            try
+            {
+                await session.WriteAsync(frame, Context.ConnectionAborted);
+            }
+            catch
+            {
+                // Сессия может закрыться — она будет удалена своим read-loop.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Сохраняет событие удаления для обоих адресатов и доставляет его сразу
+    /// по SignalR и TCP. Если пользователь офлайн, событие отправится при подключении.
+    /// </summary>
+    private async Task QueueAndNotifyPrivateMessageDeletedAsync(string messageId, params string[] userIds)
+    {
+        var targets = userIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (targets.Length == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            await _repository.QueuePendingMessageDeletionsAsync(targets, messageId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Не удалось сохранить отложенное удаление {MessageId}", messageId);
+        }
+
+        var frame = new SecureChat.Server.Services.TcpFrame
+        {
+            Type = TcpEvents.PrivateMessageDeleted,
+            Message = messageId
+        };
+        foreach (var userId in targets)
+        {
+            try
+            {
+                await Clients.User(userId).SendAsync("PrivateMessageDeleted", messageId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Не удалось отправить удаление {MessageId} пользователю {UserId}", messageId, userId);
+            }
+
+            await SendTcpAsync(userId, frame);
+        }
+    }
+
+    /// <summary>Устаревший вызов без самокопии: пишем только входящее событие получателю.</summary>
+    public Task<SendEnvelopeResult> SendEnvelope(EncryptedEnvelope envelope) =>
+        SendEnvelopeCoreAsync(envelope, null);
+
+    /// <summary>
+    /// Отправка с самокопией для остальных устройств отправителя. Самокопия
+    /// проверяется до маршрутизации/сохранения внешнего конверта.
+    /// </summary>
+    public Task<SendEnvelopeResult> SendEnvelopeWithSync(
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy) =>
+        SendEnvelopeCoreAsync(envelope, selfCopy);
+
+    private async Task<SendEnvelopeResult> SendEnvelopeCoreAsync(
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy)
+    {
+        var principal = Context.User ?? new ClaimsPrincipal(new ClaimsIdentity());
+        var senderId = Context.UserIdentifier ?? principal.FindFirstValue(ClaimTypes.NameIdentifier);
+
+        string? selfCopyPayload = null;
+        if (selfCopy is not null)
+        {
+            if (string.IsNullOrEmpty(senderId))
+            {
+                return Fail("Сессия не авторизована.");
+            }
+
+            var sender = await _repository.GetUserByIdAsync(senderId);
+            if (sender is null)
+            {
+                return Fail("Пользователь не найден.");
+            }
+
+            // Проверяем самокопию до принятия внешнего конверта, чтобы не
+            // сохранить сообщение частично.
+            var validation = DeviceSyncValidator.ValidateSelfCopy(envelope, selfCopy, sender);
+            if (!validation.IsValid)
+            {
+                return Fail(validation.Error ?? "Некорректная самокопия сообщения.");
+            }
+
+            selfCopyPayload = validation.SerializedPayload;
+        }
+
+        var route = await _router.RouteAsync(envelope, principal);
 
         if (!route.Accepted)
         {
             return Fail(route.Error ?? "Сообщение отклонено.");
         }
 
+        // Журнал синхронизации пишем best-effort: сбой записи не должен
+        // отменять уже принятое и сохранённое сообщение.
+        try
+        {
+            await _syncEvents.AddEventAsync(
+                route.RecipientUserId!,
+                envelope.Id,
+                SyncEventKinds.Incoming,
+                ChatJson.Serialize(envelope));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Не удалось записать входящее событие синхронизации {EventId}", envelope.Id);
+        }
+
+        var outgoingAdded = false;
+        if (selfCopy is not null && selfCopyPayload is not null && !string.IsNullOrEmpty(senderId))
+        {
+            try
+            {
+                await _syncEvents.AddEventAsync(
+                    senderId,
+                    selfCopy.Id,
+                    SyncEventKinds.Outgoing,
+                    selfCopyPayload);
+                outgoingAdded = true;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex,
+                    "Не удалось записать исходящее событие синхронизации {EventId}", selfCopy.Id);
+            }
+        }
+
         await Clients.User(route.RecipientUserId!).SendAsync("ReceiveEnvelope", route.Envelope);
+
+        // Получатель может быть в TCP-режиме: доставляем и туда.
+        await SendTcpAsync(route.RecipientUserId!, new SecureChat.Server.Services.TcpFrame
+        {
+            Type = "message",
+            Envelope = route.Envelope
+        });
+
+        // Подтверждаем отправку до push: очередь ntfy не должна влиять
+        // на задержку сообщения.
+        await Clients.Caller.SendAsync(
+            "EnvelopeAccepted",
+            envelope.Id,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+        if (outgoingAdded && !string.IsNullOrEmpty(senderId))
+        {
+            await NotifySyncAvailableAsync(senderId);
+        }
 
         var recipient = await _repository.GetUserByIdAsync(route.RecipientUserId!);
         var senderName = Context.User?.Identity?.Name ?? "SecureChat";
         if (!string.IsNullOrEmpty(recipient?.PushTopic))
             await _push.NotifyAsync(recipient.PushTopic, senderName);
 
-        await Clients.Caller.SendAsync(
-            "EnvelopeAccepted",
-            envelope.Id,
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-
         return new SendEnvelopeResult { Accepted = true };
+    }
+
+    /// <summary>Best-effort уведомляет все устройства отправителя о новом событии журнала.</summary>
+    private async Task NotifySyncAvailableAsync(string userId)
+    {
+        try
+        {
+            await Clients.User(userId).SendAsync(
+                DeviceSyncValidator.SyncAvailableSignalREvent);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Не удалось отправить SyncAvailable по SignalR пользователю {UserId}", userId);
+        }
+
+        await SendTcpAsync(userId, new SecureChat.Server.Services.TcpFrame
+        {
+            Type = TcpSessionRegistry.SyncAvailableFrameType
+        });
     }
 
     public async Task<int> AckMessages(string[] messageIds)
@@ -230,6 +449,18 @@ public sealed class ChatHub : Hub
             ? request.Type
             : SpaceTypes.Group;
 
+        if (!Guid.TryParse(request.SpaceId, out _))
+        {
+            return null;
+        }
+
+        if (!request.KeyEnvelopes.TryGetValue(userId, out var ownerEnvelope) ||
+            !IsValidKeyEnvelope(ownerEnvelope))
+        {
+            _logger.LogWarning("Отсутствует конверт ключа создателя {UserId}", userId);
+            return null;
+        }
+
         var owner = await _repository.GetUserByIdAsync(userId);
         if (owner is null)
         {
@@ -245,33 +476,19 @@ public sealed class ChatHub : Hub
                 Type = type,
                 Description = request.Description,
                 IsPublic = request.IsPublic,
-                Members = request.Members
+                IsHidden = request.IsHidden,
+                Members = request.Members,
+                SpaceId = request.SpaceId,
+                KeyEnvelopes = request.KeyEnvelopes
             });
 
-        // Общий ключ пространства шифруется для каждого участника отдельно.
-        var spaceKey = SpaceCrypto.CreateSpaceKey();
-        await _spaces.SaveSpaceKeyAsync(
-            space.Id,
-            userId,
-            ChatJson.Serialize(SpaceCrypto.EncryptSpaceKey(
-                spaceKey,
-                space.Id,
-                userId,
-                owner.EncryptionPublicKey)));
+        // Сервер не создаёт и не знает ключ: только хранит уже зашифрованные
+        // клиентом конверты.
+        await _spaces.SaveSpaceKeyAsync(space.Id, userId, ownerEnvelope);
 
-        // Заготавливаем конверты для ВСЕХ пользователей заранее: новый участник
-        // получит ключ сразу, даже если при вступлении никто не в сети.
-        var allUsers = await _repository.ListUsersAsync();
-        foreach (var user in allUsers.Take(500))
-        {
-            if (string.IsNullOrWhiteSpace(user.EncryptionPublicKey)) continue;
-            await _spaces.SaveSpaceKeyAsync(
-                space.Id,
-                user.Id,
-                ChatJson.Serialize(SpaceCrypto.EncryptSpaceKey(
-                    spaceKey, space.Id, user.Id, user.EncryptionPublicKey)));
-        }
-
+        // Ключ получают только реальные участники. Публичность пространства
+        // не означает доступ к его шифрованию — иначе любой пользователь мог бы
+        // расшифровать чужую переписку, получив конверт по GUID пространства.
         foreach (var member in request.Members.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             if (string.IsNullOrWhiteSpace(member) || string.Equals(member, userId, StringComparison.Ordinal))
@@ -289,24 +506,48 @@ public sealed class ChatHub : Hub
             // право публиковать выдаёт владелец/админ отдельно.
             var canPost = type == SpaceTypes.Group;
             await _spaces.AddMemberAsync(space.Id, invited.Id, SpaceRoles.Member, canPost: canPost);
-            await _spaces.SaveSpaceKeyAsync(
-                space.Id,
-                invited.Id,
-                ChatJson.Serialize(SpaceCrypto.EncryptSpaceKey(
-                    spaceKey,
-                    space.Id,
-                    invited.Id,
-                    invited.EncryptionPublicKey)));
+            if (request.KeyEnvelopes.TryGetValue(invited.Id, out var invitedEnvelope) &&
+                IsValidKeyEnvelope(invitedEnvelope))
+            {
+                await _spaces.SaveSpaceKeyAsync(space.Id, invited.Id, invitedEnvelope);
+            }
         }
 
-        await Groups.AddToGroupAsync($"space:{space.Id}", userId);
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"space:{space.Id}");
         return space;
+    }
+
+    private static bool IsValidKeyEnvelope(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json) || json.Length > 16_384)
+        {
+            return false;
+        }
+
+        try
+        {
+            var envelope = ChatJson.Deserialize<SpaceKeyEnvelope>(json);
+            return envelope is not null &&
+                !string.IsNullOrWhiteSpace(envelope.EphemeralPublicKey) &&
+                !string.IsNullOrWhiteSpace(envelope.Nonce) &&
+                !string.IsNullOrWhiteSpace(envelope.Tag) &&
+                !string.IsNullOrWhiteSpace(envelope.Ciphertext);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     public async Task<SpaceKeyEnvelope?> GetSpaceKey(string spaceId)
     {
         var userId = Context.UserIdentifier;
         if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return null;
+        }
+
+        if (!await _spaces.IsMemberAsync(spaceId, userId))
         {
             return null;
         }
@@ -512,9 +753,22 @@ public sealed class ChatHub : Hub
             return false;
         }
 
+        if (envelopeJson.Length > 16_384)
+        {
+            return false;
+        }
+
         try
         {
-            ChatJson.Deserialize<SpaceKeyEnvelope>(envelopeJson);
+            var envelope = ChatJson.Deserialize<SpaceKeyEnvelope>(envelopeJson);
+            if (envelope is null ||
+                string.IsNullOrWhiteSpace(envelope.EphemeralPublicKey) ||
+                string.IsNullOrWhiteSpace(envelope.Nonce) ||
+                string.IsNullOrWhiteSpace(envelope.Tag) ||
+                string.IsNullOrWhiteSpace(envelope.Ciphertext))
+            {
+                return false;
+            }
         }
         catch (JsonException)
         {
@@ -545,7 +799,7 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        var spaces = await _spaces.ListForUserAsync(userId);
+        var spaces = await _spaces.ListMemberSpacesAsync(userId);
         foreach (var space in spaces)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, $"space:{space.Id}");
@@ -577,7 +831,8 @@ public sealed class ChatHub : Hub
             return new List<SpaceMemberDto>();
         }
 
-        if (await _spaces.GetAsync(spaceId, userId) is null)
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space is null || (!space.IsPublic && string.IsNullOrEmpty(space.MyRole)))
         {
             return new List<SpaceMemberDto>();
         }
@@ -689,7 +944,10 @@ public sealed class ChatHub : Hub
             // дальше E2E-ключ доставляется по уже работающему механизму.
             var canPost = string.Equals(space?.Type, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase);
             await _spaces.AddMemberAsync(request.SpaceId, request.UserId, SpaceRoles.Member, canPost);
-            await Groups.AddToGroupAsync($"space:{request.SpaceId}", request.UserId);
+            foreach (var connectionId in _presence.GetConnections(request.UserId))
+            {
+                await Groups.AddToGroupAsync(connectionId, $"space:{request.SpaceId}");
+            }
 
             if (space is not null)
             {
@@ -744,7 +1002,7 @@ public sealed class ChatHub : Hub
         // как при приглашении (в группах пишут все, в канал/форум/сообщество — по назначению).
         var canPost = string.Equals(space.Type, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase);
         var added = await _spaces.AddMemberAsync(spaceId, userId, SpaceRoles.Member, canPost);
-        await Groups.AddToGroupAsync($"space:{spaceId}", userId);
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"space:{spaceId}");
 
         // E2E-ключ新ему участнику передаёт любой онлайн-участник: просим группу.
         var joiner = await _repository.GetUserByIdAsync(userId);
@@ -754,24 +1012,160 @@ public sealed class ChatHub : Hub
         return added;
     }
 
-    /// <summary>Активность участника в пространстве (печатает, загрузка, запись).</summary>
-    /// <summary>Сменяет общий ключ пространства и выдаёт его всем участникам.</summary>
-    public async Task<bool> RotateSpaceKey(string spaceId)
+    /// <summary>Возвращает активную ссылку-приглашение (только для участника).</summary>
+    public async Task<SpaceInviteDto?> GetSpaceInvite(string spaceId)
     {
         var userId = Context.UserIdentifier;
-        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId)) return false;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return null;
+        }
+
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space is null || !await _spaces.IsMemberAsync(spaceId, userId))
+        {
+            return null;
+        }
+
+        return await _spaces.GetActiveInviteAsync(spaceId);
+    }
+
+    /// <summary>Создаёт (или возвращает существующую) ссылку-приглашение.</summary>
+    public async Task<SpaceInviteDto?> CreateSpaceInvite(string spaceId)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return null;
+        }
+
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space is null || !await _spaces.IsMemberAsync(spaceId, userId))
+        {
+            return null;
+        }
+
+        return await _spaces.GetOrCreateInviteAsync(spaceId, userId);
+    }
+
+    /// <summary>Отзывает все активные ссылки пространства (владелец/админ).</summary>
+    public async Task<bool> RevokeSpaceInvite(string spaceId)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return false;
+        }
+
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin))
+        {
+            return false;
+        }
+
+        return await _spaces.RevokeInvitesAsync(spaceId);
+    }
+
+    /// <summary>Вступление в пространство по ссылке-приглашению (включая приватные).</summary>
+    public async Task<JoinSpaceByInviteResult> JoinSpaceByInvite(string token)
+    {
+        var result = new JoinSpaceByInviteResult();
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(token))
+        {
+            result.Error = "invalid";
+            return result;
+        }
+
+        if (await _repository.IsUserBannedAsync(userId))
+        {
+            result.Error = "banned";
+            return result;
+        }
+
+        var invite = await _spaces.GetInviteAsync(token.Trim());
+        if (invite is null || invite.RevokedAtUnixMs > 0)
+        {
+            result.Error = "invalid";
+            return result;
+        }
+
+        var space = await _spaces.GetAsync(invite.SpaceId, userId);
+        if (space is null)
+        {
+            result.Error = "invalid";
+            return result;
+        }
+
+        var members = await _spaces.GetMembersAsync(space.Id);
+        if (members.Any(item => string.Equals(item.UserId, userId, StringComparison.Ordinal)))
+        {
+            result.Success = true;
+            result.Space = space;
+            return result;
+        }
+
+        var canPost = string.Equals(space.Type, SpaceTypes.Group, StringComparison.OrdinalIgnoreCase);
+        var added = await _spaces.AddMemberAsync(space.Id, userId, SpaceRoles.Member, canPost);
+        if (!added)
+        {
+            result.Error = "error";
+            return result;
+        }
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"space:{space.Id}");
+        var joiner = await _repository.GetUserByIdAsync(userId);
+        await Clients.Group($"space:{space.Id}")
+            .SendAsync("SpaceMemberNeedKey", space.Id, userId, joiner?.Username ?? string.Empty);
+
+        var updated = await _spaces.GetAsync(space.Id, userId);
+        if (updated is not null)
+        {
+            await Clients.User(userId).SendAsync("SpaceAdded", updated);
+            result.Space = updated;
+        }
+
+        result.Success = true;
+        return result;
+    }
+
+    /// <summary>Активность участника в пространстве (печатает, загрузка, запись).</summary>
+    /// <summary>Сменяет общий ключ пространства и выдаёт его всем участникам.</summary>
+    public async Task<bool> RotateSpaceKey(string spaceId, Dictionary<string, string>? envelopes)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId) ||
+            envelopes is null || envelopes.Count == 0)
+        {
+            return false;
+        }
+
         var space = await _spaces.GetAsync(spaceId, userId);
         if (space is null || space.MyRole is not (SpaceRoles.Owner or SpaceRoles.Admin)) return false;
 
-        var newKey = SpaceCrypto.CreateSpaceKey();
-        var members = await _spaces.GetMembersAsync(spaceId);
-        foreach (var member in members)
+        // Новый ключ создаёт и шифрует клиент — сервер не должен его видеть.
+        if (!envelopes.TryGetValue(userId, out var ownEnvelope) ||
+            !IsValidKeyEnvelope(ownEnvelope))
         {
-            var profile = await _repository.GetUserByIdAsync(member.UserId);
-            if (profile is null || string.IsNullOrWhiteSpace(profile.EncryptionPublicKey)) continue;
-            var envelope = SpaceCrypto.EncryptSpaceKey(
-                newKey, spaceId, member.UserId, profile.EncryptionPublicKey);
-            await _spaces.SaveSpaceKeyAsync(spaceId, member.UserId, ChatJson.Serialize(envelope));
+            return false;
+        }
+
+        var members = await _spaces.GetMembersAsync(spaceId);
+        var memberIds = new HashSet<string>(
+            members.Select(member => member.UserId), StringComparer.Ordinal);
+        if (!memberIds.Contains(userId))
+        {
+            return false;
+        }
+
+        foreach (var (targetId, envelope) in envelopes)
+        {
+            if (!memberIds.Contains(targetId) || !IsValidKeyEnvelope(envelope))
+            {
+                continue;
+            }
+
+            await _spaces.SaveSpaceKeyAsync(spaceId, targetId, envelope);
         }
 
         await Clients.Group($"space:{spaceId}").SendAsync("SpaceKeyRotated", spaceId);
@@ -800,7 +1194,14 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        await Groups.RemoveFromGroupAsync($"space:{spaceId}", userId);
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space?.MyRole == SpaceRoles.Owner)
+        {
+            // Владелец не может выйти, оставив пространство без владельца.
+            return false;
+        }
+
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, $"space:{spaceId}");
         return await _spaces.RemoveMemberAsync(spaceId, userId);
     }
 
@@ -833,7 +1234,12 @@ public sealed class ChatHub : Hub
         }
 
         var cipher = request.Cipher;
-        if (cipher is null || string.IsNullOrWhiteSpace(cipher.Ciphertext))
+        if (cipher is null ||
+            string.IsNullOrWhiteSpace(cipher.Ciphertext) ||
+            cipher.Ciphertext.Length > 32_000 ||
+            cipher.Nonce.Length > 64 ||
+            cipher.Signature.Length > 512 ||
+            !Guid.TryParse(cipher.MessageId, out _))
         {
             return null;
         }
@@ -863,6 +1269,7 @@ public sealed class ChatHub : Hub
             Tag = cipher.Tag,
             Ciphertext = cipher.Ciphertext,
             Signature = cipher.Signature,
+            SigningPublicKey = sender.SigningPublicKey,
             SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         };
 
@@ -870,12 +1277,8 @@ public sealed class ChatHub : Hub
         await Clients.Group($"space:{request.SpaceId}").SendAsync("SpaceMessage", message);
 
         var memberIds = await _spaces.GetMemberIdsAsync(request.SpaceId);
-        var topics = new List<string>();
-        foreach (var memberId in memberIds.Where(id => id != userId))
-        {
-            var member = await _repository.GetUserByIdAsync(memberId);
-            if (!string.IsNullOrEmpty(member?.PushTopic)) topics.Add(member.PushTopic);
-        }
+        var recipientIds = memberIds.Where(id => id != userId).ToList();
+        var topics = await _repository.GetPushTopicsAsync(recipientIds);
         await _push.NotifyManyAsync(topics, sender.Username);
 
         return message;
@@ -907,6 +1310,7 @@ public sealed class ChatHub : Hub
         message.Tag = cipher.Tag;
         message.Ciphertext = cipher.Ciphertext;
         message.Signature = cipher.Signature;
+        message.SigningPublicKey = sender.SigningPublicKey;
         message.EditedAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         if (!await _spaces.UpdateEncryptedMessageAsync(message))
@@ -977,16 +1381,25 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        await Clients.User(recipientId).SendAsync("PrivateMessageDeleted", messageId);
+        await QueueAndNotifyPrivateMessageDeletedAsync(messageId, recipientId);
         return true;
     }
 
     /// <summary>
-    /// Просмотрено один раз: получатель сообщает, что открыл одноразовое
-    /// сообщение. Сервер удаляет его и уведомляет обе стороны. Удалить может
-    /// только участник переписки (отправитель или получатель).
+    /// Совместимый метод для старых клиентов: событие удаления без удаления
+    /// медиафайла на сервере (клиент удаляет его отдельным HTTP-запросом).
     /// </summary>
-    public async Task<bool> ConsumeViewOnce(string messageId)
+    public Task<bool> ConsumeViewOnce(string messageId) =>
+        ConsumeViewOnceCore(messageId, null);
+
+    /// <summary>
+    /// Просмотрено один раз: получатель сообщает, что открыл одноразовое
+    /// сообщение. Сервер удаляет сообщение, медиафайл и уведомляет обе стороны.
+    /// </summary>
+    public Task<bool> ConsumeViewOnceWithMedia(string messageId, string? mediaId) =>
+        ConsumeViewOnceCore(messageId, mediaId);
+
+    private async Task<bool> ConsumeViewOnceCore(string messageId, string? mediaId)
     {
         var userId = Context.UserIdentifier;
         if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(messageId))
@@ -1012,8 +1425,95 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        await Clients.User(senderId).SendAsync("PrivateMessageDeleted", messageId);
-        await Clients.User(recipientId).SendAsync("PrivateMessageDeleted", messageId);
+        // Удаляем медиафайл на сервере, только если он принадлежит этой паре
+        // отправитель→получатель: нельзя подставить чужой mediaId.
+        if (!string.IsNullOrWhiteSpace(mediaId))
+        {
+            try
+            {
+                var media = await _repository.GetMediaAsync(mediaId);
+                if (media is not null &&
+                    string.Equals(media.SenderId, senderId, StringComparison.Ordinal) &&
+                    string.Equals(media.RecipientId, recipientId, StringComparison.Ordinal))
+                {
+                    await _repository.DeleteMediaWithFileAsync(mediaId);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Не удалось удалить медиа {MediaId} после просмотра один раз", mediaId);
+            }
+        }
+
+        await QueueAndNotifyPrivateMessageDeletedAsync(messageId, senderId, recipientId);
+        return true;
+    }
+
+    /// <summary>Клиент подтвердил обработку событий удаления сообщений.</summary>
+    public async Task AcknowledgeMessageDeletions(string[]? messageIds)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || messageIds is null || messageIds.Length == 0)
+        {
+            return;
+        }
+
+        await _repository.RemovePendingMessageDeletionsAsync(userId, messageIds);
+    }
+
+    /// <summary>
+    /// Релеит сигналинг WebRTC-звонка целевому пользователю по SignalR и TCP.
+    /// Содержимое SDP/ICE передаётся как есть; медиа защищено DTLS-SRTP.
+    /// </summary>
+    public async Task<bool> SendCallSignal(string targetUserId, string signal)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) ||
+            string.IsNullOrWhiteSpace(targetUserId) ||
+            string.IsNullOrEmpty(signal) ||
+            signal.Length > 64 * 1024 ||
+            string.Equals(userId, targetUserId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var sender = await _repository.GetUserByIdAsync(userId);
+        var target = await _repository.GetUserByIdAsync(targetUserId);
+        if (sender is null || target is null)
+        {
+            return false;
+        }
+
+        await Clients.User(targetUserId).SendAsync(
+            "CallSignal",
+            userId,
+            sender.Username,
+            signal);
+        await SendTcpAsync(targetUserId, new SecureChat.Server.Services.TcpFrame
+        {
+            Type = TcpEvents.CallSignal,
+            Payload = JsonSerializer.SerializeToElement(new
+            {
+                fromUserId = userId,
+                fromUsername = sender.Username,
+                signal
+            })
+        });
+        try
+        {
+            await CallSignalPush.NotifyIfNeededAsync(
+                _push,
+                _presence,
+                _tcpSessions,
+                target,
+                userId,
+                sender.Username,
+                signal);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Не удалось отправить push звонка пользователю {UserId}", targetUserId);
+        }
         return true;
     }
 
@@ -1077,7 +1577,7 @@ public sealed class ChatHub : Hub
             return null;
         }
 
-        await _spaces.SetReactionAsync(messageId, userId, emoji, on);
+        await _spaces.SetReactionAsync(spaceId, messageId, userId, emoji, on);
         var message = await _spaces.GetEncryptedMessageAsync(spaceId, messageId);
         if (message is not null)
         {
@@ -1124,8 +1624,9 @@ public sealed class ChatHub : Hub
         var userId = Context.UserIdentifier;
         if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId)) return;
         if (await FindMemberAsync(spaceId, userId) is null) return;
-        var ids = messageIds.Take(200).ToList();
-        await _spaces.RecordViewsAsync(ids, userId);
+        var ids = messageIds.Where(id => !string.IsNullOrWhiteSpace(id)).Take(200).ToList();
+        if (ids.Count == 0) return;
+        await _spaces.RecordViewsAsync(spaceId, ids, userId);
         await Clients.Group($"space:{spaceId}")
             .SendAsync("SpaceMessagesViewed", spaceId, userId, ids);
     }
@@ -1174,7 +1675,8 @@ public sealed class ChatHub : Hub
             return new List<TopicDto>();
         }
 
-        if (await _spaces.GetAsync(spaceId, userId) is null)
+        var space = await _spaces.GetAsync(spaceId, userId);
+        if (space is null || (!space.IsPublic && string.IsNullOrEmpty(space.MyRole)))
         {
             return new List<TopicDto>();
         }
@@ -1238,14 +1740,45 @@ public sealed class ChatHub : Hub
             return null;
         }
 
+        if (request.AvatarBase64 is { Length: > 512 * 1024 })
+        {
+            return null;
+        }
+
         await _spaces.UpdateAsync(
             space.Id,
             request.Name.Trim(),
             request.Description?.Trim() ?? string.Empty,
             request.IsPublic,
-            request.SignMessages);
+            request.IsHidden,
+            request.SignMessages,
+            request.AvatarBase64,
+            request.CallsEnabled);
 
-        return await _spaces.GetAsync(space.Id, userId);
+        var updated = await _spaces.GetAsync(space.Id, userId);
+        try
+        {
+            var broadcast = await _spaces.GetAsync(space.Id, string.Empty) ?? updated;
+            if (broadcast is not null)
+            {
+                await Clients.Group($"space:{space.Id}").SendAsync("SpaceUpdated", broadcast);
+                var payload = JsonSerializer.SerializeToElement(broadcast, ChatJson.Options);
+                foreach (var memberId in await _spaces.GetMemberIdsAsync(space.Id))
+                {
+                    await SendTcpAsync(memberId, new SecureChat.Server.Services.TcpFrame
+                    {
+                        Type = "spaceUpdated",
+                        Payload = payload
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Не удалось разослать обновление пространства {SpaceId}", space.Id);
+        }
+
+        return updated;
     }
 
     public async Task<bool> UpdateSpaceMember(string spaceId, string userId, string? role, bool? canPost)
@@ -1308,7 +1841,20 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        await Groups.RemoveFromGroupAsync($"space:{spaceId}", userId);
+        // Владельца нельзя удалить через управление участниками:
+        // пространство останется без владельца.
+        var target = await FindMemberAsync(spaceId, userId);
+        if (target is null || target.Role == SpaceRoles.Owner)
+        {
+            return false;
+        }
+
+        // Удалённый участник не должен оставаться в группе ни на одном устройстве.
+        foreach (var connectionId in _presence.GetConnections(userId))
+        {
+            await Groups.RemoveFromGroupAsync(connectionId, $"space:{spaceId}");
+        }
+
         return await _spaces.RemoveMemberAsync(spaceId, userId);
     }
 
@@ -1332,7 +1878,7 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        return await _spaces.DeleteTopicAsync(topicId);
+        return await _spaces.DeleteTopicAsync(spaceId, topicId);
     }
 
     /// <summary>Переименовывает тему форума (владелец или администратор).</summary>

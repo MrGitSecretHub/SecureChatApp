@@ -44,6 +44,9 @@ public static class TcpMethods
     public const string ChatAck = "chat.ack";
     public const string ChatRead = "chat.read";
     public const string ChatTyping = "chat.typing";
+    public const string ChatConsumeViewOnce = "chat.viewOnce";
+    public const string ChatAckDeleted = "chat.ackDeleted";
+    public const string CallSignal = "call.signal";
     public const string PresenceHidden = "presence.hidden";
 
     // Пространства
@@ -92,6 +95,12 @@ public static class TcpEvents
 
     /// <summary>Сообщения прочитаны.</summary>
     public const string MessagesRead = "messagesRead";
+
+    /// <summary>Личное сообщение удалено (в том числе просмотрено один раз).</summary>
+    public const string PrivateMessageDeleted = "privateMessageDeleted";
+
+    /// <summary>Сигналинг WebRTC-звонка.</summary>
+    public const string CallSignal = "callSignal";
 
     /// <summary>Собеседник печатает.</summary>
     public const string Typing = "typing";

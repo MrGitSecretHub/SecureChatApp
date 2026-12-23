@@ -10,11 +10,16 @@ public sealed class ThemeTileVm : INotifyPropertyChanged
 {
     private bool _isSelected;
 
-    public ThemeTileVm(string name)
+    public ThemeTileVm(string id, string name)
     {
+        Id = id;
         Name = name;
     }
 
+    /// <summary>Канонический ID темы; не зависит от языка интерфейса.</summary>
+    public string Id { get; }
+
+    /// <summary>Подпись для отображения.</summary>
     public string Name { get; }
 
     public bool IsSelected

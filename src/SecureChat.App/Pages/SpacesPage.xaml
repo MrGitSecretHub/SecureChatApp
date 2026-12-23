@@ -36,7 +36,7 @@
                 </VerticalStackLayout>
                 <Button Grid.Column="1"
                         x:Name="JoinRequestsButton"
-                        Text="📥"
+                        ImageSource="icon_inbox_light.png"
                         Style="{DynamicResource IconButton}"
                         VerticalOptions="Center"
                         IsVisible="False"
@@ -44,7 +44,7 @@
                         ToolTipProperties.Text="{DynamicResource s_spaces_join_requests}" />
                 <Button Grid.Column="2"
                         x:Name="CommunitiesCatalogButton"
-                        Text="🌐"
+                        ImageSource="icon_globe_light.png"
                         Style="{DynamicResource IconButton}"
                         VerticalOptions="Center"
                         Clicked="OnCommunitiesClicked"

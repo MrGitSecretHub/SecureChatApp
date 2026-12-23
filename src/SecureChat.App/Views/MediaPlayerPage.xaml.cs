@@ -1,3 +1,4 @@
+using Microsoft.Maui.ApplicationModel;
 using SecureChat.App.Services;
 
 namespace SecureChat.App.Views;
@@ -16,13 +17,28 @@ public partial class MediaPlayerPage : ContentPage
 {
     private readonly string _filePath;
     private readonly string? _contentType;
+    private readonly bool _sensitive;
+    private readonly Action? _onClosed;
+    private bool _screenshotProtection;
+    private bool _closedNotified;
+    private bool _useExternalPlayer;
+    private bool _externalOpened;
 
-    public MediaPlayerPage(string filePath, string? fileName, string? contentType, bool isVideoCircle = false)
+    public MediaPlayerPage(
+        string filePath,
+        string? fileName,
+        string? contentType,
+        bool isVideoCircle = false,
+        bool sensitive = false,
+        Action? onClosed = null)
     {
         InitializeComponent();
 
         _filePath = filePath;
         _contentType = contentType;
+        _sensitive = sensitive;
+        _onClosed = onClosed;
+        SaveButton.IsVisible = !sensitive;
 
         Title = string.IsNullOrWhiteSpace(fileName) ? "Медиа" : fileName;
         BindingContext = this;
@@ -46,8 +62,15 @@ public partial class MediaPlayerPage : ContentPage
 
         MediaWebView.Source = new UrlWebViewSource { Url = new Uri(htmlPath).AbsoluteUri };
 #else
-        // Android: встраиваем файл как data URI — WebView не зависит
-        // от доступа к file://.
+#if ANDROID
+        // Большое видео нельзя превращать в base64 data URI: строка +30%
+        // и гарантированный OutOfMemory. Открываем системным плеером.
+        if (new FileInfo(filePath).Length > 8 * 1024 * 1024)
+        {
+            _useExternalPlayer = true;
+            return;
+        }
+#endif
         var mime = ResolveMime(contentType, filePath);
         var bytes = File.ReadAllBytes(filePath);
         var base64 = Convert.ToBase64String(bytes);
@@ -58,6 +81,72 @@ public partial class MediaPlayerPage : ContentPage
             Html = BuildMediaHtml(dataUri, isAudio, isVideoCircle, safeTitle)
         };
 #endif
+    }
+
+    protected override async void OnAppearing()
+    {
+        base.OnAppearing();
+        if (_sensitive && !_screenshotProtection)
+        {
+            _screenshotProtection = true;
+            ScreenshotProtection.Enable();
+        }
+
+        if (!_useExternalPlayer || _externalOpened)
+        {
+            return;
+        }
+
+        _externalOpened = true;
+        try
+        {
+            await Launcher.Default.OpenAsync(new OpenFileRequest(
+                string.IsNullOrWhiteSpace(Title) ? "Видео" : Title,
+                new ReadOnlyFile(_filePath)));
+        }
+        catch (Exception ex)
+        {
+            await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK");
+        }
+
+        try
+        {
+            if (Navigation.ModalStack.Count > 0)
+            {
+                await Navigation.PopModalAsync();
+            }
+            else if (Navigation.NavigationStack.Count > 1)
+            {
+                await Navigation.PopAsync();
+            }
+        }
+        catch
+        {
+            // Плеер уже закрыт пользователем.
+        }
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        if (_screenshotProtection)
+        {
+            _screenshotProtection = false;
+            ScreenshotProtection.Disable();
+        }
+
+        if (!_closedNotified)
+        {
+            _closedNotified = true;
+            try
+            {
+                _onClosed?.Invoke();
+            }
+            catch
+            {
+                // Очистка временного файла — best-effort.
+            }
+        }
     }
 
     public string? FileName => Title;
@@ -565,6 +654,11 @@ public partial class MediaPlayerPage : ContentPage
     /// <summary>Сохранить видео или аудио на устройство.</summary>
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
+        if (_sensitive)
+        {
+            return;
+        }
+
         try
         {
             var fileName = string.IsNullOrWhiteSpace(Title) ? "media" : Title;

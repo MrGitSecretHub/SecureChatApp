@@ -26,6 +26,23 @@ public sealed class CreateSpaceRequest
     public bool IsPublic { get; set; }
     public bool IsHidden { get; set; }
     public List<string> Members { get; set; } = new();
+
+    /// <summary>ID, сгенерированный клиентом: конверты ключа привязаны к нему.</summary>
+    public string? SpaceId { get; set; }
+
+    /// <summary>
+    /// Конверты общего ключа для создателя и приглашённых, уже зашифрованные
+    /// на клиенте. Сервер только хранит их и не знает сам ключ.
+    /// Ключ — UserId, значение — JSON SpaceKeyEnvelope.
+    /// </summary>
+    public Dictionary<string, string> KeyEnvelopes { get; set; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>Клиентская ротация ключа пространства.</summary>
+public sealed class RotateSpaceKeyRequest
+{
+    public required string SpaceId { get; set; }
+    public Dictionary<string, string> Envelopes { get; set; } = new(StringComparer.Ordinal);
 }
 
 public sealed class UpdateSpaceRequest
@@ -42,6 +59,12 @@ public sealed class UpdateSpaceRequest
 
     /// <summary>Подписывать посты канала именем автора («через @админ»): null — не менять.</summary>
     public bool? SignMessages { get; set; }
+
+    /// <summary>Новый аватар пространства (base64): null — не менять, пустая строка — убрать.</summary>
+    public string? AvatarBase64 { get; set; }
+
+    /// <summary>Разрешить звонки в пространстве: null — не менять.</summary>
+    public bool? CallsEnabled { get; set; }
 }
 
 public sealed class SpaceDto
@@ -50,6 +73,13 @@ public sealed class SpaceDto
     public required string Name { get; set; }
     public required string Type { get; set; }
     public string Description { get; set; } = string.Empty;
+
+    /// <summary>Аватар пространства в base64 (JPEG/PNG), пусто — стандартный значок.</summary>
+    public string AvatarBase64 { get; set; } = string.Empty;
+
+    /// <summary>Разрешены ли групповые звонки в пространстве.</summary>
+    public bool CallsEnabled { get; set; } = true;
+
     public bool IsPublic { get; set; }
     public bool IsHidden { get; set; }
     public required string OwnerId { get; set; }
@@ -67,9 +97,19 @@ public sealed class SpaceMemberDto
 {
     public required string UserId { get; set; }
     public required string Username { get; set; }
+
+    /// <summary>Публичный тег (@username) для упоминаний и отображения.</summary>
+    public string Tag { get; set; } = string.Empty;
+
+    /// <summary>Отображаемое имя (пусто — показывать тег/логин).</summary>
+    public string DisplayName { get; set; } = string.Empty;
+
     public required string Role { get; set; }
     public bool CanPost { get; set; } = true;
     public string OnlineStatus { get; set; } = "Онлайн";
+
+    /// <summary>Версия TOFU-ключа подписи отправителя сообщения пространства.</summary>
+    public string SigningPublicKey { get; set; } = string.Empty;
 
     /// <summary>До какого времени участнику запрещено писать (Unix мс); 0 — не замучен.</summary>
     public long MutedUntilUnixMs { get; set; }
@@ -132,6 +172,9 @@ public sealed class SpaceMessageDto
     public bool IsPinned { get; set; }
     public List<Reaction> Reactions { get; set; } = new();
 
+    /// <summary>TOFU-ключ подписи отправителя, нужен клиенту для локальной проверки подписи.</summary>
+    public string SigningPublicKey { get; set; } = string.Empty;
+
     /// <summary>Сколько участников просмотрели пост канала.</summary>
     public int ViewCount { get; set; }
 }
@@ -167,4 +210,27 @@ public sealed class SpaceCipher
 
     /// <summary>Подпись отправителя (ECDSA P-256, base64).</summary>
     public required string Signature { get; set; }
+}
+
+/// <summary>Данные ссылки-приглашения в пространство.</summary>
+public sealed class SpaceInviteDto
+{
+    public required string Token { get; set; }
+    public required string SpaceId { get; set; }
+    public string SpaceName { get; set; } = string.Empty;
+    public string SpaceType { get; set; } = SpaceTypes.Group;
+    public string InviterUsername { get; set; } = string.Empty;
+    public int MemberCount { get; set; }
+    public long CreatedAtUnixMs { get; set; }
+    public long RevokedAtUnixMs { get; set; }
+}
+
+/// <summary>Результат вступления по ссылке-приглашению.</summary>
+public sealed class JoinSpaceByInviteResult
+{
+    public bool Success { get; set; }
+
+    /// <summary>invalid / banned / error.</summary>
+    public string Error { get; set; } = string.Empty;
+    public SpaceDto? Space { get; set; }
 }

@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
+using System.Collections.ObjectModel;
+using Microsoft.Maui.ApplicationModel;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
 using SecureChat.Core.Contracts;
 using SecureChat.Core.Crypto;
+using SecureChat.Core.Serialization;
 
 namespace SecureChat.App.Services;
 
@@ -20,6 +23,8 @@ public sealed class ChatManager
     private readonly ConcurrentDictionary<string, Task> _mediaDownloads = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _mediaDownloadCts = new();
     private readonly ConcurrentDictionary<string, bool> _mutedChats = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _hiddenChats = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _protectedChats = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _queueFlushGate = new(1, 1);
     private readonly object _reconnectSync = new();
     private string? _activeChat;
@@ -85,13 +90,19 @@ public sealed class ChatManager
             _ = OnPrivateConversationDeletedAsync(userId);
         _chatService.PrivateConversationCleared += userId =>
             _ = OnPrivateConversationClearedAsync(userId);
+        _chatService.ProfileUpdated += profile =>
+            _ = ApplyProfileUpdatedAsync(profile);
     }
 
     public event Action? ConversationsChanged;
+    public event Action<UserProfileDto>? ProfileUpdated;
     public event Action<StoredMessage, string>? MessageAdded;
     public event Action<StoredMessage, string>? IncomingMessage;
     public event Action<string>? MessageDeleted;
     public event Action<string, string>? MessageStatusChanged;
+    public ObservableCollection<MediaTransferVm> ActiveTransfers { get; } = new();
+    public event Action? TransfersChanged;
+
     public event Action<string, string>? MessageMediaChanged;
 
     /// <summary>Прогресс загрузки вложения: идентификатор, чат, скачано байт, всего байт.</summary>
@@ -99,14 +110,72 @@ public sealed class ChatManager
     public event Action<string, string>? TypingReceived;
     public event Action<string>? Error;
     public event Action<bool>? ConnectionStateChanged;
+
+    /// <summary>Началась попытка переподключения к серверу.</summary>
+    public event Action? ReconnectStarted;
+
     public event Action<string>? ConversationDeleted;
     public event Action<string>? ConversationCleared;
 
     /// <summary>Есть ли сейчас соединение с сервером. В офлайн-режиме false.</summary>
     public bool IsOnline => _chatService.IsConnected;
 
+    /// <summary>Локальное хранилище и подписки чата уже запущены (StartAsync выполнен).</summary>
+    public bool IsStarted => _started;
+
     /// <summary>Приложение работает без сервера: показана локальная история.</summary>
     public bool IsOffline { get; private set; }
+
+    /// <summary>Идёт попытка восстановить соединение.</summary>
+    public bool IsReconnecting => _chatService.IsReconnecting;
+    /// <summary>
+    /// Живое обновление публичного профиля (имя, @тег, аватар, био): обновляем
+    /// локальный профиль контакта и уведомляем открытые экраны без перезахода.
+    /// </summary>
+    private async Task ApplyProfileUpdatedAsync(UserProfileDto profile)
+    {
+        try
+        {
+            if (profile is null ||
+                string.IsNullOrWhiteSpace(profile.Id) ||
+                string.IsNullOrWhiteSpace(profile.Username))
+            {
+                return;
+            }
+
+            var self = _session.User;
+            if (self is not null && string.Equals(self.Id, profile.Id, StringComparison.Ordinal))
+            {
+                _session.ApplyProfileFromServer(profile);
+                ProfileUpdated?.Invoke(profile);
+                ConversationsChanged?.Invoke();
+                return;
+            }
+
+            // Создаём новый контакт только при входящем сообщении/поиске;
+            // событие профиля обновляет уже существующую переписку.
+            var existing = await _localStore.GetConversationAsync(profile.Username);
+            if (existing is null)
+            {
+                return;
+            }
+
+            // В событии неизменившийся аватар не передаётся (null) — сохраняем локальный.
+            if (profile.AvatarBase64 is null)
+            {
+                profile.AvatarBase64 = existing.AvatarBase64;
+            }
+
+            await _localStore.AddOrUpdateContactAsync(profile);
+            ProfileUpdated?.Invoke(profile);
+            ConversationsChanged?.Invoke();
+        }
+        catch
+        {
+            // Живое обновление профиля не должно ломать чат.
+        }
+    }
+
     /// <summary>Пользователь сверил отпечаток: принимаем новые ключи и снимаем флаг.</summary>
     public async Task AcceptNewKeysAsync(string username)
     {
@@ -129,17 +198,32 @@ public sealed class ChatManager
     public async Task StartAsync()
     {
         await _localStore.InitializeAsync(_session.Username);
+        // Если процесс убили посреди отправки, возвращаем такие сообщения
+        // в очередь, иначе они навсегда останутся со статусом «Отправка».
+        await _localStore.RequeueStaleSendingAsync(TimeSpan.FromMinutes(2));
         _ = PurgeExpiredMessagesAsync();
         // Не позволяем кэшу вложений расти бесконечно (лимит 500 МБ).
         _ = _localStore.TrimMediaCacheAsync(500L * 1024 * 1024);
         // Внешние push-сервисы в РТЧ не используются.
+        _ = AppServices.Get<CallLogService>().MigrateLegacyGroupLogsAsync();
         await RefreshMuteCacheAsync();
 
         IsOffline = _session.RestoredOffline;
         _started = true;
+        try
+        {
+            AppServices.Get<DeviceSyncService>().Start();
+        }
+        catch
+        {
+            // Синхронизация устройств не должна мешать запуску чата.
+        }
         EnsureReconnectLoop();
         EnsureForegroundReconnect();
     }
+
+    /// <summary>Уведомить экраны об изменении списка чатов (например, после слияния метаданных).</summary>
+    public void NotifyConversationsChanged() => ConversationsChanged?.Invoke();
 
     public async Task SetPresenceHiddenAsync(bool hidden)
     {
@@ -273,6 +357,7 @@ public sealed class ChatManager
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
 
         _silentConnect = true;
+        ReconnectStarted?.Invoke();
         try
         {
             await _chatService.ConnectAsync(timeout.Token);
@@ -355,6 +440,7 @@ public sealed class ChatManager
                 try
                 {
                     using var signingKey = identity.CreateSigningKey();
+                    var payload = CreatePayload(message);
                     var envelope = MessageCrypto.EncryptPayload(
                         message.Id,
                         user.Id,
@@ -362,11 +448,19 @@ public sealed class ChatManager
                         conversation.UserId,
                         conversation.Username,
                         message.SentAtUnixMs,
-                        CreatePayload(message),
+                        payload,
                         conversation.EncryptionPublicKey,
                         signingKey);
+                    var selfCopy = TryCreateSelfCopyEnvelope(
+                        user,
+                        signingKey,
+                        message.Id,
+                        message.SentAtUnixMs,
+                        payload,
+                        conversation.Username,
+                        conversation.UserId);
 
-                    var result = await _chatService.SendEnvelopeAsync(envelope);
+                    var result = await _chatService.SendEnvelopeAsync(envelope, selfCopy);
                     if (result.Accepted)
                     {
                         await SetStatusAsync(new[] { message.Id }, "Отправлено");
@@ -394,6 +488,83 @@ public sealed class ChatManager
         }
     }
 
+    /// <summary>Повторно отправляет уже сохранённое исходящее сообщение с ошибкой.</summary>
+    public async Task RetryMessageAsync(string username, string messageId)
+    {
+        var message = await _localStore.GetMessageAsync(username, messageId);
+        if (message is null || !message.IsMine)
+        {
+            return;
+        }
+
+        if (message.DeliveryStatus is "Отправлено" or "Доставлено" or "Прочитано")
+        {
+            return;
+        }
+
+        if (IsSelfUser((await _localStore.GetConversationAsync(username))?.UserId ?? string.Empty))
+        {
+            return;
+        }
+
+        if (!_session.IsAuthenticated)
+        {
+            Error?.Invoke("Нет авторизации: сообщение останется в очереди.");
+            await SetStatusAsync(new[] { messageId }, LocalStore.QueuedStatus);
+            return;
+        }
+
+        var user = _session.User;
+        var identity = _session.Identity;
+        if (user is null || identity is null)
+        {
+            Error?.Invoke("Ключи устройства не загружены, повторите после входа.");
+            return;
+        }
+
+        var conversation = await _localStore.GetConversationAsync(username)
+            ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
+
+        if (!_chatService.IsConnected)
+        {
+            await SetStatusAsync(new[] { messageId }, LocalStore.QueuedStatus);
+            return;
+        }
+
+        if (!IsTextLike(message.Kind) &&
+            !await TryUploadPendingMediaAsync(message, conversation))
+        {
+            return;
+        }
+
+        using var signingKey = identity.CreateSigningKey();
+        var payload = CreatePayload(message);
+        var expireAt = message.ExpireAtUnixMs > 0 ? message.ExpireAtUnixMs : (long?)null;
+        var envelope = MessageCrypto.EncryptPayload(
+            message.Id,
+            user.Id,
+            user.Username,
+            conversation.UserId,
+            conversation.Username,
+            message.SentAtUnixMs,
+            payload,
+            conversation.EncryptionPublicKey,
+            signingKey,
+            expireAt);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            message.Id,
+            message.SentAtUnixMs,
+            payload,
+            conversation.Username,
+            conversation.UserId,
+            expireAt);
+
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
+    }
+
     private async Task<bool> TryUploadPendingMediaAsync(
         StoredMessage message,
         StoredConversation conversation)
@@ -414,22 +585,41 @@ public sealed class ChatManager
 
         try
         {
-            await _apiClient.UploadMediaAsync(
+            var digest = Convert.ToHexString(SHA256.HashData(ciphertext));
+            var chunked = await _apiClient.UploadMediaChunkedAsync(
                 _session.ServerUrl,
                 _session.Token!,
                 message.MediaId,
                 conversation.UserId,
-                ciphertext);
+                ciphertext,
+                digest,
+                progress: null,
+                cancellationToken: default);
+            if (!chunked)
+            {
+                await _apiClient.UploadMediaAsync(
+                    _session.ServerUrl,
+                    _session.Token!,
+                    message.MediaId,
+                    conversation.UserId,
+                    ciphertext);
+            }
         }
         catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
         {
             // Файл уже на сервере (например, предыдущая попытка прервалась).
         }
-        catch (ApiException ex)
+        catch (ApiException ex) when ((int)ex.StatusCode < 500)
         {
+            // Неверные параметры — повтор не поможет.
             await _localStore.DeletePendingUploadAsync(message.Id);
             await SetStatusAsync(new[] { message.Id }, "Ошибка");
             Error?.Invoke($"Не удалось отправить вложение: {ex.Message}");
+            return false;
+        }
+        catch
+        {
+            // Сеть/5xx: сохраняем .pending для следующей попытки.
             return false;
         }
 
@@ -442,6 +632,7 @@ public sealed class ChatManager
         var payload = new MessagePayload
         {
             Text = message.Text,
+            Caption = message.Caption ?? string.Empty,
             Kind = message.Kind,
             IsPinned = message.IsPinned,
             IsForwarded = message.IsForwarded,
@@ -467,11 +658,71 @@ public sealed class ChatManager
                 Size = message.MediaSize,
                 Key = message.MediaKey,
                 Nonce = message.MediaNonce,
-                Tag = message.MediaTag
+                Tag = message.MediaTag,
+                Width = message.MediaWidth,
+                Height = message.MediaHeight,
+                DurationMs = message.MediaDurationMs,
+                ThumbnailBase64 = message.IsOnce ? null : message.ThumbnailBase64,
+                ThumbnailContentType = message.IsOnce ? null : message.ThumbnailContentType
             };
         }
 
         return payload;
+    }
+
+    private static MessagePayload CreateSelfCopyPayload(
+        MessagePayload payload,
+        string peerUsername,
+        string peerUserId)
+    {
+        var copy = ChatJson.Deserialize<MessagePayload>(ChatJson.Serialize(payload));
+        copy.SyncPeerUsername = peerUsername;
+        copy.SyncPeerUserId = peerUserId;
+        return copy;
+    }
+
+    /// <summary>
+    /// Собирает зашифрованную копию исходящего конверта для других устройств
+    /// отправителя. Та же подпись/заголовок id и время, но получатель — сам
+    /// отправитель, а внутри payload указан реальный собеседник.
+    /// </summary>
+    private EncryptedEnvelope? TryCreateSelfCopyEnvelope(
+        UserProfileDto user,
+        ECDsa signingKey,
+        string id,
+        long sentAtUnixMs,
+        MessagePayload payload,
+        string peerUsername,
+        string peerUserId,
+        long? expireAtUnixMs = null)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(user.EncryptionPublicKey) ||
+                string.IsNullOrWhiteSpace(peerUsername) ||
+                string.IsNullOrWhiteSpace(peerUserId))
+            {
+                return null;
+            }
+
+            var selfPayload = CreateSelfCopyPayload(payload, peerUsername, peerUserId);
+            return MessageCrypto.EncryptPayload(
+                id,
+                user.Id,
+                user.Username,
+                user.Id,
+                user.Username,
+                sentAtUnixMs,
+                selfPayload,
+                user.EncryptionPublicKey,
+                signingKey,
+                expireAtUnixMs);
+        }
+        catch
+        {
+            // Копия для других устройств не должна ломать основную отправку.
+            return null;
+        }
     }
 
     public Task<IReadOnlyList<StoredConversation>> GetConversationsAsync() =>
@@ -482,6 +733,54 @@ public sealed class ChatManager
 
     public Task<StoredConversation?> GetConversationAsync(string username) =>
         _localStore.GetConversationAsync(username);
+
+    /// <summary>Локальное имя контакта (только на этом устройстве); пустая строка очищает.</summary>
+    public async Task<bool> SetContactAliasAsync(string username, string? alias)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        var updated = await _localStore.SetConversationAliasAsync(username, alias);
+        if (updated)
+        {
+            ConversationsChanged?.Invoke();
+        }
+        return updated;
+    }
+
+    /// <summary>Локальная заметка о контакте (только на этом устройстве); пустая строка очищает.</summary>
+    public async Task<bool> SetContactNoteAsync(string username, string? note)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        var updated = await _localStore.SetConversationNoteAsync(username, note);
+        if (updated)
+        {
+            ConversationsChanged?.Invoke();
+        }
+        return updated;
+    }
+
+    /// <summary>Отметка контакта «в избранном» в локальном списке контактов.</summary>
+    public async Task<bool> SetContactFavoriteAsync(string username, bool favorite)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        var updated = await _localStore.SetConversationFavoriteAsync(username, favorite);
+        if (updated)
+        {
+            ConversationsChanged?.Invoke();
+        }
+        return updated;
+    }
 
     /// <summary>Глобальный поиск по локальной истории сообщений.</summary>
     public Task<IReadOnlyList<StoredMessageSearchResult>> SearchMessagesAsync(
@@ -538,6 +837,83 @@ public sealed class ChatManager
     public bool IsConversationMuted(string username) =>
         _mutedChats.ContainsKey(username);
 
+    /// <summary>Чат скрыт под PIN-кодом.</summary>
+    public bool IsConversationHidden(string username) =>
+        _hiddenChats.ContainsKey(username);
+
+    /// <summary>Защищённый чат: запрет скриншотов, копирования, пересылки и превью в уведомлениях.</summary>
+    public bool IsConversationProtected(string username) =>
+        _protectedChats.ContainsKey(username);
+
+    public Task<IReadOnlyList<StoredConversation>> GetHiddenConversationsAsync() =>
+        _localStore.GetHiddenConversationsAsync();
+
+    public async Task<bool> SetConversationHiddenAsync(string username, bool hidden)
+    {
+        if (string.Equals(username, SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!await _localStore.SetConversationHiddenAsync(username, hidden))
+        {
+            return false;
+        }
+
+        if (hidden)
+        {
+            _hiddenChats[username] = true;
+        }
+        else
+        {
+            _hiddenChats.TryRemove(username, out _);
+        }
+
+        ConversationsChanged?.Invoke();
+        return true;
+    }
+
+    public async Task<bool> SetConversationProtectedAsync(string username, bool isProtected)
+    {
+        if (string.Equals(username, SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!await _localStore.SetConversationProtectedAsync(username, isProtected))
+        {
+            return false;
+        }
+
+        if (isProtected)
+        {
+            _protectedChats[username] = true;
+        }
+        else
+        {
+            _protectedChats.TryRemove(username, out _);
+        }
+
+        ConversationsChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Снять скрытие со всех чатов (например, при выключении PIN-кода).</summary>
+    public async Task UnhideAllConversationsAsync()
+    {
+        var hidden = await _localStore.GetHiddenConversationsAsync();
+        foreach (var conversation in hidden)
+        {
+            await _localStore.SetConversationHiddenAsync(conversation.Username, false);
+            _hiddenChats.TryRemove(conversation.Username, out _);
+        }
+
+        if (hidden.Count > 0)
+        {
+            ConversationsChanged?.Invoke();
+        }
+    }
+
     public async Task<bool> SetConversationMutedAsync(string username, bool muted)
     {
         if (string.Equals(username, SelfChatUsername, StringComparison.OrdinalIgnoreCase))
@@ -557,6 +933,8 @@ public sealed class ChatManager
         else
         {
             _mutedChats.TryRemove(username, out _);
+            _hiddenChats.TryRemove(username, out _);
+            _protectedChats.TryRemove(username, out _);
         }
 
         ConversationsChanged?.Invoke();
@@ -566,20 +944,29 @@ public sealed class ChatManager
     private async Task RefreshMuteCacheAsync()
     {
         _mutedChats.Clear();
+        _hiddenChats.Clear();
+        _protectedChats.Clear();
 
-        foreach (var conversation in await _localStore.GetConversationsAsync())
+        var conversations = new List<StoredConversation>();
+        conversations.AddRange(await _localStore.GetConversationsAsync());
+        conversations.AddRange(await _localStore.GetArchivedConversationsAsync());
+        conversations.AddRange(await _localStore.GetHiddenConversationsAsync());
+
+        foreach (var conversation in conversations)
         {
             if (conversation.IsMuted)
             {
                 _mutedChats[conversation.Username] = true;
             }
-        }
 
-        foreach (var conversation in await _localStore.GetArchivedConversationsAsync())
-        {
-            if (conversation.IsMuted)
+            if (conversation.IsHidden)
             {
-                _mutedChats[conversation.Username] = true;
+                _hiddenChats[conversation.Username] = true;
+            }
+
+            if (conversation.IsProtected)
+            {
+                _protectedChats[conversation.Username] = true;
             }
         }
     }
@@ -595,6 +982,8 @@ public sealed class ChatManager
         if (deleted)
         {
             _mutedChats.TryRemove(username, out _);
+            _hiddenChats.TryRemove(username, out _);
+            _protectedChats.TryRemove(username, out _);
         }
 
         return deleted;
@@ -610,6 +999,8 @@ public sealed class ChatManager
         {
             Id = user.Id,
             Username = SelfChatUsername,
+            Tag = user.Tag,
+            Nickname = user.Nickname,
             EncryptionPublicKey = user.EncryptionPublicKey,
             SigningPublicKey = user.SigningPublicKey,
             Fingerprint = user.Fingerprint,
@@ -628,6 +1019,143 @@ public sealed class ChatManager
 
     private bool IsSelfUser(string userId) =>
         string.Equals(userId, RequireUser().Id, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Блокирует отправку, пока пользователь не подтвердил смену ключей:
+    /// иначе подменённый encryption key молча прочитает исходящие сообщения.
+    /// </summary>
+    private void EnsureKeysTrusted(StoredConversation conversation)
+    {
+        if (conversation.KeysChanged &&
+            !conversation.KeyVerified &&
+            !IsSelfUser(conversation.UserId))
+        {
+            throw new InvalidOperationException(Loc.T(
+                "keys_changed_block",
+                "Ключи собеседника изменились. Откройте профиль, сверьте отпечаток и подтвердите ключ, чтобы продолжить отправку."));
+        }
+    }
+
+    /// <summary>
+    /// Создаёт или обновляет локальную запись о звонке в переписке с
+    /// собеседником. Для групповых звонков (peerUsername = null) запись
+    /// сохраняется в «Избранном». На сервер ничего не отправляется.
+    /// </summary>
+    public async Task<(StoredMessage Message, string Username)?> UpsertCallLogAsync(
+        string? peerUsername,
+        string text,
+        string? existingMessageId = null,
+        string? peerUserId = null)
+    {
+        try
+        {
+            var user = RequireUser();
+            string? username = null;
+            if (!string.IsNullOrWhiteSpace(peerUsername))
+            {
+                var conversation = await _localStore.GetConversationAsync(peerUsername);
+                if (conversation is null)
+                {
+                    try
+                    {
+                        var profile = await _apiClient.GetUserAsync(
+                            _session.ServerUrl,
+                            _session.Token!,
+                            peerUsername);
+                        conversation = await _localStore.AddOrUpdateContactAsync(profile);
+                    }
+                    catch
+                    {
+                        conversation = null;
+                    }
+                }
+
+                // Если профиль не получен (например, нет сети), всё равно
+                // заводим личный чат с вызывающим, чтобы история звонка не
+                // оказалась в «Избранном». Ключи подтянутся при открытии чата.
+                if (conversation is null &&
+                    !string.IsNullOrWhiteSpace(peerUserId))
+                {
+                    try
+                    {
+                        conversation = await _localStore.AddOrUpdateContactAsync(new UserProfileDto
+                        {
+                            Id = peerUserId!,
+                            Username = peerUsername,
+                            EncryptionPublicKey = string.Empty,
+                            SigningPublicKey = string.Empty,
+                            Fingerprint = string.Empty,
+                            CreatedAt = DateTimeOffset.UtcNow
+                        });
+                    }
+                    catch
+                    {
+                        conversation = null;
+                    }
+                }
+
+                username = conversation?.Username;
+            }
+
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                var self = await GetOrCreateSelfConversationAsync();
+                username = self.Username;
+            }
+
+            if (!string.IsNullOrWhiteSpace(existingMessageId))
+            {
+                var existing = await _localStore.GetMessageAsync(username, existingMessageId);
+                if (existing is not null)
+                {
+                    await _localStore.UpdateMessageTextAsync(username, existingMessageId, text);
+                    var updated = await _localStore.GetMessageAsync(username, existingMessageId) ?? existing;
+                    MessageAdded?.Invoke(updated, username);
+                    ConversationsChanged?.Invoke();
+                    return (updated, username);
+                }
+            }
+
+            var message = new StoredMessage
+            {
+                Id = string.IsNullOrWhiteSpace(existingMessageId)
+                    ? Guid.NewGuid().ToString("N")
+                    : existingMessageId,
+                Text = text,
+                SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                IsMine = true,
+                Kind = MessageKinds.Call,
+                Status = string.Empty,
+                DeliveryStatus = string.Empty,
+                SenderUsername = user.Username
+            };
+            if (await _localStore.AddMessageAsync(username, message, incrementUnread: false))
+            {
+                MessageAdded?.Invoke(message, username);
+                ConversationsChanged?.Invoke();
+                return (message, username);
+            }
+        }
+        catch
+        {
+            // История звонков не должна влиять на работу звонка.
+        }
+
+        return null;
+    }
+
+    /// <summary>Локальные записи о звонках в переписке (для миграции старых записей).</summary>
+    public Task<IReadOnlyList<StoredMessage>> GetLocalCallLogsAsync(string username) =>
+        _localStore.GetCallLogMessagesAsync(username);
+
+    /// <summary>Удаляет перенесённые записи о звонках и уведомляет список чатов.</summary>
+    public async Task RemoveLocalCallLogsAsync(string username, IReadOnlyCollection<string> messageIds)
+    {
+        if (await _localStore.RemoveCallLogMessagesAsync(username, messageIds))
+        {
+            ConversationsChanged?.Invoke();
+        }
+    }
 
     /// <summary>Сообщения в «Избранном» хранятся только на устройстве и на сервер не уходят.</summary>
     private async Task SaveSelfMessageAsync(
@@ -676,7 +1204,9 @@ public sealed class ChatManager
         string? replyToMessageId = null,
         string? replyToText = null,
         string? replyToFileName = null,
-        string? replyToSender = null)
+        string? replyToSender = null,
+        string? caption = null,
+        long durationMs = 0)
     {
         var self = await GetOrCreateSelfConversationAsync();
         var messageId = Guid.NewGuid().ToString("N");
@@ -686,6 +1216,7 @@ public sealed class ChatManager
         {
             Id = messageId,
             Text = BuildMediaPreview(kind, fileName),
+            Caption = NormalizeCaption(caption),
             SentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             IsMine = true,
             Status = "Сохранено",
@@ -695,6 +1226,7 @@ public sealed class ChatManager
             FileName = fileName,
             ContentType = contentType,
             MediaSize = data.LongLength,
+            MediaDurationMs = durationMs,
             MediaDownloaded = true,
             SenderUsername = self.Username,
             IsForwarded = isForwarded,
@@ -735,6 +1267,37 @@ public sealed class ChatManager
         await SendReadReceiptsAsync(username);
     }
 
+    /// <summary>
+    /// Отмечает переписку прочитанной по действию из уведомления: локальный
+    /// счётчик непрочитанных, квитанции отправителю и обновление списка чатов
+    /// без изменения активного (_activeChat) чата.
+    /// </summary>
+    public async Task<bool> MarkConversationReadAsync(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return false;
+        }
+
+        var normalized = username.Trim();
+        if (string.Equals(normalized, SelfChatUsername, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(normalized, _session.Username, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var conversation = await _localStore.GetConversationAsync(normalized);
+        if (conversation is null)
+        {
+            return false;
+        }
+
+        await _localStore.MarkReadAsync(conversation.Username);
+        ConversationsChanged?.Invoke();
+        await SendReadReceiptsAsync(conversation.Username);
+        return true;
+    }
+
     public void CloseChat(string username)
     {
         if (string.Equals(_activeChat, username, StringComparison.OrdinalIgnoreCase))
@@ -746,11 +1309,24 @@ public sealed class ChatManager
     public Task<byte[]?> GetLocalMediaAsync(string messageId) =>
         _localStore.LoadMediaAsync(messageId);
 
+    /// <summary>Потоково расшифровывает локальное вложение v2 в файл кеша.</summary>
+    public Task<bool> ExportLocalMediaAsync(string messageId, string destinationPath, CancellationToken cancellationToken = default) =>
+        _localStore.ExportMediaFileAsync(messageId, destinationPath, cancellationToken);
+
+    /// <summary>Сохраняет сгенерированное превью видео в локальную историю.</summary>
+    public Task<bool> SaveMessageThumbnailAsync(
+        string username,
+        string messageId,
+        string thumbnailBase64,
+        int width,
+        int height) =>
+        _localStore.SaveMessageThumbnailAsync(username, messageId, thumbnailBase64, width, height);
+
     /// <summary>
     /// Загружает вложение с сервера, если его ещё нет локально. Повторный
     /// вызов для того же сообщения переиспользует уже идущую загрузку.
     /// </summary>
-    public Task EnsureMediaAsync(string username, string messageId, bool manual = false)
+    public Task EnsureMediaAsync(string username, string messageId, bool manual = false, bool force = false)
     {
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(messageId))
         {
@@ -766,7 +1342,7 @@ public sealed class ChatManager
 
         return _mediaDownloads.GetOrAdd(
             messageId,
-            _ => DownloadMediaCoreAsync(username, messageId));
+            _ => DownloadMediaCoreAsync(username, messageId, force));
     }
 
     /// <summary>Обновляет аватар/ник контакта с сервера (после смены профиля другим устройством).</summary>
@@ -805,6 +1381,7 @@ public sealed class ChatManager
 
         var conversation = await _localStore.GetConversationAsync(username)
             ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
 
         await SendMessageToUserAsync(
             conversation.UserId,
@@ -838,6 +1415,7 @@ public sealed class ChatManager
 
         var conversation = await _localStore.GetConversationAsync(username)
             ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
 
         var message = await _localStore.GetMessageAsync(username, messageId);
         if (message is null || !message.IsMine)
@@ -862,16 +1440,30 @@ public sealed class ChatManager
         var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         using var signingKey = identity.CreateSigningKey();
-        var envelope = MessageCrypto.Encrypt(
+        var payload = new MessagePayload
+        {
+            Text = newText,
+            Kind = MessageKinds.Text,
+            SentAtUnixMs = sentAt
+        };
+        var envelope = MessageCrypto.EncryptPayload(
             messageId,
             user.Id,
             user.Username,
             conversation.UserId,
             conversation.Username,
             sentAt,
-            newText,
+            payload,
             conversation.EncryptionPublicKey,
             signingKey);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            messageId,
+            sentAt,
+            payload,
+            conversation.Username,
+            conversation.UserId);
 
         var saved = await _localStore.EditMessageAsync(username, messageId, newText);
         if (saved)
@@ -884,7 +1476,7 @@ public sealed class ChatManager
             ConversationsChanged?.Invoke();
         }
 
-        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
     }
 
     /// <summary>
@@ -958,6 +1550,15 @@ public sealed class ChatManager
             recipientEncryptionPublicKey,
             signingKey,
             expireAtUnixMs);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            messageId,
+            sentAt,
+            payload,
+            recipientUsername,
+            recipientUserId,
+            expireAtUnixMs);
 
         var conversation = await _localStore.GetConversationAsync(recipientUsername)
             ?? await _localStore.AddOrUpdateContactAsync(new UserProfileDto
@@ -970,6 +1571,8 @@ public sealed class ChatManager
                 CreatedAt = DateTimeOffset.UtcNow
             });
 
+        EnsureKeysTrusted(conversation);
+
         var localMessage = new StoredMessage
         {
             Id = messageId,
@@ -978,6 +1581,7 @@ public sealed class ChatManager
             ExpireAtUnixMs = expireAtUnixMs ?? 0,
             IsMine = true,
             Status = LocalStore.QueuedStatus,
+            DeliveryStatus = LocalStore.QueuedStatus,
             IsForwarded = isForwarded,
             ForwardedFrom = isForwarded ? forwardedFrom : null,
             Kind = kind,
@@ -999,7 +1603,7 @@ public sealed class ChatManager
             return;
         }
 
-        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
     }
 
     /// <summary>
@@ -1026,8 +1630,25 @@ public sealed class ChatManager
         }
     }
 
+    /// <summary>Удаляет локальную копию в конкретном чате (для отмены очереди).</summary>
+    public async Task DeleteMessageAsync(string messageId, string username)
+    {
+        if (string.IsNullOrWhiteSpace(messageId) || string.IsNullOrWhiteSpace(username))
+        {
+            return;
+        }
+
+        var removed = await _localStore.DeleteMessageAsync(username, messageId);
+        if (removed)
+        {
+            ConversationsChanged?.Invoke();
+            MessageDeleted?.Invoke(messageId);
+        }
+    }
+
     /// <summary>Отмечает одноразовое сообщение как просмотренное: оно исчезает
-    /// у обеих сторон.</summary>
+    /// у обеих сторон. Локальная копия удаляется в любом случае,
+    /// независимо от push-события сервера.</summary>
     public async Task ConsumeViewOnceAsync(string messageId)
     {
         if (string.IsNullOrWhiteSpace(messageId))
@@ -1035,24 +1656,56 @@ public sealed class ChatManager
             return;
         }
 
-        var success = false;
+        var username = _activeChat;
+        var message = string.IsNullOrWhiteSpace(username)
+            ? null
+            : await _localStore.GetMessageAsync(username, messageId);
+        if (message is null)
+        {
+            foreach (var conversation in await _localStore.GetConversationsAsync())
+            {
+                message = await _localStore.GetMessageAsync(conversation.Username, messageId);
+                if (message is not null)
+                {
+                    username = conversation.Username;
+                    break;
+                }
+            }
+        }
+
+        var mediaId = message?.MediaId;
+
+        // Сначала убираем локальную копию: push-событие сервера может прийти
+        // раньше ответа RPC, и тогда обработчик удаления не должен трогать
+        // временный файл ещё открытого просмотрщика.
+        var removed = await _localStore.DeleteMessageEverywhereAsync(messageId);
+        if (removed)
+        {
+            MessageDeleted?.Invoke(messageId);
+            ConversationsChanged?.Invoke();
+        }
+
         try
         {
-            success = await _chatService.ConsumeViewOnceAsync(messageId);
+            await _chatService.ConsumeViewOnceAsync(messageId, mediaId);
         }
         catch
         {
-            // Нет связи — удаляем хотя бы локально.
+            // Нет связи — локальная копия уже удалена.
         }
 
-        if (!success)
+        if (!string.IsNullOrWhiteSpace(mediaId))
         {
-            var username = _activeChat;
-            if (!string.IsNullOrWhiteSpace(username))
+            // Fallback для старого сервера: иначе получатель сможет скачать
+            // файл по старому ID после просмотра. Новый сервер удаляет файл сам.
+            try
             {
-                await _localStore.DeleteMessageAsync(username, messageId);
-                MessageDeleted?.Invoke(messageId);
-                ConversationsChanged?.Invoke();
+                await _apiClient.DeleteMediaAsync(
+                    _session.ServerUrl, _session.Token!, mediaId);
+            }
+            catch
+            {
+                // Файл уже удалён сервером или нет сети.
             }
         }
     }
@@ -1121,6 +1774,8 @@ public sealed class ChatManager
         if (removed)
         {
             _mutedChats.TryRemove(username, out _);
+            _hiddenChats.TryRemove(username, out _);
+            _protectedChats.TryRemove(username, out _);
             ConversationsChanged?.Invoke();
             ConversationDeleted?.Invoke(username);
         }
@@ -1170,9 +1825,13 @@ public sealed class ChatManager
         var removed = await _localStore.DeleteMessageEverywhereAsync(messageId);
         if (removed)
         {
+            // Одноразовое медиа не должно оставаться расшифрованной копией в кэше.
+            SafeMediaPath.DeleteViewOnceCopies(messageId);
             ConversationsChanged?.Invoke();
             MessageDeleted?.Invoke(messageId);
         }
+
+        await _chatService.AcknowledgeMessageDeletionsAsync(new[] { messageId });
     }
 
     private async Task OnPrivateConversationDeletedAsync(string userId)
@@ -1381,18 +2040,27 @@ public sealed class ChatManager
             }
 
             using var signingKey = identity.CreateSigningKey();
+            var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             var envelope = MessageCrypto.EncryptPayload(
                 messageId,
                 user.Id,
                 user.Username,
                 conversation.UserId,
                 conversation.Username,
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                sentAt,
                 payload,
                 conversation.EncryptionPublicKey,
                 signingKey);
+            var selfCopy = TryCreateSelfCopyEnvelope(
+                user,
+                signingKey,
+                messageId,
+                sentAt,
+                payload,
+                conversation.Username,
+                conversation.UserId);
 
-            await _chatService.SendEnvelopeAsync(envelope);
+            await _chatService.SendEnvelopeAsync(envelope, selfCopy);
         }
         catch
         {
@@ -1429,7 +2097,9 @@ public sealed class ChatManager
         string? replyToText = null,
         string? replyToFileName = null,
         string? replyToSender = null,
-        bool isOnce = false)
+        bool isOnce = false,
+        string? caption = null,
+        long durationMs = 0)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(username);
         ArgumentNullException.ThrowIfNull(data);
@@ -1451,6 +2121,7 @@ public sealed class ChatManager
 
         var conversation = await _localStore.GetConversationAsync(username)
             ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
 
         var safeName = SanitizeFileName(fileName);
         var normalizedContentType = string.IsNullOrWhiteSpace(contentType)
@@ -1477,14 +2148,25 @@ public sealed class ChatManager
                 replyToMessageId,
                 replyToText,
                 replyToFileName,
-                replyToSender);
+                replyToSender,
+                caption,
+                durationMs);
             return;
         }
 
         var mediaId = Guid.NewGuid().ToString("N");
         var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        var encryptedMedia = await Task.Run(() => MediaCrypto.Encrypt(data, mediaId), cancellationToken);
+        var (thumbBytes, thumbWidth, thumbHeight) = isOnce
+            ? (Array.Empty<byte>(), 0, 0)
+            : await Task.Run(
+                () => MediaCompression.MakeAttachmentThumbnail(data, normalizedContentType),
+                cancellationToken);
+        var thumbBase64 = thumbBytes.Length > 0 && thumbBytes.Length <= 48 * 1024
+            ? Convert.ToBase64String(thumbBytes)
+            : null;
+
+        var encryptedMedia = await Task.Run(() => PlatformMediaCrypto.Encrypt(data, mediaId), cancellationToken);
 
         // Сохраняем и расшифрованный файл для просмотра, и шифротекст для
         // отправки. Если связи нет, шифротекст останется на устройстве
@@ -1496,17 +2178,24 @@ public sealed class ChatManager
         {
             Id = messageId,
             Text = BuildMediaPreview(kind, safeName),
+            Caption = NormalizeCaption(caption),
             SentAtUnixMs = sentAt,
             IsMine = true,
             Status = LocalStore.QueuedStatus,
+            DeliveryStatus = LocalStore.QueuedStatus,
             Kind = kind,
             MediaId = mediaId,
             FileName = safeName,
             ContentType = normalizedContentType,
             MediaSize = data.LongLength,
+            MediaDurationMs = durationMs,
             MediaKey = encryptedMedia.Key,
             MediaNonce = encryptedMedia.Nonce,
             MediaTag = encryptedMedia.Tag,
+            MediaWidth = thumbWidth,
+            MediaHeight = thumbHeight,
+            ThumbnailBase64 = thumbBase64,
+            ThumbnailContentType = thumbBase64 is null ? null : "image/jpeg",
             MediaDownloaded = true,
             IsForwarded = isForwarded,
             ForwardedFrom = isForwarded ? forwardedFrom : null,
@@ -1541,14 +2230,28 @@ public sealed class ChatManager
                     progress?.Report((int)(bytes * 100 / data.Length));
                 }
             });
-            await _apiClient.UploadMediaAsync(
+            var digest = Convert.ToHexString(SHA256.HashData(encryptedMedia.Ciphertext));
+            var chunked = await _apiClient.UploadMediaChunkedAsync(
                 _session.ServerUrl,
                 _session.Token!,
                 mediaId,
                 conversation.UserId,
                 encryptedMedia.Ciphertext,
+                digest,
                 uploadProgress,
                 cancellationToken);
+            if (!chunked)
+            {
+                // Старый сервер без чанков — обычная загрузка целиком.
+                await _apiClient.UploadMediaAsync(
+                    _session.ServerUrl,
+                    _session.Token!,
+                    mediaId,
+                    conversation.UserId,
+                    encryptedMedia.Ciphertext,
+                    uploadProgress,
+                    cancellationToken);
+            }
             await _localStore.DeletePendingUploadAsync(messageId);
         }
         catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
@@ -1587,20 +2290,29 @@ public sealed class ChatManager
             payload,
             conversation.EncryptionPublicKey,
             signingKey);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            messageId,
+            sentAt,
+            payload,
+            conversation.Username,
+            conversation.UserId);
 
-        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope);
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
     }
 
-    private async Task DownloadMediaCoreAsync(string username, string messageId)
+    private async Task DownloadMediaCoreAsync(string username, string messageId, bool force = false)
     {
         var cts = new CancellationTokenSource();
         _mediaDownloadCts[messageId] = cts;
+        MediaTransferVm? transfer = null;
 
         try
         {
             var message = await _localStore.GetMessageAsync(username, messageId);
             if (message is null ||
-                message.MediaDownloaded ||
+                (message.MediaDownloaded && !force) ||
                 string.IsNullOrWhiteSpace(message.MediaId) ||
                 !_session.IsAuthenticated ||
                 !_chatService.IsConnected)
@@ -1608,26 +2320,46 @@ public sealed class ChatManager
                 return;
             }
 
+            CrashLog.Step(
+                $"media:dl start id={messageId} size={message.MediaSize} ct={message.ContentType}");
+
+            transfer = new MediaTransferVm(
+                messageId,
+                username,
+                message.FileName ?? string.Empty,
+                message.MediaSize);
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                ActiveTransfers.Add(transfer);
+                TransfersChanged?.Invoke();
+            });
+
             var progress = new Progress<long>(downloaded =>
+            {
+                MainThread.BeginInvokeOnMainThread(() => transfer.Update(downloaded));
                 MessageMediaProgress?.Invoke(
                     messageId,
                     username,
                     downloaded,
-                    message.MediaSize > 0 ? message.MediaSize : 0));
+                    message.MediaSize > 0 ? message.MediaSize : 0);
+            });
 
-            var ciphertext = await _apiClient.DownloadMediaAsync(
+            byte[]? ciphertext = await _apiClient.DownloadMediaAsync(
                 _session.ServerUrl,
                 _session.Token!,
                 message.MediaId,
                 progress,
                 cts.Token);
+            CrashLog.Step($"media:dl downloaded len={ciphertext?.Length}");
 
-            var plaintext = await Task.Run(() => MediaCrypto.Decrypt(
+            var plaintext = await Task.Run(() => PlatformMediaCrypto.Decrypt(
                 message.MediaId,
-                ciphertext,
+                ciphertext!,
                 message.MediaKey,
                 message.MediaNonce,
                 message.MediaTag));
+            ciphertext = null;
+            CrashLog.Step($"media:dl decrypted len={plaintext.Length}");
 
             if (message.MediaSize > 0 && plaintext.LongLength != message.MediaSize)
             {
@@ -1636,6 +2368,7 @@ public sealed class ChatManager
 
             if (await _localStore.SaveMessageMediaAsync(username, messageId, plaintext))
             {
+                CrashLog.Step("media:dl saved");
                 MessageMediaChanged?.Invoke(messageId, username);
             }
         }
@@ -1654,6 +2387,7 @@ public sealed class ChatManager
         }
         catch (Exception ex)
         {
+            CrashLog.Write(ex);
             if (_chatService.IsConnected)
             {
                 Error?.Invoke(string.Format(
@@ -1663,6 +2397,15 @@ public sealed class ChatManager
         }
         finally
         {
+            if (transfer is not null)
+            {
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    ActiveTransfers.Remove(transfer);
+                    TransfersChanged?.Invoke();
+                });
+            }
+
             _mediaDownloads.TryRemove(messageId, out _);
             _mediaDownloadCts.TryRemove(messageId, out var source);
             source?.Dispose();
@@ -1688,7 +2431,8 @@ public sealed class ChatManager
 
     private async Task SendEnvelopeAndUpdateStatusAsync(
         string messageId,
-        EncryptedEnvelope envelope)
+        EncryptedEnvelope envelope,
+        EncryptedEnvelope? selfCopy = null)
     {
         await SetStatusAsync(new[] { messageId }, "Отправка");
 
@@ -1700,7 +2444,7 @@ public sealed class ChatManager
 
         try
         {
-            var result = await _chatService.SendEnvelopeAsync(envelope);
+            var result = await _chatService.SendEnvelopeAsync(envelope, selfCopy);
             if (result.Accepted)
             {
                 await SetStatusAsync(new[] { messageId }, "Отправлено");
@@ -1747,29 +2491,29 @@ public sealed class ChatManager
         }
     }
 
-    private static string SanitizeFileName(string fileName)
+    private static string SanitizeFileName(string fileName) =>
+        AttachmentSafety.SanitizeFileName(fileName);
+
+    /// <summary>Нормализует подпись к медиа: обрезает пробелы и ограничивает длину.</summary>
+    private static string? NormalizeCaption(string? caption)
     {
-        var name = Path.GetFileName(fileName.Trim());
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrWhiteSpace(caption))
         {
-            name = "file";
+            return null;
         }
 
-        foreach (var invalid in Path.GetInvalidFileNameChars())
-        {
-            name = name.Replace(invalid, '_');
-        }
-
-        return name.Length <= 200 ? name : name[..200];
+        var text = caption.Trim();
+        const int maxLength = 4096;
+        return text.Length <= maxLength ? text : text[..maxLength];
     }
 
     private static string BuildMediaPreview(string kind, string fileName) =>
         kind switch
         {
-            MessageKinds.Image => "📷 Фото",
-            MessageKinds.Voice => "🎤 Голосовое сообщение",
-            MessageKinds.VideoCircle => "📹 Видеокружок",
-            _ => $"📎 {fileName}"
+            MessageKinds.Image => Loc.T("rs_208", "Фото"),
+            MessageKinds.Voice => Loc.T("rs_197", "Голосовое сообщение"),
+            MessageKinds.VideoCircle => Loc.T("rs_209", "Видеокружок"),
+            _ => fileName
         };
 
     public async Task NotifyActivityAsync(string recipientId, string activity, string recipientUsername = "")
@@ -1793,6 +2537,31 @@ public sealed class ChatManager
     {
         _activeChat = null;
         _started = false;
+        try
+        {
+            await _localStore.FlushAsync();
+        }
+        catch
+        {
+            // Ошибка сброса кэша не должна мешать выходу.
+        }
+        try
+        {
+            AppServices.Get<DeviceSyncService>().Stop();
+        }
+        catch
+        {
+            // Сервис синхронизации мог не успеть зарегистрироваться.
+        }
+        try
+        {
+            // При выходе из аккаунта отложенные действия из уведомлений больше не нужны.
+            await MessageNotificationActionService.ClearPendingIfAvailableAsync();
+        }
+        catch
+        {
+            // ignore
+        }
 
         CancellationTokenSource? cts;
         lock (_reconnectSync)
@@ -1806,6 +2575,246 @@ public sealed class ChatManager
         cts?.Dispose();
 
         await _chatService.DisconnectAsync();
+    }
+
+    /// <summary>
+    /// Обрабатывает одно событие журнала синхронизации устройств:
+    /// входящее (чужое сообщение/обновление) или исходящее (self-copy).
+    /// Ошибки отдельного события не прерывают синхронизацию.
+    /// </summary>
+    internal async Task ProcessSyncEventAsync(SyncEventDto evt)
+    {
+        if (evt is null || string.IsNullOrWhiteSpace(evt.Payload))
+        {
+            return;
+        }
+
+        try
+        {
+            if (string.Equals(evt.Kind, SyncEventKinds.Incoming, StringComparison.OrdinalIgnoreCase))
+            {
+                var envelope = ChatJson.Deserialize<EncryptedEnvelope>(evt.Payload);
+                if (envelope is null)
+                {
+                    return;
+                }
+
+                await ProcessEnvelopeAsync(envelope);
+                return;
+            }
+
+            if (string.Equals(evt.Kind, SyncEventKinds.Outgoing, StringComparison.OrdinalIgnoreCase))
+            {
+                await ProcessOutgoingSyncEventAsync(evt);
+            }
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Step($"chat:sync-event {ex.GetType().Name}");
+        }
+    }
+
+    private async Task ProcessOutgoingSyncEventAsync(SyncEventDto evt)
+    {
+        var user = _session.User;
+        var identity = _session.Identity;
+        if (user is null || identity is null || !_session.IsAuthenticated)
+        {
+            return;
+        }
+
+        var selfCopy = ChatJson.Deserialize<EncryptedEnvelope>(evt.Payload);
+        if (selfCopy is null)
+        {
+            return;
+        }
+
+        // Self-copy всегда адресована самому отправителю на всех его устройствах.
+        if (!string.Equals(selfCopy.SenderId, user.Id, StringComparison.Ordinal) ||
+            !string.Equals(selfCopy.RecipientId, user.Id, StringComparison.Ordinal) ||
+            !string.Equals(selfCopy.SenderUsername, user.Username, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(selfCopy.RecipientUsername, user.Username, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        MessagePayload payload;
+        try
+        {
+            payload = MessageCrypto.DecryptPayload(
+                selfCopy,
+                identity.EncryptionPrivateKey,
+                identity.SigningPublicKey);
+        }
+        catch (CryptographicException)
+        {
+            CrashLog.Security("sync", "self_copy_decrypt_failed");
+            return;
+        }
+
+        var peerUsername = (payload.SyncPeerUsername ?? string.Empty).Trim();
+        var peerUserId = (payload.SyncPeerUserId ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(peerUsername) || string.IsNullOrWhiteSpace(peerUserId))
+        {
+            return;
+        }
+
+        if (string.Equals(peerUserId, user.Id, StringComparison.Ordinal) ||
+            string.Equals(peerUsername, user.Username, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(peerUsername, SelfChatUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var kind = payload.Kind switch
+        {
+            MessageKinds.Image => MessageKinds.Image,
+            MessageKinds.File => MessageKinds.File,
+            MessageKinds.Voice => MessageKinds.Voice,
+            MessageKinds.VideoCircle => MessageKinds.VideoCircle,
+            MessageKinds.Sticker => MessageKinds.Sticker,
+            MessageKinds.Poll => MessageKinds.Poll,
+            MessageKinds.PollVote => MessageKinds.PollVote,
+            _ => MessageKinds.Text
+        };
+
+        MediaAttachment? media = null;
+        if (!IsTextLike(kind))
+        {
+            media = payload.Media;
+            if (media is null || !IsValidMedia(media))
+            {
+                CrashLog.Security("sync", "self_copy_media_validation_rejected");
+                return;
+            }
+
+            media.FileName = SanitizeFileName(media.FileName);
+        }
+
+        var conversation = await _localStore.GetConversationAsync(peerUsername);
+        if (conversation is null)
+        {
+            try
+            {
+                var profile = await _apiClient.GetUserAsync(
+                    _session.ServerUrl,
+                    _session.Token!,
+                    peerUsername);
+                if (profile is not null &&
+                    string.Equals(profile.Id, peerUserId, StringComparison.Ordinal))
+                {
+                    conversation = await _localStore.AddOrUpdateContactAsync(profile);
+                    ConversationsChanged?.Invoke();
+                }
+            }
+            catch
+            {
+                // Профиль не получен — создадим минимальную запись ниже.
+            }
+
+            if (conversation is null)
+            {
+                conversation = await _localStore.AddOrUpdateContactAsync(new UserProfileDto
+                {
+                    Id = peerUserId,
+                    Username = peerUsername,
+                    EncryptionPublicKey = string.Empty,
+                    SigningPublicKey = string.Empty,
+                    Fingerprint = string.Empty,
+                    CreatedAt = DateTimeOffset.UtcNow
+                });
+                ConversationsChanged?.Invoke();
+            }
+        }
+
+        var message = new StoredMessage
+        {
+            Id = selfCopy.Id,
+            Text = IsTextLike(kind)
+                ? payload.Text
+                : BuildMediaPreview(kind, media!.FileName),
+            Caption = IsTextLike(kind) ? null : NormalizeCaption(payload.Caption),
+            SentAtUnixMs = selfCopy.SentAtUnixMs,
+            ExpireAtUnixMs = selfCopy.ExpireAtUnixMs ?? 0,
+            IsMine = true,
+            Status = "Отправлено",
+            DeliveryStatus = "Отправлено",
+            Kind = kind,
+            MediaId = media?.Id ?? string.Empty,
+            FileName = media?.FileName ?? string.Empty,
+            ContentType = media?.ContentType ?? string.Empty,
+            MediaSize = media?.Size ?? 0,
+            MediaKey = media?.Key ?? string.Empty,
+            MediaNonce = media?.Nonce ?? string.Empty,
+            MediaTag = media?.Tag ?? string.Empty,
+            MediaWidth = media?.Width ?? 0,
+            MediaHeight = media?.Height ?? 0,
+            MediaDurationMs = media?.DurationMs ?? 0,
+            ThumbnailBase64 = payload.IsOnce ? null : media?.ThumbnailBase64,
+            ThumbnailContentType = payload.IsOnce ? null : media?.ThumbnailContentType,
+            MediaDownloaded = false,
+            SenderUsername = user.Username,
+            SenderAvatarBase64 = _session.AvatarBase64,
+            IsPinned = payload.IsPinned,
+            IsForwarded = payload.IsForwarded,
+            ForwardedFrom = string.IsNullOrWhiteSpace(payload.ForwardedFrom) ? null : payload.ForwardedFrom,
+            ReplyToMessageId = payload.ReplyToMessageId,
+            ReplyToText = payload.ReplyToText,
+            ReplyToFileName = payload.ReplyToFileName,
+            ReplyToSender = string.IsNullOrWhiteSpace(payload.ReplyToMessageId) ? null : payload.ReplyToSender,
+            AlbumId = string.IsNullOrWhiteSpace(payload.AlbumId) ? null : payload.AlbumId,
+            AlbumIndex = payload.AlbumIndex,
+            AlbumCount = payload.AlbumCount,
+            IsOnce = payload.IsOnce,
+            ReactionsJson = payload.Reactions is null or { Count: 0 }
+                ? string.Empty
+                : JsonSerializer.Serialize(payload.Reactions)
+        };
+
+        var existing = await _localStore.GetMessageAsync(conversation.Username, selfCopy.Id);
+        if (existing is not null)
+        {
+            // Сообщение уже есть на этом устройстве — применяем только изменения
+            // состояния/текста, без повторного добавления и уведомления.
+            var stateChanged = await _localStore.UpdateMessageStateAsync(
+                conversation.Username,
+                selfCopy.Id,
+                payload.IsPinned,
+                payload.Reactions);
+            var textChanged = !string.Equals(existing.Text, message.Text, StringComparison.Ordinal);
+            if (textChanged)
+            {
+                await _localStore.ApplyRemoteEditAsync(
+                    conversation.Username,
+                    selfCopy.Id,
+                    message.Text);
+            }
+
+            if (stateChanged || textChanged)
+            {
+                var updated = await _localStore.GetMessageAsync(conversation.Username, selfCopy.Id);
+                if (updated is not null)
+                {
+                    MessageAdded?.Invoke(updated, conversation.Username);
+                    ConversationsChanged?.Invoke();
+                }
+            }
+            return;
+        }
+
+        if (await _localStore.AddMessageAsync(
+                conversation.Username,
+                message,
+                incrementUnread: false))
+        {
+            MessageAdded?.Invoke(message, conversation.Username);
+            ConversationsChanged?.Invoke();
+
+            if (!IsTextLike(kind) && !string.IsNullOrWhiteSpace(message.MediaId))
+            {
+                _ = EnsureMediaAsync(conversation.Username, message.Id);
+            }
+        }
     }
 
     private async Task ProcessEnvelopeAsync(EncryptedEnvelope envelope)
@@ -1885,6 +2894,7 @@ public sealed class ChatManager
                     }
                     catch (CryptographicException)
                     {
+                        CrashLog.Security("e2e", "signature_or_decrypt_failed");
                         Error?.Invoke(
                             "Не удалось проверить подпись входящего сообщения. Сообщение отклонено.");
                         return;
@@ -1908,6 +2918,7 @@ public sealed class ChatManager
 
                     if (!signedByNewKey)
                     {
+                        CrashLog.Security("e2e", "signature_invalid_after_key_change");
                         Error?.Invoke(
                             "Не удалось проверить подпись входящего сообщения. Сообщение отклонено.");
                         return;
@@ -1916,6 +2927,7 @@ public sealed class ChatManager
                     // Ключ действительно сменился. Помечаем и НЕ сохраняем сообщение,
                     // НЕ шлём ACK — конверт останется на сервере до подтверждения.
                     await _localStore.MarkKeysChangedAsync(envelope.SenderUsername);
+                    CrashLog.Security("e2e", "contact_key_changed");
                     Error?.Invoke(
                         "Ключ контакта изменился. Сверьте отпечаток с собеседником, " +
                         "затем подтвердите его в чате. Сообщение пока не показывается.");
@@ -1941,11 +2953,16 @@ public sealed class ChatManager
                 media = payload.Media;
                 if (media is null || !IsValidMedia(media))
                 {
+                    CrashLog.Security("media", "incoming_media_validation_rejected");
                     Error?.Invoke("Получено сообщение с некорректным вложением. Оно отклонено.");
                     return;
                 }
 
                 media.FileName = SanitizeFileName(media.FileName);
+                if (AttachmentSafety.IsDangerous(media.FileName, media.ContentType, out var dangerReason))
+                {
+                    CrashLog.Security("media", $"incoming_dangerous_attachment reason={dangerReason}");
+                }
             }
 
             conversation = fetchedProfile is null
@@ -1962,6 +2979,7 @@ public sealed class ChatManager
                 Text = IsTextLike(kind)
                     ? payload.Text
                     : BuildMediaPreview(kind, media!.FileName),
+                Caption = IsTextLike(kind) ? null : NormalizeCaption(payload.Caption),
                 SentAtUnixMs = envelope.SentAtUnixMs,
                 ExpireAtUnixMs = envelope.ExpireAtUnixMs ?? 0,
                 IsMine = false,
@@ -1974,6 +2992,11 @@ public sealed class ChatManager
                 MediaKey = media?.Key ?? string.Empty,
                 MediaNonce = media?.Nonce ?? string.Empty,
                 MediaTag = media?.Tag ?? string.Empty,
+                MediaWidth = media?.Width ?? 0,
+                MediaHeight = media?.Height ?? 0,
+                MediaDurationMs = media?.DurationMs ?? 0,
+                ThumbnailBase64 = payload.IsOnce ? null : media?.ThumbnailBase64,
+                ThumbnailContentType = payload.IsOnce ? null : media?.ThumbnailContentType,
                 MediaDownloaded = false,
                 SenderUsername = envelope.SenderUsername,
                 SenderAvatarBase64 = fetchedProfile?.AvatarBase64,

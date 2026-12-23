@@ -14,6 +14,8 @@ public partial class ImageViewerPage : ContentPage
 
     private readonly byte[] _bytes;
     private readonly string _fileName;
+    private readonly bool _sensitive;
+    private bool _screenshotProtection;
 
     private double _currentScale = 1;
     private double _startScale = 1;
@@ -23,12 +25,14 @@ public partial class ImageViewerPage : ContentPage
     private double _startOffsetY;
     private bool _closing;
 
-    public ImageViewerPage(byte[] imageBytes, string? fileName)
+    public ImageViewerPage(byte[] imageBytes, string? fileName, bool sensitive = false)
     {
         InitializeComponent();
 
         _bytes = imageBytes;
         _fileName = string.IsNullOrWhiteSpace(fileName) ? "photo.jpg" : fileName;
+        _sensitive = sensitive;
+        SaveButton.IsVisible = !sensitive;
 
         var isAnimatedGif = GifWebView.IsGifData(imageBytes);
         Title = string.IsNullOrWhiteSpace(fileName)
@@ -54,11 +58,31 @@ public partial class ImageViewerPage : ContentPage
         }
         else
         {
-            Image.Source = ImageSource.FromStream(() => new MemoryStream(imageBytes, writable: false));
+            Image.Source = SafeImageSource.FromStream(() => new MemoryStream(imageBytes, writable: false));
         }
     }
 
     public ImageSource? Source => Image.Source;
+
+    protected override void OnAppearing()
+    {
+        base.OnAppearing();
+        if (_sensitive && !_screenshotProtection)
+        {
+            _screenshotProtection = true;
+            ScreenshotProtection.Enable();
+        }
+    }
+
+    protected override void OnDisappearing()
+    {
+        base.OnDisappearing();
+        if (_screenshotProtection)
+        {
+            _screenshotProtection = false;
+            ScreenshotProtection.Disable();
+        }
+    }
 
     private void OnPinchUpdated(object? sender, PinchGestureUpdatedEventArgs e)
     {
@@ -203,6 +227,11 @@ public partial class ImageViewerPage : ContentPage
     /// <summary>Сохранить фото на устройство: в галерею или в папку «Pictures».</summary>
     private async void OnSaveClicked(object? sender, EventArgs e)
     {
+        if (_sensitive)
+        {
+            return;
+        }
+
         var contentType = Path.GetExtension(_fileName).ToLowerInvariant() switch
         {
             ".png" => "image/png",

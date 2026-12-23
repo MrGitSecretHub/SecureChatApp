@@ -21,13 +21,23 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     private double _playbackProgress;
     private double _playbackPositionSeconds;
     private double _playbackDurationSeconds;
+    private bool _showRemainingTime;
+    private string _voiceTranscript = string.Empty;
     private bool _mediaDownloaded;
     private int _transferProgress = 100;
     /// <summary>Прогресс передачи вложения 0..100 (отправка или скачивание).</summary>
     public int TransferProgress
     {
         get => _transferProgress;
-        set { if (Set(ref _transferProgress, value)) OnPropertyChanged(nameof(TransferProgressText)); }
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 100);
+            if (Set(ref _transferProgress, clamped))
+            {
+                OnPropertyChanged(nameof(TransferProgressText));
+                OnPropertyChanged(nameof(IsTransferring));
+            }
+        }
     }
 
     public string TransferProgressText => TransferProgress + "%";
@@ -76,12 +86,29 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public required string SenderId { get; init; }
     public required string Sender { get; set; }
 
+    /// <summary>Внутренний логин автора (не меняется при смене публичного тега).</summary>
+    public string SenderUsername { get; init; } = string.Empty;
+
     /// <summary>
     /// Автор как он показан в ленте: в канале — название канала, а с подписями —
     /// «Канал через @админ». В группах совпадает с Sender.
     /// </summary>
     public string AuthorText { get; set; } = string.Empty;
+
+    /// <summary>Обновляет отображаемое имя и подпись автора без перестройки ленты.</summary>
+    public void SetSenderDisplay(string sender, string authorText)
+    {
+        Sender = sender;
+        AuthorText = authorText;
+        OnPropertyChanged(nameof(Sender));
+        OnPropertyChanged(nameof(AuthorText));
+        OnPropertyChanged(nameof(SenderInitial));
+    }
+
     public bool IsMine { get; init; }
+
+    /// <summary>Один раз анимировать появление пузыря для живого сообщения.</summary>
+    public bool PlayAppearMotion { get; set; }
     public string Kind { get; init; } = "text";
     public SpaceMediaAttachment? Media { get; init; }
     public string? ReplyToMessageId { get; init; }
@@ -332,10 +359,10 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public bool ShowMentionBadge => !IsMine && (MentionedMe || MentionedByAll || RepliedToMe);
 
     public string MentionBadgeText => MentionedMe
-        ? "🔔 Упомянули вас"
+        ? "Упомянули вас"
         : RepliedToMe
-            ? "↩ Ответ вам"
-            : "📢 Упомянули всех";
+            ? "Ответ вам"
+            : "Упомянули всех";
 
     /// <summary>Имена для подсветки: из payload или (для старых сообщений) по текущим участникам.</summary>
     private IReadOnlyCollection<string> RenderMentions()
@@ -458,6 +485,36 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     /// <summary>Анимированный GIF: рисуется через GifWebView, кадры идут сами.</summary>
     public bool IsAnimatedGif { get; private set; }
 
+    /// <summary>Миниатюра и подпись для панели закреплённого сообщения.</summary>
+    public ImageSource? PinnedPreviewSource => ImageSource;
+    public bool HasPinnedPreview => PinnedPreviewSource is not null;
+    public bool HasPinnedIcon => !HasPinnedPreview;
+    public string PinnedIconSource => IsVoice ||
+        (Media?.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) ?? false)
+            ? "icon_mic_light.png"
+            : (Media?.ContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase) ?? false)
+                ? "icon_video_light.png"
+                : IsImage ? "icon_image_light.png" : "icon_file_light.png";
+    public string PinnedPreviewText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Text)) return Text;
+            var media = Media;
+            if (media is null) return string.Empty;
+            if (IsVoice || media.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+                return Loc.T("rs_197", "Голосовое сообщение");
+            if (media.ContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+                return Loc.T("media_type_videos", "Видео");
+            if (media.ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+                return Loc.T("rs_055", "Изображение");
+            return string.IsNullOrWhiteSpace(media.FileName)
+                ? Loc.T("ui_169", "Файл")
+                : media.FileName;
+        }
+    }
+    public string PinnedAuthorText => IsMine ? Loc.T("rs_028", "Вы") : SenderUsername;
+
     /// <summary>Обычная статичная картинка (не GIF).</summary>
     public bool IsStaticImage => IsImage && !IsAnimatedGif;
 
@@ -493,7 +550,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         }
     }
 
-    public string StatsText => ViewCount > 0 ? $"👁 {ViewCount}" : string.Empty;
+    public string StatsText => ViewCount > 0
+        ? Loc.T("stories_views", "Просмотры") + ": " + ViewCount
+        : string.Empty;
     public bool HasStats => ViewCount > 0;
 
     /// <summary>Статус своего сообщения: Отправлено / Доставлено / Прочитано.</summary>
@@ -531,17 +590,51 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         }
     }
 
+    public bool IsCallLog => Kind == SecureChat.Core.Contracts.MessageKinds.Call;
+    public bool ShowMessageRow => !IsCallLog;
+    public string CallIcon { get; private set; } = "📞";
+    public string CallIconSource { get; private set; } = "icon_phone_accent.png";
+    public string CallTitle { get; private set; } = string.Empty;
+    public string CallSubtitle { get; private set; } = string.Empty;
+
+    private void ApplyCallLog(string raw)
+    {
+        CallLogData? data = null;
+        try
+        {
+            data = JsonSerializer.Deserialize<CallLogData>(
+                raw,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (JsonException)
+        {
+            // Повреждённая запись — нейтральная плашка.
+        }
+
+        var display = CallLogText.Describe(data);
+        CallIcon = display.Icon;
+        CallIconSource = data?.Group == true
+            ? "icon_group_accent.png"
+            : data?.Video == true
+                ? "icon_video_accent.png"
+                : "icon_phone_accent.png";
+        CallTitle = display.Title;
+        CallSubtitle = display.Subtitle;
+        OnPropertyChanged(nameof(CallIcon));
+        OnPropertyChanged(nameof(CallIconSource));
+        OnPropertyChanged(nameof(CallTitle));
+        OnPropertyChanged(nameof(CallSubtitle));
+    }
+
+    public void UpdateCallLog(string raw) => ApplyCallLog(raw);
+
     /// <summary>Показывать ли кнопку «Комментарии» — посты каналов (не сами комментарии).</summary>
     public bool ShowComments => _isChannel && !IsComment;
 
     /// <summary>Подпись кнопки: «Ответить» без комментариев, иначе число с русскими формами.</summary>
-    public string CommentsText => CommentsCount switch
-    {
-        0 => "💬 Ответить",
-        1 => "💬 1 комментарий",
-        < 5 => $"💬 {CommentsCount} комментария",
-        _ => $"💬 {CommentsCount} комментариев"
-    };
+    public string CommentsText => CommentsCount <= 0
+        ? Loc.T("rs_185", "Ответить")
+        : Loc.T("ui_056", "Комментарии") + ": " + CommentsCount;
 
     /// <summary>Нажали на упоминание в тексте: (сообщение, логин упомянутого).</summary>
     public event Action<SpaceMessageVm, string>? MentionTapped;
@@ -549,8 +642,8 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     /// <summary>Тап по #хештегу в тексте сообщения.</summary>
     public event Action<SpaceMessageVm, string>? HashtagTapped;
 
-    /// <summary>Голос за вариант опроса: второй аргумент — индекс варианта.</summary>
-    public event Action<SpaceMessageVm, int>? PollVoteRequested;
+    /// <summary>Голос за варианты опроса: второй аргумент — выбранные индексы вариантов.</summary>
+    public event Action<SpaceMessageVm, IReadOnlyList<int>>? PollVoteRequested;
 
     /// <summary>Опрос в сообщении пространства.</summary>
     public PollVm? Poll { get; private set; }
@@ -575,9 +668,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public string SenderInitial => string.IsNullOrEmpty(Sender) ? "?" : Sender[..1].ToUpperInvariant();
     public string FileName => Media?.FileName ?? string.Empty;
     public string FileSizeText => Media is null ? string.Empty : FormatSize(Media.Size);
-    public bool CanEdit => IsMine && Kind == "text";
-    public bool CanDelete => IsMine || CanModerate;
-    public bool CanPin => CanModerate;
+    public bool CanEdit => !IsCallLog && IsMine && Kind == "text";
+    public bool CanDelete => !IsCallLog && (IsMine || CanModerate);
+    public bool CanPin => !IsCallLog && CanModerate;
 
     public bool IsPlaying
     {
@@ -596,7 +689,29 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
 
     public double PlaybackDurationSeconds => _playbackDurationSeconds;
 
-    public string PlaybackTimeText => FormatPlaybackTime(_playbackPositionSeconds);
+    public string PlaybackTimeText => _showRemainingTime && _playbackDurationSeconds > 0
+        ? "-" + FormatPlaybackTime(Math.Max(0, _playbackDurationSeconds - _playbackPositionSeconds))
+        : FormatPlaybackTime(_playbackPositionSeconds);
+
+    public void TogglePlaybackTimeMode()
+    {
+        _showRemainingTime = !_showRemainingTime;
+        OnPropertyChanged(nameof(PlaybackTimeText));
+    }
+
+    public string VoiceTranscript
+    {
+        get => _voiceTranscript;
+        private set => Set(ref _voiceTranscript, value);
+    }
+
+    public bool HasVoiceTranscript => !string.IsNullOrWhiteSpace(_voiceTranscript);
+
+    public void SetVoiceTranscript(string text)
+    {
+        VoiceTranscript = text?.Trim() ?? string.Empty;
+        OnPropertyChanged(nameof(HasVoiceTranscript));
+    }
 
     public string PlaybackDurationText =>
         _playbackDurationSeconds > 0 ? FormatPlaybackTime(_playbackDurationSeconds) : string.Empty;
@@ -604,6 +719,15 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
     public string PlaybackTimerText => _playbackDurationSeconds > 0
         ? $"{PlaybackTimeText} / {PlaybackDurationText}"
         : PlaybackTimeText;
+
+    /// <summary>Текущая скорость воспроизведения: 1× / 1.5× / 2×.</summary>
+    public string PlaybackSpeedText { get; private set; } = VoicePlaybackSpeed.Label;
+
+    public void UpdatePlaybackSpeed()
+    {
+        PlaybackSpeedText = VoicePlaybackSpeed.Label;
+        OnPropertyChanged(nameof(PlaybackSpeedText));
+    }
 
     /// <summary>Обновляет позицию и длительность реального аудиоплеера (в секундах).</summary>
     public void UpdatePlayback(double positionSeconds, double durationSeconds)
@@ -648,7 +772,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
 
     public void SetImageBytes(byte[] bytes)
     {
-        ImageSource = ImageSource.FromStream(() => new MemoryStream(bytes));
+        ImageSource = SafeImageSource.FromStream(() => new MemoryStream(bytes));
         OnPropertyChanged(nameof(IsImageReady));
         OnPropertyChanged(nameof(IsImagePending));
         OnPropertyChanged(nameof(CanRetryImage));
@@ -682,16 +806,36 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         OnPropertyChanged(nameof(HasReactions));
     }
 
-    private static PollData? TryParsePollJson(string? text)
+    /// <summary>Создаёт VM локальной записи о групповом звонке в пространстве.</summary>
+    public static SpaceMessageVm FromCallLog(
+        StoredSpaceCallLog log,
+        string myUserId,
+        string? myUsername = null)
     {
-        if (string.IsNullOrWhiteSpace(text) || text[0] != '{' ||
-            !text.Contains("\"Question\"", StringComparison.Ordinal) ||
-            !text.Contains("\"Options\"", StringComparison.Ordinal))
+        var resources = Application.Current?.Resources;
+        var bubbleStyle = resources?["MessageBubbleThem"] as Style ?? new Style(typeof(Border));
+        var textStyle = resources?["MessageTextThem"] as Style ?? new Style(typeof(Label));
+        var vm = new SpaceMessageVm(isChannel: false)
         {
-            return null;
-        }
-        try { return JsonSerializer.Deserialize<PollData>(text); }
-        catch (JsonException) { return null; }
+            Id = log.Id,
+            SpaceId = log.SpaceId,
+            TopicId = log.TopicId,
+            SenderId = myUserId,
+            Sender = myUsername ?? string.Empty,
+            IsMine = false,
+            Kind = SecureChat.Core.Contracts.MessageKinds.Call,
+            SentAtUnixMs = log.SentAtUnixMs,
+            TimeText = DateTimeOffset.FromUnixTimeMilliseconds(log.SentAtUnixMs)
+                .ToLocalTime()
+                .ToString("HH:mm"),
+            AuthorText = string.Empty,
+            ShowAuthor = false,
+            BubbleStyle = bubbleStyle,
+            TextStyle = textStyle,
+            MetaColor = (Application.Current?.Resources["TextMuted"] as Color) ?? Color.FromArgb("#94A3B8")
+        };
+        vm.ApplyCallLog(log.Text);
+        return vm;
     }
 
     public static SpaceMessageVm From(
@@ -700,7 +844,8 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         string myUserId,
         bool canModerate,
         bool isChannel = false,
-        string? myUsername = null)
+        string? myUsername = null,
+        string? myTag = null)
     {
         var mine = string.Equals(source.SenderId, myUserId, StringComparison.Ordinal);
         var vm = new SpaceMessageVm(isChannel)
@@ -710,6 +855,7 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             TopicId = source.TopicId,
             SenderId = source.SenderId,
             Sender = source.SenderUsername,
+            SenderUsername = source.SenderUsername,
             IsMine = mine,
             Kind = payload.Kind,
             Media = payload.Media,
@@ -729,32 +875,25 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             ShowAuthor = isChannel || !mine,
             BubbleStyle = (Style)Application.Current!.Resources[mine ? "MessageBubbleMe" : "MessageBubbleThem"],
             TextStyle = (Style)Application.Current!.Resources[mine ? "MessageTextMe" : "MessageTextThem"],
-            MetaColor = mine ? Color.FromArgb("#BFDBFE") : Color.FromArgb("#94A3B8")
+            MetaColor = ResolveMetaColor(mine)
         };
 
-        if (payload.Kind == SecureChat.Core.Contracts.MessageKinds.Poll)
+        if (vm.IsVoice && payload.Media is { DurationMs: > 0 } mediaWithDuration)
         {
-            var data = payload.Poll ?? TryParsePoll(payload.Text);
-            if (data is not null && data.Options.Count > 0)
-            {
-                var vmForVote = vm;
-                vm.Poll = new PollVm(data.Id, data.Question, data.Options,
-                    index => vm.PollVoteRequested?.Invoke(vmForVote, index));
-            }
+            vm.UpdatePlayback(0, mediaWithDuration.DurationMs / 1000.0);
+        }
+
+        var pollData = payload.Poll ?? PollLogic.ParsePoll(payload.Text);
+        if (pollData is not null && pollData.Options is { Count: > 0 })
+        {
+            var vmForVote = vm;
+            vm.Poll = new PollVm(pollData,
+                indexes => vmForVote.PollVoteRequested?.Invoke(vmForVote, indexes),
+                source.SenderUsername, canSeeVoters: mine);
         }
 
         vm.SenderNameColor = ResolveSenderNameColor(mine);
         vm._text = payload.Text;
-
-        var pollData = payload.Kind == SecureChat.Core.Contracts.MessageKinds.Poll
-            ? payload.Poll ?? TryParsePollJson(payload.Text)
-            : TryParsePollJson(payload.Text);
-        if (pollData is not null && pollData.Options.Count > 0)
-        {
-            var vmForVote = vm;
-            vm.Poll = new PollVm(pollData.Id, pollData.Question, pollData.Options,
-                index => vm.PollVoteRequested?.Invoke(vmForVote, index));
-        }
         vm._isEdited = source.EditedAtUnixMs > 0;
         vm._isPinned = source.IsPinned;
         vm._canModerate = canModerate;
@@ -764,14 +903,17 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         vm.RebuildLinks();
         vm.SetReactions(source.Reactions, myUserId);
 
-        if (!string.IsNullOrEmpty(myUsername))
+        if (!string.IsNullOrEmpty(myUsername) || !string.IsNullOrEmpty(myTag))
         {
             vm.MentionedMe = vm.Mentions.Any(name =>
-                string.Equals(name, myUsername, StringComparison.OrdinalIgnoreCase));
+                (!string.IsNullOrEmpty(myUsername) &&
+                 string.Equals(name, myUsername, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(myTag) &&
+                 string.Equals(name, myTag, StringComparison.OrdinalIgnoreCase)));
             vm.MentionedByAll = !vm.MentionedMe && vm.Mentions.Contains(
                 SpaceMentions.AllToken, StringComparer.OrdinalIgnoreCase);
-            vm.RepliedToMe = string.Equals(payload.ReplyToSender, myUsername,
-                StringComparison.OrdinalIgnoreCase);
+            vm.RepliedToMe = !string.IsNullOrEmpty(myUsername) &&
+                string.Equals(payload.ReplyToSender, myUsername, StringComparison.OrdinalIgnoreCase);
         }
 
         return vm;
@@ -825,7 +967,36 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
             // Нет стиля — берём нейтральную подложку ниже.
         }
 
-        return mine ? "#2B5278" : "#182533";
+        if (Application.Current?.Resources is { } resources)
+        {
+            if (mine && resources["MessageMe"] is Color me)
+            {
+                return ToHtmlHex(me);
+            }
+
+            if (!mine && resources["MessageThem"] is Color them)
+            {
+                return ToHtmlHex(them);
+            }
+        }
+
+        return mine ? "#2563EB" : "#202B38";
+    }
+
+    /// <summary>Цвет метаданных пузыря берётся из токенов текста пузыря.</summary>
+    private static Color ResolveMetaColor(bool mine)
+    {
+        var resources = Application.Current?.Resources;
+        if (resources is not null)
+        {
+            var key = mine ? "MessageMeText" : "MessageThemText";
+            if (resources[key] is Color color)
+            {
+                return color.WithAlpha(mine ? 0.82f : 0.66f);
+            }
+        }
+
+        return mine ? Colors.White : Colors.LightGray;
     }
 
     private static string ToHtmlHex(Color color) =>
@@ -839,7 +1010,9 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         string myUserId,
         bool canModerate)
     {
-        return From(source, new SpaceMessagePayload { Kind = "text", Text = text }, myUserId, canModerate);
+        var session = AppServices.Get<AppSession>();
+        return SpaceMessageVm.From(source, new SpaceMessagePayload { Kind = "text", Text = text }, myUserId, canModerate,
+            myUsername: session.Username, myTag: session.Tag);
     }
 
     private static string FormatSize(long size) => size switch
@@ -872,11 +1045,5 @@ public sealed class SpaceMessageVm : INotifyPropertyChanged
         field = value;
         OnPropertyChanged(propertyName);
         return true;
-    }
-
-    private static PollData? TryParsePoll(string text)
-    {
-        try { return JsonSerializer.Deserialize<PollData>(text); }
-        catch (JsonException) { return null; }
     }
 }

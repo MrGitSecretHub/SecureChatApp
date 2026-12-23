@@ -24,9 +24,11 @@ namespace SecureChat.App.Pages;
 public partial class SpaceChatPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
+    private readonly CallService _calls = AppServices.Get<CallService>();
+    private readonly CallLogService _callLogs = AppServices.Get<CallLogService>();
     private readonly LocalStore _localStore = AppServices.Get<LocalStore>();
     private readonly ChatService _chatService = AppServices.Get<ChatService>();
-    private readonly Dictionary<string, (PollVoteData Data, string Voter)> _spaceVotes = new();
+    private readonly Dictionary<string, (PollVoteData Data, string Voter, long SentAtUnixMs)> _spaceVotes = new();
     private readonly HashSet<string> _mediaDownloadErrors = new(StringComparer.Ordinal);
     private readonly ChatManager _chat = AppServices.Get<ChatManager>();
     private readonly SecureChat.App.Scheduling.ScheduledPostService _scheduledPosts =
@@ -41,12 +43,13 @@ public partial class SpaceChatPage : ContentPage
     private bool _suppressTopicSelection;
     private bool _skipNextLoad;
     private readonly string _spaceId;
-    private readonly string _spaceName;
+    private string _spaceName;
     private readonly string _spaceType;
     private SpaceDto? _community;
     private bool _signMessages;
     private bool _silentPosting;
     private string? _topicId;
+    private string? _scrollToMessageId;
     private string? _loadedTopicId;
     private string? _topicTitle;
 
@@ -55,6 +58,8 @@ public partial class SpaceChatPage : ContentPage
     private IDispatcherTimer? _spaceRefreshTimer;
     private bool _currentTopicClosed;
     private SpaceMessageVm? _pinnedMessage;
+    private bool _pinnedNavigated;
+    private string _spacePinnedSignature = string.Empty;
     private string? _myUserId;
     private bool _canModerate;
     private bool _isMuted;
@@ -68,10 +73,23 @@ public partial class SpaceChatPage : ContentPage
     // Переход к упоминаниям и ответам: список целевых сообщений лент + курсор.
     private readonly List<SpaceMessageVm> _mentionTargets = new();
     private int _mentionCursor = -1;
+    private int _lastVisibleIndex = -1;
+    private string? _editingMessageId;
+    private int _loadGeneration;
+    private static readonly SemaphoreSlim MediaDownloadLimiter = new(3);
+    private readonly HashSet<string> _downloadingMedia = new(StringComparer.Ordinal);
 
     /// <summary>Очередь отправки медиа в пространстве.</summary>
     private readonly ObservableCollection<PendingMediaItem> _pendingMedia = new();
     public IEnumerable<PendingMediaItem> PendingMedia => _pendingMedia;
+    private readonly ObservableCollection<StagedAttachmentVm> _stagedMedia = new();
+    public IEnumerable<StagedAttachmentVm> StagedMedia => _stagedMedia;
+    private bool _captionAllItems;
+    public bool CaptionAllItems
+    {
+        get => _captionAllItems;
+        set => _captionAllItems = value;
+    }
     private bool _processingMediaQueue;
 
     private CancellationTokenSource? _sendLongPressCts;
@@ -81,10 +99,20 @@ public partial class SpaceChatPage : ContentPage
     public sealed class PendingMediaItem : INotifyPropertyChanged
     {
         public string Id { get; } = Guid.NewGuid().ToString("N");
+        public string SpaceId { get; set; } = string.Empty;
+        public string? TopicId { get; set; }
         public string FileName { get; set; } = string.Empty;
         public string ContentType { get; set; } = string.Empty;
         public byte[] Data { get; set; } = Array.Empty<byte>();
         public string? MessageKind { get; set; }
+        public long DurationMs { get; set; }
+
+        /// <summary>Изображение уже отредактировано — не пережимать перед отправкой.</summary>
+        public bool SkipCompression { get; set; }
+
+        /// <summary>Подпись к медиа-сообщению пространства.</summary>
+        public string? Caption { get; set; }
+
         public SpaceMessageVm? MessageVm { get; set; }
         public CancellationTokenSource Cts { get; } = new();
 
@@ -110,21 +138,33 @@ public partial class SpaceChatPage : ContentPage
             _ => "📄"
         };
 
+        public string KindIconSource => ContentType switch
+        {
+            var c when c.StartsWith("image/", StringComparison.OrdinalIgnoreCase) => "icon_image_light.png",
+            var c when c.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) => "icon_music_light.png",
+            var c when c.StartsWith("video/", StringComparison.OrdinalIgnoreCase) => "icon_video_light.png",
+            _ => "icon_file_light.png"
+        };
+
         public event PropertyChangedEventHandler? PropertyChanged;
         private void Notify([CallerMemberName] string? n = null) =>
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
     }
 
 #if ANDROID || WINDOWS
-    private IVoicePlayer? _voicePlayer;
-    private string? _voicePlayingMessageId;
-    private string? _voiceProgressMessageId;
-    private System.Timers.Timer? _voiceProgressTimer;
+    private readonly VoicePlaybackService _voicePlayback = AppServices.Get<VoicePlaybackService>();
 #endif
 
-    public SpaceChatPage(string spaceId, string name, string type, bool canPost = true)
+    public SpaceChatPage(
+        string spaceId,
+        string name,
+        string type,
+        bool canPost = true,
+        string? topicId = null,
+        string? scrollToMessageId = null)
     {
         InitializeComponent();
+        BindingContext = this;
         SetupSendLongPress();
         LoadingPlaceholder.Content = new ActivityIndicator
         {
@@ -137,6 +177,8 @@ public partial class SpaceChatPage : ContentPage
         _spaceName = name;
         _spaceType = type;
         _canPost = canPost;
+        _topicId = topicId;
+        _scrollToMessageId = scrollToMessageId;
 
         Title = name;
         SpaceTitleLabel.Text = name;
@@ -168,12 +210,19 @@ public partial class SpaceChatPage : ContentPage
             ApplyForumPaneLayout();
         }
         PinnedItemsViewInline.ItemsSource = _pinnedItems;
+        ApplySpacePretty(null);
     }
 
     protected override async void OnAppearing()
     {
         base.OnAppearing();
         _spaces.Subscribe();
+        if (Content is Grid miniHost)
+        {
+            AppServices.Get<VoiceMiniPlayer>().AttachTo(miniHost);
+        }
+        _voicePlayback.StateChanged += OnGlobalVoiceStateChanged;
+        OnGlobalVoiceStateChanged(this, _voicePlayback.State);
         _spaces.SpaceMessageReceived += OnSpaceMessageReceived;
         _spaces.SpaceMessageUpdated += OnSpaceMessageUpdated;
         _spaces.SpaceMessageDeleted += OnSpaceMessageDeleted;
@@ -181,6 +230,8 @@ public partial class SpaceChatPage : ContentPage
         _spaces.SpaceActivityReceived += OnSpaceActivityReceived;
         _spaces.SpaceKeyRotated += OnSpaceKeyRotated;
         _spaces.SpaceMessagesViewed += OnSpaceMessagesViewed;
+        _spaces.SpaceUpdated += OnSpaceUpdated;
+        _callLogs.SpaceCallLogChanged += OnSpaceCallLogChanged;
 
         // TCP-транспорт: события пространств приходят не через SignalR.
         _chatService.Tcp.SpaceEventReceived += OnTcpSpaceEvent;
@@ -190,6 +241,9 @@ public partial class SpaceChatPage : ContentPage
         _scheduledPosts.PostSent += OnScheduledPostSent;
 
         AppServices.Get<AppSession>().AppearanceChanged += OnAppearanceChanged;
+        _chat.ConnectionStateChanged += OnConnectionStateChanged;
+        _chat.ProfileUpdated += OnProfileUpdated;
+        _ = _callLogs.MigrateLegacyGroupLogsAsync();
         RefreshSenderNameColors();
         ApplySpaceWallpaper();
         if (_skipNextLoad)
@@ -239,8 +293,14 @@ public partial class SpaceChatPage : ContentPage
     protected override void OnDisappearing()
     {
         base.OnDisappearing();
+        if (Content is Grid miniHost)
+        {
+            AppServices.Get<VoiceMiniPlayer>().DetachFrom(miniHost);
+        }
+        _voicePlayback.StateChanged -= OnGlobalVoiceStateChanged;
         CancelSendLongPress();
-        StopVoicePlayback();
+        StopKeyRetryTimer();
+        StopSpaceRefreshTimer();
         _spaces.SpaceMessageReceived -= OnSpaceMessageReceived;
         _spaces.SpaceMessageUpdated -= OnSpaceMessageUpdated;
         _spaces.SpaceMessageDeleted -= OnSpaceMessageDeleted;
@@ -248,9 +308,28 @@ public partial class SpaceChatPage : ContentPage
         _spaces.SpaceActivityReceived -= OnSpaceActivityReceived;
         _spaces.SpaceKeyRotated -= OnSpaceKeyRotated;
         _spaces.SpaceMessagesViewed -= OnSpaceMessagesViewed;
+        _spaces.SpaceUpdated -= OnSpaceUpdated;
+        _callLogs.SpaceCallLogChanged -= OnSpaceCallLogChanged;
         _scheduledPosts.PostSent -= OnScheduledPostSent;
         _chatService.Tcp.SpaceEventReceived -= OnTcpSpaceEvent;
         AppServices.Get<AppSession>().AppearanceChanged -= OnAppearanceChanged;
+        _chat.ConnectionStateChanged -= OnConnectionStateChanged;
+        _chat.ProfileUpdated -= OnProfileUpdated;
+    }
+
+    private void OnConnectionStateChanged(bool connected)
+    {
+        if (connected)
+        {
+            MainThread.BeginInvokeOnMainThread(() => OfflineBanner.IsVisible = false);
+            // После обрыва догоняем пропущенные сообщения без ожидания
+            // перезахода в пространство.
+            _ = MergeNewMessagesAsync();
+            if (KeyWaitBanner.IsVisible)
+            {
+                _ = RequestKeyAsync();
+            }
+        }
     }
 
     /// <summary>Тему переименовали, закрыли или переставили — обновляем ленту.</summary>
@@ -283,6 +362,10 @@ public partial class SpaceChatPage : ContentPage
             }
 
             _messages.Add(CreateVm(message, payload));
+            if (payload.Kind == MessageKinds.PollVote)
+            {
+                ApplySpacePollVotes();
+            }
             RefreshDateLabels();
             MessagesView.ScrollTo(_messages[^1], position: ScrollToPosition.End, animate: false);
             HideScrollToBottom();
@@ -360,15 +443,38 @@ public partial class SpaceChatPage : ContentPage
         });
     }
 
-    private async Task ShowHintAsync(string text, bool isError)
+    private int _activityVersion;
+
+    private Task ShowHintAsync(string text, bool isError) =>
+        ShowActivityAsync(
+            text,
+            isError
+                ? (Color?)Application.Current?.Resources["Danger"] ?? Colors.Red
+                : (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue,
+            2600);
+
+    private async Task ShowActivityAsync(string text, Color color, uint duration)
     {
+        var version = ++_activityVersion;
+        ActivityLabel.CancelAnimations();
         ActivityLabel.Text = text;
-        ActivityLabel.TextColor = isError
-            ? (Color?)Application.Current?.Resources["Danger"] ?? Colors.Red
-            : (Color?)Application.Current?.Resources["Accent"] ?? Colors.CornflowerBlue;
+        ActivityLabel.TextColor = color;
         ActivityLabel.IsVisible = true;
         ActivityLabel.Opacity = 1;
-        try { await ActivityLabel.FadeTo(0, 2600); } catch { }
+        try
+        {
+            await ActivityLabel.FadeTo(0, duration);
+        }
+        catch
+        {
+            return;
+        }
+
+        if (version != _activityVersion)
+        {
+            return;
+        }
+
         ActivityLabel.IsVisible = false;
         ActivityLabel.Opacity = 1;
     }
@@ -385,18 +491,12 @@ public partial class SpaceChatPage : ContentPage
             "seen" => "act_seen",
             _ => "rs_006"
         };
-        MainThread.BeginInvokeOnMainThread(async () =>
+        MainThread.BeginInvokeOnMainThread(() =>
         {
-            ActivityLabel.Text = string.Format(Loc.T(key), username);
-            ActivityLabel.IsVisible = true;
-            ActivityLabel.Opacity = 1;
-            try
-            {
-                await ActivityLabel.FadeTo(0, 400);
-            }
-            catch { }
-            ActivityLabel.IsVisible = false;
-            ActivityLabel.Opacity = 1;
+            _ = ShowActivityAsync(
+                string.Format(Loc.T(key), ResolveMemberName(username)),
+                (Color?)Application.Current?.Resources["TextMuted"] ?? Colors.Gray,
+                900);
         });
     }
 
@@ -405,6 +505,7 @@ public partial class SpaceChatPage : ContentPage
 
     private async Task LoadAsync()
     {
+        var generation = ++_loadGeneration;
         try
         {
             // Все независимые запросы (участники, mute, описание, темы, ключ,
@@ -421,8 +522,14 @@ public partial class SpaceChatPage : ContentPage
             // Кэш показываем сразу, но только если сеть ещё не ответила —
             // иначе получаем двойную сборку ленты и лишнюю нагрузку на UI.
             var cachedPrecheck = await cachedTask;
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
+
             if (cachedPrecheck.Count > 0 && !remoteTask.IsCompletedSuccessfully)
             {
+                _spaceVotes.Clear();
                 var cachedFeed = new List<SpaceMessageVm>();
                 var cachedIndex = 0;
                 foreach (var cached in cachedPrecheck.TakeLast(200))
@@ -436,12 +543,16 @@ public partial class SpaceChatPage : ContentPage
                     // показывает «Приложение не отвечает» на длинной ленте.
                     if (++cachedIndex % 40 == 0) await Task.Yield();
                 }
+                await MergeSpaceCallLogsAsync(cachedFeed);
                 if (cachedFeed.Count > 0)
                 {
                     _messages.Clear();
+                    _lastVisibleIndex = -1;
                     foreach (var item in cachedFeed) _messages.Add(item);
                     _loadedTopicId = _topicId;
+                    ApplySpacePollVotes();
                     RefreshDateLabels();
+                    ScrollSpaceToBottomDeferred();
                     LoadingPlaceholder.IsVisible = false;
                     ((ActivityIndicator)LoadingPlaceholder.Content).IsRunning = false;
                 }
@@ -450,6 +561,10 @@ public partial class SpaceChatPage : ContentPage
             var pending = new List<Task> { membersTask, mutedTask, spacesTask, keyTask };
             if (topicsTask is not null) pending.Add(topicsTask);
             await Task.WhenAll(pending);
+            if (generation != _loadGeneration)
+            {
+                return;
+            }
 
             // Ошибка сети при получении сообщений не должна ломать открытие —
             // в этом случае ниже берём расшифрованный локальный кэш.
@@ -459,7 +574,7 @@ public partial class SpaceChatPage : ContentPage
 
             var members = await membersTask;
             _members = members;
-            MessageEntry.SetMembers(members.Select(member => member.Username));
+            MessageEntry.SetMembers(MentionTags());
 
             // Права модератора (закрепление, удаление чужого, удаление тем).
             _canModerate = members.Any(member =>
@@ -468,20 +583,19 @@ public partial class SpaceChatPage : ContentPage
 
             // Состояние локального мута пространства (иконка в шапке).
             _isMuted = await mutedTask;
-            MuteButton.Text = _isMuted ? "🔕" : "🔔";
+            MuteButton.ImageSource = _isMuted ? "icon_mute_light.png" : "icon_bell_light.png";
 
             // @all позволяют только владелец и администраторы.
             MessageEntry.SetShowAll(_canModerate);
 
             // Для подсветки @упоминаний в сообщениях, отправленных до появления
             // этой функции (payload старых версий не несёт список упомянутых).
-            SpaceMessageVm.SetFallbackMembers(
-                _spaceId,
-                members.Select(member => member.Username));
+            SpaceMessageVm.SetFallbackMembers(_spaceId, MentionTokens());
 
             // Режимы канала (подписи «через @админ») берём из описания пространства.
             _community = (await spacesTask).FirstOrDefault(s => s.Id == _spaceId);
             _signMessages = _community?.SignMessages == true;
+            ApplySpacePretty(_community);
 
             // Статус темы форума: закрытая тема не принимает новых сообщений.
             _currentTopicClosed = topicsTask is not null &&
@@ -496,6 +610,7 @@ public partial class SpaceChatPage : ContentPage
                 ReadOnlyBanner.IsVisible = false;
                 KeyWaitBanner.IsVisible = true;
                 SpaceInfoLabel.Text = string.Format(Loc.T("uc_000"), members.Count);
+                StartKeyRetryTimer();
                 return;
             }
 
@@ -512,10 +627,27 @@ KeyWaitBanner.IsVisible = false;
             var fromCache = remote.Count == 0;
             if (!fromCache)
             {
-                // Расшифровываем сообщения параллельно — при сотнях сообщений
-                // последовательный вызов крипто заметно тормозил открытие.
+                var cachedById = new Dictionary<string, (SpaceMessageDto Message, string PayloadJson)>(
+                    cachedPrecheck.Count, StringComparer.Ordinal);
+                foreach (var cached in cachedPrecheck)
+                {
+                    cachedById[cached.Message.Id] = cached;
+                }
+                var cacheComplete = remote.All(message =>
+                    cachedById.TryGetValue(message.Id, out var cached) &&
+                    cached.Message.EditedAtUnixMs == message.EditedAtUnixMs);
+
+                // Расшифровываем только новые/изменённые сообщения: для
+                // остальных берём уже расшифрованный payload из кэша.
                 var decrypted = await Task.WhenAll(remote.Select(async message =>
                 {
+                    if (cachedById.TryGetValue(message.Id, out var cached) &&
+                        cached.Message.EditedAtUnixMs == message.EditedAtUnixMs)
+                    {
+                        try { return SpacePayloadCodec.Decode(cached.PayloadJson); }
+                        catch { /* повреждённый кэш — расшифруем заново */ }
+                    }
+
                     try { return await _spaces.DecryptPayloadAsync(_spaceId, message); }
                     catch { return (SpaceMessagePayload?)null; }
                 }));
@@ -523,7 +655,7 @@ KeyWaitBanner.IsVisible = false;
                 {
                     var payload = decrypted[i];
                     source.Add((remote[i], payload));
-                    if (payload is not null)
+                    if (!cacheComplete && payload is not null)
                         cacheItems.Add((remote[i], SpacePayloadCodec.Encode(payload)));
                 }
                 if (cacheItems.Count > 0)
@@ -564,6 +696,8 @@ KeyWaitBanner.IsVisible = false;
                 if (++feedIndex % 40 == 0) await Task.Yield();
             }
 
+            await MergeSpaceCallLogsAsync(feed);
+
             // Сервер иногда отдаёт пустой список — не стираем показанные сообщения.
             if (source.Count == 0 && _messages.Count > 0 &&
                 string.Equals(_loadedTopicId, _topicId, StringComparison.Ordinal))
@@ -572,15 +706,41 @@ KeyWaitBanner.IsVisible = false;
                 return;
             }
 
+            if (generation != _loadGeneration)
+            {
+                // Пока шла расшифровка, пользователь переключил тему
+                // или начал новую загрузку — не затираем свежую ленту.
+                return;
+            }
+
             _loadedTopicId = _topicId;
             _messages.Clear();
+            _lastVisibleIndex = -1;
             foreach (var item in feed)
             {
                 _messages.Add(item);
             }
+            ScrollSpaceToBottomDeferred();
+            if (!string.IsNullOrWhiteSpace(_scrollToMessageId))
+            {
+                var target = _messages.FirstOrDefault(item => item.Id == _scrollToMessageId);
+                if (target is not null)
+                {
+                    MessagesView.ScrollTo(target, position: ScrollToPosition.Center, animate: false);
+                    foreach (var item in _messages)
+                    {
+                        item.IsSelected = false;
+                    }
+                    target.IsSelected = true;
+                    _scrollToMessageId = null;
+                }
+            }
 
-            foreach (var item in _messages.Where(x =>
-                         x.IsImage && x.Media is not null && !x.MediaDownloaded))
+            // Прогреваем только последние сообщения: остальные подгрузятся
+            // при прокрутке, иначе открытие канала запускало сотни загрузок.
+            foreach (var item in _messages
+                         .Where(x => x.IsImage && x.Media is not null && !x.MediaDownloaded)
+                         .TakeLast(40))
             {
                 _ = AutoDownloadImageAsync(item);
             }
@@ -626,10 +786,9 @@ KeyWaitBanner.IsVisible = false;
                 : string.Format(Loc.T("rs_156"), _topicTitle);
 
             var isSection = _spaceType is SpaceTypes.Forum or SpaceTypes.Community && _topicId is not null;
-            var sectionIcon = _spaceType == SpaceTypes.Community ? "🌐" : "🧵";
             SpaceTitleLabel.Text = isSection ? _topicTitle ?? _spaceName : _spaceName;
             SpaceInfoLabel.Text = isSection
-                ? $"{sectionIcon} {_spaceName} · {string.Format(Loc.T("uc_000"), members.Count)}"
+                ? $"{_spaceName} · {string.Format(Loc.T("uc_000"), members.Count)}"
                 : string.Format(Loc.T("uc_000"), members.Count);
 
             TopicInfoCard.IsVisible = isSection;
@@ -696,27 +855,84 @@ KeyWaitBanner.IsVisible = false;
     {
         OfflineBannerLabel.Text = string.IsNullOrWhiteSpace(message)
             ? ConnectionErrors.OfflineHint
-            : $"⚡ {message}";
+            : message;
         OfflineBanner.IsVisible = true;
+    }
+
+    /// <summary>Публичные теги участников (@username) для меню и разбора упоминаний.</summary>
+    private List<string> MentionTags() => _members
+        .Select(member => string.IsNullOrWhiteSpace(member.Tag) ? member.Username : member.Tag)
+        .Where(tag => !string.IsNullOrWhiteSpace(tag))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    /// <summary>И логины, и теги — чтобы подсвечивать старые и новые упоминания.</summary>
+    private List<string> MentionTokens() => _members
+        .SelectMany(member => new[]
+        {
+            member.Username,
+            string.IsNullOrWhiteSpace(member.Tag) ? member.Username : member.Tag
+        })
+        .Where(name => !string.IsNullOrWhiteSpace(name))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    private SpaceMemberDto? FindMember(string usernameOrTag) => _members.FirstOrDefault(member =>
+        string.Equals(member.Username, usernameOrTag, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(member.Tag, usernameOrTag, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(member.Tag, usernameOrTag.TrimStart('@'), StringComparison.OrdinalIgnoreCase));
+
+    private string ResolveMemberName(string username)
+    {
+        var member = _members.FirstOrDefault(item =>
+            string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+        if (member is null)
+        {
+            return username;
+        }
+
+        if (!string.IsNullOrWhiteSpace(member.DisplayName))
+        {
+            return member.DisplayName;
+        }
+
+        return string.IsNullOrWhiteSpace(member.Tag) ? member.Username : "@" + member.Tag;
+    }
+
+    private string ResolveMemberTag(string username)
+    {
+        var member = _members.FirstOrDefault(item =>
+            string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+        return string.IsNullOrWhiteSpace(member?.Tag) ? username : member!.Tag;
     }
 
     /// <summary>Создаёт VM сообщения и подписывает её на нажатия по @упоминаниям.</summary>
     private SpaceMessageVm CreateVm(SpaceMessageDto message, SpaceMessagePayload payload)
     {
+        var my = AppServices.Get<AppSession>();
         var vm = SpaceMessageVm.From(
             message,
             payload,
             _myUserId ?? string.Empty,
             _canModerate,
             isChannel: _spaceType == SpaceTypes.Channel,
-            myUsername: AppServices.Get<AppSession>().User?.Username);
+            myUsername: my.Username,
+            myTag: my.Tag);
 
-        // Автор ленты канала — сам канал; с подписями — «канал через @админ».
+        var senderName = ResolveMemberName(message.SenderUsername);
+        vm.Sender = senderName;
+        vm.AuthorText = senderName;
+
+        // Автор ленты канала — сам канал; с подписями — «канал через @тег».
         if (_spaceType == SpaceTypes.Channel)
         {
             vm.AuthorText = _signMessages
-                ? string.Format(Loc.T("rs_002"), _spaceName, vm.Sender)
+                ? string.Format(Loc.T("rs_002"), _spaceName, ResolveMemberTag(message.SenderUsername))
                 : _spaceName;
+        }
+        else
+        {
+            vm.AuthorText = senderName;
         }
 
         vm.MentionTapped += OnMessageMentionTapped;
@@ -724,62 +940,252 @@ KeyWaitBanner.IsVisible = false;
         vm.LinkTapped += OnMessageLinkTapped;
         vm.PollVoteRequested += OnSpacePollVoteRequested;
         vm.ViewCount = message.ViewCount;
-        if (payload.Kind == MessageKinds.PollVote && payload.PollVote is not null)
+        if (payload.Kind == MessageKinds.PollVote)
         {
-            _spaceVotes[message.Id] = (payload.PollVote, vm.Sender);
+            var voteData = payload.PollVote ?? PollLogic.ParseVote(payload.Text);
+            if (voteData is not null)
+            {
+                _spaceVotes[message.Id] = (voteData, message.SenderUsername, message.SentAtUnixMs);
+            }
         }
         return vm;
+    }
+
+    /// <summary>Добавляет в ленту локальные записи о звонках этого пространства/темы.</summary>
+    private async Task MergeSpaceCallLogsAsync(List<SpaceMessageVm> feed)
+    {
+        try
+        {
+            var logs = await _localStore.GetSpaceCallLogsAsync(_spaceId, _topicId);
+            if (logs.Count == 0)
+            {
+                return;
+            }
+
+            var ids = new HashSet<string>(feed.Select(item => item.Id), StringComparer.Ordinal);
+            var added = false;
+            var myName = AppServices.Get<AppSession>().User?.Username;
+            foreach (var log in logs)
+            {
+                if (ids.Add(log.Id))
+                {
+                    feed.Add(SpaceMessageVm.FromCallLog(log, _myUserId ?? string.Empty, myName));
+                    added = true;
+                }
+            }
+
+            if (added)
+            {
+                feed.Sort((a, b) => a.SentAtUnixMs.CompareTo(b.SentAtUnixMs));
+            }
+        }
+        catch
+        {
+            // История звонков пространства не должна ломать загрузку ленты.
+        }
+    }
+
+    private void OnSpaceCallLogChanged(string spaceId, StoredSpaceCallLog log)
+    {
+        if (!string.Equals(spaceId, _spaceId, StringComparison.Ordinal) ||
+            !string.Equals(log.TopicId, _topicId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            var existing = _messages.FirstOrDefault(item =>
+                string.Equals(item.Id, log.Id, StringComparison.Ordinal));
+            if (existing is not null)
+            {
+                existing.UpdateCallLog(log.Text);
+                return;
+            }
+
+            var vm = SpaceMessageVm.FromCallLog(
+                log,
+                _myUserId ?? string.Empty,
+                AppServices.Get<AppSession>().User?.Username);
+            var index = _messages.Count;
+            while (index > 0 && _messages[index - 1].SentAtUnixMs > vm.SentAtUnixMs)
+            {
+                index--;
+            }
+
+            _messages.Insert(index, vm);
+            RefreshDateLabels();
+            if (index >= _messages.Count - 1)
+            {
+                ScrollSpaceToBottomDeferred();
+            }
+        });
     }
 
     /// <summary>Тап по ссылке в тексте сообщения пространства.</summary>
     private void OnMessageLinkTapped(SpaceMessageVm message, string url) => _ = OpenSpaceLinkAsync(url);
 
+    private List<SpaceMessageVm> GetSpacePinned() =>
+        _messages.Where(item => item.IsPinned)
+            .OrderByDescending(item => item.SentAtUnixMs)
+            .ToList();
+
     private void UpdatePinnedBanner()
     {
-        _pinnedMessage = _messages.FirstOrDefault(item => item.IsPinned);
+        var pinned = GetSpacePinned();
+        var signature = string.Join("|", pinned.Select(item => item.Id));
+        if (!string.Equals(signature, _spacePinnedSignature, StringComparison.Ordinal))
+        {
+            _spacePinnedSignature = signature;
+            _pinnedMessage = null;
+            _pinnedNavigated = false;
+        }
+
+        if (_pinnedMessage is null)
+        {
+            _pinnedMessage = pinned.FirstOrDefault();
+        }
+        var index = _pinnedMessage is null
+            ? -1
+            : pinned.FindIndex(item => item.Id == _pinnedMessage.Id);
+        if (index < 0)
+        {
+            _pinnedMessage = pinned.FirstOrDefault();
+            index = _pinnedMessage is null ? -1 : 0;
+        }
+        _currentPinnedIndex = index;
+        if (index >= 0)
+        {
+            _pinnedMessage = pinned[index];
+        }
+
         PinnedBanner.IsVisible = _pinnedMessage is not null;
+        SpacePinnedShowAllButton.IsVisible = pinned.Count > 1;
 
         if (_pinnedMessage is null)
         {
             PinnedLabel.Text = string.Empty;
             PinnedAuthorLabel.Text = string.Empty;
+            PinnedCountLabel.Text = string.Empty;
+            PinnedPreviewImage.Source = null;
+            PinnedPreviewImage.IsVisible = false;
+            PinnedPreviewIcon.Source = "icon_pin_light.png";
+            PinnedPreviewIcon.IsVisible = true;
         }
         else
         {
-            PinnedLabel.Text = string.IsNullOrEmpty(_pinnedMessage.ReplyToText)
-                ? _pinnedMessage.Text
-                : $"↪ {_pinnedMessage.ReplyToText}";
-            PinnedAuthorLabel.Text = string.Format(Loc.T("uc_070"), _pinnedMessage.Sender);
+            var text = _pinnedMessage.PinnedPreviewText;
+            PinnedLabel.Text = text.Length > 80 ? text[..80] + "…" : text;
+            PinnedAuthorLabel.Text = _pinnedMessage.PinnedAuthorText;
+            PinnedCountLabel.Text = $"{index + 1} / {pinned.Count}";
+            PinnedPreviewImage.Source = _pinnedMessage.PinnedPreviewSource;
+            PinnedPreviewImage.IsVisible = _pinnedMessage.HasPinnedPreview;
+            PinnedPreviewIcon.Source = _pinnedMessage.PinnedIconSource;
+            PinnedPreviewIcon.IsVisible = !_pinnedMessage.HasPinnedPreview;
         }
 
+        RebuildSpacePinnedSegments(pinned, index);
         RefreshPinnedItems();
+    }
+
+    private void RebuildSpacePinnedSegments(
+        IReadOnlyList<SpaceMessageVm> pinned,
+        int activeIndex)
+    {
+        SpacePinnedBarSegments.Children.Clear();
+        if (pinned.Count == 0)
+        {
+            return;
+        }
+
+        var accent = Application.Current?.Resources["Accent"] as Color
+            ?? Color.FromArgb("#F87171");
+        var shown = Math.Min(pinned.Count, 5);
+        var height = pinned.Count <= 4 ? 8d : 5d;
+        for (var i = 0; i < shown; i++)
+        {
+            var segment = new BoxView
+            {
+                WidthRequest = 3,
+                HeightRequest = height,
+                CornerRadius = 2,
+                Color = i == activeIndex ? accent : accent.WithAlpha(0.35f),
+                BindingContext = i
+            };
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += OnSpacePinnedSegmentTapped;
+            segment.GestureRecognizers.Add(tap);
+            SpacePinnedBarSegments.Children.Add(segment);
+        }
+    }
+
+    private void OnSpacePinnedSegmentTapped(object? sender, TappedEventArgs e)
+    {
+        if ((sender as View)?.BindingContext is not int index)
+        {
+            return;
+        }
+
+        var pinned = GetSpacePinned();
+        if (index < 0 || index >= pinned.Count)
+        {
+            return;
+        }
+
+        _pinnedMessage = pinned[index];
+        _currentPinnedIndex = index;
+        _pinnedNavigated = true;
+        UpdatePinnedBanner();
+        _ = ScrollToPinnedMessageAsync(pinned[index]);
+    }
+
+    private void OnSpacePinnedShowAllClicked(object? sender, EventArgs e)
+    {
+        PinnedSectionInline.IsVisible = !PinnedSectionInline.IsVisible;
+        RefreshPinnedItems();
+    }
+
+    private void OnSpacePinnedItemTapped(object? sender, TappedEventArgs e)
+    {
+        if ((sender as Element)?.BindingContext is not SpaceMessageVm message)
+        {
+            return;
+        }
+
+        var pinned = GetSpacePinned();
+        _pinnedMessage = pinned.FirstOrDefault(item => item.Id == message.Id) ?? message;
+        _currentPinnedIndex = Math.Max(0, pinned.FindIndex(item => item.Id == message.Id));
+        _pinnedNavigated = true;
+        UpdatePinnedBanner();
+        _ = ScrollToPinnedMessageAsync(_pinnedMessage);
     }
 
     private void RefreshPinnedItems()
     {
         _pinnedItems.Clear();
-
-        foreach (var item in _messages.Reverse())
+        var pinned = GetSpacePinned();
+        foreach (var item in pinned)
         {
-            if (item.IsPinned)
-            {
-                _pinnedItems.Add(item);
-            }
+            _pinnedItems.Add(item);
         }
 
-        _currentPinnedIndex = _pinnedItems.Count > 0 ? 0 : -1;
+        if (_pinnedItems.Count == 0)
+        {
+            _currentPinnedIndex = -1;
+        }
+        else
+        {
+            _currentPinnedIndex = Math.Clamp(_currentPinnedIndex, 0, _pinnedItems.Count - 1);
+        }
 
         var count = _pinnedItems.Count;
-        var countText = count switch
+        PinnedCountLabelInline.Text = count > 0
+            ? $"{_currentPinnedIndex + 1} / {count}"
+            : string.Empty;
+        if (count == 0)
         {
-            0 => string.Empty,
-            1 => "1-1",
-            2 => "2-2",
-            3 => "3-3",
-            _ => "4+"
-        };
-        PinnedCountLabelInline.Text = countText;
-        PinnedSectionInline.IsVisible = count > 0;
+            PinnedSectionInline.IsVisible = false;
+        }
     }
 
     /// <summary>Событие пространства, пришедшее по TCP вместо SignalR.</summary>
@@ -867,6 +1273,8 @@ KeyWaitBanner.IsVisible = false;
                 return;
             }
 
+            var wasAtBottom = _lastVisibleIndex < 0 ||
+                              _lastVisibleIndex >= _messages.Count - 1;
             var vm = CreateVm(
                 message,
                 payload ?? new SpaceMessagePayload
@@ -874,7 +1282,20 @@ KeyWaitBanner.IsVisible = false;
                     Kind = "text",
                     Text = Loc.T("rs_216", "🔒 Сообщение не удалось расшифровать")
                 });
+            vm.PlayAppearMotion = wasAtBottom;
             _messages.Add(vm);
+            if (payload?.Kind == MessageKinds.PollVote)
+            {
+                ApplySpacePollVotes();
+            }
+            if (wasAtBottom)
+            {
+                ScrollSpaceToBottomDeferred();
+            }
+            else
+            {
+                ScrollToBottomButton.IsVisible = true;
+            }
             if (_spaceType == SpaceTypes.Forum && _topicId is not null)
                 _ = _localStore.MarkSpaceTopicReadAsync(_spaceId, _topicId, message.SentAtUnixMs);
             RefreshDateLabels();
@@ -906,10 +1327,14 @@ KeyWaitBanner.IsVisible = false;
 
     private async Task AutoDownloadImageAsync(SpaceMessageVm message)
     {
+        if (message.Media is null || message.MediaDownloaded) return;
+        if (!_downloadingMedia.Add(message.Id)) return;
+
+        await MediaDownloadLimiter.WaitAsync();
         try
         {
-            if (message.Media is null || message.MediaDownloaded) return;
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + Path.GetExtension(message.FileName));
+            if (message.MediaDownloaded) return;
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
             byte[] bytes;
             if (File.Exists(path))
             {
@@ -947,6 +1372,11 @@ KeyWaitBanner.IsVisible = false;
                         "OK"));
             }
         }
+        finally
+        {
+            MediaDownloadLimiter.Release();
+            _downloadingMedia.Remove(message.Id);
+        }
     }
 
     private void OnSpaceMessagesViewed(string spaceId, string viewerId, IReadOnlyList<string> ids)
@@ -971,8 +1401,7 @@ KeyWaitBanner.IsVisible = false;
         button.IsEnabled = false;
         try
         {
-            var path = Path.Combine(
-                FileSystem.CacheDirectory, message.Id + Path.GetExtension(message.FileName));
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
             var bytes = await _spaces.DownloadMediaAsync(message.Media);
             await File.WriteAllBytesAsync(path, bytes);
             var thumb = await Task.Run(() => MediaCompression.MakeThumbnail(
@@ -1015,53 +1444,121 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
-        var text = MessageEntry.Text?.Trim();
+        var text = MessageEntry.Text?.Trim() ?? string.Empty;
+
+        // Выбрано вложение: текст в поле ввода становится подписью к нему.
+        if (_stagedMedia.Count > 0 && _editingMessageId is null)
+        {
+            var staged = _stagedMedia.ToList();
+            MessageEntry.Text = string.Empty;
+            ClearStagedMedia();
+            await SendStagedAttachmentsAsync(staged, text);
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(text))
         {
             return;
         }
 
         var replyTarget = _replyingTo;
-        _replyingTo = null;
-        ReplyBar.IsVisible = false;
-
-        MessageEntry.Text = string.Empty;
+        var targetSpaceId = _spaceId;
+        var targetTopicId = _topicId;
 
         try
         {
+            if (_editingMessageId is not null)
+            {
+                var editPayload = new SpaceMessagePayload
+                {
+                    Kind = "text",
+                    Text = text,
+                    Mentions = SpaceMentions.ParseForSend(
+                        text,
+                        MentionTags(),
+                        allowAll: _canModerate)
+                };
+                var edited = await _spaces.EditMessageAsync(
+                    targetSpaceId, _editingMessageId, editPayload);
+                if (edited is null)
+                {
+                    await DisplayAlert(
+                        Loc.T("common_error", "Ошибка"),
+                        Loc.T("space_edit_failed", "Не удалось изменить сообщение."),
+                        "OK");
+                    return;
+                }
+
+                if (!string.Equals(_topicId, targetTopicId, StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                var existing = _messages.FirstOrDefault(item => item.Id == edited.Id);
+                if (existing is not null)
+                {
+                    existing.Text = text;
+                    existing.IsEdited = true;
+                }
+                _editingMessageId = null;
+                ActionBar.IsVisible = false;
+                MessageEntry.Text = string.Empty;
+                return;
+            }
+
             var payload = new SpaceMessagePayload
             {
                 Kind = "text",
                 Text = text,
                 ReplyToMessageId = replyTarget?.Id,
                 ReplyToText = MessagePreview(replyTarget),
-                ReplyToSender = replyTarget?.Sender,
+                ReplyToSender = replyTarget?.SenderUsername,
                 Silent = _silentPosting,
                 Mentions = SpaceMentions.ParseForSend(
                     text,
-                    _members.Select(member => member.Username),
+                    MentionTags(),
                     allowAll: _canModerate)
             };
 
+            var sent = await _spaces.SendPayloadAsync(targetSpaceId, targetTopicId, payload);
+            if (sent is null)
+            {
+                MessageEntry.Text = text;
+                _replyingTo = replyTarget;
+                ReplyBar.IsVisible = replyTarget is not null;
+                await DisplayAlert(
+                    Loc.T("common_error", "Ошибка"),
+                    Loc.T("space_send_not_confirmed", "Сервер не подтвердил отправку."),
+                    "OK");
+                return;
+            }
+
+            if (!string.Equals(_topicId, targetTopicId, StringComparison.Ordinal))
+            {
+                // Пользователь уже переключил тему: не трогаем новое поле ввода.
+                return;
+            }
+
+            MessageEntry.Text = string.Empty;
+            _replyingTo = null;
+            ReplyBar.IsVisible = false;
             _silentPosting = false;
             ResetSilentButton();
 
-            var sent = await _spaces.SendPayloadAsync(_spaceId, _topicId, payload);
-
-            if (sent is not null)
+            var sentVm = _messages.FirstOrDefault(item => item.Id == sent.Id);
+            if (sentVm is null)
             {
-                var sentVm = _messages.FirstOrDefault(item => item.Id == sent.Id);
-                if (sentVm is null)
-                {
-                    sentVm = CreateVm(sent, payload);
-                    _messages.Add(sentVm);
-                }
-                sentVm.DeliveryStatus = "Доставлено";
+                sentVm = CreateVm(sent, payload);
+                _messages.Add(sentVm);
             }
+            sentVm.DeliveryStatus = "Доставлено";
+            ScrollSpaceToBottomDeferred();
         }
         catch (Exception ex)
         {
             MessageEntry.Text = text;
+            _replyingTo = replyTarget;
+            ReplyBar.IsVisible = replyTarget is not null;
             await this.ShowErrorAsync(ex);
         }
     }
@@ -1069,15 +1566,18 @@ KeyWaitBanner.IsVisible = false;
     /// <summary>Нажали @упоминание в тексте сообщения: показываем профиль.</summary>
     private async void OnMessageMentionTapped(SpaceMessageVm message, string username)
     {
-        if (string.Equals(username, AppServices.Get<AppSession>().User?.Username,
-                StringComparison.OrdinalIgnoreCase))
+        var session = AppServices.Get<AppSession>();
+        var member = FindMember(username);
+        var targetUsername = member?.Username ?? username.TrimStart('@');
+        if (string.Equals(targetUsername, session.Username, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(targetUsername, session.Tag, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }
 
         try
         {
-            await Navigation.PushAsync(new UserProfilePage(username));
+            await Navigation.PushAsync(new UserProfilePage(targetUsername));
         }
         catch (Exception ex)
         {
@@ -1164,10 +1664,12 @@ KeyWaitBanner.IsVisible = false;
         }
 
         MentionsButton.IsVisible = _mentionTargets.Count > 0;
-        MentionsButton.Text = _mentionTargets.Count > 0 ? $"🎯 {_mentionTargets.Count}" : "🎯";
+        ToolTipProperties.SetText(
+            MentionsButton,
+            Loc.T("ui_112", "Перейти к упоминаниям и ответам вам"));
     }
 
-    /// <summary>Тап по 🎯 — прокрутка к следующему упоминанию/ответу, по кругу.</summary>
+    /// <summary>Тап по упоминаниям — прокрутка к следующему упоминанию/ответу, по кругу.</summary>
     private void OnMentionsClicked(object sender, EventArgs e)
     {
         if (_mentionTargets.Count == 0)
@@ -1294,6 +1796,113 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
+    private async void OnCallSpaceClicked(object sender, EventArgs e)
+    {
+        if (_community is { CallsEnabled: false })
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("space_calls_disabled", "Звонки в этом пространстве отключены администратором."),
+                Loc.T("common_ok", "ОК"));
+            return;
+        }
+
+        var selfId = AppServices.Get<AppSession>().User?.Id ?? _myUserId ?? string.Empty;
+        var members = _members
+            .Where(member => !string.IsNullOrWhiteSpace(member.UserId) &&
+                             !string.Equals(member.UserId, selfId, StringComparison.Ordinal))
+            .GroupBy(member => member.UserId, StringComparer.Ordinal)
+            .Select(group => group.First())
+            .ToList();
+        if (members.Count == 0)
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("call_no_members", "В пространстве пока нет других участников."),
+                Loc.T("common_ok", "ОК"));
+            return;
+        }
+
+        var audio = Loc.T("call_audio", "Аудиозвонок");
+        var video = Loc.T("call_video", "Видеозвонок");
+        var choice = await DisplayActionSheet(
+            Loc.T("call_group", "Групповой звонок"),
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            audio,
+            video);
+        if (string.IsNullOrWhiteSpace(choice) || choice == Loc.T("common_cancel", "Отмена"))
+        {
+            return;
+        }
+
+        var invitees = members
+            .Take(7)
+            .Select(member => new CallParticipant
+            {
+                UserId = member.UserId,
+                Username = member.Username
+            })
+            .ToList();
+        if (members.Count > 7)
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("call_group_limit", "В групповом звонке может участвовать до 8 человек. Приглашены первые 7 участников."),
+                Loc.T("common_ok", "ОК"));
+        }
+
+        var ok = await _calls.StartGroupCallAsync(_spaceName, invitees, choice == video, _spaceId, _topicId);
+        if (!ok)
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("call_no_connection", "Нет соединения с сервером."),
+                Loc.T("common_ok", "ОК"));
+        }
+    }
+
+    private async void OnMoreSpaceClicked(object? sender, EventArgs e)
+    {
+        var items = new List<(string Label, Action Run)>();
+        if (TopicsButton.IsVisible)
+        {
+            items.Add((Loc.T("ui_162", "Темы форума"), () => OnTopicsClicked(this, EventArgs.Empty)));
+        }
+
+        if (MentionsButton.IsVisible)
+        {
+            items.Add((Loc.T("ui_112", "Упоминания"), () => OnMentionsClicked(this, EventArgs.Empty)));
+        }
+
+        items.Add((Loc.T("ui_064", "Медиа"), () => OnMediaClicked(this, EventArgs.Empty)));
+        items.Add((Loc.T("ui_046", "Уведомления"), () => OnToggleMuteClicked(this, EventArgs.Empty)));
+        items.Add((Loc.T("forum_switch", "Сменить пространство"), () => OnSwitchSpaceClicked(this, EventArgs.Empty)));
+        var labels = items.Select(item => item.Label).ToArray();
+        var choice = await DisplayActionSheet(
+            _spaceName,
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            labels);
+        var selected = items.FirstOrDefault(item =>
+            string.Equals(item.Label, choice, StringComparison.Ordinal));
+        selected.Run?.Invoke();
+    }
+
+    private async void OnBackClicked(object? sender, EventArgs e)
+    {
+        if (Navigation.NavigationStack.Count > 1)
+        {
+            await Navigation.PopAsync();
+            return;
+        }
+
+        if (Shell.Current is not null)
+        {
+            await Shell.Current.GoToAsync("//chats");
+        }
+    }
+
     private async void OnSettingsClicked(object sender, EventArgs e)
     {
         try
@@ -1306,12 +1915,158 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
+    /// <summary>Участник обновил публичный профиль — обновляем имена в ленте и меню упоминаний.</summary>
+    private void OnProfileUpdated(UserProfileDto profile) =>
+        MainThread.BeginInvokeOnMainThread(() => ApplyMemberProfile(profile));
+
+    private void ApplyMemberProfile(UserProfileDto profile)
+    {
+        if (profile is null || string.IsNullOrWhiteSpace(profile.Id))
+        {
+            return;
+        }
+
+        var idx = _members.FindIndex(member =>
+            string.Equals(member.UserId, profile.Id, StringComparison.Ordinal));
+        var username = idx >= 0 ? _members[idx].Username : profile.Username;
+        if (idx >= 0)
+        {
+            var old = _members[idx];
+            _members[idx] = new SpaceMemberDto
+            {
+                UserId = old.UserId,
+                Username = old.Username,
+                Tag = string.IsNullOrWhiteSpace(profile.Tag) ? old.Username : profile.Tag!,
+                DisplayName = profile.Nickname ?? string.Empty,
+                Role = old.Role,
+                CanPost = old.CanPost,
+                OnlineStatus = old.OnlineStatus,
+                SigningPublicKey = old.SigningPublicKey,
+                MutedUntilUnixMs = old.MutedUntilUnixMs
+            };
+            MessageEntry.SetMembers(MentionTags());
+            SpaceMessageVm.SetFallbackMembers(_spaceId, MentionTokens());
+        }
+
+        var display = idx >= 0
+            ? ResolveMemberName(username)
+            : !string.IsNullOrWhiteSpace(profile.Nickname)
+                ? profile.Nickname!
+                : "@" + (string.IsNullOrWhiteSpace(profile.Tag) ? username : profile.Tag!);
+        var tag = idx >= 0
+            ? ResolveMemberTag(username)
+            : string.IsNullOrWhiteSpace(profile.Tag) ? username : profile.Tag!;
+        var author = _spaceType == SpaceTypes.Channel
+            ? _signMessages ? string.Format(Loc.T("rs_002"), _spaceName, tag) : _spaceName
+            : display;
+
+        foreach (var vm in _messages)
+        {
+            if (string.Equals(vm.SenderId, profile.Id, StringComparison.Ordinal) ||
+                string.Equals(vm.SenderUsername, username, StringComparison.OrdinalIgnoreCase))
+            {
+                vm.SetSenderDisplay(display, author);
+            }
+        }
+
+        UpdatePinnedBanner();
+    }
+
+    /// <summary>Настройки пространства изменены (в т.ч. аватар/название/звонки) — обновляем шапку сразу.</summary>
+    private void OnSpaceUpdated(SpaceDto space) =>
+        MainThread.BeginInvokeOnMainThread(() => ApplySpaceUpdate(space));
+
+    private void ApplySpaceUpdate(SpaceDto space)
+    {
+        if (space is null || !string.Equals(space.Id, _spaceId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var old = _community;
+        var hasRole = !string.IsNullOrWhiteSpace(space.MyRole);
+        var merged = new SpaceDto
+        {
+            Id = _spaceId,
+            Name = string.IsNullOrWhiteSpace(space.Name) ? old?.Name ?? _spaceName : space.Name,
+            Type = old?.Type ?? _spaceType,
+            Description = space.Description ?? old?.Description ?? string.Empty,
+            AvatarBase64 = space.AvatarBase64 ?? string.Empty,
+            CallsEnabled = space.CallsEnabled,
+            IsPublic = space.IsPublic,
+            IsHidden = space.IsHidden,
+            OwnerId = old?.OwnerId ?? space.OwnerId,
+            OwnerUsername = old?.OwnerUsername ?? space.OwnerUsername,
+            MyRole = hasRole ? space.MyRole : old?.MyRole ?? string.Empty,
+            CanPost = hasRole ? space.CanPost : old?.CanPost ?? true,
+            MemberCount = space.MemberCount > 0 ? space.MemberCount : old?.MemberCount ?? 0,
+            TopicCount = space.TopicCount > 0 ? space.TopicCount : old?.TopicCount ?? 0,
+            SignMessages = space.SignMessages,
+            LastMessageAtUnixMs = old?.LastMessageAtUnixMs ?? 0,
+            LastMessageText = old?.LastMessageText ?? string.Empty
+        };
+
+        _community = merged;
+        _spaceName = merged.Name;
+        _signMessages = merged.SignMessages;
+
+        var isSection = _spaceType is SpaceTypes.Forum or SpaceTypes.Community && _topicId is not null;
+        Title = merged.Name;
+        SpaceTitleLabel.Text = isSection ? _topicTitle ?? merged.Name : merged.Name;
+        SpaceInfoLabel.Text = isSection
+            ? $"{merged.Name} · {string.Format(Loc.T("uc_000"), merged.MemberCount)}"
+            : string.Format(Loc.T("uc_000"), merged.MemberCount);
+        ApplySpacePretty(merged);
+
+        if (CommunityInfoCard.IsVisible)
+        {
+            CommunityInfoTitle.Text = merged.Name;
+            CommunityInfoMeta.Text = string.Format(
+                Loc.T("community_members_channels", "{0} members · {1} channels"),
+                merged.MemberCount,
+                merged.TopicCount);
+            CommunityInfoDescription.Text = merged.Description;
+            CommunityLeaveButton.IsVisible =
+                merged.MyRole is not null &&
+                merged.MyRole != SpaceRoles.Owner;
+        }
+    }
+
+    /// <summary>Аватар пространства, стандартный значок по типу и доступность звонков.</summary>
+    private void ApplySpacePretty(SpaceDto? space)
+    {
+        var type = space?.Type ?? _spaceType;
+        SpaceTypeImage.Source = SpaceAvatar.IconSourceFor(type);
+        SpaceAvatarGlyph.IsVisible = false;
+        SpaceTypeImage.IsVisible = true;
+        SpaceAvatarImage.Source = null;
+        SpaceAvatarImage.IsVisible = false;
+
+        var avatar = space?.AvatarBase64;
+        if (!string.IsNullOrWhiteSpace(avatar))
+        {
+            try
+            {
+                var bytes = Convert.FromBase64String(avatar);
+                SpaceAvatarImage.Source = SafeImageSource.FromBytes(bytes);
+                SpaceAvatarImage.IsVisible = true;
+                SpaceTypeImage.IsVisible = false;
+            }
+            catch (FormatException)
+            {
+                // Повреждённый base64 — остаётся стандартный значок типа.
+            }
+        }
+
+        CallSpaceButton.IsVisible = space?.CallsEnabled ?? true;
+    }
+
     /// <summary>Локальное отключение звука пространства: звук и уведомления об упоминаниях.</summary>
     private async void OnToggleMuteClicked(object sender, EventArgs e)
     {
         _isMuted = !_isMuted;
         await _chat.SetSpaceMutedAsync(_spaceId, _isMuted);
-        MuteButton.Text = _isMuted ? "🔕" : "🔔";
+        MuteButton.ImageSource = _isMuted ? "icon_mute_light.png" : "icon_bell_light.png";
         ToolTipProperties.SetText(MuteButton, _isMuted
             ? Loc.T("rs_050", "Звук пространства выключен — включить")
             : "Звук и уведомления об упоминаниях в этом пространстве");
@@ -1355,7 +2110,7 @@ KeyWaitBanner.IsVisible = false;
     private void StartSendLongPress()
     {
         _sendLongPressTriggered = false;
-        _ = SendButton.ScaleTo(0.88, 100, Easing.CubicOut);
+        _ = UiMotion.PressAsync(SendButton, 0.9);
         _sendLongPressCts?.Cancel();
         _sendLongPressCts = new CancellationTokenSource();
         var token = _sendLongPressCts.Token;
@@ -1382,7 +2137,7 @@ KeyWaitBanner.IsVisible = false;
     {
         _sendLongPressCts?.Cancel();
         _sendLongPressCts = null;
-        _ = SendButton.ScaleTo(1, 120, Easing.CubicOut);
+        _ = UiMotion.ReleaseAsync(SendButton);
     }
 
     /// <summary>Отложить пост канала: выбрать время публикации.</summary>
@@ -1462,53 +2217,63 @@ KeyWaitBanner.IsVisible = false;
 
     private void OnPinnedBannerTapped(object sender, EventArgs e)
     {
-        if (_pinnedMessage is null)
+        var pinned = GetSpacePinned();
+        if (pinned.Count == 0)
         {
             return;
         }
 
-        MainThread.BeginInvokeOnMainThread(() =>
+        if (!_pinnedNavigated)
         {
-            var target = _messages.FirstOrDefault(item => item.Id == _pinnedMessage!.Id)
-                ?? _pinnedMessage;
+            // Первый тап — к самому свежему закрепу.
+            _currentPinnedIndex = 0;
+            _pinnedMessage = pinned[0];
+            _pinnedNavigated = true;
+        }
+        else if (pinned.Count > 1)
+        {
+            // Каждый следующий — к предыдущему (более старому), затем по кругу.
+            _currentPinnedIndex = (_currentPinnedIndex + 1) % pinned.Count;
+            _pinnedMessage = pinned[_currentPinnedIndex];
+        }
+        else
+        {
+            _currentPinnedIndex = 0;
+            _pinnedMessage = pinned[0];
+        }
 
-            try
-            {
-                MessagesView.ScrollTo(target, position: ScrollToPosition.Center, animate: true);
-                foreach (var item in _messages)
-                {
-                    item.IsSelected = false;
-                }
-
-                target.IsSelected = true;
-            }
-            catch
-            {
-                // Сообщение может быть ещё не отрисовано.
-            }
-        });
+        UpdatePinnedBanner();
+        _ = ScrollToPinnedMessageAsync(_pinnedMessage);
     }
 
     private async void OnPinnedUpClicked(object sender, EventArgs e)
     {
-        if (_pinnedItems.Count == 0)
+        var pinned = GetSpacePinned();
+        if (pinned.Count == 0)
         {
             return;
         }
 
-        _currentPinnedIndex = (_currentPinnedIndex + 1) % _pinnedItems.Count;
-        await ScrollToPinnedMessageAsync(_pinnedItems[_currentPinnedIndex]);
+        _currentPinnedIndex = (_currentPinnedIndex + 1) % pinned.Count;
+        _pinnedMessage = pinned[_currentPinnedIndex];
+        _pinnedNavigated = true;
+        UpdatePinnedBanner();
+        await ScrollToPinnedMessageAsync(_pinnedMessage);
     }
 
     private async void OnPinnedDownClicked(object sender, EventArgs e)
     {
-        if (_pinnedItems.Count == 0)
+        var pinned = GetSpacePinned();
+        if (pinned.Count == 0)
         {
             return;
         }
 
-        _currentPinnedIndex = (_currentPinnedIndex - 1 + _pinnedItems.Count) % _pinnedItems.Count;
-        await ScrollToPinnedMessageAsync(_pinnedItems[_currentPinnedIndex]);
+        _currentPinnedIndex = (_currentPinnedIndex - 1 + pinned.Count) % pinned.Count;
+        _pinnedMessage = pinned[_currentPinnedIndex];
+        _pinnedNavigated = true;
+        UpdatePinnedBanner();
+        await ScrollToPinnedMessageAsync(_pinnedMessage);
     }
 
     private async Task ScrollToPinnedMessageAsync(SpaceMessageVm item)
@@ -1589,6 +2354,8 @@ KeyWaitBanner.IsVisible = false;
             if (messages.Count == 0) return;
 
             var added = false;
+            var wasAtBottom = _lastVisibleIndex < 0 ||
+                              _lastVisibleIndex >= _messages.Count - 1;
             var known = new HashSet<string>(_messages.Select(item => item.Id), StringComparer.Ordinal);
             var fresh = messages.Where(message => !known.Contains(message.Id)).ToList();
             if (fresh.Count == 0) return;
@@ -1615,7 +2382,14 @@ KeyWaitBanner.IsVisible = false;
             if (added)
             {
                 RefreshDateLabels();
-                HideScrollToBottom();
+                if (wasAtBottom)
+                {
+                    ScrollSpaceToBottomDeferred();
+                }
+                else
+                {
+                    ScrollToBottomButton.IsVisible = true;
+                }
             }
         }
         catch
@@ -1624,8 +2398,130 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
+    private void OnSpaceMessageRowLoaded(object? sender, EventArgs e)
+    {
+        if (sender is not VisualElement row ||
+            row.BindingContext is not SpaceMessageVm message ||
+            !message.PlayAppearMotion)
+        {
+            return;
+        }
+
+        message.PlayAppearMotion = false;
+        if (!UiMotion.Enabled)
+        {
+            return;
+        }
+
+        _ = UiMotion.BubbleAppearAsync(row);
+    }
+
+    private void OnSpaceMessageRowUnloaded(object? sender, EventArgs e)
+    {
+        if (sender is not VisualElement row)
+        {
+            return;
+        }
+
+        UiMotion.Cancel(row);
+        row.Opacity = 1;
+        row.Scale = 1;
+        row.TranslationY = 0;
+    }
+
+    private void ScrollSpaceToBottom(bool animate = false)
+    {
+        if (_messages.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            MessagesView.ScrollTo(_messages[^1], position: ScrollToPosition.End, animate: animate);
+            _lastVisibleIndex = _messages.Count - 1;
+        }
+        catch
+        {
+            // Коллекция могла ещё не построить layout.
+        }
+    }
+
+    private void ScrollSpaceToBottomDeferred() =>
+        Dispatcher.DispatchDelayed(TimeSpan.FromMilliseconds(80), () => ScrollSpaceToBottom());
+
+    /// <summary>Нажатие на цитату ответа — перейти к исходному сообщению пространства.</summary>
+    private async void OnReplyQuoteTapped(object sender, TappedEventArgs e)
+    {
+        if (sender is not BindableObject { BindingContext: SpaceMessageVm source })
+        {
+            return;
+        }
+
+        var targetId = source.ReplyToMessageId;
+        if (string.IsNullOrWhiteSpace(targetId))
+        {
+            return;
+        }
+
+        var target = _messages.FirstOrDefault(item => item.Id == targetId);
+        if (target is null)
+        {
+            try
+            {
+                var remote = await _spaces.GetMessagesAsync(_spaceId, _topicId);
+                var dto = remote.FirstOrDefault(item =>
+                    string.Equals(item.Id, targetId, StringComparison.Ordinal));
+                if (dto is not null)
+                {
+                    var payload = await _spaces.DecryptPayloadAsync(_spaceId, dto);
+                    if (payload is not null)
+                    {
+                        target = CreateVm(dto, payload);
+                        var index = 0;
+                        while (index < _messages.Count &&
+                               _messages[index].SentAtUnixMs < target.SentAtUnixMs)
+                        {
+                            index++;
+                        }
+
+                        _messages.Insert(index, target);
+                    }
+                }
+            }
+            catch
+            {
+                // Исходное сообщение могло быть удалено или недоступно в этой теме.
+            }
+        }
+
+        if (target is null)
+        {
+            await DisplayAlert(
+                Loc.T("common_error", "Ошибка"),
+                Loc.T("reply_origin_missing", "Исходное сообщение не найдено."),
+                "OK");
+            return;
+        }
+
+        MessagesView.ScrollTo(target, position: ScrollToPosition.Center, animate: true);
+    }
+
     private void OnMessagesScrolled(object? sender, ItemsViewScrolledEventArgs e)
     {
+        _lastVisibleIndex = e.LastVisibleItemIndex;
+        var count = _messages.Count;
+        var first = Math.Max(0, e.FirstVisibleItemIndex - 2);
+        var last = Math.Min(count - 1, e.LastVisibleItemIndex + 2);
+        for (var i = first; i <= last; i++)
+        {
+            var item = _messages[i];
+            if (item.IsImage && item.Media is not null && !item.MediaDownloaded)
+            {
+                _ = AutoDownloadImageAsync(item);
+            }
+        }
+
         var lastIndex = _messages.Count - 1;
         if (lastIndex < 3)
         {
@@ -1640,7 +2536,7 @@ KeyWaitBanner.IsVisible = false;
     private void OnScrollToBottomClicked(object sender, EventArgs e)
     {
         if (_messages.Count == 0) return;
-        MessagesView.ScrollTo(_messages[^1], position: ScrollToPosition.End, animate: true);
+        ScrollSpaceToBottom(animate: true);
         ScrollToBottomButton.IsVisible = false;
     }
 
@@ -1652,6 +2548,7 @@ KeyWaitBanner.IsVisible = false;
     private void OnCancelActionClicked(object sender, EventArgs e)
     {
         ActionBar.IsVisible = false;
+        _editingMessageId = null;
     }
 
     private void OnBubbleTapped(object sender, EventArgs e)
@@ -1761,54 +2658,74 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
+        var usernames = await ForwardPickerPage.ShowAsync(
+            Navigation,
+            title: Loc.T("dg_047", "Переслать в:"));
+        if (usernames.Count == 0)
+        {
+            return;
+        }
+
         var conversations = (await _chat.GetConversationsAsync())
             .Where(c => !string.IsNullOrWhiteSpace(c.Username))
             .ToList();
-        if (conversations.Count == 0)
-        {
-            await DisplayAlert(Loc.T("dg_047", "Переслать в:"),
-                Loc.T("rs_101", "Нет других чатов для пересылки."), "OK");
-            return;
-        }
 
-        var choice = await DisplayActionSheet(
-            Loc.T("dg_047", "Переслать в:"),
-            Loc.T("common_cancel", "Отмена"),
-            null,
-            conversations.Select(c => c.Username).ToArray());
-        if (string.IsNullOrWhiteSpace(choice) || choice == Loc.T("common_cancel", "Отмена"))
-        {
-            return;
-        }
-
-        var target = conversations.FirstOrDefault(c =>
-            string.Equals(c.Username, choice, StringComparison.OrdinalIgnoreCase));
-        if (target is null) return;
-
+        var origin = !string.IsNullOrWhiteSpace(message.AuthorText)
+            ? message.AuthorText
+            : message.Sender;
+        var text = !string.IsNullOrWhiteSpace(message.Text)
+            ? message.Text
+            : MessagePreview(message);
+        var sentTo = new List<string>();
+        string? error = null;
         try
         {
-            var origin = !string.IsNullOrWhiteSpace(message.AuthorText)
-                ? message.AuthorText
-                : message.Sender;
-            var text = !string.IsNullOrWhiteSpace(message.Text)
-                ? message.Text
-                : MessagePreview(message);
+            foreach (var username in usernames)
+            {
+                var target = conversations.FirstOrDefault(c =>
+                    string.Equals(c.Username, username, StringComparison.OrdinalIgnoreCase));
+                if (target is null)
+                {
+                    continue;
+                }
 
-            await _chat.SendMessageToUserAsync(
-                target.UserId,
-                target.Username,
-                text,
-                target.EncryptionPublicKey,
-                isForwarded: true,
-                forwardedFrom: origin);
-
-            foreach (var m in _messages) m.IsSelected = false;
-            await DisplayAlert(Loc.T("dg_047", "Переслать в:"),
-                string.Format(Loc.T("rs_125"), target.Username), "OK");
+                try
+                {
+                    await _chat.SendMessageToUserAsync(
+                        target.UserId,
+                        target.Username,
+                        text,
+                        target.EncryptionPublicKey,
+                        isForwarded: true,
+                        forwardedFrom: origin);
+                    sentTo.Add(target.DisplayName);
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                }
+            }
         }
         catch (Exception ex)
         {
-            await this.ShowErrorAsync(ex);
+            error = ex.Message;
+        }
+
+        if (sentTo.Count == 0)
+        {
+            if (!string.IsNullOrWhiteSpace(error))
+            {
+                await DisplayAlert(Loc.T("dg_047", "Переслать в:"), error, "OK");
+            }
+            return;
+        }
+
+        foreach (var m in _messages) m.IsSelected = false;
+        await DisplayAlert(Loc.T("dg_047", "Переслать в:"),
+            string.Format(Loc.T("rs_125"), string.Join(", ", sentTo)), "OK");
+        if (!string.IsNullOrWhiteSpace(error))
+        {
+            await DisplayAlert(Loc.T("dg_047", "Переслать в:"), error, "OK");
         }
     }
 
@@ -1818,8 +2735,8 @@ KeyWaitBanner.IsVisible = false;
         if (message is null) return string.Empty;
         if (!string.IsNullOrWhiteSpace(message.Text)) return message.Text;
         if (!string.IsNullOrWhiteSpace(message.FileName)) return message.FileName;
-        if (message.IsImage) return "🖼";
-        if (message.IsVoice) return "🎙";
+        if (message.IsImage) return Loc.T("rs_208", "Фото");
+        if (message.IsVoice) return Loc.T("rs_197", "Голосовое сообщение");
         return string.Empty;
     }
 
@@ -1831,6 +2748,7 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
+        _editingMessageId = message.Id;
         ActionLabel.Text = string.Format(Loc.T("uc_064"), message.Text);
         ActionBar.IsVisible = true;
         MessageEntry.Text = message.Text;
@@ -1890,7 +2808,7 @@ KeyWaitBanner.IsVisible = false;
 
         try
         {
-            var path = Path.Combine(FileSystem.CacheDirectory, message.Id + Path.GetExtension(message.FileName));
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
 
             byte[] bytes;
             if (File.Exists(path))
@@ -1929,9 +2847,14 @@ KeyWaitBanner.IsVisible = false;
                 return;
             }
 
+            if (!await AttachmentSafety.ConfirmOpenAsync(page, message.FileName, message.Media?.ContentType))
+            {
+                return;
+            }
+
             if (message.IsVoice)
             {
-                await PlayVoiceInline(message, bytes);
+                await _voicePlayback.PlayAsync(BuildVoiceQueue(), message.Id);
                 return;
             }
 
@@ -1969,187 +2892,186 @@ KeyWaitBanner.IsVisible = false;
 #endif
     }
 
-    private async Task PlayVoiceInline(SpaceMessageVm message, byte[] bytes)
+    private void OnVoiceProgressTapped(object sender, TappedEventArgs e)
     {
-        StopVoicePlayback();
+        if (sender is View view && e.GetPosition(view) is { } point)
+        {
+            SeekVoice(view, point.X / Math.Max(1, view.Width));
+        }
+    }
 
-        var path = Path.Combine(FileSystem.CacheDirectory, message.Id + ".m4a");
-        await File.WriteAllBytesAsync(path, bytes);
+    private void OnVoiceSeekRequested(object? sender, VoiceSeekEventArgs e) =>
+        SeekVoice(sender as View, e.Ratio);
 
-#if ANDROID || WINDOWS
+    private void SeekVoice(View? view, double ratio)
+    {
+        if (view?.BindingContext is not SpaceMessageVm message ||
+            !string.Equals(_voicePlayback.State.ItemId, message.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _voicePlayback.SeekRatio(ratio);
+        var state = _voicePlayback.State;
+        message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
+    }
+
+    private void OnGlobalVoiceStateChanged(object? sender, VoicePlaybackState state)
+    {
+        if (string.IsNullOrWhiteSpace(state.ItemId))
+        {
+            return;
+        }
+
+        var message = _messages.FirstOrDefault(item => item.Id == state.ItemId);
+        if (message is null)
+        {
+            return;
+        }
+
+        message.IsPlaying = state.IsPlaying;
+        message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
+    }
+
+    private List<VoicePlaybackItem> BuildVoiceQueue()
+    {
+        var queue = new List<VoicePlaybackItem>();
+        foreach (var message in _messages.Where(item => item.IsVoice).ToList())
+        {
+            var current = message;
+            queue.Add(new VoicePlaybackItem(
+                current.Id,
+                _spaceName,
+                current.PinnedPreviewText,
+                async () =>
+                {
+                    var path = SafeMediaPath.ForMessageWithExtension(current.Id, ".m4a");
+                    if (File.Exists(path))
+                    {
+                        return path;
+                    }
+
+                    if (current.Media is null)
+                    {
+                        await DisplayAlert(
+                            Loc.T("common_error", "Ошибка"),
+                            Loc.T("uc_003", "Аудиофайл голосового сообщения не найден."),
+                            Loc.T("common_ok", "OK"));
+                        return null;
+                    }
+
+                    var bytes = await _spaces.DownloadMediaAsync(current.Media);
+                    await File.WriteAllBytesAsync(path, bytes);
+                    return path;
+                }));
+        }
+        return queue;
+    }
+
+    private async void OnTranscribeVoiceClicked(object? sender, EventArgs e)
+    {
+        if ((sender as Element)?.BindingContext is not SpaceMessageVm message ||
+            message.Media is null)
+        {
+            return;
+        }
+
         try
         {
-            var player = CreateVoicePlayer()
-                ?? throw new InvalidOperationException(Loc.T("rs_023", "Воспроизведение не поддерживается на этой платформе."));
+            var path = SafeMediaPath.ForMessageWithExtension(message.Id, ".m4a");
+            byte[] bytes;
+            if (File.Exists(path))
+            {
+                bytes = await File.ReadAllBytesAsync(path);
+            }
+            else
+            {
+                bytes = await _spaces.DownloadMediaAsync(message.Media);
+            }
 
-            await player.OpenAsync(path);
-            message.UpdatePlayback(0, player.DurationSeconds);
+            var result = await AppServices.Get<IVoiceTranscriber>().TranscribeAsync(bytes);
+            if (!result.Success)
+            {
+                await DisplayAlert(
+                    Loc.T("common_error", "Ошибка"),
+                    string.Format(
+                        Loc.T("voice_transcribe_error", "Расшифровка недоступна: {0}"),
+                        result.Error ?? Loc.T("common_error", "Ошибка")),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
 
-            player.Completed += (_, _) =>
-                MainThread.BeginInvokeOnMainThread(StopVoicePlayback);
+            if (string.IsNullOrWhiteSpace(result.Text))
+            {
+                await DisplayAlert(
+                    Loc.T("common_error", "Ошибка"),
+                    Loc.T("voice_transcript_empty", "Речь не распознана"),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
 
-            _voicePlayer = player;
-            _voicePlayingMessageId = message.Id;
-            _voiceProgressMessageId = message.Id;
-            message.IsPlaying = true;
-            player.Play();
-            StartVoiceProgressTimer(message);
+            message.SetVoiceTranscript(result.Text);
         }
         catch (Exception ex)
         {
-            await DisplayAlert(Loc.T("common_error", "Ошибка"), string.Format(Loc.T("uc_023"), ex.Message), "OK");
+            await DisplayAlert(
+                Loc.T("common_error", "Ошибка"),
+                string.Format(
+                    Loc.T("voice_transcribe_error", "Расшифровка недоступна: {0}"),
+                    ex.Message),
+                Loc.T("common_ok", "OK"));
         }
-#else
-        await Task.CompletedTask;
-        await DisplayAlert(Loc.T("common_error", "Ошибка"), Loc.T("uc_009", "Воспроизведение голосовых на этой платформе недоступно."), "OK");
-#endif
     }
 
-#if ANDROID || WINDOWS
-    private void StartVoiceProgressTimer(SpaceMessageVm message)
+    private void OnVoiceTimeTapped(object? sender, TappedEventArgs e)
     {
-        _voiceProgressTimer?.Stop();
-        _voiceProgressTimer = new System.Timers.Timer(250);
-        _voiceProgressTimer.Elapsed += (_, _) =>
-        {
-            MainThread.BeginInvokeOnMainThread(() =>
-            {
-                var player = _voicePlayer;
-                if (player is null || _voicePlayingMessageId != message.Id)
-                {
-                    return;
-                }
-
-                try
-                {
-                    var duration = player.DurationSeconds;
-                    if (duration > 0)
-                    {
-                        message.UpdatePlayback(player.PositionSeconds, duration);
-                    }
-                }
-                catch
-                {
-                    // Плеер мог быть освобождён между тиками таймера.
-                }
-            });
-        };
-        _voiceProgressTimer.Start();
-    }
-#endif
-
-    private void OnVoiceProgressTapped(object sender, TappedEventArgs e)
-    {
-#if ANDROID || WINDOWS
-        if (sender is not View view ||
-            view.BindingContext is not SpaceMessageVm message ||
-            _voicePlayer is null ||
-            _voicePlayingMessageId != message.Id)
-        {
-            return;
-        }
-
-        var duration = _voicePlayer.DurationSeconds;
-        if (duration <= 0 || view.Width <= 0)
-        {
-            return;
-        }
-
-        var point = e.GetPosition(view);
-        if (point is null)
-        {
-            return;
-        }
-
-        var ratio = Math.Clamp(point.Value.X / view.Width, 0, 1);
-        var position = ratio * duration;
-        _voicePlayer.SeekSeconds(position);
-        message.UpdatePlayback(position, duration);
-#endif
+        ((sender as Element)?.BindingContext as SpaceMessageVm)?.TogglePlaybackTimeMode();
     }
 
-    private void StopVoicePlayback()
+    private void OnVoiceSpeedClicked(object? sender, EventArgs e)
     {
-#if ANDROID || WINDOWS
-        if (_voicePlayer != null)
-        {
-            try
-            {
-                _voicePlayer.Release();
-            }
-            catch
-            {
-                // Игнорируем
-            }
-            _voicePlayer = null;
-        }
-        _voicePlayingMessageId = null;
-
-        if (_voiceProgressMessageId != null)
-        {
-            var msg = _messages.FirstOrDefault(m => m.Id == _voiceProgressMessageId);
-            msg?.ResetPlayback();
-            _voiceProgressMessageId = null;
-        }
-
-        _voiceProgressTimer?.Stop();
-        _voiceProgressTimer = null;
-#endif
+        var message = (sender as Element)?.BindingContext as SpaceMessageVm;
+        _ = VoicePlaybackSpeed.Next();
+        _voicePlayback.ApplySpeed();
+        message?.UpdatePlaybackSpeed();
     }
 
     private async void OnPlayVoiceClicked(object sender, EventArgs e)
     {
-#if ANDROID || WINDOWS
         if (sender is not Button { CommandParameter: SpaceMessageVm message })
         {
             return;
         }
 
-        // Нажатие на то же сообщение — пауза или продолжение воспроизведения.
-        if (_voicePlayingMessageId == message.Id && _voicePlayer != null)
+        await _voicePlayback.PlayAsync(BuildVoiceQueue(), message.Id);
+    }
+
+    private void OnMessageTextChanged(object? sender, TextChangedEventArgs e)
+    {
+        var hasText = !string.IsNullOrWhiteSpace(e.NewTextValue);
+        SendButton.IsVisible = hasText;
+        MicButton.IsVisible = !hasText;
+    }
+
+    private async void OnMicButtonClicked(object? sender, EventArgs e)
+    {
+        var voice = await RecordVoiceMessageAsync(this);
+        if (voice is null)
         {
-            if (_voicePlayer.IsPlaying)
-            {
-                _voicePlayer.Pause();
-                message.IsPlaying = false;
-                _voiceProgressTimer?.Stop();
-            }
-            else
-            {
-                _voicePlayer.Play();
-                message.IsPlaying = true;
-                StartVoiceProgressTimer(message);
-            }
             return;
         }
 
-        StopVoicePlayback();
-
-        var path = Path.Combine(FileSystem.CacheDirectory, message.Id + ".m4a");
-        try
+        EnqueueMediaItem(
+            "voice.m4a",
+            voice.Value.ContentType,
+            voice.Value.Data,
+            MessageKinds.Voice,
+            durationMs: voice.Value.DurationMs);
+        if (_pendingMedia.Count > 0)
         {
-            if (!File.Exists(path))
-            {
-                if (message.Media is null)
-                {
-                    await DisplayAlert(Loc.T("common_error", "Ошибка"), Loc.T("uc_003", "Аудиофайл голосового сообщения не найден."), "OK");
-                    return;
-                }
-
-                var bytes = await _spaces.DownloadMediaAsync(message.Media);
-                await File.WriteAllBytesAsync(path, bytes);
-            }
-
-            await PlayVoiceInline(message, await File.ReadAllBytesAsync(path));
+            SendQueuePanel.IsVisible = true;
+            _ = ProcessMediaQueueAsync();
         }
-        catch (Exception ex)
-        {
-            await DisplayAlert(Loc.T("common_error", "Ошибка"), string.Format(Loc.T("uc_023"), ex.Message), "OK");
-        }
-#else
-        await Task.CompletedTask;
-        await DisplayAlert(Loc.T("common_error", "Ошибка"), Loc.T("uc_009", "Воспроизведение голосовых на этой платформе недоступно."), "OK");
-#endif
     }
 
     /// <summary>Кнопка 😊 — показать или скрыть панель Эмодзи/Стикеры/GIF.</summary>
@@ -2343,9 +3265,9 @@ KeyWaitBanner.IsVisible = false;
                 Text = glyph,
                 ReplyToMessageId = _replyingTo?.Id,
                 ReplyToText = MessagePreview(_replyingTo),
-                ReplyToSender = _replyingTo?.Sender,
+                ReplyToSender = _replyingTo?.SenderUsername,
                 Silent = _silentPosting,
-                Mentions = SpaceMentions.Parse(glyph, _members.Select(member => member.Username))
+                Mentions = SpaceMentions.Parse(glyph, MentionTags())
             };
 
             _silentPosting = false;
@@ -2357,6 +3279,17 @@ KeyWaitBanner.IsVisible = false;
         {
             await DisplayAlert(Loc.T("common_error", "Ошибка"), string.Format(Loc.T("uc_037"), ex.Message), "OK");
         }
+    }
+
+    /// <summary>GIF-стикер GIPHY — ставим в очередь как медиа-вложение.</summary>
+    private void OnStickerMediaPicked(StickerPickerView.StickerMedia media)
+    {
+        if (media.Bytes.Length == 0) return;
+        EmojiPicker.IsVisible = false;
+        StickerPicker.IsVisible = false;
+        GifPicker.IsVisible = false;
+
+        EnqueueMediaItem(media.FileName, media.ContentType, media.Bytes, MessageKinds.Sticker);
     }
 
     /// <summary>GIF из панели — отправляем как медиа-вложение.</summary>
@@ -2380,9 +3313,9 @@ KeyWaitBanner.IsVisible = false;
     {
         if (AttachMenuPanel.IsVisible)
         {
-            await AttachMenuPanel.ScaleTo(0.85, 100, Easing.CubicIn);
+            await UiMotion.FadeOutAsync(AttachMenuPanel);
             AttachMenuPanel.IsVisible = false;
-            AttachMenuPanel.Scale = 1;
+            AttachMenuPanel.Opacity = 1;
             return;
         }
 
@@ -2391,9 +3324,8 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
-        AttachMenuPanel.Scale = 0.85;
         AttachMenuPanel.IsVisible = true;
-        await AttachMenuPanel.ScaleTo(1, 160, Easing.CubicOut);
+        await UiMotion.PopInAsync(AttachMenuPanel);
     }
 
     /// <summary>Выбор пункта меню скрепки: фото/видео, файл, музыка, голосовое, кружок.</summary>
@@ -2420,28 +3352,33 @@ KeyWaitBanner.IsVisible = false;
                     var mediaFiles = await FilePicker.Default.PickMultipleAsync(
                         new PickOptions { PickerTitle = Loc.T("rs_036", "Выберите фото или видео") });
                     if (mediaFiles is null || !mediaFiles.Any()) return;
-                    await SendAttachmentsAsync(mediaFiles, isPhoto: true);
+                    await StageAttachmentsAsync(mediaFiles, isPhoto: true);
                     break;
 
                 case "file":
                     var files = await FilePicker.Default.PickMultipleAsync(
                         new PickOptions { PickerTitle = Loc.T("rs_035", "Выберите файлы") });
                     if (files is null || !files.Any()) return;
-                    await SendAttachmentsAsync(files, isPhoto: false);
+                    await StageAttachmentsAsync(files, isPhoto: false);
                     break;
 
                 case "music":
                     var audioFiles = await FilePicker.Default.PickMultipleAsync(
                         new PickOptions { PickerTitle = Loc.T("rs_029", "Выберите музыку") });
                     if (audioFiles is null || !audioFiles.Any()) return;
-                    await SendAttachmentsAsync(audioFiles, isPhoto: false);
+                    await StageAttachmentsAsync(audioFiles, isPhoto: false);
                     break;
 
                 case "voice":
                 SendActivity("recording_voice");
                     var voice = await RecordVoiceMessageAsync(this);
                     if (voice is null) return;
-                    EnqueueMediaItem("voice.m4a", voice.Value.ContentType, voice.Value.Data, MessageKinds.Voice);
+                    EnqueueMediaItem(
+                        "voice.m4a",
+                        voice.Value.ContentType,
+                        voice.Value.Data,
+                        MessageKinds.Voice,
+                        durationMs: voice.Value.DurationMs);
                     break;
 
                 case "circle":
@@ -2464,18 +3401,26 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
-    private void EnqueueMediaItem(string fileName, string contentType, byte[] data, string? kind)
+    private void EnqueueMediaItem(
+        string fileName,
+        string contentType,
+        byte[] data,
+        string? kind,
+        string? caption = null,
+        long durationMs = 0,
+        bool skipCompression = false)
     {
-        var prepared = kind is null
-            ? MediaCompression.CompressImage(data, contentType)
-            : (Data: data, ContentType: contentType);
-
         _pendingMedia.Add(new PendingMediaItem
         {
+            SpaceId = _spaceId,
+            TopicId = _topicId,
             FileName = fileName,
-            Data = prepared.Data,
-            ContentType = prepared.ContentType,
-            MessageKind = kind
+            Data = data,
+            ContentType = contentType,
+            MessageKind = kind,
+            DurationMs = durationMs,
+            SkipCompression = skipCompression,
+            Caption = caption
         });
     }
 
@@ -2513,16 +3458,33 @@ KeyWaitBanner.IsVisible = false;
 
                 try
                 {
+                    if (!item.SkipCompression && item.MessageKind is null)
+                    {
+                        var rawData = item.Data;
+                        var rawContentType = item.ContentType;
+                        var prepared = await Task.Run(
+                            () => MediaCompression.CompressImage(rawData, rawContentType));
+                        item.Data = prepared.Data;
+                        item.ContentType = prepared.ContentType;
+                    }
+
                     var sent = await _spaces.SendMediaAsync(
-                        _spaceId,
-                        _topicId,
+                        item.SpaceId,
+                        item.TopicId,
                         item.FileName,
                         item.ContentType,
                         item.Data,
-                        string.Empty,
+                        item.Caption ?? string.Empty,
                         messageKind: item.MessageKind,
                         progress: progress,
-                        cancellationToken: item.Cts.Token);
+                        cancellationToken: item.Cts.Token,
+                        durationMs: item.DurationMs);
+                    if (sent is null)
+                    {
+                        throw new InvalidOperationException(Loc.T(
+                            "space_send_not_confirmed",
+                            "Сервер не подтвердил отправку вложения."));
+                    }
 
                     item.Progress = 100;
                     item.Status = Loc.T("set_036", "Готово");
@@ -2539,7 +3501,8 @@ KeyWaitBanner.IsVisible = false;
 
                             // Если событие SignalR/TCP не дошло, добавляем отправленное
                             // вложение в текущую ленту сами.
-                            if (string.Equals(sent.TopicId, _topicId, StringComparison.Ordinal))
+                            if (string.Equals(sent.TopicId, item.TopicId, StringComparison.Ordinal) &&
+                                string.Equals(item.TopicId, _topicId, StringComparison.Ordinal))
                             {
                                 var sentPayload = await _spaces.DecryptPayloadAsync(_spaceId, sent);
                                 if (sentPayload is not null)
@@ -2547,6 +3510,7 @@ KeyWaitBanner.IsVisible = false;
                                     _messages.Add(CreateVm(sent, sentPayload));
                                     RefreshDateLabels();
                                     RefreshMentionJump();
+                                    ScrollSpaceToBottomDeferred();
                                 }
                             }
                         });
@@ -2591,9 +3555,9 @@ KeyWaitBanner.IsVisible = false;
     /// Читает выбранные файлы и ставит их в очередь отправки: фото
     /// пережимаются, слишком большие пропускаются с сообщением.
     /// </summary>
-    private async Task SendAttachmentsAsync(IEnumerable<FileResult> picked, bool isPhoto)
+    private async Task StageAttachmentsAsync(IEnumerable<FileResult> picked, bool isPhoto)
     {
-        var items = new List<(string FileName, byte[] Data, string ContentType, string? Kind)>();
+        var added = 0;
         foreach (var file in picked)
         {
             var data = await ReadAttachmentAsync(file);
@@ -2616,24 +3580,152 @@ KeyWaitBanner.IsVisible = false;
                 kind = MessageKinds.File;
             }
 
-            items.Add((file.FileName, data, contentType, kind));
+            var entry = new StagedAttachmentVm
+            {
+                FileName = file.FileName,
+                ContentType = contentType,
+                Data = data,
+                MessageKind = kind
+            };
+            _stagedMedia.Add(entry);
+            _ = entry.PreparePreviewAsync();
+            added++;
         }
 
-        if (items.Count == 0)
+        if (added > 0)
+        {
+            UpdateStagedMediaUi();
+            MessageEntry.FocusInput();
+        }
+    }
+
+    private void UpdateStagedMediaUi()
+    {
+        StagedMediaPanel.IsVisible = _stagedMedia.Count > 0;
+    }
+
+    private void ClearStagedMedia()
+    {
+        _stagedMedia.Clear();
+        UpdateStagedMediaUi();
+    }
+
+    private void OnRemoveStagedMediaClicked(object? sender, EventArgs e)
+    {
+        if (sender is Button { CommandParameter: string id })
+        {
+            var item = _stagedMedia.FirstOrDefault(entry => entry.Id == id);
+            if (item is not null)
+            {
+                _stagedMedia.Remove(item);
+                UpdateStagedMediaUi();
+            }
+        }
+    }
+
+    private async void OnEditStagedMediaClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string id } || _sendingAttachment)
         {
             return;
         }
 
-        foreach (var (fileName, data, contentType, kind) in items)
+        var item = _stagedMedia.FirstOrDefault(entry => entry.Id == id);
+        if (item is null || !item.CanEditImage)
         {
-            EnqueueMediaItem(fileName, contentType, data, kind);
+            return;
         }
 
-        SendQueuePanel.IsVisible = true;
-        _ = ProcessMediaQueueAsync();
+        INavigation? navigation;
+        try
+        {
+            navigation = Navigation;
+        }
+        catch
+        {
+            navigation = null;
+        }
+
+        if (navigation is null)
+        {
+            await ShowHintAsync(
+                Loc.T("image_editor_unavailable", "Редактор фото недоступен на этом устройстве."),
+                isError: true);
+            return;
+        }
+
+        ImageEditResult? result;
+        try
+        {
+            result = await ImageEditorPage.ShowAsync(navigation, item.Data, item.FileName, item.ContentType);
+        }
+        catch
+        {
+            await ShowHintAsync(
+                Loc.T("image_editor_unavailable", "Редактор фото недоступен на этом устройстве."),
+                isError: true);
+            return;
+        }
+
+        if (result is null || result.Data.Length == 0)
+        {
+            return;
+        }
+
+        var index = _stagedMedia.IndexOf(item);
+        if (index < 0)
+        {
+            return;
+        }
+
+        var replacement = new StagedAttachmentVm
+        {
+            Id = item.Id,
+            FileName = result.FileName,
+            ContentType = result.ContentType,
+            Data = result.Data,
+            MessageKind = item.MessageKind,
+            SkipCompression = true
+        };
+        _stagedMedia[index] = replacement;
+        _ = replacement.PreparePreviewAsync();
+        UpdateStagedMediaUi();
+        MessageEntry.FocusInput();
     }
 
-    private async Task<(byte[] Data, string ContentType)?> RecordVoiceMessageAsync(Page page)
+    private async Task SendStagedAttachmentsAsync(
+        IReadOnlyList<StagedAttachmentVm> staged,
+        string caption)
+    {
+        if (staged.Count == 0)
+        {
+            return;
+        }
+
+        var normalizedCaption = string.IsNullOrWhiteSpace(caption) ? null : caption.Trim();
+        var index = 0;
+        foreach (var item in staged)
+        {
+            EnqueueMediaItem(
+                item.FileName,
+                item.ContentType,
+                item.Data,
+                item.MessageKind,
+                index == 0 || CaptionAllItems ? normalizedCaption : null,
+                skipCompression: item.SkipCompression);
+            index++;
+        }
+
+        if (_pendingMedia.Count > 0)
+        {
+            SendQueuePanel.IsVisible = true;
+            _ = ProcessMediaQueueAsync();
+        }
+
+        await Task.CompletedTask;
+    }
+
+    private async Task<(byte[] Data, string ContentType, long DurationMs)?> RecordVoiceMessageAsync(Page page)
     {
 #if WINDOWS
         if (!await WindowsRecording.EnsureMicrophoneAllowedAsync(page))
@@ -2658,162 +3750,26 @@ KeyWaitBanner.IsVisible = false;
 #endif
 
         var resources = Application.Current!.Resources;
-        var cts = new CancellationTokenSource();
-        var recordingTask = _audioRecorder.RecordAsync(cts.Token);
-        var startedAt = DateTime.UtcNow;
-
-        var timerLabel = new Label
+        var recorded = await VoiceRecorderUi.ShowAsync(page, _audioRecorder);
+        if (recorded is null || !recorded.Send || string.IsNullOrEmpty(recorded.Path))
         {
-            Text = "0:00",
-            FontSize = 34,
-            FontAttributes = FontAttributes.Bold,
-            TextColor = Colors.White,
-            HorizontalOptions = LayoutOptions.Center
-        };
-
-        var statusLabel = new Label
-        {
-            Text = Loc.T("rs_053", "Идёт запись"),
-            FontSize = 13,
-            TextColor = Color.FromArgb("#B3FFFFFF"),
-            VerticalOptions = LayoutOptions.Center
-        };
-
-        var redDot = new BoxView
-        {
-            WidthRequest = 9,
-            HeightRequest = 9,
-            CornerRadius = 5,
-            Color = (Color)resources["Danger"],
-            VerticalOptions = LayoutOptions.Center
-        };
-
-        var sendButton = new Button
-        {
-            Text = Loc.T("rs_114", "Отправить"),
-            BackgroundColor = (Color)resources["Accent"],
-            TextColor = Colors.White,
-            CornerRadius = 18,
-            HeightRequest = 38,
-            FontSize = 13,
-            Padding = new Thickness(16, 0)
-        };
-
-        var cancelButton = new Button
-        {
-            Text = Loc.T("common_cancel", "Отмена"),
-            BackgroundColor = Colors.Transparent,
-            TextColor = Color.FromArgb("#B3FFFFFF"),
-            CornerRadius = 18,
-            HeightRequest = 38,
-            FontSize = 13,
-            Padding = new Thickness(16, 0)
-        };
-
-        var card = new Border
-        {
-            BackgroundColor = (Color)resources["Surface"],
-            StrokeThickness = 0,
-            Padding = new Thickness(24, 20),
-            HorizontalOptions = LayoutOptions.Center,
-            VerticalOptions = LayoutOptions.Center,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 24 },
-            Content = new VerticalStackLayout
-            {
-                Spacing = 16,
-                Children =
-                {
-                    new HorizontalStackLayout
-                    {
-                        Spacing = 8,
-                        HorizontalOptions = LayoutOptions.Center,
-                        Children = { redDot, statusLabel }
-                    },
-                    timerLabel,
-                    new HorizontalStackLayout
-                    {
-                        Spacing = 8,
-                        HorizontalOptions = LayoutOptions.Center,
-                        Children = { cancelButton, sendButton }
-                    }
-                }
-            }
-        };
-
-        var recordingPage = new ContentPage
-        {
-            BackgroundColor = Color.FromArgb("#B3000000"),
-            Content = new Grid { Children = { card } }
-        };
-
-        var result = new TaskCompletionSource<bool>();
-        var finished = false;
-        var timer = Dispatcher.CreateTimer();
-        timer.Interval = TimeSpan.FromSeconds(1);
-        timer.Tick += (_, _) =>
-        {
-            var elapsed = DateTime.UtcNow - startedAt;
-            timerLabel.Text = elapsed.TotalHours >= 1
-                ? $"{(int)elapsed.TotalHours}:{elapsed.Minutes:00}:{elapsed.Seconds:00}"
-                : $"{(int)elapsed.TotalMinutes}:{elapsed.Seconds:00}";
-        };
-
-        void Finish(bool send)
-        {
-            if (finished)
-            {
-                return;
-            }
-
-            finished = true;
-            timer.Stop();
-            cts.Cancel();
-            result.TrySetResult(send);
-        }
-
-        sendButton.Clicked += (_, _) => Finish(true);
-        cancelButton.Clicked += (_, _) => Finish(false);
-        recordingPage.Disappearing += (_, _) => Finish(false);
-
-        timer.Start();
-        await page.Navigation.PushModalAsync(recordingPage);
-
-        var send = await result.Task;
-        if (recordingPage.Navigation.ModalStack.Contains(recordingPage))
-        {
-            await page.Navigation.PopModalAsync();
-        }
-        timer.Stop();
-
-        string? path = null;
-        try
-        {
-            path = await recordingTask;
-        }
-        catch (Exception ex) when (send)
-        {
-            await DisplayAlert(Loc.T("common_error", "Ошибка"), string.Format(Loc.T("uc_057"), ex.Message), "OK");
-        }
-        catch
-        {
-            // Отмена записи — ожидаемая ситуация.
-        }
-
-        if (!send || string.IsNullOrEmpty(path))
-        {
-            DeleteQuietly(path);
             return null;
         }
 
+        var path = recorded.Path;
         try
         {
             var data = await File.ReadAllBytesAsync(path);
             DeleteQuietly(path);
-            return (data, "audio/mp4");
+            return (data, "audio/mp4", _audioRecorder.LastDurationMs);
         }
         catch (Exception ex)
         {
-            await DisplayAlert(Loc.T("common_error", "Ошибка"), string.Format(Loc.T("uc_040"), ex.Message), "OK");
+            DeleteQuietly(path);
+            await DisplayAlert(
+                Loc.T("common_error", "Ошибка"),
+                string.Format(Loc.T("uc_040"), ex.Message),
+                Loc.T("common_ok", "OK"));
             return null;
         }
     }
@@ -2952,6 +3908,7 @@ KeyWaitBanner.IsVisible = false;
                 PinnedBanner.IsVisible = false;
                 _pinnedMessage.IsPinned = false;
                 _pinnedMessage = null;
+                UpdatePinnedBanner();
             }
         }
         catch (Exception ex)
@@ -2993,15 +3950,7 @@ KeyWaitBanner.IsVisible = false;
             return;
         }
 
-        static string Icon(string type) => type switch
-        {
-            SpaceTypes.Forum => "🧵",
-            SpaceTypes.Channel => "📢",
-            SpaceTypes.Community => "🌐",
-            _ => "👥"
-        };
-
-        var labels = spaces.Select(s => $"{Icon(s.Type)} {s.Name}").ToArray();
+        var labels = spaces.Select(s => s.Name).ToArray();
         var selected = await DisplayActionSheet(
             Loc.T("forum_switch_title", "Switch forum"),
             Loc.T("common_cancel", "Cancel"), null, labels);
@@ -3061,9 +4010,7 @@ KeyWaitBanner.IsVisible = false;
             var preview = string.IsNullOrWhiteSpace(last.Text)
                 ? string.Empty
                 : last.Text.Replace('\n', ' ').Trim();
-            var subtitle = $"💬 {topic.MessageCount}";
-            if (topic.IsPinned) subtitle = "📌 " + subtitle;
-            if (topic.IsClosed) subtitle += " · 🔒";
+            var subtitle = $"{topic.MessageCount}";
             if (preview.Length > 0) subtitle += " · " + preview;
             _allTopics.Add(new TopicVm(
                 topic.Id, topic.Title, topic.MessageCount, topic.IsClosed,
@@ -3119,9 +4066,19 @@ KeyWaitBanner.IsVisible = false;
     {
         if (_suppressTopicSelection) return;
         if (e.CurrentSelection.FirstOrDefault() is not TopicVm topic) return;
+
+        // CollectionView может прислать SelectionChanged уже после сброса флага
+        // фильтрации. Повторная загрузка той же темы уводила UI в рекурсию.
+        if (string.Equals(topic.Id, _topicId, StringComparison.Ordinal) &&
+            string.Equals(topic.Id, _loadedTopicId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
         _topicId = topic.Id;
         _topicTitle = topic.Title;
         _currentTopicClosed = topic.IsClosed;
+        ClearStagedMedia();
         if (Microsoft.Maui.Devices.DeviceInfo.Platform !=
             Microsoft.Maui.Devices.DevicePlatform.WinUI)
         {
@@ -3147,6 +4104,7 @@ KeyWaitBanner.IsVisible = false;
         _topicId = created.Id;
         _topicTitle = created.Title;
         _currentTopicClosed = false;
+        ClearStagedMedia();
         if (_forumPaneVisible) await RefreshTopicsAsync();
         await LoadAsync();
     }
@@ -3202,9 +4160,8 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
-    /// <summary>Подпись темы в списке: у закрытой — замок.</summary>
-    private static string TopicLabel(TopicDto topic) =>
-        topic.IsClosed ? $"{topic.Title}  🔒" : topic.Title;
+    /// <summary>Подпись темы в списке выбора темы.</summary>
+    private static string TopicLabel(TopicDto topic) => topic.Title;
 
     /// <summary>Выбор темы из списка (с заголовком-вопросом).</summary>
     private async Task<TopicDto?> PickTopicAsync(IReadOnlyList<TopicDto> topics, string question)
@@ -3366,6 +4323,7 @@ KeyWaitBanner.IsVisible = false;
             if (sent is not null && !_messages.Any(m => m.Id == sent.Id))
             {
                 _messages.Add(CreateVm(sent, payload));
+                ScrollSpaceToBottomDeferred();
             }
         };
         await Navigation.PushAsync(createPage);
@@ -3374,23 +4332,33 @@ KeyWaitBanner.IsVisible = false;
     private void ApplySpacePollVotes()
     {
         var polls = _messages.Where(m => m.Poll is not null)
-            .ToDictionary(m => m.Poll!.Id, m => m.Poll!);
-        foreach (var (vote, voter) in _spaceVotes.Values)
+            .GroupBy(m => m.Poll!.Id, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().Poll!, StringComparer.OrdinalIgnoreCase);
+        var own = AppServices.Get<AppSession>().User?.Username;
+
+        // Хронологический порядок: последний голос участника заменяет предыдущий.
+        foreach (var item in _spaceVotes.Values.OrderBy(vote => vote.SentAtUnixMs))
         {
-            if (polls.TryGetValue(vote.PollId, out var poll))
-            {
-                poll.ApplyVote(vote.OptionIndex, voter, mine: false);
-            }
+            if (!polls.TryGetValue(item.Data.PollId, out var poll)) continue;
+            var mine = !string.IsNullOrWhiteSpace(own) &&
+                       string.Equals(item.Voter, own, StringComparison.OrdinalIgnoreCase);
+            poll.ApplyVote(item.Data.ResolveIndexes(), item.Voter, mine);
         }
     }
 
-    private async void OnSpacePollVoteRequested(SpaceMessageVm message, int optionIndex)
+    private async void OnSpacePollVoteRequested(SpaceMessageVm message, IReadOnlyList<int> indexes)
     {
         var poll = message.Poll;
         if (poll is null) return;
-        var voteData = new PollVoteData { PollId = poll.Id, OptionIndex = optionIndex };
+
+        var voteData = PollVoteData.FromIndices(poll.Id, indexes);
+        var normalized = voteData.ResolveIndexes();
+        if (normalized.Count == 0) return; // пустой выбор из интерфейса не отправляем
+
         var ownName = AppServices.Get<AppSession>().User?.Username ?? "me";
-        poll.ApplyVote(optionIndex, ownName, mine: true);
+        var previous = poll.MySelection.ToArray();
+        poll.ApplyVote(normalized, ownName, mine: true);
+
         var payload = new SpaceMessagePayload
         {
             Kind = MessageKinds.PollVote,
@@ -3400,13 +4368,23 @@ KeyWaitBanner.IsVisible = false;
         try
         {
             var sent = await _spaces.SendPayloadAsync(_spaceId, _topicId, payload);
-            if (sent is not null)
+            if (sent is null)
             {
-                _spaceVotes[sent.Id] = (voteData, ownName);
+                poll.ApplyVote(previous, ownName, mine: true);
+                await ShowHintAsync(Loc.T("poll_vote_failed", "Не удалось отправить голос."), isError: true);
+                return;
             }
+
+            var sentAtUnixMs = sent.SentAtUnixMs > 0
+                ? sent.SentAtUnixMs
+                : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _spaceVotes[sent.Id] = (voteData, ownName, sentAtUnixMs);
+            ApplySpacePollVotes();
         }
         catch (Exception ex)
         {
+            poll.ApplyVote(previous, ownName, mine: true);
+            await ShowHintAsync(Loc.T("poll_vote_failed", "Не удалось отправить голос."), isError: true);
             await this.ShowErrorAsync(ex);
         }
     }

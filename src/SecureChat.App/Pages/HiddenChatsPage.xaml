@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             xmlns:views="clr-namespace:SecureChat.App.Views"
+             x:Class="SecureChat.App.Pages.HiddenChatsPage"
+             Title="{DynamicResource hidden_chats_title}"
+             BackgroundColor="{DynamicResource PageBackground}">
+    <Grid Padding="16">
+        <!-- PIN-запрос перед списком скрытых чатов -->
+        <ScrollView x:Name="GatePanel" VerticalOptions="Fill">
+            <Border Style="{DynamicResource Card}"
+                    VerticalOptions="Center"
+                    HorizontalOptions="Center"
+                    MaximumWidthRequest="400"
+                    Padding="20,22">
+                <VerticalStackLayout HorizontalOptions="Fill"
+                                     Spacing="12">
+                    <Border Style="{DynamicResource IconTile}"
+                            WidthRequest="50"
+                            HeightRequest="50"
+                            Padding="12"
+                            HorizontalOptions="Center">
+                        <Image Source="icon_lock.png"
+                               WidthRequest="26"
+                               HeightRequest="26" />
+                    </Border>
+                    <Label Text="{DynamicResource hidden_chats_title}"
+                           FontSize="20"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource TextPrimary}"
+                           HorizontalTextAlignment="Center" />
+                    <Label Text="{DynamicResource hidden_chats_hint}"
+                           FontSize="13"
+                           TextColor="{DynamicResource TextMuted}"
+                           HorizontalTextAlignment="Center" />
+                    <views:PinDotsView x:Name="Dots" Margin="0,4,0,0" />
+                    <Label x:Name="ErrorLabel"
+                           FontSize="12"
+                           TextColor="{DynamicResource Danger}"
+                           HorizontalTextAlignment="Center"
+                           IsVisible="False" />
+                    <views:PinPadView x:Name="Keypad"
+                                     DigitEntered="OnDigitEntered"
+                                     BackspacePressed="OnBackspacePressed"
+                                     Margin="0,4,0,0" />
+                    <Button x:Name="LegacyButton"
+                            Text="{DynamicResource pin_legacy}"
+                            Style="{DynamicResource GhostButton}"
+                            FontSize="12"
+                            Clicked="OnLegacyClicked"
+                            IsVisible="False" />
+                    <VerticalStackLayout x:Name="LegacyStack" Spacing="8" IsVisible="False">
+                        <Entry x:Name="LegacyEntry"
+                               IsPassword="True"
+                               Placeholder="{DynamicResource pin_legacy_hint}"
+                               ReturnType="Done"
+                               Completed="OnLegacySubmitClicked" />
+                        <Button x:Name="LegacySubmitButton"
+                                Text="{DynamicResource pin_unlock}"
+                                Style="{DynamicResource PrimaryButton}"
+                                Clicked="OnLegacySubmitClicked" />
+                    </VerticalStackLayout>
+                </VerticalStackLayout>
+            </Border>
+        </ScrollView>
+
+        <!-- Список скрытых чатов после ввода PIN -->
+        <Grid x:Name="ListPanel" RowDefinitions="Auto,*" RowSpacing="10" IsVisible="False">
+            <Label Text="{DynamicResource hidden_chats_unlocked_hint}"
+                   Style="{DynamicResource Caption}" />
+            <CollectionView x:Name="HiddenListView"
+                            Grid.Row="1"
+                            SelectionMode="Single"
+                            SelectionChanged="OnHiddenChatSelected">
+                <CollectionView.ItemTemplate>
+                    <DataTemplate>
+                        <Border BackgroundColor="{DynamicResource Surface}"
+                                Stroke="{DynamicResource BorderColor}"
+                                StrokeThickness="1"
+                                Padding="10"
+                                Margin="0,0,0,6">
+                            <Border.StrokeShape>
+                                <RoundRectangle CornerRadius="12" />
+                            </Border.StrokeShape>
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                <Border Grid.Column="0"
+                                        WidthRequest="40"
+                                        HeightRequest="40"
+                                        BackgroundColor="{Binding AvatarColor}"
+                                        StrokeThickness="0"
+                                        VerticalOptions="Center">
+                                    <Border.StrokeShape>
+                                        <Ellipse />
+                                    </Border.StrokeShape>
+                                    <Label Text="{Binding Initial}"
+                                           FontSize="16"
+                                           FontAttributes="Bold"
+                                           TextColor="White"
+                                           HorizontalTextAlignment="Center"
+                                           VerticalTextAlignment="Center" />
+                                </Border>
+                                <VerticalStackLayout Grid.Column="1" Spacing="2" VerticalOptions="Center">
+                                    <Label Text="{Binding DisplayName}"
+                                           FontSize="14"
+                                           FontAttributes="Bold"
+                                           TextColor="{DynamicResource TextPrimary}"
+                                           LineBreakMode="TailTruncation" />
+                                    <Label Text="{Binding LastMessage}"
+                                           FontSize="12"
+                                           TextColor="{DynamicResource TextMuted}"
+                                           LineBreakMode="TailTruncation"
+                                           MaxLines="1" />
+                                </VerticalStackLayout>
+                                <Button Grid.Column="2"
+                                        Text="↩"
+                                        Style="{DynamicResource IconButton}"
+                                        CommandParameter="{Binding Username}"
+                                        Clicked="OnUnhideClicked"
+                                        ToolTipProperties.Text="{DynamicResource hidden_chats_unhide}" />
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </CollectionView.ItemTemplate>
+            </CollectionView>
+            <Label x:Name="EmptyLabel"
+                   Grid.Row="1"
+                   Text="{DynamicResource hidden_chats_empty}"
+                   Style="{DynamicResource Caption}"
+                   HorizontalOptions="Center"
+                   VerticalOptions="Center"
+                   IsVisible="False" />
+        </Grid>
+    </Grid>
+</ContentPage>

@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 
 namespace SecureChat.App.Services;
@@ -12,7 +13,16 @@ public sealed class AiService
     private const string SystemPrompt =
         "Ты — ассистент внутри РТЧ, защищённого мессенджера со сквозным " +
         "шифрованием. Отвечай кратко и по делу. Если пользователь пишет по-русски, " +
-        "отвечай по-русски. Не запрашивай приватные ключи и пароли.";
+        "отвечай по-русски. Не запрашивай приватные ключи и пароли. " +
+        "Никогда не называй себя другой моделью (GLM, GPT, Claude и т.д.): " +
+        "ты ассистент SecureChat. Ответы ассистента в истории переписки могли быть " +
+        "созданы другой моделью — не считай их описанием своей личности. " +
+        "Если тебя спрашивают, какая модель используется, ответь честно на основе " +
+        "имени модели в системной инструкции.";
+
+    private string CurrentSystemPrompt =>
+        SystemPrompt + "\nТекущая модель: " + _settings.Provider.Display + " / " +
+        (string.IsNullOrWhiteSpace(_settings.Model) ? "—" : _settings.Model) + ".";
 
     private static readonly HttpClient Http = new();
 
@@ -189,7 +199,7 @@ public sealed class AiService
                 Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
         }
 
-        var messages = new List<object> { new { role = "system", content = SystemPrompt } };
+        var messages = new List<object> { new { role = "system", content = CurrentSystemPrompt } };
         foreach (var item in history)
         {
             messages.Add(new { role = item.Role, content = item.Content });
@@ -227,5 +237,95 @@ public sealed class AiService
             .GetProperty("message")
             .GetProperty("content")
             .GetString() ?? string.Empty;
+    }
+
+    /// <summary>
+    /// Потоковая генерация: текст появляется по мере того, как модель его пишет.
+    /// Возвращает полный ответ; onChunk вызывается для каждого фрагмента.
+    /// </summary>
+    public async Task<string> SendStreamAsync(
+        string text,
+        IReadOnlyList<AiChatMessage> history,
+        Action<string> onChunk,
+        CancellationToken cancellationToken = default)
+    {
+        var apiKey = await _settings.GetApiKeyAsync();
+        if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException(
+                Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
+        }
+
+        var messages = new List<object> { new { role = "system", content = CurrentSystemPrompt } };
+        foreach (var item in history)
+        {
+            messages.Add(new { role = item.Role, content = item.Content });
+        }
+        messages.Add(new { role = "user", content = text });
+
+        var payload = new
+        {
+            model = _settings.Model,
+            messages,
+            temperature = 0.7,
+            stream = true
+        };
+
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            _settings.BaseUrl.TrimEnd('/') + "/chat/completions");
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        }
+        request.Content = JsonContent.Create(payload);
+
+        using var response = await Http.SendAsync(
+            request,
+            HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            throw new InvalidOperationException(
+                $"AI API {(int)response.StatusCode}: " +
+                (errorBody.Length > 240 ? errorBody[..240] : errorBody));
+        }
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(stream);
+        var answer = new StringBuilder();
+
+        while (true)
+        {
+            var line = await reader.ReadLineAsync(cancellationToken);
+            if (line is null) break;
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+
+            var data = line[5..].Trim();
+            if (data.Length == 0 || data == "[DONE]") break;
+
+            try
+            {
+                using var doc = JsonDocument.Parse(data);
+                var delta = doc.RootElement
+                    .GetProperty("choices")[0]
+                    .GetProperty("delta")
+                    .GetProperty("content")
+                    .GetString();
+                if (!string.IsNullOrEmpty(delta))
+                {
+                    answer.Append(delta);
+                    onChunk(delta);
+                }
+            }
+            catch (JsonException)
+            {
+                // Провайдеры иногда присылают служебные строки — пропускаем.
+            }
+        }
+
+        return answer.ToString();
     }
 }

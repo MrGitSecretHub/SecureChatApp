@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<ContentPage xmlns="http://schemas.microsoft.com/dotnet/2021/maui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
+             x:Class="SecureChat.App.Pages.VaultItemPage"
+             Title="{DynamicResource vault_title}"
+             BackgroundColor="{DynamicResource PageBackground}">
+    <ScrollView>
+        <VerticalStackLayout Padding="16" Spacing="10" MaximumWidthRequest="620">
+            <VerticalStackLayout x:Name="TitleStack" Spacing="4">
+                <Label Text="{DynamicResource vault_field_title}" Style="{DynamicResource Caption}" />
+                <Entry x:Name="TitleEntry"
+                       Placeholder="{DynamicResource vault_field_title}" />
+            </VerticalStackLayout>
+
+            <VerticalStackLayout x:Name="NoteStack" Spacing="4">
+                <Label Text="{DynamicResource vault_field_text}" Style="{DynamicResource Caption}" />
+                <Editor x:Name="NoteEditor"
+                        HeightRequest="200"
+                        AutoSize="TextChanges"
+                        Placeholder="{DynamicResource vault_field_text}" />
+            </VerticalStackLayout>
+
+            <VerticalStackLayout x:Name="PasswordStack" Spacing="8" IsVisible="False">
+                <Label Text="{DynamicResource vault_field_login}" Style="{DynamicResource Caption}" />
+                <Entry x:Name="LoginEntry" Placeholder="{DynamicResource vault_field_login}" />
+                <Label Text="{DynamicResource vault_field_password}" Style="{DynamicResource Caption}" />
+                <Entry x:Name="PasswordEntry"
+                       IsPassword="True"
+                       Placeholder="{DynamicResource vault_field_password}" />
+                <Button x:Name="CopyPasswordButton"
+                        Text="{DynamicResource vault_copy_password}"
+                        Style="{DynamicResource SecondaryButton}"
+                        Clicked="OnCopyPasswordClicked" />
+                <Label Text="{DynamicResource vault_field_url}" Style="{DynamicResource Caption}" />
+                <Entry x:Name="UrlEntry"
+                       Keyboard="Url"
+                       Placeholder="https://" />
+                <Label Text="{DynamicResource vault_field_notes}" Style="{DynamicResource Caption}" />
+                <Editor x:Name="NotesEditor"
+                        HeightRequest="100"
+                        AutoSize="TextChanges"
+                        Placeholder="{DynamicResource vault_field_notes}" />
+            </VerticalStackLayout>
+
+            <VerticalStackLayout x:Name="FileStack" Spacing="8" IsVisible="False">
+                <Label x:Name="FileInfoLabel"
+                       FontSize="13"
+                       TextColor="{DynamicResource TextPrimary}" />
+                <Button x:Name="OpenFileButton"
+                        Text="{DynamicResource vault_open_file}"
+                        Style="{DynamicResource SecondaryButton}"
+                        Clicked="OnOpenFileClicked" />
+            </VerticalStackLayout>
+
+            <Button x:Name="SaveButton"
+                    Text="{DynamicResource vault_save}"
+                    Style="{DynamicResource PrimaryButton}"
+                    Clicked="OnSaveClicked"
+                    Margin="0,8,0,0" />
+            <Button x:Name="DeleteButton"
+                    Text="{DynamicResource vault_delete}"
+                    Style="{DynamicResource GhostButton}"
+                    TextColor="{DynamicResource Danger}"
+                    Clicked="OnDeleteClicked" />
+        </VerticalStackLayout>
+    </ScrollView>
+</ContentPage>

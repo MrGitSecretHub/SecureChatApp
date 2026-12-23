@@ -74,7 +74,7 @@ public partial class SpaceMediaPage : ContentPage
         }
         catch (Exception ex)
         {
-            StatusLabel.Text = $"⚡ {ex.Message}";
+            StatusLabel.Text = ex.Message;
 
             if (!ConnectionErrors.IsConnectionProblem(ex.Message))
             {
@@ -110,8 +110,7 @@ public partial class SpaceMediaPage : ContentPage
 
         try
         {
-            var path = Path.Combine(FileSystem.CacheDirectory,
-                message.Id + Path.GetExtension(message.FileName));
+            var path = SafeMediaPath.ForMessage(message.Id, message.FileName);
 
             byte[] bytes;
             if (File.Exists(path))
@@ -122,6 +121,11 @@ public partial class SpaceMediaPage : ContentPage
             {
                 bytes = await _spaces.DownloadMediaAsync(message.Media);
                 await File.WriteAllBytesAsync(path, bytes);
+            }
+
+            if (!await AttachmentSafety.ConfirmOpenAsync(this, message.FileName, message.Media?.ContentType))
+            {
+                return;
             }
 
             if (message.IsImage)

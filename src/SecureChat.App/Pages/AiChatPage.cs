@@ -1,4 +1,5 @@
 using Microsoft.Maui.Controls.Shapes;
+using Microsoft.Maui.Layouts;
 using SecureChat.App.Services;
 
 namespace SecureChat.App.Pages;
@@ -18,6 +19,8 @@ public sealed class AiChatPage : ContentPage
 
     private VerticalStackLayout _leftPanel = null!;
     private Button _backdrop = null!;
+    private Grid _header = null!;
+    private VerticalStackLayout _inputPanel = null!;
     private readonly VerticalStackLayout _chatList = new() { Spacing = 4, Padding = new Thickness(6, 8) };
     private readonly VerticalStackLayout _bubbles = new() { Spacing = 6, Padding = new Thickness(10, 12) };
     private readonly ScrollView _chatsScroll;
@@ -25,50 +28,130 @@ public sealed class AiChatPage : ContentPage
     private readonly Entry _entry = new()
     {
         Placeholder = Loc.T("ai_input_placeholder", "Спросите ассистента…"),
-        Keyboard = Keyboard.Default
+        Keyboard = Keyboard.Default,
+        ReturnType = ReturnType.Send
     };
     private readonly Button _send = new()
     {
-        Text = "➤",
+        ImageSource = "icon_send_white.png",
         WidthRequest = 44,
         HeightRequest = 44,
         MinimumWidthRequest = 44,
         Padding = 0,
         CornerRadius = 22,
-        TextColor = Colors.White,
         BackgroundColor = (Color)Application.Current!.Resources["Accent"],
         HorizontalOptions = LayoutOptions.End,
         VerticalOptions = LayoutOptions.Center
     };
-    private readonly Label _typing = new()
-    {
-        Text = Loc.T("ai_typing", "Ассистент печатает…"),
-        IsVisible = false,
-        FontSize = 12,
-        TextColor = (Color)Application.Current!.Resources["TextMuted"],
-        Margin = new Thickness(14, 2, 0, 0)
-    };
     private readonly Label _chatTitle = new()
     {
-        FontSize = 15,
+        FontSize = 17,
         FontAttributes = FontAttributes.Bold,
         LineBreakMode = LineBreakMode.TailTruncation
     };
     private readonly Label _modelInfo = new()
     {
-        FontSize = 11,
+        FontSize = 12,
         TextColor = (Color)Application.Current!.Resources["TextMuted"]
     };
+    private readonly Label _modelChipText = new()
+    {
+        FontSize = 12,
+        FontAttributes = FontAttributes.Bold,
+        TextColor = (Color)Application.Current!.Resources["Accent"],
+        LineBreakMode = LineBreakMode.TailTruncation,
+        MaximumWidthRequest = 220
+    };
+    private readonly FlexLayout _suggestions = new()
+    {
+        Direction = FlexDirection.Row,
+        Wrap = FlexWrap.Wrap,
+        JustifyContent = FlexJustify.Center,
+        AlignItems = FlexAlignItems.Center,
+        IsVisible = true,
+        MaximumWidthRequest = 520,
+        HorizontalOptions = LayoutOptions.Center
+    };
+    private double _chatWidth = 820;
+
+    private readonly Border _thinkingBorder = new()
+    {
+        Padding = new Thickness(0),
+        StrokeThickness = 0,
+        IsVisible = false,
+        HorizontalOptions = LayoutOptions.Start
+    };
+    private readonly Label _thinkingLabel = new()
+    {
+        Text = "Думаю…",
+        FontSize = 13,
+        TextColor = (Color)Application.Current!.Resources["TextMuted"]
+    };
+    private readonly Label _thoughtTime = new()
+    {
+        FontSize = 11,
+        TextColor = (Color)Application.Current!.Resources["TextMuted"],
+        VerticalOptions = LayoutOptions.Center,
+        IsVisible = false
+    };
+    // Статус ИИ всегда занимает одну строку: поле ввода не прыгает,
+    // когда ассистент начинает или заканчивает отвечать.
+    private readonly Grid _statusStrip = new()
+    {
+        HeightRequest = 28,
+        Margin = new Thickness(14, 0, 0, 0)
+    };
+    private readonly VerticalStackLayout _emptyHero = new()
+    {
+        Spacing = 8,
+        HorizontalOptions = LayoutOptions.Center,
+        VerticalOptions = LayoutOptions.Center,
+        IsVisible = false
+    };
+    private readonly ActivityIndicator _thinkingSpinner = new()
+    {
+        IsRunning = false,
+        HeightRequest = 16,
+        WidthRequest = 16,
+        Color = (Color)Application.Current!.Resources["Accent"]
+    };
+    private System.Diagnostics.Stopwatch? _thinkTimer;
+    private CancellationTokenSource? _thinkingCts;
+    private Button? _webButton;
+    private bool _webSearchEnabled;
+    private CancellationTokenSource? _sendCts;
+    private readonly WebSearchService _webSearch = new();
 
     public AiChatPage()
     {
         Title = Loc.T("ai_title", "ИИ-ассистент");
+        _send.SetDynamicResource(Button.TextColorProperty, "AccentText");
+        _chatTitle.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
+        _modelInfo.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+        _send.SetDynamicResource(Button.BackgroundColorProperty, "Accent");
+        _entry.Completed += async (_, _) =>
+        {
+            if (!_busy)
+            {
+                await SendTextAsync(_entry.Text?.Trim() ?? string.Empty);
+            }
+        };
+
+        var screenWidth = DeviceDisplay.MainDisplayInfo.Width /
+                          DeviceDisplay.MainDisplayInfo.Density;
+        _chatWidth = _isMobile ? Math.Max(280, screenWidth - 24) : 820;
+
+        _bubbles.Spacing = 18;
+        _bubbles.Padding = new Thickness(4, 20);
+        _bubbles.WidthRequest = _chatWidth;
+        _bubbles.HorizontalOptions = LayoutOptions.Center;
 
         _chatsScroll = new ScrollView { Content = _chatList };
         _messagesScroll = new ScrollView
         {
             Content = _bubbles,
-            VerticalOptions = LayoutOptions.FillAndExpand
+            VerticalOptions = LayoutOptions.FillAndExpand,
+            HorizontalOptions = LayoutOptions.Center
         };
 
         Grid.SetColumn(_entry, 0);
@@ -95,44 +178,202 @@ public sealed class AiChatPage : ContentPage
 
         var newChat = new Button
         {
-            Text = "＋ " + Loc.T("ai_new_chat", "Новый чат"),
-            Style = (Style)Application.Current!.Resources["SecondaryButton"],
-            Margin = new Thickness(6, 6, 6, 0)
+            Text = Loc.T("ai_new_chat", "Новый чат"),
+            Style = (Style)Application.Current!.Resources["PrimaryButton"],
+            ImageSource = "icon_plus_white.png",
+            ContentLayout = new Button.ButtonContentLayout(Button.ButtonContentLayout.ImagePosition.Left, 8),
+            Margin = new Thickness(10, 10, 10, 6)
         };
         newChat.Clicked += OnNewChatClicked;
 
+        var sessionsTitle = new Label
+        {
+            Text = Loc.T("ui_030", "Диалоги"),
+            FontSize = 13,
+            FontAttributes = FontAttributes.Bold,
+            Margin = new Thickness(14, 6, 14, 2)
+        };
+        sessionsTitle.SetDynamicResource(Label.TextColorProperty, "TextSecondary");
+
         _leftPanel = new VerticalStackLayout
         {
-            Spacing = 2,
-            BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
-            Children = { newChat, _chatsScroll }
+            Spacing = 4,
+            BackgroundColor = (Color)Application.Current!.Resources["Surface"],
+            Children = { sessionsTitle, newChat, _chatsScroll }
         };
         if (_isMobile)
         {
-            var screenWidth = DeviceDisplay.MainDisplayInfo.Width /
-                              DeviceDisplay.MainDisplayInfo.Density;
             _leftPanel.WidthRequest = Math.Min(320, screenWidth * 0.82);
             _leftPanel.IsVisible = false;
         }
-
-        var header = new VerticalStackLayout
+        else
         {
-            Spacing = 0,
-            Padding = new Thickness(10, 8),
-            Children = { _chatTitle, _modelInfo }
-        };
+            _leftPanel.WidthRequest = 280;
+        }
 
-        var inputPanel = new VerticalStackLayout
+        AddSuggestion(Loc.T("ai_suggest_explain", "Объясни код"),
+            Loc.T("ai_suggest_explain_prompt", "Объясни этот код простыми словами: "));
+        AddSuggestion(Loc.T("ai_suggest_translate", "Переведи текст"),
+            Loc.T("ai_suggest_translate_prompt", "Переведи на русский: "));
+        AddSuggestion(Loc.T("ai_suggest_idea", "Придумай идею"),
+            Loc.T("ai_suggest_idea_prompt", "Предложи 5 идей для: "));
+        AddSuggestion(Loc.T("ai_suggest_short", "Сделай кратко"),
+            Loc.T("ai_suggest_short_prompt", "Сократи текст до главного: "));
+
+        _thinkingBorder.Content = new HorizontalStackLayout
+        {
+            Spacing = 8,
+            VerticalOptions = LayoutOptions.Center,
+            Children = { _thinkingSpinner, _thinkingLabel }
+        };
+        _thinkingBorder.VerticalOptions = LayoutOptions.Center;
+        _statusStrip.Children.Add(_thinkingBorder);
+        _statusStrip.Children.Add(_thoughtTime);
+
+        var heroTitle = new Label
+        {
+            Text = Loc.T("ai_hero_title", "Чем могу помочь?"),
+            FontSize = 28,
+            FontAttributes = FontAttributes.Bold,
+            HorizontalTextAlignment = TextAlignment.Center,
+            TextColor = (Color)Application.Current!.Resources["TextPrimary"]
+        };
+        var heroSubtitle = new Label
+        {
+            Text = Loc.T("ai_hero_subtitle",
+                "Задайте вопрос — я отвечу с учётом выбранной модели и настроек."),
+            FontSize = 14,
+            HorizontalTextAlignment = TextAlignment.Center,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"]
+        };
+        var heroBadge = new Border
+        {
+            WidthRequest = 64,
+            HeightRequest = 64,
+            HorizontalOptions = LayoutOptions.Center,
+            BackgroundColor = (Color)Application.Current!.Resources["AccentSoft"],
+            StrokeThickness = 0,
+            StrokeShape = new RoundRectangle { CornerRadius = 20 },
+            Content = new Label
+            {
+                Text = "AI",
+                FontSize = 22,
+                FontAttributes = FontAttributes.Bold,
+                TextColor = (Color)Application.Current!.Resources["Accent"],
+                HorizontalOptions = LayoutOptions.Center,
+                VerticalOptions = LayoutOptions.Center
+            }
+        };
+        _emptyHero.Spacing = 12;
+        _emptyHero.Children.Add(heroBadge);
+        _emptyHero.Children.Add(heroTitle);
+        _emptyHero.Children.Add(heroSubtitle);
+        _emptyHero.Children.Add(_suggestions);
+        _emptyHero.WidthRequest = Math.Min(540, _chatWidth);
+
+        _header = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection
+            {
+                new(), new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)
+            },
+            ColumnSpacing = 8,
+            Padding = new Thickness(16, 10),
+            HorizontalOptions = LayoutOptions.Center,
+            WidthRequest = _chatWidth,
+            BackgroundColor = (Color)Application.Current!.Resources["Surface"]
+        };
+        var titles = new VerticalStackLayout
         {
             Spacing = 2,
+            VerticalOptions = LayoutOptions.Center
+        };
+        titles.Children.Add(_chatTitle);
+        titles.Children.Add(_modelInfo);
+        _header.Children.Add(titles);
+
+        _webButton = new Button
+        {
+            ImageSource = "nav_globe.png",
+            WidthRequest = 40,
+            HeightRequest = 40,
+            Padding = 0,
+            CornerRadius = 20,
+            BackgroundColor = Colors.Transparent,
+            VerticalOptions = LayoutOptions.Center
+        };
+        _webButton.Clicked += (_, _) => ToggleWebSearch();
+        _header.Children.Add(_webButton);
+        Grid.SetColumn(_webButton, 1);
+
+        var modelChip = new Border
+        {
+            BackgroundColor = (Color)Application.Current!.Resources["AccentSoft"],
+            StrokeThickness = 0,
+            Padding = new Thickness(10, 5),
+            VerticalOptions = LayoutOptions.Center
+        };
+        modelChip.StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 };
+        modelChip.Content = new HorizontalStackLayout
+        {
+            Spacing = 4,
+            VerticalOptions = LayoutOptions.Center,
             Children =
             {
-                _typing,
+                new Label
+                {
+                    Text = "AI",
+                    FontSize = 11,
+                    FontAttributes = FontAttributes.Bold,
+                    TextColor = (Color)Application.Current!.Resources["Accent"],
+                    VerticalOptions = LayoutOptions.Center
+                },
+                _modelChipText,
+                new Label
+                {
+                    Text = "▾",
+                    FontSize = 11,
+                    TextColor = (Color)Application.Current!.Resources["Accent"],
+                    VerticalOptions = LayoutOptions.Center
+                }
+            }
+        };
+        var modelTap = new TapGestureRecognizer();
+        modelTap.Tapped += async (_, _) => await SelectModelAsync();
+        modelChip.GestureRecognizers.Add(modelTap);
+        _header.Children.Add(modelChip);
+        Grid.SetColumn(modelChip, 2);
+
+        var plus = new Button
+        {
+            ImageSource = "icon_plus.png",
+            WidthRequest = 40,
+            HeightRequest = 40,
+            Padding = 0,
+            CornerRadius = 20,
+            BackgroundColor = (Color)Application.Current!.Resources["AccentSoft"],
+            VerticalOptions = LayoutOptions.Center
+        };
+        plus.Clicked += OnNewChatClicked;
+        _header.Children.Add(plus);
+        Grid.SetColumn(plus, 3);
+
+        _inputPanel = new VerticalStackLayout
+        {
+            Spacing = 6,
+            WidthRequest = _chatWidth,
+            HorizontalOptions = LayoutOptions.Center,
+            Padding = new Thickness(8, 4, 8, 14),
+            Children =
+            {
+                _statusStrip,
                 new Border
                 {
-                    BackgroundColor = Colors.Transparent,
-                    StrokeThickness = 0,
-                    Padding = new Thickness(12, 8),
+                    BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"],
+                    StrokeThickness = 1,
+                    Stroke = (Color)Application.Current!.Resources["BorderColor"],
+                    Padding = new Thickness(14, 10),
+                    StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 24 },
                     Content = new Grid
                     {
                         ColumnDefinitions = new ColumnDefinitionCollection { new(), new(GridLength.Auto) },
@@ -143,7 +384,7 @@ public sealed class AiChatPage : ContentPage
             }
         };
 
-        // Строки: шапка / Messages (*) / ввод — поле всегда закреплено внизу.
+        // Строки: шапка / лента (*) / ввод — ввод всегда закреплён внизу.
         var right = new Grid
         {
             RowDefinitions = new RowDefinitionCollection
@@ -153,20 +394,21 @@ public sealed class AiChatPage : ContentPage
                 new(GridLength.Auto)
             }
         };
-        right.Children.Add(header);
-        Grid.SetRow(header, 0);
+        right.Children.Add(_header);
+        Grid.SetRow(_header, 0);
         right.Children.Add(_messagesScroll);
         Grid.SetRow(_messagesScroll, 1);
-        right.Children.Add(inputPanel);
-        Grid.SetRow(inputPanel, 2);
+        right.Children.Add(_emptyHero);
+        Grid.SetRow(_emptyHero, 1);
+        right.Children.Add(_inputPanel);
+        Grid.SetRow(_inputPanel, 2);
+        right.SizeChanged += (_, _) => UpdateChatWidth(right.Width);
 
         if (_isMobile)
         {
-            // На телефоне переписка занимает весь экран, список диалогов —
-            // выдвижная панель по кнопке ☰, а не вторая колонка.
             _backdrop = new Button
             {
-                BackgroundColor = Color.FromArgb("#99000000"),
+                BackgroundColor = (Color)Application.Current!.Resources["Scrim"],
                 Padding = 0,
                 CornerRadius = 0,
                 IsVisible = false
@@ -194,10 +436,35 @@ public sealed class AiChatPage : ContentPage
     protected override void OnAppearing()
     {
         base.OnAppearing();
-        _modelInfo.Text = string.Format(
-            Loc.T("ai_model_info_fmt", "{0} · {1}"),
-            _aiSettings.Provider.Display,
-            string.IsNullOrWhiteSpace(_aiSettings.Model) ? "—" : _aiSettings.Model);
+        UpdateModelInfo();
+    }
+
+    private void UpdateModelInfo()
+    {
+        var model = string.IsNullOrWhiteSpace(_aiSettings.Model) ? "—" : _aiSettings.Model;
+        _modelInfo.Text = _aiSettings.Provider.Display;
+        _modelChipText.Text = model;
+    }
+
+    /// <summary>Быстрый выбор модели из шапки без ухода в настройки.</summary>
+    private async Task SelectModelAsync()
+    {
+        var picker = new AiModelPickerPage(_ai, _aiSettings);
+        await Navigation.PushModalAsync(picker);
+        var choice = await picker.Result;
+        if (choice == AiModelPickerPage.SettingsSentinel)
+        {
+            await Navigation.PushAsync(new AiSettingsPage());
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(choice))
+        {
+            return;
+        }
+
+        _aiSettings.Model = choice;
+        UpdateModelInfo();
     }
 
     private async Task InitializeAsync()
@@ -225,13 +492,17 @@ public sealed class AiChatPage : ContentPage
         {
             var star = new Button
             {
-                Text = chat.IsFavorite ? "⭐" : "☆",
-                FontSize = 16,
-                WidthRequest = 32,
-                MinimumWidthRequest = 32,
+                Text = chat.IsFavorite ? "★" : "☆",
+                FontSize = 18,
+                WidthRequest = 34,
+                MinimumWidthRequest = 34,
+                HeightRequest = 34,
+                MinimumHeightRequest = 34,
                 Padding = 0,
+                CornerRadius = 10,
                 BackgroundColor = Colors.Transparent,
-                TextColor = (Color)Application.Current!.Resources["TextPrimary"],
+                TextColor = (Color)Application.Current!.Resources[
+                    chat.IsFavorite ? "Accent" : "TextMuted"],
                 VerticalOptions = LayoutOptions.Center
             };
             star.Clicked += async (_, _) =>
@@ -245,23 +516,25 @@ public sealed class AiChatPage : ContentPage
                 Text = string.IsNullOrWhiteSpace(chat.Title)
                     ? Loc.T("ai_new_chat", "Новый чат")
                     : chat.Title,
-                FontSize = 12,
+                FontSize = 13,
+                FontAttributes = FontAttributes.Bold,
                 LineBreakMode = LineBreakMode.TailTruncation,
                 VerticalOptions = LayoutOptions.Center
             };
+            title.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
             var selectTap = new TapGestureRecognizer();
             selectTap.Tapped += (_, _) => SelectChat(chat);
             title.GestureRecognizers.Add(selectTap);
 
             var delete = new Button
             {
-                Text = "🗑️",
-                FontSize = 14,
+                ImageSource = "icon_trash_light.png",
                 WidthRequest = 32,
                 MinimumWidthRequest = 32,
+                HeightRequest = 32,
                 Padding = 0,
+                CornerRadius = 10,
                 BackgroundColor = Colors.Transparent,
-                TextColor = (Color)Application.Current!.Resources["TextMuted"],
                 VerticalOptions = LayoutOptions.Center
             };
             delete.Clicked += async (_, _) =>
@@ -279,7 +552,8 @@ public sealed class AiChatPage : ContentPage
                 {
                     new(GridLength.Auto), new(), new(GridLength.Auto)
                 },
-                Padding = new Thickness(4, 6),
+                ColumnSpacing = 4,
+                Padding = new Thickness(6, 8),
                 BackgroundColor = ReferenceEquals(chat, _current)
                     ? (Color)Application.Current!.Resources["AccentSoft"]
                     : Colors.Transparent
@@ -293,23 +567,118 @@ public sealed class AiChatPage : ContentPage
             var border = new Border
             {
                 StrokeThickness = 0,
-                StrokeShape = new RoundRectangle { CornerRadius = 8 },
+                StrokeShape = new RoundRectangle { CornerRadius = 12 },
                 Content = row,
                 Margin = new Thickness(2, 1)
             };
+            border.GestureRecognizers.Add(new TapGestureRecognizer { Command = new Command(() => SelectChat(chat)) });
             _chatList.Children.Add(border);
         }
+    }
+
+    private void ToggleWebSearch()
+    {
+        _webSearchEnabled = !_webSearchEnabled;
+        if (_webButton is null) return;
+        _webButton.BackgroundColor = _webSearchEnabled
+            ? (Color)Application.Current!.Resources["AccentSoft"]
+            : Colors.Transparent;
+        _webButton.TextColor = _webSearchEnabled
+            ? (Color)Application.Current!.Resources["Accent"]
+            : (Color)Application.Current!.Resources["TextMuted"];
+    }
+
+    private async Task CycleThinkingTextAsync(CancellationToken token)
+    {
+        var phrases = new[]
+        {
+            Loc.T("ai_think_1", "🤖 Думаю…"),
+            Loc.T("ai_think_2", "🔎 Пытаюсь найти ответ…"),
+            Loc.T("ai_think_3", "🧠 Собираю мысли…")
+        };
+
+        var index = 0;
+        while (!token.IsCancellationRequested)
+        {
+            var phrase = phrases[index % phrases.Length];
+            MainThread.BeginInvokeOnMainThread(() => _thinkingLabel.Text = phrase);
+            index++;
+            try { await Task.Delay(900, token); }
+            catch (OperationCanceledException) { break; }
+        }
+    }
+
+    private Border AddStreamingPlaceholder(out Label label)
+    {
+        var normal = (Color)Application.Current!.Resources["TextPrimary"];
+        label = new Label
+        {
+            LineBreakMode = LineBreakMode.WordWrap,
+            FontSize = 15,
+            TextColor = normal,
+            FormattedText = AiMarkdown.ToFormatted(string.Empty, normal,
+                (Color)Application.Current!.Resources["Accent"])
+        };
+
+        var bubble = new Border
+        {
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 18 },
+            StrokeThickness = 0,
+            Padding = new Thickness(16, 12),
+            MaximumWidthRequest = Math.Min(720, _chatWidth - 40),
+            HorizontalOptions = LayoutOptions.Start,
+            Margin = new Thickness(4, 6, 80, 6)
+        };
+        bubble.SetDynamicResource(Border.BackgroundColorProperty, "MessageThem");
+        bubble.Content = label;
+        _bubbles.Children.Add(bubble);
+        _ = ScrollToEndAsync();
+        return bubble;
+    }
+
+    private void AddSuggestion(string label, string prompt)
+    {
+        var button = new Button
+        {
+            Text = label,
+            Style = (Style)Application.Current!.Resources["ChipButton"],
+            Margin = new Thickness(3)
+        };
+        button.Clicked += (_, _) =>
+        {
+            _entry.Text = prompt;
+            _entry.CursorPosition = prompt.Length;
+            _entry.Focus();
+        };
+        _suggestions.Children.Add(button);
+    }
+
+    private void UpdateChatWidth(double hostWidth)
+    {
+        if (hostWidth <= 0) return;
+        var target = Math.Min(820, hostWidth - 32);
+        if (Math.Abs(target - _chatWidth) < 1) return;
+        _chatWidth = target;
+        _bubbles.WidthRequest = target;
+        _header.WidthRequest = target;
+        _inputPanel.WidthRequest = target;
+        _emptyHero.WidthRequest = Math.Min(520, target);
     }
 
     private void ToggleSessions(bool show)
     {
         if (!_isMobile) return;
-        _leftPanel.IsVisible = show;
-        _backdrop.IsVisible = show;
+        var distance = _leftPanel.WidthRequest > 0 ? _leftPanel.WidthRequest : 320;
+        _ = UiMotion.DrawerToggleAsync(_leftPanel, _backdrop, show, distance);
     }
 
     private void SelectChat(AiChatSession chat)
     {
+        if (!ReferenceEquals(_current, chat))
+        {
+            _sendCts?.Cancel();
+        }
+
         _current = chat;
         ToggleSessions(false);
         RefreshChatList();
@@ -318,6 +687,7 @@ public sealed class AiChatPage : ContentPage
 
     private async void OnNewChatClicked(object? sender, EventArgs e)
     {
+        _sendCts?.Cancel();
         _current = await _store.CreateAsync();
         _sessions = await _store.LoadAsync();
         ToggleSessions(false);
@@ -329,11 +699,17 @@ public sealed class AiChatPage : ContentPage
     private void RenderCurrent()
     {
         _bubbles.Children.Clear();
+        UpdateModelInfo();
         _chatTitle.Text = _current?.Title ?? Loc.T("ai_new_chat", "Новый чат");
+        var empty = _current is null || _current.Messages.Count == 0;
+        _suggestions.IsVisible = empty;
+        _emptyHero.IsVisible = empty;
+        _messagesScroll.IsVisible = !empty;
+        _thoughtTime.IsVisible = false;
+        _thinkingBorder.IsVisible = false;
 
-        if (_current is null || _current.Messages.Count == 0)
+        if (empty)
         {
-            AddBubble(Loc.T("ai_welcome", "Привет! Я ассистент РТЧ. Задайте вопрос."), mine: false);
             return;
         }
 
@@ -341,59 +717,114 @@ public sealed class AiChatPage : ContentPage
         {
             AddBubble(message.Content, mine: message.Role == "user");
         }
+        // Один скролл на всю отрисованную историю, а не на каждый пузырь.
         _ = ScrollToEndAsync();
     }
 
-    private void AddBubble(string text, bool mine, bool error = false)
+    private void AddBubble(string text, bool mine, bool error = false,
+        bool animate = false, bool scroll = false)
     {
+        var normalColor = error
+            ? (Color)Application.Current!.Resources["Danger"]
+            : (Color)Application.Current!.Resources["TextPrimary"];
         var label = new Label
         {
-            Text = string.IsNullOrWhiteSpace(text) ? "…" : text,
             LineBreakMode = LineBreakMode.WordWrap,
-            FontSize = 14,
-            TextColor = error
-                ? Color.FromArgb("#FF8A80")
-                : (Color)Application.Current!.Resources["TextPrimary"]
+            FontSize = 15,
+            FormattedText = AiMarkdown.ToFormatted(
+                string.IsNullOrWhiteSpace(text) ? "…" : text,
+                normalColor,
+                (Color)Application.Current!.Resources["Accent"])
         };
-
-        // Grid, а не HorizontalStackLayout: label получает ограниченную ширину
-        // и переносит длинный текст, вместо того чтобы обрезаться по краю.
-        var row = new Grid
-        {
-            ColumnDefinitions = new ColumnDefinitionCollection
-            {
-                new(GridLength.Auto),
-                new()
-            },
-            ColumnSpacing = 8
-        };
-        row.Children.Add(new Label { Text = mine ? "👤" : "🤖", FontSize = 15 });
-        row.Children.Add(label);
-        Grid.SetColumn(label, 1);
+        label.SetDynamicResource(Label.TextColorProperty, error ? "Danger" : "TextPrimary");
 
         var border = new Border
         {
-            StrokeShape = new RoundRectangle { CornerRadius = 14 },
+            StrokeShape = new RoundRectangle { CornerRadius = 18 },
             StrokeThickness = 0,
-            Padding = new Thickness(12, 10),
-            MaximumWidthRequest = 620,
+            Padding = new Thickness(16, 12),
+            MaximumWidthRequest = Math.Min(720, _chatWidth - 40),
             HorizontalOptions = mine ? LayoutOptions.End : LayoutOptions.Start,
-            Margin = mine ? new Thickness(60, 4, 8, 4) : new Thickness(8, 4, 60, 4),
-            Content = row
+            Margin = mine ? new Thickness(80, 6, 4, 6) : new Thickness(4, 6, 80, 6),
+            Content = label
         };
-        if (error)
-        {
-            border.BackgroundColor = Color.FromArgb("#4A2626");
-        }
-        else
-        {
-            border.SetDynamicResource(Border.BackgroundColorProperty,
-                mine ? "MessageMe" : "MessageThem");
-        }
+        border.SetDynamicResource(Border.BackgroundColorProperty,
+            error ? "DangerSoft" : mine ? "MessageMe" : "MessageThem");
 
         _bubbles.Children.Add(border);
+        if (animate && UiMotion.Enabled)
+        {
+            border.Opacity = 0;
+            void OnLoaded(object? _, EventArgs __)
+            {
+                border.Loaded -= OnLoaded;
+                _ = UiMotion.BubbleAppearAsync(border);
+            }
+            border.Loaded += OnLoaded;
+        }
+
+        if (scroll)
+        {
+            _ = ScrollToEndAsync();
+        }
+    }
+
+    /// <summary>Ссылки на источники веб-поиска под ответом ассистента.</summary>
+    private void AddSources(IReadOnlyList<WebSearchResult> results)
+    {
+        if (results.Count == 0)
+        {
+            return;
+        }
+
+        var panel = new VerticalStackLayout
+        {
+            Spacing = 2,
+            MaximumWidthRequest = Math.Min(720, _chatWidth - 40),
+            HorizontalOptions = LayoutOptions.Start,
+            Margin = new Thickness(10, 0, 80, 8)
+        };
+        panel.Children.Add(new Label
+        {
+            Text = Loc.T("ai_sources", "Источники"),
+            FontSize = 11,
+            FontAttributes = FontAttributes.Bold,
+            TextColor = (Color)Application.Current!.Resources["TextMuted"]
+        });
+
+        foreach (var result in results.Take(5))
+        {
+            if (string.IsNullOrWhiteSpace(result.Url))
+            {
+                continue;
+            }
+
+            var link = new Label
+            {
+                Text = "• " + (string.IsNullOrWhiteSpace(result.Title) ? result.Url : result.Title),
+                FontSize = 11,
+                TextColor = (Color)Application.Current!.Resources["Accent"],
+                LineBreakMode = LineBreakMode.TailTruncation
+            };
+            var url = result.Url;
+            var tap = new TapGestureRecognizer();
+            tap.Tapped += async (_, _) =>
+            {
+                try { await Launcher.Default.OpenAsync(new Uri(url)); }
+                catch { }
+            };
+            link.GestureRecognizers.Add(tap);
+            panel.Children.Add(link);
+        }
+
+        _bubbles.Children.Add(panel);
         _ = ScrollToEndAsync();
     }
+
+    private bool IsNearBottom() =>
+        _messagesScroll.ContentSize.Height <= 0 ||
+        _messagesScroll.ScrollY + _messagesScroll.Height >=
+        _messagesScroll.ContentSize.Height - 80;
 
     private async Task ScrollToEndAsync()
     {
@@ -403,42 +834,167 @@ public sealed class AiChatPage : ContentPage
 
     private async void OnSendClicked(object? sender, EventArgs e)
     {
-        var text = _entry.Text?.Trim() ?? string.Empty;
+        if (_busy)
+        {
+            // Кнопка во время ответа работает как «Стоп».
+            _sendCts?.Cancel();
+            return;
+        }
+
+        await SendTextAsync(_entry.Text?.Trim() ?? string.Empty);
+    }
+
+    private async Task SendTextAsync(string text)
+    {
         if (string.IsNullOrWhiteSpace(text) || _busy || _current is null) return;
 
+        // Фиксируем сессию: пользователь может переключить диалог,
+        // пока стримится ответ, и он не должен попасть в чужую историю.
+        var session = _current;
+
+        _emptyHero.IsVisible = false;
+        _suggestions.IsVisible = true;
+        _thoughtTime.IsVisible = false;
+        _thinkingBorder.IsVisible = true;
+        _thinkingSpinner.IsRunning = true;
+        _thinkTimer = System.Diagnostics.Stopwatch.StartNew();
+        _thinkingCts?.Cancel();
+        _thinkingCts = new CancellationTokenSource();
+        _ = CycleThinkingTextAsync(_thinkingCts.Token);
+        _sendCts?.Cancel();
+        _sendCts = new CancellationTokenSource();
+        var token = _sendCts.Token;
         _busy = true;
-        _current.Messages.Add(new AiChatMessage("user", text));
-        if (_current.Messages.Count(item => item.Role == "user") == 1)
+        session.Messages.Add(new AiChatMessage("user", text));
+        if (session.Messages.Count(item => item.Role == "user") == 1)
         {
-            _current.Title = text.Length > 28 ? text[..28] + "…" : text;
+            session.Title = text.Length > 28 ? text[..28] + "…" : text;
         }
-        await _store.TouchAsync(_current);
+        await _store.TouchAsync(session);
         _entry.Text = string.Empty;
-        _send.IsEnabled = false;
-        _typing.IsVisible = true;
-        AddBubble(text, mine: true);
+        _send.Text = "■";
+        _send.IsEnabled = true;
+        AddBubble(text, mine: true, animate: true, scroll: true);
         RefreshChatList();
+
+        var placeholder = AddStreamingPlaceholder(out var placeholderLabel);
+        var streamed = string.Empty;
+        IReadOnlyList<WebSearchResult> webResults = Array.Empty<WebSearchResult>();
 
         try
         {
-            var history = _current.Messages
-                .Take(_current.Messages.Count - 1)
+            var prompt = text;
+            if (_webSearchEnabled)
+            {
+                MainThread.BeginInvokeOnMainThread(() => _thinkingLabel.Text =
+                    Loc.T("ai_think_web", "🌐 Ищу в интернете…"));
+
+                var web = await _webSearch.SearchAsync(text, token);
+                webResults = web;
+                if (web.Count > 0)
+                {
+                    var lines = web.Select(item =>
+                        $"- {item.Title}: {item.Snippet}\n  {item.Url}");
+                    prompt = text + "\n\n" +
+                        Loc.T("ai_web_context", "Используй результаты веб-поиска и укажи источники:\n") +
+                        string.Join("\n", lines);
+                }
+            }
+
+            var history = session.Messages
+                .Take(session.Messages.Count - 1)
                 .ToList();
-            var reply = await _ai.SendAsync(text, history);
-            _current.Messages.Add(new AiChatMessage("assistant", reply));
-            await _store.TouchAsync(_current);
-            AddBubble(reply, mine: false);
+
+            try
+            {
+                streamed = await _ai.SendStreamAsync(prompt, history, chunk =>
+                {
+                    streamed += chunk;
+                    var normal = (Color)Application.Current!.Resources["TextPrimary"];
+                    MainThread.BeginInvokeOnMainThread(() =>
+                    {
+                        placeholderLabel.FormattedText = AiMarkdown.ToFormatted(
+                            streamed, normal,
+                            (Color)Application.Current!.Resources["Accent"]);
+                        if (IsNearBottom())
+                        {
+                            _ = ScrollToEndAsync();
+                        }
+                    });
+                }, token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Некоторые провайдеры не поддерживают stream — обычный запрос.
+                streamed = await _ai.SendAsync(prompt, history, token);
+            }
+
+            if (string.IsNullOrWhiteSpace(streamed))
+            {
+                throw new InvalidOperationException(
+                    Loc.T("ai_empty_reply", "Ассистент вернул пустой ответ."));
+            }
+
+            var normalColor = (Color)Application.Current!.Resources["TextPrimary"];
+            MainThread.BeginInvokeOnMainThread(() =>
+                placeholderLabel.FormattedText = AiMarkdown.ToFormatted(
+                    streamed, normalColor,
+                    (Color)Application.Current!.Resources["Accent"]));
+
+            session.Messages.Add(new AiChatMessage("assistant", streamed));
+            await _store.TouchAsync(session);
             RefreshChatList();
+            if (ReferenceEquals(_current, session))
+            {
+                AddSources(webResults);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (string.IsNullOrWhiteSpace(streamed))
+            {
+                _bubbles.Children.Remove(placeholder);
+            }
+            else
+            {
+                // Оставляем уже полученный текст: пользователь сам остановил ответ.
+                session.Messages.Add(new AiChatMessage("assistant", streamed));
+                await _store.TouchAsync(session);
+                RefreshChatList();
+            }
         }
         catch (Exception ex)
         {
-            AddBubble(ex.Message, mine: false, error: true);
+            _bubbles.Children.Remove(placeholder);
+            if (ReferenceEquals(_current, session))
+            {
+                AddBubble(ex.Message, mine: false, error: true, animate: true, scroll: true);
+            }
         }
         finally
         {
-            _typing.IsVisible = false;
+            _thinkingCts?.Cancel();
+            var seconds = _thinkTimer?.Elapsed.TotalSeconds ?? 0;
+            _thinkingBorder.IsVisible = false;
+            _thinkingSpinner.IsRunning = false;
+            _thoughtTime.Text = string.Format(
+                Loc.T("ai_thought_time", "Ассистент подумал {0:0.0} с"), seconds);
+            _thoughtTime.IsVisible = seconds > 0.3;
+            _send.Text = "➤";
             _send.IsEnabled = true;
             _busy = false;
+            UpdateModelInfo();
         }
+    }
+
+    protected override void OnDisappearing()
+    {
+        _sendCts?.Cancel();
+        _thinkingCts?.Cancel();
+        base.OnDisappearing();
     }
 }
