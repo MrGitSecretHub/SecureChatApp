@@ -1668,5 +1668,12 @@
   "call_on_hold": "Beklemedesiniz",
   "call_peer_on_hold": "Karşı taraf beklemede",
   "call_peer_on_other_line": "Karşı taraf başka bir hatta — bekleyebilirsiniz",
-  "call_waiting_incoming": "Gelen arama: {0}"
+  "call_waiting_incoming": "Gelen arama: {0}",
+  "call_record": "Kaydet",
+  "call_record_stop": "Durdur",
+  "call_recording": "Arama kaydediliyor",
+  "call_peer_recording": "Karşı taraf kaydediyor",
+  "call_record_saved_title": "Arama kaydı",
+  "call_record_saved": "Kayıt kaydedildi: {0}",
+  "call_record_failed": "Kayıt kaydedilemedi"
 }

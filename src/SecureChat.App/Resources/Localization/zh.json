@@ -1668,5 +1668,12 @@
   "call_on_hold": "您已保持通话",
   "call_peer_on_hold": "对方已保持通话",
   "call_peer_on_other_line": "对方正在另一通电话中——您可以等待",
-  "call_waiting_incoming": "来电：{0}"
+  "call_waiting_incoming": "来电：{0}",
+  "call_record": "录制",
+  "call_record_stop": "停止",
+  "call_recording": "正在录制通话",
+  "call_peer_recording": "对方正在录制",
+  "call_record_saved_title": "通话录音",
+  "call_record_saved": "录音已保存：{0}",
+  "call_record_failed": "无法保存录音"
 }

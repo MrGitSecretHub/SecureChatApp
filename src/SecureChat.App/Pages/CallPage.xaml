@@ -226,6 +226,21 @@
                            TextColor="White"
                            HorizontalTextAlignment="Center" />
                 </Border>
+                <Border x:Name="RecordingBanner"
+                        IsVisible="False"
+                        HorizontalOptions="Center"
+                        BackgroundColor="#DC2626"
+                        StrokeThickness="0"
+                        Padding="16,10">
+                    <Border.StrokeShape>
+                        <RoundRectangle CornerRadius="14" />
+                    </Border.StrokeShape>
+                    <Label x:Name="RecordingBannerLabel"
+                           FontSize="14"
+                           FontAttributes="Bold"
+                           TextColor="White"
+                           HorizontalTextAlignment="Center" />
+                </Border>
                 <Border x:Name="WaitingBanner"
                         IsVisible="False"
                         HorizontalOptions="Fill"
@@ -360,6 +375,14 @@
                                     WidthRequest="46" HeightRequest="46"
                                     CornerRadius="23" Padding="10"
                                     CommandParameter="screenShare"
+                                    Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeRecordButton"
+                                    ImageSource="icon_video_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="11"
+                                    CommandParameter="record"
                                     Clicked="OnNativeCallCommandClicked" />
                             <Button x:Name="NativeHoldButton"
                                     ImageSource="icon_pause_light.png"

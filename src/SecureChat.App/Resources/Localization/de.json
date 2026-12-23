@@ -1668,5 +1668,12 @@
   "call_on_hold": "Sie sind in der Warteschleife",
   "call_peer_on_hold": "Gesprächspartner ist in der Warteschleife",
   "call_peer_on_other_line": "Gesprächspartner ist auf einer anderen Leitung — Sie können warten",
-  "call_waiting_incoming": "Eingehender Anruf: {0}"
+  "call_waiting_incoming": "Eingehender Anruf: {0}",
+  "call_record": "Aufnehmen",
+  "call_record_stop": "Stopp",
+  "call_recording": "Anruf wird aufgezeichnet",
+  "call_peer_recording": "Gesprächspartner zeichnet auf",
+  "call_record_saved_title": "Anrufaufnahme",
+  "call_record_saved": "Aufnahme gespeichert: {0}",
+  "call_record_failed": "Aufnahme konnte nicht gespeichert werden"
 }

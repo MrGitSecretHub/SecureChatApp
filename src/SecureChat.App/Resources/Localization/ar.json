@@ -1668,5 +1668,12 @@
   "call_on_hold": "أنت في وضع الانتظار",
   "call_peer_on_hold": "المتصل في وضع الانتظار",
   "call_peer_on_other_line": "المتصل على خط آخر — يمكنك الانتظار",
-  "call_waiting_incoming": "مكالمة واردة: {0}"
+  "call_waiting_incoming": "مكالمة واردة: {0}",
+  "call_record": "تسجيل",
+  "call_record_stop": "إيقاف",
+  "call_recording": "جارٍ تسجيل المكالمة",
+  "call_peer_recording": "المتصل يسجل المكالمة",
+  "call_record_saved_title": "تسجيل المكالمة",
+  "call_record_saved": "تم حفظ التسجيل: {0}",
+  "call_record_failed": "تعذر حفظ التسجيل"
 }

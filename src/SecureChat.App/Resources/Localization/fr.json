@@ -1668,5 +1668,12 @@
   "call_on_hold": "Vous êtes en attente",
   "call_peer_on_hold": "Votre correspondant est en attente",
   "call_peer_on_other_line": "Votre correspondant est sur une autre ligne — vous pouvez patienter",
-  "call_waiting_incoming": "Appel entrant : {0}"
+  "call_waiting_incoming": "Appel entrant : {0}",
+  "call_record": "Enregistrer",
+  "call_record_stop": "Arrêter",
+  "call_recording": "Enregistrement en cours",
+  "call_peer_recording": "Votre correspondant enregistre",
+  "call_record_saved_title": "Enregistrement de l’appel",
+  "call_record_saved": "Enregistrement enregistré : {0}",
+  "call_record_failed": "Impossible d’enregistrer l’appel"
 }

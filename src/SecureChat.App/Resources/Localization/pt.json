@@ -1668,5 +1668,12 @@
   "call_on_hold": "Você está em espera",
   "call_peer_on_hold": "O interlocutor está em espera",
   "call_peer_on_other_line": "O interlocutor está em outra linha — você pode aguardar",
-  "call_waiting_incoming": "Chamada recebida: {0}"
+  "call_waiting_incoming": "Chamada recebida: {0}",
+  "call_record": "Gravar",
+  "call_record_stop": "Parar",
+  "call_recording": "Gravação em andamento",
+  "call_peer_recording": "O interlocutor está gravando",
+  "call_record_saved_title": "Gravação da chamada",
+  "call_record_saved": "Gravação salva: {0}",
+  "call_record_failed": "Não foi possível salvar a gravação"
 }

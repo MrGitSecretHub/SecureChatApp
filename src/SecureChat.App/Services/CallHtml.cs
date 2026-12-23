@@ -110,8 +110,14 @@ public static class CallHtml
   #remoteHoldBanner { top: calc(134px + env(safe-area-inset-top)); background: rgba(37,99,235,.94); color: #fff; }
   #waitingBanner { top: calc(182px + env(safe-area-inset-top)); background: rgba(30,41,59,.96);
     border: 1px solid rgba(255,255,255,.18); color: #fff; flex-direction: column; gap: 6px; }
+  #recordBanner, #peerRecordBanner { position: fixed; left: 50%; transform: translateX(-50%); z-index: 8; display: none;
+    align-items: center; justify-content: center; text-align: center; padding: 10px 18px; border-radius: 16px;
+    font-size: 14px; font-weight: 650; box-shadow: 0 8px 24px rgba(0,0,0,.45); max-width: calc(100vw - 32px); }
+  #recordBanner { top: calc(230px + env(safe-area-inset-top)); background: rgba(220,38,38,.94); color: #fff; }
+  #peerRecordBanner { top: calc(278px + env(safe-area-inset-top)); background: rgba(30,41,59,.96); color: #fff; }
+  #recordBtn.recording .circle { background: #DC2626; }
   audio { display: none; }
-body.native-ui #topbar, body.native-ui #controls, body.native-ui #placeholder, body.native-ui #reactionPanel, body.native-ui #shade-top, body.native-ui #shade-bottom, body.native-ui #groupIcon, body.native-ui #holdBanner, body.native-ui #remoteHoldBanner, body.native-ui #waitingBanner { display: none !important; }
+body.native-ui #topbar, body.native-ui #controls, body.native-ui #placeholder, body.native-ui #reactionPanel, body.native-ui #shade-top, body.native-ui #shade-bottom, body.native-ui #groupIcon, body.native-ui #holdBanner, body.native-ui #remoteHoldBanner, body.native-ui #waitingBanner, body.native-ui #recordBanner, body.native-ui #peerRecordBanner { display: none !important; }
 body.native-ui { background: #000 !important; }
 </style>
 </head>
@@ -142,6 +148,8 @@ body.native-ui { background: #000 !important; }
 <div id="holdBanner"></div>
 <div id="remoteHoldBanner"></div>
 <div id="waitingBanner"></div>
+<div id="recordBanner"></div>
+<div id="peerRecordBanner"></div>
 <div id="reactionPanel">
   <button class="react-btn" type="button" data-emoji="❤️">❤️</button>
   <button class="react-btn" type="button" data-emoji="👍">👍</button>
@@ -176,6 +184,10 @@ body.native-ui { background: #000 !important; }
   <button class="ctrl" id="holdBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6V5zm8 0h4v14h-4V5z"/></svg></span>
     <span class="lbl" id="holdBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="recordBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14z"/></svg></span>
+    <span class="lbl" id="recordBtn_lbl"></span>
   </button>
   <button class="ctrl" id="reactionBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.03 0 3.76-1.24 4.5-3h-9c.74 1.76 2.47 3 4.5 3z"/></svg></span>
@@ -229,6 +241,12 @@ body.native-ui { background: #000 !important; }
   let remoteHolding = false;
   let savedTrackStates = null;
   let waitingHint = '';
+  let recording = false;
+  let peerRecording = false;
+  let mediaRecorder = null;
+  let recordingStream = null;
+  let recordingCtx = null;
+  let recordingMime = 'audio/webm';
 
   let screenStream = null;
   let screenActive = false;
@@ -277,6 +295,8 @@ body.native-ui { background: #000 !important; }
       remoteSpeaking: remoteSpeaking,
       hold: holding,
       remoteHold: remoteHolding,
+      recording: recording,
+      peerRecording: peerRecording,
       connectionState: pc ? pc.connectionState : 'new',
       participantCount: 2
     };
@@ -303,6 +323,9 @@ body.native-ui { background: #000 !important; }
     setLabel('flipBtn', labels.flip || 'Поворот');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
     setLabel('holdBtn', holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание'));
+    setLabel('recordBtn', recording ? (labels.recordStop || 'Стоп') : (labels.record || 'Запись'));
+    if (recording) $('recordBanner').textContent = labels.recording || 'Идёт запись разговора';
+    if (peerRecording) $('peerRecordBanner').textContent = labels.peerRecording || 'Собеседник записывает разговор';
     setLabel('reactionBtn', labels.reaction || 'Реакция');
     setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
     setLabel('endBtn', labels.endShort || 'Завершить');
@@ -344,6 +367,13 @@ body.native-ui { background: #000 !important; }
     hold.classList.toggle('holding', holding);
     hold.title = holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание');
     setLabel('holdBtn', holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание'));
+
+    const record = $('recordBtn');
+    record.classList.toggle('recording', recording);
+    record.title = recording ? (labels.recordStop || 'Остановить запись') : (labels.record || 'Записать');
+    setLabel('recordBtn', recording ? (labels.recordStop || 'Стоп') : (labels.record || 'Запись'));
+    $('recordBanner').style.display = recording ? 'flex' : 'none';
+    $('peerRecordBanner').style.display = peerRecording ? 'flex' : 'none';
 
     const reaction = $('reactionBtn');
     reaction.style.display = '';
@@ -711,10 +741,14 @@ body.native-ui { background: #000 !important; }
       connectedAt = 0;
       holding = false;
       remoteHolding = false;
+      recording = false;
+      peerRecording = false;
       savedTrackStates = null;
       waitingHint = '';
       $('holdBanner').style.display = 'none';
       $('remoteHoldBanner').style.display = 'none';
+      $('recordBanner').style.display = 'none';
+      $('peerRecordBanner').style.display = 'none';
       $('waitingBanner').style.display = 'none';
       applyRemoteMute();
       stopSpeakingLoop();
@@ -740,6 +774,7 @@ body.native-ui { background: #000 !important; }
         : name === 'flip' ? 'flipBtn'
         : name === 'screenShare' ? 'screenBtn'
         : name === 'hold' ? 'holdBtn'
+        : name === 'record' ? 'recordBtn'
         : name === 'reaction' ? 'reactionBtn'
         : name === 'pip' ? 'pipBtn'
         : name === 'hangup' ? 'endBtn' : '';
@@ -769,6 +804,11 @@ body.native-ui { background: #000 !important; }
 
     if (msg.type === 'hold') {
       applyRemoteHold(!!msg.on, msg.fromUsername || '');
+      return;
+    }
+
+    if (msg.type === 'record') {
+      applyPeerRecording(!!msg.on, msg.fromUsername || '');
       return;
     }
 
@@ -1016,7 +1056,118 @@ body.native-ui { background: #000 !important; }
     updateControls();
   }
 
+  function applyPeerRecording(on, fromName) {
+    peerRecording = !!on;
+    if (peerRecording) {
+      $('peerRecordBanner').textContent = (labels.peerRecording || 'Собеседник записывает разговор') +
+        (fromName ? ' — ' + fromName : '');
+    }
+    updateControls();
+    sendUiState(true);
+  }
+
+  function stopRecording() {
+    try {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    } catch (e) { }
+  }
+
+  function startRecording() {
+    if (recording) return;
+    if (typeof MediaRecorder === 'undefined') {
+      sendToApp({ type: 'recordError', message: 'unsupported' });
+      return;
+    }
+    try {
+      const tracks = [];
+      if (remoteStream) tracks.push(...remoteStream.getVideoTracks());
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          recordingCtx = new AC();
+          const dest = recordingCtx.createMediaStreamDestination();
+          for (const st of [localStream, remoteStream].filter(Boolean)) {
+            const at = st.getAudioTracks();
+            if (at.length) recordingCtx.createMediaStreamSource(new MediaStream(at)).connect(dest);
+          }
+          const mixed = dest.stream.getAudioTracks();
+          if (mixed.length) tracks.push(...mixed);
+          else if (remoteStream) tracks.push(...remoteStream.getAudioTracks());
+        } else if (remoteStream) {
+          tracks.push(...remoteStream.getAudioTracks());
+        }
+      } catch (e) {
+        if (remoteStream) tracks.push(...remoteStream.getAudioTracks());
+        if (localStream) tracks.push(...localStream.getAudioTracks());
+      }
+      if (tracks.length === 0) {
+        sendToApp({ type: 'recordError', message: 'empty' });
+        return;
+      }
+      const hasVideo = tracks.some(t => t.kind === 'video');
+      recordingStream = new MediaStream(tracks);
+      let mime = hasVideo ? 'video/webm;codecs=vp8,opus' : 'audio/webm;codecs=opus';
+      if (MediaRecorder.isTypeSupported && !MediaRecorder.isTypeSupported(mime)) {
+        mime = hasVideo ? 'video/webm' : 'audio/webm';
+      }
+      if (MediaRecorder.isTypeSupported && !MediaRecorder.isTypeSupported(mime)) mime = '';
+      const options = mime ? { mimeType: mime, audioBitsPerSecond: 64000, videoBitsPerSecond: 500000 } : {};
+      const recorder = new MediaRecorder(recordingStream, options);
+      mediaRecorder = recorder;
+      recordingMime = recorder.mimeType || mime || 'audio/webm';
+      let chunkIndex = 0;
+      let chunkChain = Promise.resolve();
+      recorder.ondataavailable = (event) => {
+        if (!event.data || !event.data.size) return;
+        const idx = chunkIndex++;
+        chunkChain = chunkChain.then(() => new Promise((resolve) => {
+          try {
+            const reader = new FileReader();
+            reader.onload = () => {
+              try {
+                const text = String(reader.result || '');
+                const comma = text.indexOf(',');
+                if (comma >= 0) sendToApp({ type: 'recordChunk', index: idx, data: text.slice(comma + 1) });
+              } catch (e) { }
+              resolve();
+            };
+            reader.onerror = () => resolve();
+            reader.readAsDataURL(event.data);
+          } catch (e) { resolve(); }
+        }));
+      };
+      recorder.onstop = () => {
+        const finish = async () => {
+          try { await chunkChain; } catch (e) { }
+          recording = false;
+          try { recordingStream && recordingStream.getTracks().forEach(t => t.stop()); } catch (e) { }
+          try { recordingCtx && recordingCtx.close(); } catch (e) { }
+          recordingStream = null;
+          recordingCtx = null;
+          mediaRecorder = null;
+          updateControls();
+          sendToApp({ type: 'recordStopped', mime: recordingMime });
+        };
+        finish();
+      };
+      recording = true;
+      recorder.start(1000);
+      updateControls();
+      sendToApp({ type: 'recordChanged', on: true, mime: recordingMime });
+    } catch (e) {
+      recording = false;
+      try { recordingStream && recordingStream.getTracks().forEach(t => t.stop()); } catch (err) { }
+      try { recordingCtx && recordingCtx.close(); } catch (err) { }
+      recordingStream = null;
+      recordingCtx = null;
+      mediaRecorder = null;
+      updateControls();
+      sendToApp({ type: 'recordError', message: String(e && e.message || e) });
+    }
+  }
+
   function closeMedia() {
+    stopRecording();
     stopTimer();
     stopSpeakingLoop();
     remoteStream = null;
@@ -1097,6 +1248,11 @@ body.native-ui { background: #000 !important; }
 
   $('holdBtn').addEventListener('click', () => {
     applyHold(!holding);
+  });
+
+  $('recordBtn').addEventListener('click', () => {
+    if (recording) stopRecording();
+    else startRecording();
   });
 
   $('reactionBtn').addEventListener('click', () => {

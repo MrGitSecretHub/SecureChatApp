@@ -1668,5 +1668,12 @@
   "call_on_hold": "You are on hold",
   "call_peer_on_hold": "Peer is on hold",
   "call_peer_on_other_line": "Peer is on another line — you can wait",
-  "call_waiting_incoming": "Incoming call: {0}"
+  "call_waiting_incoming": "Incoming call: {0}",
+  "call_record": "Record",
+  "call_record_stop": "Stop",
+  "call_recording": "Recording in progress",
+  "call_peer_recording": "Peer is recording the call",
+  "call_record_saved_title": "Call recording",
+  "call_record_saved": "Recording saved: {0}",
+  "call_record_failed": "Could not save recording"
 }
