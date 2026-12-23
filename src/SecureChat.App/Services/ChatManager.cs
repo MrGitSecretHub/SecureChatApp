@@ -2539,6 +2539,14 @@ public sealed class ChatManager
         _started = false;
         try
         {
+            await _localStore.FlushAsync();
+        }
+        catch
+        {
+            // Ошибка сброса кэша не должна мешать выходу.
+        }
+        try
+        {
             AppServices.Get<DeviceSyncService>().Stop();
         }
         catch

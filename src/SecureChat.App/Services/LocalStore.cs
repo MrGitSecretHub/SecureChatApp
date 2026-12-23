@@ -339,9 +339,16 @@ public sealed class LocalStore
 
     private readonly SecretStore _secrets;
     private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly SemaphoreSlim _saveGate = new(1, 1);
     private LocalState? _state;
     private byte[] _deviceKey = Array.Empty<byte>();
     private string _owner = string.Empty;
+    private int _saveRevision;
+    private long _lastPersistedRevision;
+    private long _storeGeneration;
+    private int _saveDirty;
+    private int _saveWorkerRunning;
+    private Task? _saveTask;
 
     public LocalStore(SecretStore secrets) => _secrets = secrets;
 
@@ -402,6 +409,9 @@ public sealed class LocalStore
             }
 
             _state = null;
+            _storeGeneration++;
+            Volatile.Write(ref _saveDirty, 0);
+            _saveRevision++;
             _owner = owner;
             var deviceKeyName = $"{DeviceKeyPrefix}.{owner}";
 
@@ -3405,9 +3415,20 @@ public sealed class LocalStore
         try
         {
             _state = new LocalState();
-            if (File.Exists(FilePath))
+            _storeGeneration++;
+            _saveRevision++;
+            Volatile.Write(ref _saveDirty, 0);
+            await _saveGate.WaitAsync();
+            try
             {
-                File.Delete(FilePath);
+                if (File.Exists(FilePath))
+                {
+                    File.Delete(FilePath);
+                }
+            }
+            finally
+            {
+                _saveGate.Release();
             }
 
             if (Directory.Exists(MediaDirectory))
@@ -3880,43 +3901,149 @@ public sealed class LocalStore
     private async Task SaveAsync()
     {
         EnsureInitialized();
-
-        // Сериализация всей истории и AES — тяжёлая синхронная работа.
-        // Уводим её в пул, чтобы отправка сообщения не подвешивала интерфейс.
-        var result = await Task.Run(() =>
+        _saveRevision++;
+        Volatile.Write(ref _saveDirty, 1);
+        if (Interlocked.CompareExchange(ref _saveWorkerRunning, 1, 0) == 0)
         {
-            var plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
+            Interlocked.Exchange(ref _saveTask, Task.Run(SaveWorkerAsync));
+        }
+        await Task.CompletedTask;
+    }
+
+    /// <summary>Принудительно сохраняет актуальное состояние (выход, сворачивание).</summary>
+    public async Task FlushAsync()
+    {
+        await _lock.WaitAsync();
+        byte[] plain;
+        byte[] key;
+        long generation;
+        long revision;
+        string path;
+        try
+        {
+            if (_state is null) return;
+            _saveRevision++;
+            revision = _saveRevision;
+            generation = _storeGeneration;
+            key = _deviceKey;
+            path = FilePath;
+            plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        await PersistSnapshotAsync(plain, key, generation, revision, path);
+    }
+
+    private async Task SaveWorkerAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(120);
+                if (Volatile.Read(ref _saveDirty) == 0)
+                {
+                    Interlocked.Exchange(ref _saveWorkerRunning, 0);
+                    if (Volatile.Read(ref _saveDirty) == 0 ||
+                        Interlocked.CompareExchange(ref _saveWorkerRunning, 1, 0) != 0)
+                    {
+                        return;
+                    }
+                    continue;
+                }
+
+                byte[]? plain = null;
+                byte[] key = Array.Empty<byte>();
+                long generation;
+                long revision;
+                string path;
+                await _lock.WaitAsync();
+                try
+                {
+                    if (_state is null)
+                    {
+                        Volatile.Write(ref _saveDirty, 0);
+                        continue;
+                    }
+
+                    Volatile.Write(ref _saveDirty, 0);
+                    generation = _storeGeneration;
+                    revision = _saveRevision;
+                    key = _deviceKey;
+                    path = FilePath;
+                    plain = Encoding.UTF8.GetBytes(ChatJson.Serialize(_state));
+                }
+                finally
+                {
+                    _lock.Release();
+                }
+
+                await PersistSnapshotAsync(plain!, key, generation, revision, path);
+            }
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"LocalStore save failed: {ex.GetType().Name}");
+            Interlocked.Exchange(ref _saveWorkerRunning, 0);
+            if (Volatile.Read(ref _saveDirty) != 0)
+            {
+                Volatile.Write(ref _saveDirty, 1);
+            }
+        }
+    }
+
+    private async Task PersistSnapshotAsync(
+        byte[] plain, byte[] key, long generation, long revision, string path)
+    {
+        byte[] protectedBytes = await Task.Run(() => EncryptSnapshot(plain, key));
+        await _saveGate.WaitAsync();
+        try
+        {
+            if (generation != _storeGeneration || revision < _lastPersistedRevision)
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            var tempPath = path + ".tmp";
+            await File.WriteAllBytesAsync(tempPath, protectedBytes);
+            File.Move(tempPath, path, overwrite: true);
+            _lastPersistedRevision = revision;
+        }
+        finally
+        {
+            _saveGate.Release();
+        }
+    }
+
+    private static byte[] EncryptSnapshot(byte[] plain, byte[] key)
+    {
+        try
+        {
             var nonce = RandomNumberGenerator.GetBytes(12);
             var tag = new byte[16];
             var ciphertext = new byte[plain.Length];
-
-            try
-            {
-                using var aes = new AesGcm(_deviceKey, 16);
-                aes.Encrypt(nonce, plain, ciphertext, tag, Aad);
-
-                var buffer = new byte[Magic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
-                var offset = 0;
-                Magic.CopyTo(buffer, offset);
-                offset += Magic.Length;
-                buffer[offset++] = Version;
-                nonce.CopyTo(buffer, offset);
-                offset += nonce.Length;
-                tag.CopyTo(buffer, offset);
-                offset += tag.Length;
-                ciphertext.CopyTo(buffer, offset);
-                return buffer;
-            }
-            finally
-            {
-                CryptographicOperations.ZeroMemory(plain);
-            }
-        });
-
-        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        var tempPath = FilePath + ".tmp";
-        await File.WriteAllBytesAsync(tempPath, result);
-        File.Move(tempPath, FilePath, overwrite: true);
+            using var aes = new AesGcm(key, 16);
+            aes.Encrypt(nonce, plain, ciphertext, tag, Aad);
+            var buffer = new byte[Magic.Length + 1 + nonce.Length + tag.Length + ciphertext.Length];
+            var offset = 0;
+            Magic.CopyTo(buffer, offset);
+            offset += Magic.Length;
+            buffer[offset++] = Version;
+            nonce.CopyTo(buffer, offset);
+            offset += nonce.Length;
+            tag.CopyTo(buffer, offset);
+            offset += tag.Length;
+            ciphertext.CopyTo(buffer, offset);
+            return buffer;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
+        }
     }
 
     private async Task SaveMediaFileAsync(string messageId, byte[] plaintext)

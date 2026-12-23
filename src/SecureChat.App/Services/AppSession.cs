@@ -303,6 +303,7 @@ public sealed class AppSession
 
     public void SignOut()
     {
+        AvatarImageCache.Clear();
         User = null;
         Identity = null;
         Token = null;

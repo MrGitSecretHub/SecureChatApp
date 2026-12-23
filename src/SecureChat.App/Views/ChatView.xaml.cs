@@ -37,9 +37,7 @@ public partial class ChatView : ContentView
 
     private static readonly string[] ReactionEmojis = { "👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏" };
 
-    // Кэш аватаров: base64 → ImageSource, чтобы не переконвертировать
-    // одинаковый аватар для каждого сообщения при прокрутке.
-    private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
+    // Общий bounded LRU-кэш аватаров (см. AvatarImageCache).
 
     // Ограничение параллельной догрузки медиа, чтобы не перегрузить диск и сеть.
     private static readonly SemaphoreSlim MediaLoadLimiter = new(2);
@@ -77,6 +75,7 @@ public partial class ChatView : ContentView
     private int _pinnedIndex;
     private bool _pinnedNavigated;
     private string _pinnedSignature = string.Empty;
+    private string _pinnedSegmentsSignature = string.Empty;
     private string _messageQuery = string.Empty;
     private DateTime _lastTypingSentUtc = DateTime.MinValue;
     private CancellationTokenSource? _sendLongPressCts;
@@ -858,6 +857,7 @@ public partial class ChatView : ContentView
         _pinnedIndex = 0;
         _pinnedNavigated = false;
         _pinnedSignature = string.Empty;
+        _pinnedSegmentsSignature = string.Empty;
         _messageQuery = string.Empty;
         _messages.Clear();
         HideScrollToBottom();
@@ -1118,49 +1118,87 @@ public partial class ChatView : ContentView
     private void RefreshDerived()
     {
         var today = DateTime.Today;
+        var hasAlbums = false;
+        var hasReplies = false;
         for (var i = 0; i < _messages.Count; i++)
         {
             var current = _messages[i];
             var previous = i > 0 ? _messages[i - 1] : null;
             var next = i + 1 < _messages.Count ? _messages[i + 1] : null;
 
-            current.HasDateLabel = previous is null || previous.LocalDate != current.LocalDate;
-            current.DateLabel = FormatDateLabel(current.LocalDate, today);
+            var newDay = previous is null || previous.LocalDate != current.LocalDate;
+            current.HasDateLabel = newDay;
+            if (newDay)
+            {
+                current.DateLabel = FormatDateLabel(current.LocalDate, today);
+            }
             current.ShowAvatar = !current.IsMine &&
                 (next is null || next.IsMine || next.LocalDate != current.LocalDate ||
                  next.SenderDisplay != current.SenderDisplay);
             current.MatchesSearch = _messageQuery.Length == 0 ||
                 current.DisplayText.Contains(_messageQuery, StringComparison.OrdinalIgnoreCase);
+            if (current.IsAlbum) hasAlbums = true;
+            if (current.HasReplyQuote && current.ReplyToMessageId is not null) hasReplies = true;
         }
 
-        // Старые ответы сохранены без автора: берём его у цитируемого сообщения по идентификатору,
-        // если оно есть в загруженной переписке.
-        var byId = new Dictionary<string, MessageVm>(StringComparer.Ordinal);
-        foreach (var item in _messages)
+        // Старые ответы сохранены без автора: берём его у цитируемого сообщения.
+        if (hasReplies)
         {
-            byId[item.Id] = item;
-        }
-
-        foreach (var reply in _messages.Where(item => item.HasReplyQuote && item.ReplyToMessageId is not null))
-        {
-            if (byId.TryGetValue(reply.ReplyToMessageId!, out var original))
+            var byId = new Dictionary<string, MessageVm>(_messages.Count, StringComparer.Ordinal);
+            foreach (var item in _messages)
             {
-                reply.SetReplyAuthorFallback(original.ReplyAuthorName, _session.Username);
+                byId[item.Id] = item;
+            }
+
+            foreach (var reply in _messages)
+            {
+                if (reply.HasReplyQuote &&
+                    reply.ReplyToMessageId is not null &&
+                    byId.TryGetValue(reply.ReplyToMessageId, out var original))
+                {
+                    reply.SetReplyAuthorFallback(original.ReplyAuthorName, _session.Username);
+                }
             }
         }
 
-        UpdateAlbumPreviews();
+        if (hasAlbums)
+        {
+            UpdateAlbumPreviews();
+        }
         RefreshSidePanels();
     }
 
-    private List<MessageVm> GetPinned() =>
-        _messages.Where(item => item.IsPinned).OrderByDescending(item => item.SentAtUnixMs).ToList();
+    private void ApplySearchMatches()
+    {
+        var query = _messageQuery;
+        for (var i = 0; i < _messages.Count; i++)
+        {
+            var item = _messages[i];
+            item.MatchesSearch = query.Length == 0 ||
+                item.DisplayText.Contains(query, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private List<MessageVm> GetPinned()
+    {
+        var pinned = new List<MessageVm>();
+        for (var i = 0; i < _messages.Count; i++)
+        {
+            if (_messages[i].IsPinned) pinned.Add(_messages[i]);
+        }
+        if (pinned.Count > 1)
+        {
+            pinned.Sort((left, right) => right.SentAtUnixMs.CompareTo(left.SentAtUnixMs));
+        }
+        return pinned;
+    }
 
     private void RefreshSidePanels()
     {
         var pinned = GetPinned();
         var signature = string.Join("|", pinned.Select(item => item.Id));
-        if (!string.Equals(signature, _pinnedSignature, StringComparison.Ordinal))
+        var pinnedChanged = !string.Equals(signature, _pinnedSignature, StringComparison.Ordinal);
+        if (pinnedChanged)
         {
             _pinnedSignature = signature;
             _pinnedIndex = 0;
@@ -1168,10 +1206,13 @@ public partial class ChatView : ContentView
         }
         _pinnedIndex = Math.Clamp(_pinnedIndex, 0, Math.Max(0, pinned.Count - 1));
 
-        _pinnedItems.Clear();
-        foreach (var item in pinned)
+        if (pinnedChanged || _pinnedItems.Count != pinned.Count)
         {
-            _pinnedItems.Add(item);
+            _pinnedItems.Clear();
+            foreach (var item in pinned)
+            {
+                _pinnedItems.Add(item);
+            }
         }
 
         var hasPinned = pinned.Count > 0;
@@ -1358,15 +1399,28 @@ public partial class ChatView : ContentView
 
     private void RebuildPinnedSegments(IReadOnlyList<MessageVm> pinned)
     {
-        PinnedBarSegments.Children.Clear();
         if (pinned.Count == 0)
         {
+            if (PinnedBarSegments.Children.Count > 0)
+            {
+                PinnedBarSegments.Children.Clear();
+            }
+            _pinnedSegmentsSignature = string.Empty;
             return;
         }
 
+        var shown = Math.Min(pinned.Count, 5);
+        var segmentSignature = $"{pinned.Count}|{shown}|{_pinnedIndex}|{_pinnedSignature}";
+        if (string.Equals(segmentSignature, _pinnedSegmentsSignature, StringComparison.Ordinal) &&
+            PinnedBarSegments.Children.Count == shown)
+        {
+            return;
+        }
+        _pinnedSegmentsSignature = segmentSignature;
+
+        PinnedBarSegments.Children.Clear();
         var accent = Application.Current?.Resources["Accent"] as Color
             ?? Color.FromArgb("#F87171");
-        var shown = Math.Min(pinned.Count, 5);
         var segmentHeight = pinned.Count <= 4 ? 8d : 5d;
         for (var i = 0; i < shown; i++)
         {
@@ -1798,15 +1852,8 @@ public partial class ChatView : ContentView
     }
 
     /// <summary>Аватар из кэша: одинаковый base64 конвертируется в ImageSource один раз.</summary>
-    private static ImageSource? GetCachedAvatarSource(string? base64)
-    {
-        if (string.IsNullOrWhiteSpace(base64)) return null;
-        return AvatarImageCache.GetOrAdd(base64, static b =>
-        {
-            try { return SafeImageSource.FromStream(() => new MemoryStream(Convert.FromBase64String(b))); }
-            catch { return null!; }
-        }) as ImageSource;
-    }
+    private static ImageSource? GetCachedAvatarSource(string? base64) =>
+        AvatarImageCache.Get(base64);
 
     private void FillProfile()
     {
@@ -3657,7 +3704,7 @@ public partial class ChatView : ContentView
     private void OnMessageSearchChanged(object? sender, TextChangedEventArgs e)
     {
         _messageQuery = (e.NewTextValue ?? string.Empty).Trim();
-        RefreshDerived();
+        ApplySearchMatches();
     }
 
     private void OnInfoPanelClicked(object sender, EventArgs e)
@@ -5919,23 +5966,8 @@ public partial class ChatView : ContentView
 
     private static Color Res(string key) => (Color)Application.Current!.Resources[key];
 
-    private static ImageSource? AvatarSource(string? base64)
-    {
-        if (string.IsNullOrWhiteSpace(base64))
-        {
-            return null;
-        }
-
-        try
-        {
-            var bytes = Convert.FromBase64String(base64);
-            return SafeImageSource.FromStream(() => new MemoryStream(bytes));
-        }
-        catch (FormatException)
-        {
-            return null;
-        }
-    }
+    private static ImageSource? AvatarSource(string? base64) =>
+        AvatarImageCache.Get(base64);
 
     private static string FormatDateLabel(DateTime date, DateTime today)
     {

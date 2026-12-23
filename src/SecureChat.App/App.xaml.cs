@@ -188,6 +188,8 @@ public partial class App : Application
 
         // Блокировка PIN-кодом при сворачивании/возврате в приложение.
         AppLockService.Initialize();
+        AppLifecycle.EnteredBackground += () =>
+            _ = AppServices.Get<LocalStore>().FlushAsync();
 
         // Входящие WebRTC-звонки.
         AppServices.Get<CallService>().Initialize();

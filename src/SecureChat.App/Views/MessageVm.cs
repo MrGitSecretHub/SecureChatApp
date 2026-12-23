@@ -18,22 +18,9 @@ public sealed class MessageVm : INotifyPropertyChanged
         "#5865F2", "#3BA55D", "#FAA81A", "#ED4245", "#EB459E", "#0088CC", "#8B5CF6"
     };
 
-    // Кэш аватаров: одинаковый base64 конвертируется в ImageSource один раз
-    // на все сообщения пользователя, а не для каждого сообщения отдельно.
-    private static readonly ConcurrentDictionary<string, ImageSource> AvatarImageCache = new(StringComparer.Ordinal);
-
-    private static ImageSource? GetCachedAvatarImage(string base64)
-    {
-        try
-        {
-            return AvatarImageCache.GetOrAdd(base64, static b =>
-            {
-                var bytes = Convert.FromBase64String(b);
-                return SafeImageSource.FromStream(() => new MemoryStream(bytes));
-            });
-        }
-        catch { return null; }
-    }
+    // Общий bounded LRU-кэш аватаров (см. AvatarImageCache).
+    private static ImageSource? GetCachedAvatarImage(string base64) =>
+        AvatarImageCache.Get(base64);
 
     private string _text = string.Empty;
     private string _caption = string.Empty;
