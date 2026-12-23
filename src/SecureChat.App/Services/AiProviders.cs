@@ -20,7 +20,8 @@ public static class AiProviders
         new AiProvider("ollama", "Ollama (локально)", "http://localhost:11434/v1", false, "llama3.2"),
         new AiProvider("lmstudio", "LM Studio (локально)", "http://localhost:1234/v1", false, "local-model"),
         new AiProvider("vllm", "Свой сервер (OpenAI-совместимый)", "http://localhost:8000/v1", false, "local-model"),
-        new AiProvider("yandexgpt", "YandexGPT (Яндекс Облако, РФ)", "https://llm.api.cloud.yandex.net/v1", true, "gpt://<folder_id>/yandexgpt-lite/latest")
+        new AiProvider("yandexgpt", "YandexGPT (Яндекс Облако, РФ)", "https://llm.api.cloud.yandex.net/v1", true, "gpt://<folder_id>/yandexgpt-lite/latest"),
+        new AiProvider("gigachat", "GigaChat (Сбер, РФ)", "https://gigachat.devices.sberbank.ru/api/v1", true, "GigaChat")
     };
 
     public static AiProvider Get(string? code)

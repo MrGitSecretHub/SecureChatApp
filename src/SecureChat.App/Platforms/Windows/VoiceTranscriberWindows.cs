@@ -2,6 +2,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using Microsoft.Maui.Storage;
 using System.Speech.Recognition;
 using System.Threading.Tasks;
 using Windows.Media;
@@ -26,7 +27,7 @@ public sealed class VoiceTranscriberWindows : IVoiceTranscriber
             return VoiceTranscriptionResult.Fail("Пустой аудиофайл.");
         }
 
-        var directory = Path.Combine(Path.GetTempPath(), "SecureChat", "transcribe");
+        var directory = Path.Combine(FileSystem.AppDataDirectory, "transcribe");
         Directory.CreateDirectory(directory);
         var id = Guid.NewGuid().ToString("N");
         var sourcePath = Path.Combine(directory, $"{id}.m4a");
@@ -45,7 +46,19 @@ public sealed class VoiceTranscriberWindows : IVoiceTranscriber
             var prepared = await transcoder.PrepareFileTranscodeAsync(source, target, profile);
             await prepared.TranscodeAsync();
 
-            using var engine = new SpeechRecognitionEngine(new CultureInfo(language));
+            var culture = new CultureInfo(string.IsNullOrWhiteSpace(language) ? "ru-RU" : language);
+            var installed = SpeechRecognitionEngine.InstalledRecognizers();
+            var recognizer = installed.FirstOrDefault(item => item.Culture.Equals(culture)) ??
+                             installed.FirstOrDefault(item => item.Culture.TwoLetterISOLanguageName ==
+                                 culture.TwoLetterISOLanguageName);
+            if (recognizer is null)
+            {
+                return VoiceTranscriptionResult.Fail(
+                    Loc.T("voice_transcribe_lang_missing",
+                        "Не установлен язык распознавания речи в Windows. Добавьте русский язык: Параметры → Время и язык → Речь."));
+            }
+
+            using var engine = new SpeechRecognitionEngine(recognizer.Culture);
             engine.LoadGrammar(new DictationGrammar());
             engine.SetInputToWaveFile(wavPath);
             var result = engine.Recognize();

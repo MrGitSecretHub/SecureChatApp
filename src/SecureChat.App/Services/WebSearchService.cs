@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace SecureChat.App.Services;
 
@@ -14,6 +15,10 @@ public sealed record WebSearchResult(string Title, string Url, string Snippet);
 public sealed class WebSearchService
 {
     private static readonly HttpClient Http = CreateClient();
+    private readonly SearchSettingsService? _searchSettings;
+
+    public WebSearchService(SearchSettingsService? searchSettings = null) =>
+        _searchSettings = searchSettings;
 
     private static readonly Regex YandexLinkRegex = new(
         "<a[^>]+href=\"(?<href>https?://[^\"]+)\"[^>]*>(?<title>.*?)</a>",
@@ -28,7 +33,7 @@ public sealed class WebSearchService
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/122.0 Safari/537.36 RTCH/3.20.2");
+            "(KHTML, like Gecko) Chrome/122.0 Safari/537.36 RTCH/3.20.3");
         client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("ru-RU,ru;q=0.9,en;q=0.5");
         return client;
     }
@@ -42,6 +47,19 @@ public sealed class WebSearchService
             return Array.Empty<WebSearchResult>();
         }
 
+        if (_searchSettings is not null)
+        {
+            var creds = await _searchSettings.GetYandexCredentialsAsync();
+            if (creds is not null)
+            {
+                var api = await SearchYandexApiAsync(query.Trim(), creds.Value, cancellationToken);
+                if (api.Count > 0)
+                {
+                    return api;
+                }
+            }
+        }
+
         var yandex = await SearchYandexAsync(query.Trim(), cancellationToken);
         if (yandex.Count > 0)
         {
@@ -50,6 +68,45 @@ public sealed class WebSearchService
 
         return await SearchWikipediaRuAsync(query.Trim(), cancellationToken);
     }
+
+
+    private static async Task<IReadOnlyList<WebSearchResult>> SearchYandexApiAsync(
+        string query,
+        (string Login, string Key, string Endpoint) creds,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var separator = creds.Endpoint.Contains('?') ? '&' : '?';
+            var url = creds.Endpoint + separator +
+                      "user=" + Uri.EscapeDataString(creds.Login) +
+                      "&key=" + Uri.EscapeDataString(creds.Key) +
+                      "&query=" + Uri.EscapeDataString(query) +
+                      "&l10n=ru&lr=213&maxpassages=2";
+            var xml = await Http.GetStringAsync(url, cancellationToken);
+            var doc = XDocument.Parse(xml);
+            var results = new List<WebSearchResult>();
+            foreach (var element in doc.Descendants())
+            {
+                if (element.Name.LocalName != "doc") continue;
+                var title = Clean(TextOf(element, "title"));
+                var link = TextOf(element, "url") ?? string.Empty;
+                var snippet = Clean(TextOf(element, "snippet") ?? TextOf(element, "passage"));
+                if (string.IsNullOrWhiteSpace(title) ||
+                    !Uri.TryCreate(link, UriKind.Absolute, out var uri)) continue;
+                results.Add(new WebSearchResult(title, uri.AbsoluteUri, snippet));
+                if (results.Count >= 5) break;
+            }
+            return results;
+        }
+        catch
+        {
+            return Array.Empty<WebSearchResult>();
+        }
+    }
+
+    private static string? TextOf(XElement element, string localName) =>
+        element.Elements().FirstOrDefault(item => item.Name.LocalName == localName)?.Value;
 
     private static async Task<IReadOnlyList<WebSearchResult>> SearchYandexAsync(
         string query,

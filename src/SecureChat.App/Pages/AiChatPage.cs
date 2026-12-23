@@ -120,7 +120,7 @@ public sealed class AiChatPage : ContentPage
     private Button? _webButton;
     private bool _webSearchEnabled;
     private CancellationTokenSource? _sendCts;
-    private readonly WebSearchService _webSearch = new();
+    private readonly WebSearchService _webSearch = new WebSearchService(AppServices.Get<SearchSettingsService>());
 
     public AiChatPage()
     {

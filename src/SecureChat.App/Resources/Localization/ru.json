@@ -1657,5 +1657,15 @@
   "poll_vote_to_see": "Проголосуйте, чтобы увидеть результаты.",
   "poll_results_hidden": "Результаты видит только автор опроса.",
   "poll_vote_failed": "Не удалось отправить голос.",
-  "ai_model_manual": "Модель (можно ввести вручную)"
+  "ai_model_manual": "Модель (можно ввести вручную)",
+  "voice_transcribe_lang_missing": "Не установлен язык распознавания речи в Windows. Добавьте русский язык: Параметры → Время и язык → Речь.",
+  "ai_gigachat_not_configured": "Укажите Client ID и Client Secret GigaChat в настройках ИИ.",
+  "ai_gigachat_cert_hint": "Не удалось подключиться к GigaChat. Установите корневой сертификат Минцифры РФ и повторите.",
+  "ai_gigachat_credentials": "GigaChat (Сбер): OAuth-доступ",
+  "ai_gigachat_scope": "Тип доступа",
+  "ai_gigachat_scope_hint": "Требуется корневой сертификат Минцифры РФ. Тип доступа: PERS для физических лиц, CORP для организации.",
+  "search_yandex_title": "Яндекс Поиск API (веб-поиск ИИ)",
+  "search_yandex_hint": "Необязательно: официальный XML API Яндекса. Без ключа используется поиск Яндекс HTML и Википедия.",
+  "search_yandex_login": "Логин Яндекс Поиск API",
+  "search_yandex_key": "Ключ Яндекс Поиск API"
 }

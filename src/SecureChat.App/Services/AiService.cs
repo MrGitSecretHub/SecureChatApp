@@ -36,12 +36,7 @@ public sealed class AiService
         string targetLanguage,
         CancellationToken cancellationToken = default)
     {
-        var apiKey = await _settings.GetApiKeyAsync();
-        if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
-        {
-            throw new InvalidOperationException(
-                Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
-        }
+        var apiKey = await GetAccessTokenAsync(cancellationToken);
 
         var payload = new
         {
@@ -99,12 +94,7 @@ public sealed class AiService
             "return the original text unchanged. Otherwise translate to the target language. " +
             "Return only the resulting text.";
 
-        var apiKey = await _settings.GetApiKeyAsync();
-        if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
-        {
-            throw new InvalidOperationException(
-                Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
-        }
+        var apiKey = await GetAccessTokenAsync(cancellationToken);
 
         var payload = new
         {
@@ -146,12 +136,7 @@ public sealed class AiService
     public async Task<IReadOnlyList<string>> GetModelsAsync(
         CancellationToken cancellationToken = default)
     {
-        var apiKey = await _settings.GetApiKeyAsync();
-        if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
-        {
-            throw new InvalidOperationException(
-                Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
-        }
+        var apiKey = await GetAccessTokenAsync(cancellationToken);
 
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
@@ -187,17 +172,98 @@ public sealed class AiService
         return result;
     }
 
-    public async Task<string> SendAsync(
-        string text,
-        IReadOnlyList<AiChatMessage> history,
-        CancellationToken cancellationToken = default)
+
+    private const string GigaOAuthUrl = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth";
+    private static readonly HttpClient OAuthHttp = new() { Timeout = TimeSpan.FromSeconds(25) };
+
+    /// <summary>
+    /// Возвращает Bearer-токен для текущего провайдера. Для GigaChat получает
+    /// OAuth-токен по client_id/client_secret и кэширует его до истечения.
+    /// </summary>
+    private async Task<string?> GetAccessTokenAsync(CancellationToken cancellationToken)
     {
+        if (_settings.Provider.Code == "gigachat")
+        {
+            return await GetGigaChatTokenAsync(cancellationToken);
+        }
+
         var apiKey = await _settings.GetApiKeyAsync();
         if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
         {
             throw new InvalidOperationException(
                 Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
         }
+        return apiKey;
+    }
+
+    private async Task<string> GetGigaChatTokenAsync(CancellationToken cancellationToken)
+    {
+        var cached = await _settings.GetGigaTokenAsync();
+        if (cached is not null &&
+            cached.Value.ExpiresAtUnixMs > DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 60_000)
+        {
+            return cached.Value.Token;
+        }
+
+        var clientId = await _settings.GetGigaClientIdAsync();
+        var clientSecret = await _settings.GetGigaClientSecretAsync();
+        if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret))
+        {
+            throw new InvalidOperationException(
+                Loc.T("ai_gigachat_not_configured", "Укажите Client ID и Client Secret GigaChat в настройках ИИ."));
+        }
+
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, GigaOAuthUrl)
+            {
+                Content = new FormUrlEncodedContent(new[]
+                {
+                    new KeyValuePair<string, string>("scope", _settings.GigaChatScope)
+                })
+            };
+            var basic = Convert.ToBase64String(
+                Encoding.UTF8.GetBytes(clientId.Trim() + ":" + clientSecret.Trim()));
+            request.Headers.Authorization = new AuthenticationHeaderValue("Basic", basic);
+            request.Headers.TryAddWithoutValidation("RqUID", Guid.NewGuid().ToString());
+
+            using var response = await OAuthHttp.SendAsync(request, cancellationToken);
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                var preview = body.Length > 240 ? body[..240] : body;
+                throw new InvalidOperationException($"GigaChat OAuth {(int)response.StatusCode}: {preview}");
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            var token = doc.RootElement.GetProperty("access_token").GetString();
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                throw new InvalidOperationException("GigaChat не вернул access_token.");
+            }
+
+            var expires = doc.RootElement.TryGetProperty("expires_at", out var exp) &&
+                          exp.TryGetInt64(out var ms) && ms > 0
+                ? ms
+                : DateTimeOffset.UtcNow.AddMinutes(29).ToUnixTimeMilliseconds();
+            await _settings.SetGigaTokenAsync(token, expires);
+            return token;
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new InvalidOperationException(
+                Loc.T("ai_gigachat_cert_hint",
+                    "Не удалось подключиться к GigaChat. Установите корневой сертификат Минцифры РФ и повторите.") +
+                " " + ex.Message, ex);
+        }
+    }
+
+    public async Task<string> SendAsync(
+        string text,
+        IReadOnlyList<AiChatMessage> history,
+        CancellationToken cancellationToken = default)
+    {
+        var apiKey = await GetAccessTokenAsync(cancellationToken);
 
         var messages = new List<object> { new { role = "system", content = CurrentSystemPrompt } };
         foreach (var item in history)
@@ -249,12 +315,7 @@ public sealed class AiService
         Action<string> onChunk,
         CancellationToken cancellationToken = default)
     {
-        var apiKey = await _settings.GetApiKeyAsync();
-        if (_settings.Provider.NeedsKey && string.IsNullOrWhiteSpace(apiKey))
-        {
-            throw new InvalidOperationException(
-                Loc.T("ai_not_configured", "Сначала задайте API-ключ в настройках ИИ."));
-        }
+        var apiKey = await GetAccessTokenAsync(cancellationToken);
 
         var messages = new List<object> { new { role = "system", content = CurrentSystemPrompt } };
         foreach (var item in history)

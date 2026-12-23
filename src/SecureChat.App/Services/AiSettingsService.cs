@@ -7,6 +7,11 @@ public sealed class AiSettingsService
     private const string ProviderKey = "ai.provider";
     private const string ModelKey = "ai.model";
     private const string BaseUrlPrefix = "ai.baseUrl.";
+    private const string GigaClientIdKey = "ai.gigachat.clientId";
+    private const string GigaClientSecretKey = "ai.gigachat.clientSecret";
+    private const string GigaScopeKey = "ai.gigachat.scope";
+    private const string GigaTokenKey = "ai.gigachat.token";
+    private const string GigaTokenExpiresKey = "ai.gigachat.tokenExpires";
 
     private readonly SecretStore _secrets;
 
@@ -79,6 +84,52 @@ public sealed class AiSettingsService
             await _secrets.SetAsync(ApiKeyEntry + "." + AiProviders.All[0].Code, legacy);
         }
         await _secrets.RemoveAsync(LegacyApiKeyEntry);
+    }
+
+    public Task<string?> GetGigaClientIdAsync() => _secrets.GetAsync(GigaClientIdKey);
+    public Task SetGigaClientIdAsync(string? value) =>
+        _secrets.SetAsync(GigaClientIdKey, value?.Trim() ?? string.Empty);
+
+    public Task<string?> GetGigaClientSecretAsync() => _secrets.GetAsync(GigaClientSecretKey);
+    public Task SetGigaClientSecretAsync(string? value) =>
+        _secrets.SetAsync(GigaClientSecretKey, value?.Trim() ?? string.Empty);
+
+    public string GigaChatScope
+    {
+        get => Preferences.Get(GigaScopeKey, "GIGACHAT_API_PERS");
+        set => Preferences.Set(GigaScopeKey, value == "GIGACHAT_API_CORP" ? value : "GIGACHAT_API_PERS");
+    }
+
+    public async Task<(string Token, long ExpiresAtUnixMs)?> GetGigaTokenAsync()
+    {
+        var token = await _secrets.GetAsync(GigaTokenKey);
+        var raw = await _secrets.GetAsync(GigaTokenExpiresKey);
+        if (string.IsNullOrWhiteSpace(token) ||
+            !long.TryParse(raw, out var expires)) return null;
+        return (token, expires);
+    }
+
+    public async Task ClearGigaTokenAsync()
+    {
+        await _secrets.RemoveAsync(GigaTokenKey);
+        await _secrets.RemoveAsync(GigaTokenExpiresKey);
+    }
+
+    public async Task SetGigaTokenAsync(string token, long expiresAtUnixMs)
+    {
+        await _secrets.SetAsync(GigaTokenKey, token);
+        await _secrets.SetAsync(GigaTokenExpiresKey, expiresAtUnixMs.ToString());
+    }
+
+    public async Task<bool> HasCredentialsAsync()
+    {
+        if (Provider.Code != "gigachat")
+        {
+            return !Provider.NeedsKey ||
+                   !string.IsNullOrWhiteSpace(await GetApiKeyAsync());
+        }
+        return !string.IsNullOrWhiteSpace(await GetGigaClientIdAsync()) &&
+               !string.IsNullOrWhiteSpace(await GetGigaClientSecretAsync());
     }
 
     public Task<string?> GetApiKeyAsync(string? providerCode = null) =>

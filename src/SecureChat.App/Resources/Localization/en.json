@@ -1657,5 +1657,15 @@
   "poll_vote_to_see": "Vote to see the results.",
   "poll_results_hidden": "Only the poll author can see the results.",
   "poll_vote_failed": "Could not send the vote.",
-  "ai_model_manual": "Model (or enter manually)"
+  "ai_model_manual": "Model (or enter manually)",
+  "voice_transcribe_lang_missing": "Windows speech recognition language is not installed. Add Russian: Settings → Time & language → Speech.",
+  "ai_gigachat_not_configured": "Enter GigaChat Client ID and Client Secret in AI settings.",
+  "ai_gigachat_cert_hint": "Could not connect to GigaChat. Install the Russian Ministry of Digital Development root certificate and retry.",
+  "ai_gigachat_credentials": "GigaChat (Sber): OAuth access",
+  "ai_gigachat_scope": "Access scope",
+  "ai_gigachat_scope_hint": "Russian Ministry root certificate is required. Scope: PERS for individuals, CORP for organizations.",
+  "search_yandex_title": "Yandex Search API (AI web search)",
+  "search_yandex_hint": "Optional: official Yandex XML API. Without a key, Yandex HTML search and Wikipedia are used.",
+  "search_yandex_login": "Yandex Search API login",
+  "search_yandex_key": "Yandex Search API key"
 }

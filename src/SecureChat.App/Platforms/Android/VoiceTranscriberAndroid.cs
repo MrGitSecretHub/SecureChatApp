@@ -19,6 +19,7 @@ public sealed class VoiceTranscriberAndroid : IVoiceTranscriber
 {
     public const int RequestCode = 7788;
     private const string ExtraAudioSource = "android.speech.extra.AUDIO_SOURCE";
+    private const string ExtraPreferOffline = "android.speech.extra.PREFER_OFFLINE";
 
     internal static TaskCompletionSource<VoiceTranscriptionResult>? Pending;
 
@@ -46,7 +47,9 @@ public sealed class VoiceTranscriberAndroid : IVoiceTranscriber
                 $"{context.PackageName}.fileprovider",
                 new Java.IO.File(path));
             var intent = new Intent(RecognizerIntent.ActionRecognizeSpeech);
-            intent.PutExtra(RecognizerIntent.ExtraLanguage, language);
+            var targetLanguage = string.IsNullOrWhiteSpace(language) ? "ru-RU" : language;
+            intent.PutExtra(RecognizerIntent.ExtraLanguage, targetLanguage);
+            intent.PutExtra(ExtraPreferOffline, true);
             intent.PutExtra(ExtraAudioSource, uri);
             intent.PutExtra(RecognizerIntent.ExtraPartialResults, false);
             intent.AddFlags(ActivityFlags.GrantReadUriPermission);
