@@ -1675,5 +1675,8 @@
   "call_peer_recording": "Gesprächspartner zeichnet auf",
   "call_record_saved_title": "Anrufaufnahme",
   "call_record_saved": "Aufnahme gespeichert: {0}",
-  "call_record_failed": "Aufnahme konnte nicht gespeichert werden"
+  "call_record_failed": "Aufnahme konnte nicht gespeichert werden",
+  "update_downloading": "Update wird heruntergeladen…",
+  "update_extracting": "Update wird entpackt…",
+  "update_installing": "Update wird installiert…"
 }

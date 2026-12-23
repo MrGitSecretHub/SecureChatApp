@@ -1675,5 +1675,8 @@
   "call_peer_recording": "Karşı taraf kaydediyor",
   "call_record_saved_title": "Arama kaydı",
   "call_record_saved": "Kayıt kaydedildi: {0}",
-  "call_record_failed": "Kayıt kaydedilemedi"
+  "call_record_failed": "Kayıt kaydedilemedi",
+  "update_downloading": "Güncelleme indiriliyor…",
+  "update_extracting": "Güncelleme çıkarılıyor…",
+  "update_installing": "Güncelleme yükleniyor…"
 }

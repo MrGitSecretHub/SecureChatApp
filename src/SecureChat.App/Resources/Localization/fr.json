@@ -1675,5 +1675,8 @@
   "call_peer_recording": "Votre correspondant enregistre",
   "call_record_saved_title": "Enregistrement de l’appel",
   "call_record_saved": "Enregistrement enregistré : {0}",
-  "call_record_failed": "Impossible d’enregistrer l’appel"
+  "call_record_failed": "Impossible d’enregistrer l’appel",
+  "update_downloading": "Téléchargement de la mise à jour…",
+  "update_extracting": "Extraction de la mise à jour…",
+  "update_installing": "Installation de la mise à jour…"
 }

@@ -1675,5 +1675,8 @@
   "call_peer_recording": "المتصل يسجل المكالمة",
   "call_record_saved_title": "تسجيل المكالمة",
   "call_record_saved": "تم حفظ التسجيل: {0}",
-  "call_record_failed": "تعذر حفظ التسجيل"
+  "call_record_failed": "تعذر حفظ التسجيل",
+  "update_downloading": "جارٍ تنزيل التحديث…",
+  "update_extracting": "جارٍ استخراج التحديث…",
+  "update_installing": "جارٍ تثبيت التحديث…"
 }

@@ -36,6 +36,7 @@ public partial class ChatsPage : ContentPage
     public ChatsPage()
     {
         InitializeComponent();
+        AddProcessStatusOverlay();
         ConversationsView.ItemsSource = _conversations;
 
         _transfersToolbarItem = new ToolbarItem
@@ -1016,5 +1017,17 @@ public partial class ChatsPage : ContentPage
     private async void OnStoriesAddClicked(object? sender, EventArgs e)
     {
         await Navigation.PushAsync(new StoryCreatePage());
+    }
+
+    private void AddProcessStatusOverlay()
+    {
+        if (ChatsRoot.Children.OfType<ProcessStatusView>().Any())
+        {
+            return;
+        }
+        var overlay = new ProcessStatusView();
+        Grid.SetRowSpan(overlay, Math.Max(1, ChatsRoot.RowDefinitions.Count));
+        Grid.SetColumnSpan(overlay, Math.Max(1, ChatsRoot.ColumnDefinitions.Count));
+        ChatsRoot.Children.Add(overlay);
     }
 }

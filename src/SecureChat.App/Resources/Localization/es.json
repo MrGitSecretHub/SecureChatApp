@@ -1675,5 +1675,8 @@
   "call_peer_recording": "El interlocutor está grabando",
   "call_record_saved_title": "Grabación de llamada",
   "call_record_saved": "Grabación guardada: {0}",
-  "call_record_failed": "No se pudo guardar la grabación"
+  "call_record_failed": "No se pudo guardar la grabación",
+  "update_downloading": "Descargando actualización…",
+  "update_extracting": "Extrayendo actualización…",
+  "update_installing": "Instalando actualización…"
 }

@@ -1675,5 +1675,8 @@
   "call_peer_recording": "对方正在录制",
   "call_record_saved_title": "通话录音",
   "call_record_saved": "录音已保存：{0}",
-  "call_record_failed": "无法保存录音"
+  "call_record_failed": "无法保存录音",
+  "update_downloading": "正在下载更新…",
+  "update_extracting": "正在解压更新…",
+  "update_installing": "正在安装更新…"
 }

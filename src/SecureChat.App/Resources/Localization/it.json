@@ -1675,5 +1675,8 @@
   "call_peer_recording": "L’interlocutore sta registrando",
   "call_record_saved_title": "Registrazione chiamata",
   "call_record_saved": "Registrazione salvata: {0}",
-  "call_record_failed": "Impossibile salvare la registrazione"
+  "call_record_failed": "Impossibile salvare la registrazione",
+  "update_downloading": "Download aggiornamento…",
+  "update_extracting": "Estrazione aggiornamento…",
+  "update_installing": "Installazione aggiornamento…"
 }
