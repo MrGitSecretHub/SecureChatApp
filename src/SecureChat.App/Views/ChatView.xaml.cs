@@ -258,7 +258,7 @@ public partial class ChatView : ContentView
         _session.AppearanceChanged += OnAppearanceChanged;
         _voicePlayback.StateChanged += OnGlobalVoiceStateChanged;
         OnGlobalVoiceStateChanged(this, _voicePlayback.State);
-        AppServices.Get<VoiceMiniPlayer>().AttachTo(RootLayout);
+        AppServices.Get<VoiceMiniPlayer>().AttachTo(RootLayout, 0);
         ApplyWallpaper();
         UpdateScreenshotProtection();
 #if WINDOWS
