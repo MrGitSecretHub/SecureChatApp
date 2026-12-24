@@ -219,7 +219,7 @@ public partial class SpaceChatPage : ContentPage
         _spaces.Subscribe();
         if (Content is Grid miniHost)
         {
-            AppServices.Get<VoiceMiniPlayer>().AttachTo(miniHost);
+            AppServices.Get<VoiceMiniPlayer>().AttachTo(miniHost, 4);
         }
         _voicePlayback.StateChanged += OnGlobalVoiceStateChanged;
         OnGlobalVoiceStateChanged(this, _voicePlayback.State);

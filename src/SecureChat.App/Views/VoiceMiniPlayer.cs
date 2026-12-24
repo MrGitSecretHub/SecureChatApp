@@ -23,6 +23,8 @@ public sealed class VoiceMiniPlayer : Grid
     private readonly Button _loop;
     private readonly ProgressBar _progress;
     private Grid? _host;
+    private static readonly HashSet<Grid> FlowPrepared = new();
+    private static readonly Dictionary<Grid, int> FlowRows = new();
 
     public VoiceMiniPlayer(
         VoicePlaybackService service,
@@ -160,10 +162,16 @@ public sealed class VoiceMiniPlayer : Grid
     }
 
     /// <summary>Закрепляет мини-плеер поверх переданного Grid.</summary>
-    public void AttachTo(Grid host)
+    public void AttachTo(Grid host, int? flowRow = null)
     {
-        if (ReferenceEquals(_host, host))
+        if (ReferenceEquals(_host, host) && flowRow is null)
         {
+            return;
+        }
+        if (ReferenceEquals(_host, host) && flowRow is not null &&
+            FlowRows.TryGetValue(host, out var existingRow) && existingRow == flowRow.Value)
+        {
+            Update(_service.State);
             return;
         }
 
@@ -173,14 +181,56 @@ public sealed class VoiceMiniPlayer : Grid
         }
 
         _host = host;
-        if (!host.Children.Contains(this))
+        if (flowRow is int rowIndex)
         {
-            host.Children.Add(this);
+            if (!FlowPrepared.Contains(host))
+            {
+                FlowPrepared.Add(host);
+                if (host.RowDefinitions.Count == 0)
+                {
+                    host.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+                }
+                rowIndex = Math.Clamp(rowIndex, 0, host.RowDefinitions.Count);
+                host.RowDefinitions.Insert(rowIndex, new RowDefinition(GridLength.Auto));
+                FlowRows[host] = rowIndex;
+                foreach (var child in host.Children.ToList())
+                {
+                    if (child is not BindableObject bindable) continue;
+                    var childRow = Grid.GetRow(bindable);
+                    var span = Math.Max(1, Grid.GetRowSpan(bindable));
+                    if (childRow >= rowIndex)
+                    {
+                        Grid.SetRow(bindable, childRow + 1);
+                    }
+                    else if (childRow + span > rowIndex)
+                    {
+                        Grid.SetRowSpan(bindable, span + 1);
+                    }
+                }
+            }
+            rowIndex = FlowRows.TryGetValue(host, out var inserted) ? inserted : rowIndex;
+            if (!host.Children.Contains(this))
+            {
+                host.Children.Add(this);
+            }
+            VerticalOptions = LayoutOptions.Fill;
+            Margin = new Thickness(0, 4, 0, 0);
+            Grid.SetRow(this, rowIndex);
+            Grid.SetRowSpan(this, 1);
+            Grid.SetColumn(this, 0);
+            Grid.SetColumnSpan(this, Math.Max(1, host.ColumnDefinitions.Count));
         }
-        Grid.SetRow(this, 0);
-        Grid.SetColumn(this, 0);
-        Grid.SetRowSpan(this, Math.Max(1, host.RowDefinitions.Count));
-        Grid.SetColumnSpan(this, Math.Max(1, host.ColumnDefinitions.Count));
+        else
+        {
+            if (!host.Children.Contains(this))
+            {
+                host.Children.Add(this);
+            }
+            Grid.SetRow(this, 0);
+            Grid.SetColumn(this, 0);
+            Grid.SetRowSpan(this, Math.Max(1, host.RowDefinitions.Count));
+            Grid.SetColumnSpan(this, Math.Max(1, host.ColumnDefinitions.Count));
+        }
         ZIndex = 1000;
         Update(_service.State);
     }
