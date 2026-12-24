@@ -18,8 +18,8 @@
 
     <ApplicationTitle>РТЧ</ApplicationTitle>
     <ApplicationId>ru.rtch.chat</ApplicationId>
-    <ApplicationDisplayVersion>3.20.37</ApplicationDisplayVersion>
-    <ApplicationVersion>237</ApplicationVersion>
+    <ApplicationDisplayVersion>3.20.39</ApplicationDisplayVersion>
+    <ApplicationVersion>239</ApplicationVersion>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">24.0</SupportedOSPlatformVersion>
     <!-- Для обычной сборки — только arm64: APK меньше почти вдвое.

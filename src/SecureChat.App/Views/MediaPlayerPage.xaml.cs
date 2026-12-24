@@ -23,6 +23,7 @@ public partial class MediaPlayerPage : ContentPage
     private bool _closedNotified;
     private bool _useExternalPlayer;
     private bool _externalOpened;
+    private LocalMediaServer? _mediaServer;
 
     public MediaPlayerPage(
         string filePath,
@@ -47,45 +48,35 @@ public partial class MediaPlayerPage : ContentPage
         var fileTitle = string.IsNullOrWhiteSpace(fileName) ? "Медиа" : fileName;
         var safeTitle = System.Net.WebUtility.HtmlEncode(fileTitle);
 
-#if WINDOWS
-        // Лёгкий HTML рядом с медиафайлом: видео подключается относительной
-        // ссылкой, base64-вставка не нужна и не упирается в лимит WebView2.
-        var dir = Path.GetDirectoryName(filePath);
-        if (string.IsNullOrEmpty(dir))
-        {
-            dir = Path.GetTempPath();
-        }
-
-        var htmlPath = Path.Combine(dir, Path.GetFileNameWithoutExtension(filePath) + ".player.html");
-        File.WriteAllText(htmlPath, BuildMediaHtml(
-            Path.GetFileName(filePath), isAudio, isVideoCircle, safeTitle));
-
-        MediaWebView.Source = new UrlWebViewSource { Url = new Uri(htmlPath).AbsoluteUri };
-#else
-#if ANDROID
-        // Большое видео нельзя превращать в base64 data URI: строка +30%
-        // и гарантированный OutOfMemory. Открываем системным плеером.
-        if (new FileInfo(filePath).Length > 8 * 1024 * 1024)
-        {
-            _useExternalPlayer = true;
-            return;
-        }
-#endif
         var mime = ResolveMime(contentType, filePath);
-        var bytes = File.ReadAllBytes(filePath);
-        var base64 = Convert.ToBase64String(bytes);
-        var dataUri = $"data:{mime};base64,{base64}";
+        _mediaServer = new LocalMediaServer(filePath, mime);
+        _mediaServer.Start();
+        _mediaServer.SetHtml(BuildMediaHtml(_mediaServer.MediaUrl, isAudio, isVideoCircle, safeTitle));
+        MediaWebView.Source = new UrlWebViewSource { Url = _mediaServer.PageUrl };
+        MediaWebView.HandlerChanged += (_, _) => ApplyPlatformWebViewSettings();
+    }
 
-        MediaWebView.Source = new HtmlWebViewSource
+    private void ApplyPlatformWebViewSettings()
+    {
+#if ANDROID
+        try
         {
-            Html = BuildMediaHtml(dataUri, isAudio, isVideoCircle, safeTitle)
-        };
+            if (MediaWebView.Handler?.PlatformView is Android.Webkit.WebView webView &&
+                webView.Settings is not null)
+            {
+                webView.Settings.MediaPlaybackRequiresUserGesture = false;
+                webView.Settings.DomStorageEnabled = true;
+                webView.Settings.JavaScriptEnabled = true;
+            }
+        }
+        catch { }
 #endif
     }
 
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        ApplyPlatformWebViewSettings();
         if (_sensitive && !_screenshotProtection)
         {
             _screenshotProtection = true;
@@ -126,8 +117,20 @@ public partial class MediaPlayerPage : ContentPage
         }
     }
 
+    private void DisposeMediaServer()
+    {
+        var server = _mediaServer;
+        _mediaServer = null;
+        if (server is not null)
+        {
+            try { server.Dispose(); } catch { }
+        }
+    }
+
     protected override void OnDisappearing()
     {
+        try { MediaWebView.Source = null; } catch { }
+        DisposeMediaServer();
         base.OnDisappearing();
         if (_screenshotProtection)
         {
@@ -647,7 +650,8 @@ public partial class MediaPlayerPage : ContentPage
 
     private async void OnCloseClicked(object? sender, EventArgs e)
     {
-        MediaWebView.Source = null;
+        try { MediaWebView.Source = null; } catch { }
+        DisposeMediaServer();
         await Navigation.PopModalAsync();
     }
 
