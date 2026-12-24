@@ -1,4 +1,5 @@
-﻿using System.Text.Json;
+using System.Text.Json;
+using SecureChat.App.Services;
 using Microsoft.UI.Windowing;
 using Microsoft.Web.WebView2.Core;
 using Windows.Graphics;
@@ -12,14 +13,26 @@ public partial class CallPage
     private SizeInt32 _previousWindowSize;
 
     // На Windows демонстрация экрана идёт через WebRTC getDisplayMedia, нативный захват не нужен.
-    private partial Task<bool> StartNativeScreenShareAsync() => Task.FromResult(false);
+    private partial Task<bool> StartNativeScreenShareAsync() => WindowsScreenShare.StartAsync(this);
 
-    private partial void StopNativeScreenShare()
-    {
-    }
+    private partial void StopNativeScreenShare() => WindowsScreenShare.Stop(this);
 
-    private partial void AckNativeScreenShare()
+    private partial void AckNativeScreenShare() => WindowsScreenShare.Ack(this);
+
+    internal async Task SendNativeScreenFrameAsync(string base64Jpeg, int width, int height)
     {
+        if (string.IsNullOrEmpty(base64Jpeg)) return;
+        var core = _windowsCore;
+        if (core is null) return;
+        try
+        {
+            var js = $"window.__scNativeScreenFrame&&window.__scNativeScreenFrame('{base64Jpeg}',{width},{height});";
+            await MainThread.InvokeOnMainThreadAsync(() => core.ExecuteScriptAsync(js));
+        }
+        catch
+        {
+            // WebView закрыт или занят.
+        }
     }
 
     private partial async Task PrepareWebViewPlatformAsync()
