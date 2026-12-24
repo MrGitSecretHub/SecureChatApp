@@ -1696,5 +1696,9 @@
   "ai_edit_title": "संदेश संपादित करें",
   "ai_edit_hint": "संदेश पाठ",
   "ai_delete_confirm_title": "संदेश हटाएँ?",
-  "ai_delete_confirm": "क्या इस संदेश को चैट से हटाएँ?"
+  "ai_delete_confirm": "क्या इस संदेश को चैट से हटाएँ?",
+  "call_screen_choose": "साझा करने के लिए चुनें",
+  "call_screen_monitor": "स्क्रीन {0} ({1}×{2})",
+  "call_screen_window": "विंडो: {0}",
+  "call_screen_whole": "पूरी स्क्रीन"
 }

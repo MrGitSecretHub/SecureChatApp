@@ -1696,5 +1696,9 @@
   "ai_edit_title": "Изменить сообщение",
   "ai_edit_hint": "Текст сообщения",
   "ai_delete_confirm_title": "Удалить сообщение?",
-  "ai_delete_confirm": "Удалить это сообщение из чата?"
+  "ai_delete_confirm": "Удалить это сообщение из чата?",
+  "call_screen_choose": "Выберите, чем поделиться",
+  "call_screen_monitor": "Экран {0} ({1}×{2})",
+  "call_screen_window": "Окно: {0}",
+  "call_screen_whole": "Весь экран"
 }

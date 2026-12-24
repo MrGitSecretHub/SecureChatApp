@@ -1696,5 +1696,9 @@
   "ai_edit_title": "Editar mensagem",
   "ai_edit_hint": "Texto da mensagem",
   "ai_delete_confirm_title": "Excluir mensagem?",
-  "ai_delete_confirm": "Excluir esta mensagem do chat?"
+  "ai_delete_confirm": "Excluir esta mensagem do chat?",
+  "call_screen_choose": "Escolha o que compartilhar",
+  "call_screen_monitor": "Tela {0} ({1}×{2})",
+  "call_screen_window": "Janela: {0}",
+  "call_screen_whole": "Tela inteira"
 }

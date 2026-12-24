@@ -1696,5 +1696,9 @@
   "ai_edit_title": "تعديل الرسالة",
   "ai_edit_hint": "نص الرسالة",
   "ai_delete_confirm_title": "حذف الرسالة؟",
-  "ai_delete_confirm": "حذف هذه الرسالة من المحادثة؟"
+  "ai_delete_confirm": "حذف هذه الرسالة من المحادثة؟",
+  "call_screen_choose": "اختر ما تريد مشاركته",
+  "call_screen_monitor": "الشاشة {0} ({1}×{2})",
+  "call_screen_window": "نافذة: {0}",
+  "call_screen_whole": "الشاشة بأكملها"
 }

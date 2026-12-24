@@ -1696,5 +1696,9 @@
   "ai_edit_title": "Mesajı düzenle",
   "ai_edit_hint": "Mesaj metni",
   "ai_delete_confirm_title": "Mesaj silinsin mi?",
-  "ai_delete_confirm": "Bu mesaj sohbetten silinsin mi?"
+  "ai_delete_confirm": "Bu mesaj sohbetten silinsin mi?",
+  "call_screen_choose": "Ne paylaşılacağını seçin",
+  "call_screen_monitor": "Ekran {0} ({1}×{2})",
+  "call_screen_window": "Pencere: {0}",
+  "call_screen_whole": "Tüm ekran"
 }

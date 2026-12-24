@@ -1696,5 +1696,9 @@
   "ai_edit_title": "Modifier le message",
   "ai_edit_hint": "Texte du message",
   "ai_delete_confirm_title": "Supprimer le message ?",
-  "ai_delete_confirm": "Supprimer ce message de la conversation ?"
+  "ai_delete_confirm": "Supprimer ce message de la conversation ?",
+  "call_screen_choose": "Choisissez ce à partager",
+  "call_screen_monitor": "Écran {0} ({1}×{2})",
+  "call_screen_window": "Fenêtre : {0}",
+  "call_screen_whole": "Tout l’écran"
 }

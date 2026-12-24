@@ -1696,5 +1696,9 @@
   "ai_edit_title": "Edit message",
   "ai_edit_hint": "Message text",
   "ai_delete_confirm_title": "Delete message?",
-  "ai_delete_confirm": "Delete this message from the chat?"
+  "ai_delete_confirm": "Delete this message from the chat?",
+  "call_screen_choose": "Choose what to share",
+  "call_screen_monitor": "Screen {0} ({1}×{2})",
+  "call_screen_window": "Window: {0}",
+  "call_screen_whole": "Entire screen"
 }

@@ -1696,5 +1696,9 @@
   "ai_edit_title": "编辑消息",
   "ai_edit_hint": "消息文本",
   "ai_delete_confirm_title": "删除消息？",
-  "ai_delete_confirm": "从聊天中删除此消息？"
+  "ai_delete_confirm": "从聊天中删除此消息？",
+  "call_screen_choose": "选择要共享的内容",
+  "call_screen_monitor": "屏幕 {0} ({1}×{2})",
+  "call_screen_window": "窗口：{0}",
+  "call_screen_whole": "整个屏幕"
 }
