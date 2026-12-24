@@ -5207,6 +5207,16 @@ public partial class ChatView : ContentView
             }
 
             // Видео и аудио открываем во встроенном плеере, остальное — системным приложением.
+            if (!message.IsVoice && IsAudioAttachment(message.ContentType, message.FileName))
+            {
+                await _voicePlayback.PlayAsync(BuildAudioQueue(), message.Id);
+                if (message.IsOnce && !message.IsMine)
+                {
+                    await _chatManager.ConsumeViewOnceAsync(message.Id);
+                }
+                return;
+            }
+
             if (IsPlayableMedia(message.ContentType, message.FileName))
             {
                 await page.Navigation.PushModalAsync(
@@ -5301,6 +5311,70 @@ public partial class ChatView : ContentView
 
         var queue = BuildVoiceQueue();
         await _voicePlayback.PlayAsync(queue, message.Id);
+    }
+
+    private static bool IsAudioAttachment(string? contentType, string? fileName)
+    {
+        if (!string.IsNullOrWhiteSpace(contentType) &&
+            contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var ext = Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant();
+        return ext is ".mp3" or ".wav" or ".ogg" or ".oga" or ".aac" or ".flac" or ".wma" or ".m4a";
+    }
+
+    private List<VoicePlaybackItem> BuildAudioQueue()
+    {
+        var user = _username;
+        var queue = new List<VoicePlaybackItem>();
+        foreach (var message in _messages
+                     .Where(item => !item.IsVoice && IsAudioAttachment(item.ContentType, item.FileName))
+                     .ToList())
+        {
+            var current = message;
+            var peer = user;
+            var title = string.IsNullOrWhiteSpace(current.FileName) ? Loc.T("s_media_audio", "Аудио") : current.FileName;
+            queue.Add(new VoicePlaybackItem(
+                current.Id,
+                title,
+                _conversation?.DisplayName ?? peer ?? "SecureChat",
+                async () =>
+                {
+                    if (string.IsNullOrWhiteSpace(peer)) return null;
+                    var path = current.IsOnce
+                        ? SafeMediaPath.ForViewOnce(current.Id, current.FileName)
+                        : SafeMediaPath.ForMessage(current.Id, current.FileName);
+                    if (File.Exists(path)) return path;
+                    var bytes = await _chatManager.GetLocalMediaAsync(current.Id);
+                    if (bytes is null)
+                    {
+                        if (!_chatManager.IsOnline)
+                        {
+                            ShowHint(Loc.T("rs_104", "Нет соединения: невозможно загрузить файл."), isError: true);
+                            return null;
+                        }
+                        await _chatManager.EnsureMediaAsync(peer, current.Id, manual: true);
+                        bytes = await _chatManager.GetLocalMediaAsync(current.Id);
+                    }
+                    if (bytes is null)
+                    {
+                        ShowHint(Loc.T("rs_037", "Не удалось загрузить медиафайл."), isError: true);
+                        return null;
+                    }
+                    await File.WriteAllBytesAsync(path, bytes);
+                    if (current.IsOnce && !current.IsMine)
+                    {
+                        await _chatManager.ConsumeViewOnceAsync(current.Id);
+                    }
+                    return path;
+                },
+                () =>
+                {
+                    if (current.IsOnce) SafeMediaPath.DeleteViewOnceCopies(current.Id);
+                }));
+        }
+        return queue;
     }
 
     private List<VoicePlaybackItem> BuildVoiceQueue()

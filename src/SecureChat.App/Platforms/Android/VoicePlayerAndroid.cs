@@ -14,6 +14,7 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
     private AudioManager? _audioManager;
     private MediaSession? _session;
     private bool _focusRequested;
+    private string _title = string.Empty;
 
     public bool IsPlaying => _player?.IsPlaying ?? false;
     public double PositionSeconds => _player?.CurrentPosition / 1000.0 ?? 0;
@@ -55,6 +56,7 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
 
     public Task<bool> OpenAsync(string path)
     {
+        try { _title = System.IO.Path.GetFileName(path); } catch { _title = string.Empty; }
         var player = new Android.Media.MediaPlayer();
         try
         {
@@ -144,6 +146,11 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
     {
         _player?.Start();
         SetPlaybackState(PlaybackStateCode.Playing);
+        try
+        {
+            VoicePlaybackForegroundService.Start(Android.App.Application.Context, _title);
+        }
+        catch { }
     }
 
     public void Pause()
@@ -153,6 +160,11 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
             _player.Pause();
         }
         SetPlaybackState(PlaybackStateCode.Paused);
+        try
+        {
+            VoicePlaybackForegroundService.Stop(Android.App.Application.Context);
+        }
+        catch { }
     }
 
     public void SeekSeconds(double seconds)
@@ -168,6 +180,11 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
 
     public void Release()
     {
+        try
+        {
+            VoicePlaybackForegroundService.Stop(Android.App.Application.Context);
+        }
+        catch { }
         var player = _player;
         _player = null;
         if (player is not null)
