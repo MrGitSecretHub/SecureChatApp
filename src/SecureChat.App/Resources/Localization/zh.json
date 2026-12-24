@@ -1700,5 +1700,16 @@
   "call_screen_choose": "选择要共享的内容",
   "call_screen_monitor": "屏幕 {0} ({1}×{2})",
   "call_screen_window": "窗口：{0}",
-  "call_screen_whole": "整个屏幕"
+  "call_screen_whole": "整个屏幕",
+  "call_connection_poor": "连接不稳定…",
+  "call_screen_sharing": "正在共享屏幕",
+  "ai_msg_copy": "Copy",
+  "ai_msg_copy_code": "Copy code",
+  "ai_chat_menu": "Chat actions",
+  "ai_chat_rename": "Rename",
+  "ai_chat_export": "Export to Markdown",
+  "ai_model_default": "Use default",
+  "ai_chat_rename_title": "Chat name",
+  "ai_export_saved": "Chat exported: {0}",
+  "ai_model_pick": "Chat model"
 }

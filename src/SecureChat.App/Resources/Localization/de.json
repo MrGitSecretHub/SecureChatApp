@@ -1700,5 +1700,16 @@
   "call_screen_choose": "Wählen Sie, was geteilt wird",
   "call_screen_monitor": "Bildschirm {0} ({1}×{2})",
   "call_screen_window": "Fenster: {0}",
-  "call_screen_whole": "Gesamter Bildschirm"
+  "call_screen_whole": "Gesamter Bildschirm",
+  "call_connection_poor": "Instabile Verbindung…",
+  "call_screen_sharing": "Teilt Bildschirm",
+  "ai_msg_copy": "Copy",
+  "ai_msg_copy_code": "Copy code",
+  "ai_chat_menu": "Chat actions",
+  "ai_chat_rename": "Rename",
+  "ai_chat_export": "Export to Markdown",
+  "ai_model_default": "Use default",
+  "ai_chat_rename_title": "Chat name",
+  "ai_export_saved": "Chat exported: {0}",
+  "ai_model_pick": "Chat model"
 }

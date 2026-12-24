@@ -459,8 +459,12 @@ public sealed class AiChatPage : ContentPage
 
     private void UpdateModelInfo()
     {
-        var model = string.IsNullOrWhiteSpace(_aiSettings.Model) ? "—" : _aiSettings.Model;
-        _modelInfo.Text = _aiSettings.Provider.Display;
+        var effectiveModel = _current is not null && !string.IsNullOrWhiteSpace(_current.Model)
+            ? _current.Model
+            : _aiSettings.Model;
+        var model = string.IsNullOrWhiteSpace(effectiveModel) ? "—" : effectiveModel;
+        _modelInfo.Text = _aiSettings.Provider.Display +
+            (_current is not null && !string.IsNullOrWhiteSpace(_current.Model) ? " · модель чата" : string.Empty);
         _modelChipText.Text = model;
         _styleButton.Text = string.Format(
             Loc.T("ai_style_button", "Стиль: {0}"),
@@ -470,21 +474,27 @@ public sealed class AiChatPage : ContentPage
     /// <summary>Быстрый выбор модели из шапки без ухода в настройки.</summary>
     private async Task SelectModelAsync()
     {
-        var picker = new AiModelPickerPage(_ai, _aiSettings);
-        await Navigation.PushModalAsync(picker);
-        var choice = await picker.Result;
-        if (choice == AiModelPickerPage.SettingsSentinel)
+        if (_busy || _current is null) return;
+        var models = new List<string>();
+        try
         {
-            await Navigation.PushAsync(new AiSettingsPage());
-            return;
+            var fetched = await _ai.GetModelsAsync();
+            if (fetched is not null) models.AddRange(fetched);
         }
-
-        if (string.IsNullOrWhiteSpace(choice))
+        catch { }
+        var defaultLabel = Loc.T("ai_model_default", "Как в настройках") +
+            " (" + (string.IsNullOrWhiteSpace(_aiSettings.Model) ? "—" : _aiSettings.Model) + ")";
+        var options = new List<string> { defaultLabel };
+        options.AddRange(models);
+        if (!string.IsNullOrWhiteSpace(_current.Model) && !options.Contains(_current.Model))
         {
-            return;
+            options.Add(_current.Model);
         }
-
-        _aiSettings.Model = choice;
+        var choice = await DisplayActionSheet(
+            Loc.T("ai_model_pick", "Модель для чата"), Loc.T("common_cancel", "Отмена"), null, options.ToArray());
+        if (string.IsNullOrWhiteSpace(choice)) return;
+        _current.Model = choice == defaultLabel ? string.Empty : choice;
+        await _store.TouchAsync(_current);
         UpdateModelInfo();
     }
 
@@ -547,6 +557,21 @@ public sealed class AiChatPage : ContentPage
             selectTap.Tapped += (_, _) => SelectChat(chat);
             title.GestureRecognizers.Add(selectTap);
 
+            var menu = new Button
+            {
+                Text = "⋮",
+                FontSize = 18,
+                WidthRequest = 32,
+                MinimumWidthRequest = 32,
+                HeightRequest = 32,
+                Padding = 0,
+                CornerRadius = 10,
+                BackgroundColor = Colors.Transparent,
+                VerticalOptions = LayoutOptions.Center
+            };
+            menu.SetDynamicResource(Button.TextColorProperty, "TextMuted");
+            menu.Clicked += async (_, _) => await AiChatMenuAsync(chat);
+
             var delete = new Button
             {
                 ImageSource = "icon_trash_light.png",
@@ -571,7 +596,7 @@ public sealed class AiChatPage : ContentPage
             {
                 ColumnDefinitions = new ColumnDefinitionCollection
                 {
-                    new(GridLength.Auto), new(), new(GridLength.Auto)
+                    new(GridLength.Auto), new(), new(GridLength.Auto), new(GridLength.Auto)
                 },
                 ColumnSpacing = 4,
                 Padding = new Thickness(6, 8),
@@ -581,9 +606,11 @@ public sealed class AiChatPage : ContentPage
             };
             row.Children.Add(star);
             row.Children.Add(title);
+            row.Children.Add(menu);
             row.Children.Add(delete);
             Grid.SetColumn(title, 1);
-            Grid.SetColumn(delete, 2);
+            Grid.SetColumn(menu, 2);
+            Grid.SetColumn(delete, 3);
 
             var border = new Border
             {
@@ -893,6 +920,23 @@ public sealed class AiChatPage : ContentPage
                 "TextMuted",
                 () => EditMessageAsync(messageIndex)));
         }
+        else
+        {
+            row.Children.Add(CreateMessageActionButton(
+                Loc.T("ai_msg_copy", "Копировать"),
+                "TextMuted",
+                () => CopyMessageAsync(messageIndex, codeOnly: false)));
+            var text = messageIndex >= 0 && _current is not null && messageIndex < _current.Messages.Count
+                ? _current.Messages[messageIndex].Content
+                : string.Empty;
+            if (text.Contains("```", StringComparison.Ordinal))
+            {
+                row.Children.Add(CreateMessageActionButton(
+                    Loc.T("ai_msg_copy_code", "Копировать код"),
+                    "TextMuted",
+                    () => CopyMessageAsync(messageIndex, codeOnly: true)));
+            }
+        }
         row.Children.Add(CreateMessageActionButton(
             Loc.T("ai_msg_retry", "Повторить"),
             "Accent",
@@ -925,6 +969,82 @@ public sealed class AiChatPage : ContentPage
             catch { }
         };
         return button;
+    }
+
+    private async Task CopyMessageAsync(int index, bool codeOnly)
+    {
+        if (_current is null || index < 0 || index >= _current.Messages.Count) return;
+        var content = _current.Messages[index].Content;
+        if (codeOnly)
+        {
+            var blocks = new List<string>();
+            foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(
+                content, "```[^\n]*\n(.*?)```", System.Text.RegularExpressions.RegexOptions.Singleline))
+            {
+                blocks.Add(match.Groups[1].Value.TrimEnd());
+            }
+            content = blocks.Count > 0 ? string.Join("\n\n", blocks) : content;
+        }
+        if (string.IsNullOrEmpty(content)) return;
+        try { await Clipboard.Default.SetTextAsync(content); } catch { }
+    }
+
+    private async Task AiChatMenuAsync(AiChatSession chat)
+    {
+        var action = await DisplayActionSheet(
+            Loc.T("ai_chat_menu", "Действия с чатом"),
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            Loc.T("ai_chat_rename", "Переименовать"),
+            Loc.T("ai_chat_export", "Экспорт в Markdown"));
+        if (string.IsNullOrWhiteSpace(action)) return;
+        if (action == Loc.T("ai_chat_rename", "Переименовать"))
+        {
+            var name = await DisplayPromptAsync(
+                Loc.T("ai_chat_rename", "Переименовать"),
+                Loc.T("ai_chat_rename_title", "Название чата"),
+                accept: Loc.T("common_save", "Сохранить"),
+                cancel: Loc.T("common_cancel", "Отмена"),
+                maxLength: 80,
+                initialValue: chat.Title);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            chat.Title = name.Trim();
+            await _store.TouchAsync(chat);
+            RefreshChatList();
+            if (ReferenceEquals(chat, _current)) RenderCurrent();
+            return;
+        }
+        if (action == Loc.T("ai_chat_export", "Экспорт в Markdown"))
+        {
+            var builder = new System.Text.StringBuilder();
+            builder.AppendLine("# " + (string.IsNullOrWhiteSpace(chat.Title) ? "AI chat" : chat.Title));
+            builder.AppendLine();
+            foreach (var message in chat.Messages)
+            {
+                builder.AppendLine(message.Role == "user" ? "## Пользователь" : "## AI");
+                if (!string.IsNullOrWhiteSpace(message.Reasoning))
+                {
+                    builder.AppendLine();
+                    builder.AppendLine("> Размышление:");
+                    foreach (var line in message.Reasoning.Split('\n'))
+                    {
+                        builder.AppendLine("> " + line);
+                    }
+                }
+                builder.AppendLine();
+                builder.AppendLine(message.Content);
+                builder.AppendLine();
+            }
+            var bytes = System.Text.Encoding.UTF8.GetBytes(builder.ToString());
+            var safe = new string((chat.Title ?? "chat").Select(ch => char.IsLetterOrDigit(ch) ? ch : '_').ToArray());
+            if (safe.Length > 40) safe = safe[..40];
+            var result = await AppServices.Get<MediaSaveService>().SaveAsync(
+                $"AI-chat-{safe}-{DateTime.Now:yyyyMMdd-HHmm}.md", "text/markdown", bytes);
+            if (!string.IsNullOrWhiteSpace(result))
+            {
+                try { await DisplayAlert(Loc.T("ai_chat_export", "Экспорт"), string.Format(Loc.T("ai_export_saved", "Чат экспортирован: {0}"), result), "OK"); } catch { }
+            }
+        }
     }
 
     private async Task RegenerateFromMessageAsync(int index)
@@ -1178,7 +1298,8 @@ public sealed class AiChatPage : ContentPage
                             _ = ScrollToEndAsync();
                         }
                     });
-                }, onReasoning, styleInstruction, token);
+                }, onReasoning, styleInstruction, token,
+                    string.IsNullOrWhiteSpace(session.Model) ? null : session.Model);
             }
             catch (OperationCanceledException)
             {
@@ -1187,7 +1308,8 @@ public sealed class AiChatPage : ContentPage
             catch
             {
                 // Ошибка стриминга — пробуем обычный запрос.
-                streamed = await _ai.SendAsync(prompt, history, onReasoning, styleInstruction, token);
+                streamed = await _ai.SendAsync(prompt, history, onReasoning, styleInstruction, token,
+                    string.IsNullOrWhiteSpace(session.Model) ? null : session.Model);
             }
 
             if (string.IsNullOrWhiteSpace(streamed))

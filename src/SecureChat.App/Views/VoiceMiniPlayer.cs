@@ -2,16 +2,27 @@ using SecureChat.App.Services;
 
 namespace SecureChat.App.Views;
 
-/// <summary>Плавающая мини-панель воспроизведения голосовых между экранами.</summary>
+/// <summary>
+/// Мини-плеер аудио и голосовых сообщений в стиле Telegram: полоса с предыдущим/воспроизведением/
+/// следующим треком, названием файла, временем, звуком, скоростью, повтором и закрытием.
+/// Отображается поверх чата на всех основных экранах.
+/// </summary>
 public sealed class VoiceMiniPlayer : Grid
 {
+    private static readonly Color AccentOrange = Color.FromArgb("#F59E0B");
     private readonly VoicePlaybackService _service;
     private readonly Action<string>? _onNavigate;
     private readonly Label _title;
     private readonly Label _subtitle;
+    private readonly Label _time;
     private readonly Button _play;
+    private readonly Button _previous;
     private readonly Button _next;
+    private readonly Button _volume;
+    private readonly Button _speed;
+    private readonly Button _loop;
     private readonly ProgressBar _progress;
+    private Grid? _host;
 
     public VoiceMiniPlayer(
         VoicePlaybackService service,
@@ -21,104 +32,116 @@ public sealed class VoiceMiniPlayer : Grid
         _onNavigate = onNavigate;
 
         IsVisible = false;
-        VerticalOptions = LayoutOptions.End;
-        Margin = new Thickness(12, 0, 12, 12);
-        InputTransparent = true;
-        CascadeInputTransparent = false;
+        VerticalOptions = LayoutOptions.Start;
+        HorizontalOptions = LayoutOptions.Fill;
+        Margin = new Thickness(10, 6, 10, 0);
+        Padding = 0;
+        InputTransparent = false;
+
+        Button MakeIconButton(string glyph, double size, Color color, Action action)
+        {
+            var button = new Button
+            {
+                Text = glyph,
+                FontSize = size,
+                FontAttributes = FontAttributes.Bold,
+                BackgroundColor = Colors.Transparent,
+                TextColor = color,
+                WidthRequest = 32,
+                HeightRequest = 32,
+                MinimumWidthRequest = 0,
+                MinimumHeightRequest = 0,
+                Padding = 0,
+                CornerRadius = 16,
+                VerticalOptions = LayoutOptions.Center
+            };
+            button.Clicked += (_, _) => action();
+            return button;
+        }
+
+        _previous = MakeIconButton("⏮", 15, AccentOrange, () => _ = _service.PreviousAsync());
+        _play = MakeIconButton("▶", 18, AccentOrange, _service.Toggle);
+        _next = MakeIconButton("⏭", 15, Color.FromArgb("#94A3B8"), () => _ = _service.NextAsync());
+        _volume = MakeIconButton("🔊", 15, AccentOrange, _service.ToggleMute);
+        _speed = MakeIconButton("1x", 12, AccentOrange, _service.CycleSpeed);
+        _loop = MakeIconButton("🔁", 14, Color.FromArgb("#94A3B8"), _service.ToggleLoop);
+        var close = MakeIconButton("✕", 14, Color.FromArgb("#94A3B8"), _service.Stop);
 
         _title = new Label
         {
-            FontSize = 12,
+            FontSize = 13,
             FontAttributes = FontAttributes.Bold,
-            LineBreakMode = LineBreakMode.TailTruncation
+            LineBreakMode = LineBreakMode.TailTruncation,
+            VerticalOptions = LayoutOptions.Center
         };
         _title.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
 
         _subtitle = new Label
         {
             FontSize = 10,
-            LineBreakMode = LineBreakMode.TailTruncation
+            LineBreakMode = LineBreakMode.TailTruncation,
+            IsVisible = false
         };
         _subtitle.SetDynamicResource(Label.TextColorProperty, "TextMuted");
 
-        var text = new VerticalStackLayout { Spacing = 1, Children = { _title, _subtitle } };
-        _play = new Button
+        _time = new Label
         {
-            ImageSource = "icon_play_white.png",
-            BackgroundColor = Color.FromArgb("#2563EB"),
-            WidthRequest = 34,
-            HeightRequest = 34,
-            CornerRadius = 17,
-            Padding = 8,
-            MinimumWidthRequest = 0,
-            MinimumHeightRequest = 0
+            Text = "00:00",
+            FontSize = 11,
+            VerticalOptions = LayoutOptions.Center,
+            Margin = new Thickness(4, 0)
         };
-        _play.Clicked += (_, _) => _service.Toggle();
-
-        _next = new Button
-        {
-            Text = "›",
-            FontSize = 22,
-            BackgroundColor = Colors.Transparent,
-            WidthRequest = 30,
-            HeightRequest = 34,
-            Padding = 0,
-            MinimumWidthRequest = 0,
-            MinimumHeightRequest = 0
-        };
-        _next.SetDynamicResource(Button.TextColorProperty, "Accent");
-        _next.Clicked += async (_, _) => await _service.NextAsync();
-
-        var close = new Button
-        {
-            ImageSource = "icon_close_light.png",
-            BackgroundColor = Colors.Transparent,
-            WidthRequest = 30,
-            HeightRequest = 34,
-            Padding = 8,
-            MinimumWidthRequest = 0,
-            MinimumHeightRequest = 0
-        };
-        close.Clicked += (_, _) => _service.Stop();
+        _time.SetDynamicResource(Label.TextColorProperty, "TextMuted");
 
         _progress = new ProgressBar
         {
-            HeightRequest = 3,
-            Progress = 0
+            HeightRequest = 2,
+            Progress = 0,
+            Margin = new Thickness(8, 0, 8, 0)
         };
         _progress.SetDynamicResource(ProgressBar.ProgressColorProperty, "Accent");
         _progress.SetDynamicResource(ProgressBar.BackgroundColorProperty, "BorderColor");
 
-        var body = new Grid
+        var row = new Grid
         {
             ColumnDefinitions = new ColumnDefinitionCollection
             {
-                new(GridLength.Auto),
-                new(GridLength.Star),
-                new(GridLength.Auto),
-                new(GridLength.Auto),
+                new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto),
+                new(GridLength.Star), new(GridLength.Auto), new(GridLength.Auto),
+                new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto),
                 new(GridLength.Auto)
             },
-            ColumnSpacing = 8,
-            Children =
-            {
-                new Image
-                {
-                    Source = "icon_mic_light.png",
-                    WidthRequest = 18,
-                    HeightRequest = 18,
-                    VerticalOptions = LayoutOptions.Center
-                },
-                text,
-                _play,
-                _next,
-                close
-            }
+            ColumnSpacing = 2,
+            Padding = new Thickness(6, 3, 4, 3)
         };
-        Grid.SetColumn(text, 1);
-        Grid.SetColumn(_play, 2);
-        Grid.SetColumn(_next, 3);
-        Grid.SetColumn(close, 4);
+        var col = 0;
+        void Add(View view)
+        {
+            row.Children.Add(view);
+            Grid.SetColumn(view, col++);
+        }
+        Add(_previous);
+        Add(_play);
+        Add(_next);
+        var titles = new VerticalStackLayout { Spacing = 0, VerticalOptions = LayoutOptions.Center, Margin = new Thickness(6, 0) };
+        titles.Children.Add(_title);
+        titles.Children.Add(_subtitle);
+        Add(titles);
+        Add(_time);
+        Add(_volume);
+        Add(_speed);
+        Add(_loop);
+        Add(close);
+
+        var card = new Border
+        {
+            Padding = 0,
+            StrokeThickness = 1,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
+            Content = new VerticalStackLayout { Spacing = 2, Children = { row, _progress } }
+        };
+        card.SetDynamicResource(Border.BackgroundColorProperty, "SurfaceElevated");
+        card.SetDynamicResource(Border.StrokeProperty, "BorderColor");
 
         var tap = new TapGestureRecognizer();
         tap.Tapped += (_, _) =>
@@ -128,30 +151,15 @@ public sealed class VoiceMiniPlayer : Grid
                 _onNavigate?.Invoke(_service.State.ItemId!);
             }
         };
-        body.GestureRecognizers.Add(tap);
-
-        var card = new Border
-        {
-            Padding = new Thickness(12, 8),
-            StrokeThickness = 1,
-            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 14 }
-        };
-        card.SetDynamicResource(Border.BackgroundColorProperty, "SurfaceElevated");
-        card.SetDynamicResource(Border.StrokeProperty, "BorderColor");
-        card.Content = new VerticalStackLayout
-        {
-            Spacing = 6,
-            Children = { body, _progress }
-        };
+        titles.GestureRecognizers.Add(tap);
+        _title.GestureRecognizers.Add(tap);
 
         Children.Add(card);
         _service.StateChanged += OnStateChanged;
         Update(_service.State);
     }
 
-    private Grid? _host;
-
-    /// <summary>Показывает мини-плеер поверх указанной корневой сетки.</summary>
+    /// <summary>Закрепляет мини-плеер поверх переданного Grid.</summary>
     public void AttachTo(Grid host)
     {
         if (ReferenceEquals(_host, host))
@@ -196,8 +204,16 @@ public sealed class VoiceMiniPlayer : Grid
         IsVisible = state.HasItem;
         _title.Text = state.Title ?? string.Empty;
         _subtitle.Text = state.Subtitle ?? string.Empty;
-        _play.ImageSource = state.IsPlaying ? "icon_pause_white.png" : "icon_play_white.png";
-        _next.IsVisible = state.HasNext;
+        _subtitle.IsVisible = _subtitle.Text.Length > 0;
+        _play.Text = state.IsPlaying ? "⏸" : "▶";
+        _previous.Opacity = state.HasPrevious ? 1 : 0.4;
+        _next.Opacity = state.HasNext ? 1 : 0.4;
+        _next.TextColor = state.HasNext ? AccentOrange : Color.FromArgb("#64748B");
+        _volume.Text = state.IsMuted ? "🔇" : "🔊";
+        _speed.Text = state.SpeedLabel.ToUpperInvariant();
+        _loop.TextColor = state.LoopEnabled ? AccentOrange : Color.FromArgb("#64748B");
         _progress.Progress = state.Progress;
+        var seconds = Math.Max(0, (int)state.PositionSeconds);
+        _time.Text = $"{seconds / 60:00}:{seconds % 60:00}";
     }
 }

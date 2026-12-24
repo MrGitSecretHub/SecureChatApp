@@ -1375,6 +1375,16 @@ body.native-ui { background: #000 !important; }
   .tile.speaking .tile-name { background: rgba(22,163,74,.88); }
   .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #05080f; display: none; }
   .tile.screen video { object-fit: contain; background: #000; }
+  .tile.poor { border-color: #F59E0B; box-shadow: 0 0 0 2px rgba(245,158,11,.35); }
+  .tile-badge { position: absolute; top: 8px; left: 8px; z-index: 4; display: none; padding: 3px 8px;
+    border-radius: 8px; background: rgba(37,99,235,.92); color: #fff; font-size: 11px; font-weight: 650; }
+  .tile.screen .tile-badge { display: block; }
+  #recordBtn.recording .circle { background: #DC2626; }
+  #recordBanner { position: fixed; top: calc(68px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    z-index: 8; display: none; align-items: center; justify-content: center; text-align: center; padding: 8px 14px;
+    border-radius: 12px; background: rgba(220,38,38,.92); color: #fff; font-size: 13px; font-weight: 650;
+    box-shadow: 0 8px 24px rgba(0,0,0,.45); max-width: calc(100vw - 32px); }
+  body.native-ui #recordBanner { display: none !important; }
   .tile .avatar { width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; font-size: 30px; font-weight: 700; background: linear-gradient(135deg,#4C9AFF,#2563EB); }
   .tile .tile-name { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px);
@@ -1450,6 +1460,7 @@ body.native-ui { background: #000 !important; }
 <div id="holdBanner"></div>
 <div id="remoteHoldBanner"></div>
 <div id="waitingBanner"></div>
+<div id="recordBanner"></div>
 <div id="reactionPanel">
   <button class="react-btn" type="button" data-emoji="❤️">❤️</button>
   <button class="react-btn" type="button" data-emoji="👍">👍</button>
@@ -1484,6 +1495,10 @@ body.native-ui { background: #000 !important; }
   <button class="ctrl" id="holdBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M6 5h4v14H6V5zm8 0h4v14h-4V5z"/></svg></span>
     <span class="lbl" id="holdBtn_lbl"></span>
+  </button>
+  <button class="ctrl" id="recordBtn" type="button">
+    <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14z"/></svg></span>
+    <span class="lbl" id="recordBtn_lbl"></span>
   </button>
   <button class="ctrl" id="reactionBtn" type="button">
     <span class="circle"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM8.5 11a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zm7 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM12 17.5c2.03 0 3.76-1.24 4.5-3h-9c.74 1.76 2.47 3 4.5 3z"/></svg></span>
@@ -1551,6 +1566,16 @@ body.native-ui { background: #000 !important; }
   let waitingHint = '';
   let sfuMode = false;
   let sfuRoom = null;
+  let sfuQuality = 'excellent';
+  let groupRecording = false;
+  let peerRecording = false;
+  let groupMediaRecorder = null;
+  let groupRecordStream = null;
+  let groupRecordAudioCtx = null;
+  let groupRecordCanvas = null;
+  let groupRecordCanvasCtx = null;
+  let groupRecordDrawTimer = null;
+  let groupRecordMime = 'video/webm';
   let sfuCameraPublication = null;
   let sfuScreenPublication = null;
 
@@ -1587,6 +1612,8 @@ body.native-ui { background: #000 !important; }
       remoteSpeaking: anyRemoteSpeaking,
       hold: holding,
       remoteHold: heldPeers.size > 0,
+      recording: groupRecording,
+      peerRecording: peerRecording,
       connectionState: sfuMode ? (sfuRoom && sfuRoom.state === 'connected' ? 'connected' : 'connecting') : (peerMap.size ? (Array.from(peerMap.values()).some(p => p.pc && p.pc.connectionState === 'connected') ? 'connected' : 'connecting') : 'connecting'),
       participantCount: peerMap.size + 1
     };
@@ -1655,6 +1682,18 @@ body.native-ui { background: #000 !important; }
     screen.title = screenActive ? (labels.screenStop || 'Stop share') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
 
+    const record = $('recordBtn');
+    if (record) {
+      record.classList.toggle('recording', groupRecording);
+      record.title = groupRecording ? (labels.recordStop || 'Остановить запись') : (labels.record || 'Запись');
+      setLabel('recordBtn', groupRecording ? (labels.recordStop || 'Стоп') : (labels.record || 'Запись'));
+    }
+    const recordBanner = $('recordBanner');
+    if (recordBanner) {
+      if (groupRecording) { recordBanner.textContent = labels.recording || 'Идёт запись разговора'; recordBanner.style.display = 'flex'; }
+      else if (peerRecording) { recordBanner.textContent = labels.peerRecording || 'Собеседник записывает разговор'; recordBanner.style.display = 'flex'; }
+      else { recordBanner.style.display = 'none'; }
+    }
     const hold = $('holdBtn');
     hold.classList.toggle('holding', holding);
     hold.title = holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание');
@@ -1680,7 +1719,11 @@ body.native-ui { background: #000 !important; }
   function updateConnectionStatus() {
     if (sfuMode) {
       const connected = !!sfuRoom && sfuRoom.state === 'connected';
-      setStatus(connected ? (labels.connected || 'Соединено') : (labels.connecting || 'Соединение...'));
+      if (connected && (sfuQuality === 'poor' || sfuQuality === 'lost')) {
+        setStatus(labels.connectionPoor || 'Нестабильное соединение…');
+      } else {
+        setStatus(connected ? (labels.connected || 'Соединено') : (labels.connecting || 'Соединение...'));
+      }
       if (connected) startTimer();
       sendUiState(true);
       return;
@@ -1890,12 +1933,16 @@ body.native-ui { background: #000 !important; }
     tile.appendChild(video);
     tile.appendChild(avatar);
     tile.appendChild(nameEl);
+    const badge = document.createElement('div');
+    badge.className = 'tile-badge';
+    badge.textContent = labels.screenSharing || 'Демонстрирует экран';
+    tile.appendChild(badge);
     $('grid').appendChild(tile);
     const audio = document.createElement('audio');
     audio.autoplay = true;
     document.body.appendChild(audio);
     const peer = {
-      id: id, name: name || '', pc: null, sfu: true, tile: tile, video: video, audio: audio,
+      id: id, name: name || '', pc: null, sfu: true, tile: tile, video: video, audio: audio, badge: badge,
       nameEl: nameEl, avatarEl: avatar, stream: new MediaStream(), hasVideo: false,
       connected: true, pendingIce: [], analyserSlot: null, analyserStream: null,
       level: 0, speaking: false, lastLoud: 0
@@ -1914,7 +1961,12 @@ body.native-ui { background: #000 !important; }
       if (kind === 'video') {
         peer.hasVideo = true;
         peer.avatarEl.style.display = 'none';
-        peer.tile.classList.toggle('screen', src.indexOf('screen') >= 0);
+        const isScreen = src.indexOf('screen') >= 0;
+        peer.tile.classList.toggle('screen', isScreen);
+        if (peer.badge) {
+          peer.badge.textContent = labels.screenSharing || 'Демонстрирует экран';
+          peer.badge.style.display = isScreen ? 'block' : 'none';
+        }
         peer.video.srcObject = new MediaStream([mt]);
         peer.video.style.display = 'block';
         tryPlay(peer.video);
@@ -1985,6 +2037,7 @@ body.native-ui { background: #000 !important; }
           peer.video.srcObject = null;
           peer.avatarEl.style.display = 'flex';
           peer.tile.classList.remove('screen');
+          if (peer.badge) peer.badge.style.display = 'none';
         }
       } catch (e) { }
     });
@@ -1998,6 +2051,7 @@ body.native-ui { background: #000 !important; }
           peer.video.srcObject = null;
           peer.avatarEl.style.display = 'flex';
           peer.tile.classList.remove('screen');
+          if (peer.badge) peer.badge.style.display = 'none';
         }
       } catch (e) { }
     });
@@ -2006,6 +2060,26 @@ body.native-ui { background: #000 !important; }
     });
     room.on('participantDisconnected', participant => {
       removePeer(participant.identity);
+      updateCount();
+    });
+    room.on('reconnecting', () => {
+      setStatus(labels.reconnecting || 'Переподключение…');
+      sendUiState(true);
+    });
+    room.on('reconnected', () => {
+      updateConnectionStatus();
+    });
+    room.on('connectionQualityChanged', (quality, participant) => {
+      const q = String(quality || '');
+      if (participant && String(participant.identity) === String(selfId)) {
+        sfuQuality = q;
+        updateConnectionStatus();
+        return;
+      }
+      if (participant) {
+        const peer = peerMap.get(participant.identity);
+        if (peer && peer.tile) peer.tile.classList.toggle('poor', q === 'poor' || q === 'lost');
+      }
     });
     room.on('disconnected', () => {
       if (sfuRoom === room) {
@@ -2050,9 +2124,13 @@ body.native-ui { background: #000 !important; }
     const nm = document.createElement('div');
     nm.className = 'tile-name';
     nm.textContent = selfName || 'Я';
+    const localBadge = document.createElement('div');
+    localBadge.className = 'tile-badge';
+    localBadge.textContent = labels.screenSharing || 'Демонстрирует экран';
     localTile.appendChild(localVideo);
     localTile.appendChild(localAvatar);
     localTile.appendChild(nm);
+    localTile.appendChild(localBadge);
     $('grid').appendChild(localTile);
     localVideo.srcObject = localStream;
     localVideo.style.display = videoCall ? 'block' : 'none';
@@ -2414,7 +2492,150 @@ body.native-ui { background: #000 !important; }
     setTimeout(() => { try { span.remove(); } catch (e) { } }, 2700);
   }
 
+  function cleanupGroupRecording() {
+    if (groupRecordDrawTimer) { clearInterval(groupRecordDrawTimer); groupRecordDrawTimer = null; }
+    try { groupRecordStream && groupRecordStream.getTracks().forEach(t => t.stop()); } catch (e) { }
+    try { groupRecordAudioCtx && groupRecordAudioCtx.close(); } catch (e) { }
+    groupRecordStream = null;
+    groupRecordAudioCtx = null;
+    groupRecordCanvas = null;
+    groupRecordCanvasCtx = null;
+    groupMediaRecorder = null;
+  }
+
+  function drawGroupRecordFrame() {
+    const canvas = groupRecordCanvas;
+    const ctx = groupRecordCanvasCtx;
+    if (!canvas || !ctx) return;
+    const w = canvas.width, h = canvas.height;
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(0, 0, w, h);
+    const items = [];
+    if (localVideo && localVideo.style.display !== 'none') items.push({ video: localVideo, name: selfName || 'Я' });
+    for (const peer of peerMap.values()) {
+      if (peer.video && peer.hasVideo) items.push({ video: peer.video, name: peer.name || '' });
+    }
+    if (items.length === 0) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '16px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(labels.recording || 'Запись', w / 2, h / 2);
+      ctx.textAlign = 'left';
+      return;
+    }
+    const cols = items.length === 1 ? 1 : Math.ceil(Math.sqrt(items.length));
+    const rows = Math.ceil(items.length / cols);
+    const cw = Math.floor(w / cols), ch = Math.floor(h / rows);
+    items.slice(0, cols * rows).forEach((item, idx) => {
+      const x = (idx % cols) * cw, y = Math.floor(idx / cols) * ch;
+      try { if (item.video && item.video.readyState >= 2) ctx.drawImage(item.video, x, y, cw, ch); } catch (e) { }
+      if (item.name) {
+        ctx.fillStyle = 'rgba(0,0,0,.55)';
+        ctx.fillRect(x, y + ch - 22, cw, 22);
+        ctx.fillStyle = '#fff';
+        ctx.font = '12px sans-serif';
+        ctx.fillText(String(item.name).slice(0, 24), x + 6, y + ch - 7);
+      }
+    });
+  }
+
+  function stopGroupRecording() {
+    if (!groupRecording) return;
+    try { if (groupMediaRecorder && groupMediaRecorder.state !== 'inactive') groupMediaRecorder.stop(); } catch (e) { }
+  }
+
+  function startGroupRecording() {
+    if (groupRecording) return;
+    if (typeof MediaRecorder === 'undefined') {
+      sendToApp({ type: 'recordError', message: 'unsupported' });
+      return;
+    }
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 360;
+      groupRecordCanvas = canvas;
+      groupRecordCanvasCtx = canvas.getContext('2d');
+      drawGroupRecordFrame();
+      groupRecordDrawTimer = setInterval(drawGroupRecordFrame, 200);
+      const videoTrack = canvas.captureStream(5).getVideoTracks()[0];
+      let audioTrack = null;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        groupRecordAudioCtx = new AC();
+        const dest = groupRecordAudioCtx.createMediaStreamDestination();
+        for (const stream of [localStream, ...Array.from(peerMap.values()).map(p => p.stream)]) {
+          if (!stream) continue;
+          const audioTracks = stream.getAudioTracks();
+          if (!audioTracks.length) continue;
+          try { groupRecordAudioCtx.createMediaStreamSource(new MediaStream(audioTracks)).connect(dest); } catch (e) { }
+        }
+        audioTrack = dest.stream.getAudioTracks()[0];
+      }
+      const tracks = [videoTrack];
+      if (audioTrack) tracks.push(audioTrack);
+      const stream = new MediaStream(tracks);
+      groupRecordStream = stream;
+      let mime = 'video/webm;codecs=vp8,opus';
+      if (MediaRecorder.isTypeSupported && !MediaRecorder.isTypeSupported(mime)) {
+        mime = MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '';
+      }
+      const recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 64000, videoBitsPerSecond: 400000 } : {});
+      groupMediaRecorder = recorder;
+      groupRecordMime = recorder.mimeType || mime || 'video/webm';
+      let chunkIndex = 0;
+      let chunkChain = Promise.resolve();
+      recorder.ondataavailable = (event) => {
+        if (!event.data || !event.data.size) return;
+        const idx = chunkIndex++;
+        chunkChain = chunkChain.then(() => new Promise((resolve) => {
+          try {
+            const reader = new FileReader();
+            reader.onload = () => {
+              try {
+                const text = String(reader.result || '');
+                const comma = text.indexOf(',');
+                if (comma >= 0) sendToApp({ type: 'recordChunk', index: idx, data: text.slice(comma + 1) });
+              } catch (e) { }
+              resolve();
+            };
+            reader.onerror = () => resolve();
+            reader.readAsDataURL(event.data);
+          } catch (e) { resolve(); }
+        }));
+      };
+      recorder.onstop = () => {
+        const finish = async () => {
+          try { await chunkChain; } catch (e) { }
+          groupRecording = false;
+          const mimeFinal = groupRecordMime;
+          cleanupGroupRecording();
+          updateControls();
+          sendUiState(true);
+          sendToApp({ type: 'recordStopped', mime: mimeFinal });
+        };
+        finish();
+      };
+      groupRecording = true;
+      recorder.start(1000);
+      updateControls();
+      sendUiState(true);
+      sendToApp({ type: 'recordChanged', on: true, mime: groupRecordMime });
+    } catch (e) {
+      groupRecording = false;
+      cleanupGroupRecording();
+      updateControls();
+      sendUiState(true);
+      sendToApp({ type: 'recordError', message: String(e && e.message || e) });
+    }
+  }
+
   function closeAllMedia() {
+    if (groupRecording) {
+      try { if (groupMediaRecorder && groupMediaRecorder.state !== 'inactive') groupMediaRecorder.stop(); } catch (e) { }
+    }
+    cleanupGroupRecording();
+    groupRecording = false;
     if (sfuRoom) {
       try { sfuRoom.disconnect(); } catch (e) { }
       sfuRoom = null;
@@ -2514,6 +2735,7 @@ body.native-ui { background: #000 !important; }
         : name === 'flip' ? 'flipBtn'
         : name === 'screenShare' ? 'screenBtn'
         : name === 'hold' ? 'holdBtn'
+        : name === 'record' ? 'recordBtn'
         : name === 'reaction' ? 'reactionBtn'
         : name === 'pip' ? 'pipBtn'
         : name === 'hangup' ? 'endBtn' : '';
@@ -2603,6 +2825,13 @@ body.native-ui { background: #000 !important; }
 
     if (msg.type === 'groupLeave') {
       removePeer(msg.fromUserId);
+      return;
+    }
+
+    if (msg.type === 'record') {
+      peerRecording = !!msg.on;
+      updateControls();
+      sendUiState(true);
       return;
     }
 
@@ -2696,6 +2925,11 @@ body.native-ui { background: #000 !important; }
 
   $('holdBtn').addEventListener('click', () => {
     applyHold(!holding);
+  });
+
+  $('recordBtn').addEventListener('click', () => {
+    if (groupRecording) stopGroupRecording();
+    else startGroupRecording();
   });
 
   $('reactionBtn').addEventListener('click', () => {

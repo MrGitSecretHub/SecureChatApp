@@ -1225,7 +1225,7 @@ public partial class CallPage : ContentPage
         NativeHoldButton.BackgroundColor = _callHold
             ? Color.FromArgb("#F59E0B")
             : Color.FromArgb("#33FFFFFF");
-        NativeRecordButton.IsVisible = !_callGroup;
+        NativeRecordButton.IsVisible = true;
         NativeRecordButton.Opacity = _callRecording ? 1 : 0.85;
         NativeRecordButton.BackgroundColor = _callRecording
             ? Color.FromArgb("#DC2626")
@@ -1417,7 +1417,9 @@ public partial class CallPage : ContentPage
         record = Loc.T("call_record", "Запись"),
         recordStop = Loc.T("call_record_stop", "Стоп"),
         recording = Loc.T("call_recording", "Идёт запись разговора"),
-        peerRecording = Loc.T("call_peer_recording", "Собеседник записывает разговор")
+        peerRecording = Loc.T("call_peer_recording", "Собеседник записывает разговор"),
+        connectionPoor = Loc.T("call_connection_poor", "Нестабильное соединение…"),
+        screenSharing = Loc.T("call_screen_sharing", "Демонстрирует экран")
     };
 
     private async Task StartGroupWebRtcAsync(bool isCaller)

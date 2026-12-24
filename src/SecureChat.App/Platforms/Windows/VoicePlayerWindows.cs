@@ -1,4 +1,4 @@
-﻿#if WINDOWS
+#if WINDOWS
 using System;
 using System.Threading.Tasks;
 using Microsoft.Maui.ApplicationModel;
@@ -15,6 +15,17 @@ public sealed class VoicePlayerWindows : IVoicePlayer
     public bool IsPlaying => _player?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing;
     public double PositionSeconds => _player?.PlaybackSession.Position.TotalSeconds ?? 0;
     public double DurationSeconds => _player?.PlaybackSession.NaturalDuration.TotalSeconds ?? 0;
+
+    private double _volume = 1.0;
+    public double Volume
+    {
+        get => _volume;
+        set
+        {
+            _volume = Math.Clamp(value, 0.0, 1.0);
+            try { if (_player is not null) _player.Volume = _volume; } catch { }
+        }
+    }
 
     private double _playbackRate = 1.0;
     public double PlaybackRate
@@ -42,6 +53,7 @@ public sealed class VoicePlayerWindows : IVoicePlayer
     public event EventHandler? PlayRequested;
     public event EventHandler? PauseRequested;
     public event EventHandler? NextRequested;
+    public event EventHandler? PreviousRequested;
 
     private Windows.Media.SystemMediaTransportControls? _smtc;
 
@@ -97,6 +109,7 @@ public sealed class VoicePlayerWindows : IVoicePlayer
         player.MediaFailed += (_, _) => Completed?.Invoke(this, EventArgs.Empty);
 
         _player = player;
+        try { player.Volume = _volume; } catch { }
         SetupSmtc(player);
         return true;
     }
@@ -110,7 +123,7 @@ public sealed class VoicePlayerWindows : IVoicePlayer
             smtc.IsPlayEnabled = true;
             smtc.IsPauseEnabled = true;
             smtc.IsNextEnabled = true;
-            smtc.IsPreviousEnabled = false;
+            smtc.IsPreviousEnabled = true;
             smtc.ButtonPressed += OnSmtcButtonPressed;
             smtc.PlaybackStatus = Windows.Media.MediaPlaybackStatus.Paused;
             _smtc = smtc;
@@ -135,6 +148,9 @@ public sealed class VoicePlayerWindows : IVoicePlayer
                 break;
             case Windows.Media.SystemMediaTransportControlsButton.Next:
                 NextRequested?.Invoke(this, EventArgs.Empty);
+                break;
+            case Windows.Media.SystemMediaTransportControlsButton.Previous:
+                PreviousRequested?.Invoke(this, EventArgs.Empty);
                 break;
         }
     }

@@ -9,6 +9,7 @@ public sealed class AiChatSession
     public string Title { get; set; } = "Новый чат";
     public bool IsFavorite { get; set; }
     public string Style { get; set; } = "default";
+    public string Model { get; set; } = string.Empty;
     public long UpdatedAtUnixMs { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public List<AiChatMessage> Messages { get; set; } = new();
 }

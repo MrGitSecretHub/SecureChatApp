@@ -273,13 +273,29 @@ public sealed class CallService
     public async Task SendRecordingSignalAsync(bool on)
     {
         var session = _active;
-        if (session is null || session.IsGroup) return;
-        await SendSignalAsync(session.PeerUserId, new
+        if (session is null) return;
+        var payload = new
         {
             type = "record",
             callId = session.CallId,
             on
-        });
+        };
+        if (!session.IsGroup)
+        {
+            await SendSignalAsync(session.PeerUserId, payload);
+            return;
+        }
+        var targets = session.Invitees.Select(item => item.UserId)
+            .Concat(string.IsNullOrWhiteSpace(session.PeerUserId)
+                ? Array.Empty<string>()
+                : new[] { session.PeerUserId })
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        foreach (var target in targets)
+        {
+            await SendSignalAsync(target, payload);
+        }
     }
 
     public void EndSession(string callId)
