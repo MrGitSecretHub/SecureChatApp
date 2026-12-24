@@ -240,6 +240,7 @@ body.native-ui { background: #000 !important; }
   let speechBuf = null;
   let holding = false;
   let remoteHolding = false;
+  let remoteScreenActive = false;
   let savedTrackStates = null;
   let waitingHint = '';
   let recording = false;
@@ -478,6 +479,18 @@ body.native-ui { background: #000 !important; }
     sendToApp({ type: 'holdChanged', on: holding });
   }
 
+  function applyRemoteScreen(on, hasCamera) {
+    remoteScreenActive = !!on;
+    if (on) {
+      remoteHasVideo = true;
+    } else if (!hasCamera) {
+      remoteHasVideo = false;
+    }
+    attachRemoteStream();
+    updateControls();
+    sendUiState(true);
+  }
+
   function applyRemoteHold(on, fromName) {
     remoteHolding = !!on;
     const banner = $('remoteHoldBanner');
@@ -666,13 +679,19 @@ body.native-ui { background: #000 !important; }
 
       pc = new RTCPeerConnection({ iceServers: config.iceServers || [] });
       pc.ontrack = (event) => {
-        if (event.track && event.track.kind === 'video') remoteHasVideo = true;
+        const track = event.track;
+        if (!track) return;
+        if (!remoteStream) remoteStream = new MediaStream();
+        const addRemoteTrack = (t) => {
+          try {
+            if (t && !remoteStream.getTracks().some(item => item.id === t.id)) remoteStream.addTrack(t);
+          } catch (e) { }
+        };
+        addRemoteTrack(track);
         if (event.streams && event.streams[0]) {
-          remoteStream = event.streams[0];
-        } else if (event.track) {
-          if (!remoteStream) remoteStream = new MediaStream();
-          try { remoteStream.addTrack(event.track); } catch (e) { }
+          for (const t of event.streams[0].getTracks()) addRemoteTrack(t);
         }
+        if (track.kind === 'video') remoteHasVideo = true;
         attachRemoteStream();
         attachRemoteAnalyser();
       };
@@ -745,6 +764,7 @@ body.native-ui { background: #000 !important; }
       remoteHolding = false;
       recording = false;
       peerRecording = false;
+      remoteScreenActive = false;
       savedTrackStates = null;
       waitingHint = '';
       $('holdBanner').style.display = 'none';
@@ -806,6 +826,11 @@ body.native-ui { background: #000 !important; }
 
     if (msg.type === 'hold') {
       applyRemoteHold(!!msg.on, msg.fromUsername || '');
+      return;
+    }
+
+    if (msg.type === 'remoteScreen') {
+      applyRemoteScreen(!!msg.on, !!msg.hasCamera);
       return;
     }
 
@@ -961,6 +986,7 @@ body.native-ui { background: #000 !important; }
       }
       screenActive = true;
       updateControls();
+      sendToApp({ type: 'screenState', on: true, camera: false });
     } catch (err) {
       try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
       screenStream = null;
@@ -1001,6 +1027,7 @@ body.native-ui { background: #000 !important; }
       screenActive = true;
       nativeScreenPending = false;
       updateControls();
+      sendToApp({ type: 'screenState', on: true, camera: false });
       sendUiState(true);
     } catch (err) {
       screenActive = false;
@@ -1058,6 +1085,7 @@ body.native-ui { background: #000 !important; }
       }
     }
     updateControls();
+    sendToApp({ type: 'screenState', on: false, camera: !!cameraTrack && !camOff });
   }
 
   function applyPeerRecording(on, fromName) {
@@ -1956,6 +1984,20 @@ body.native-ui { background: #000 !important; }
           peer.video.style.display = 'none';
           peer.video.srcObject = null;
           peer.avatarEl.style.display = 'flex';
+          peer.tile.classList.remove('screen');
+        }
+      } catch (e) { }
+    });
+    room.on('trackUnpublished', (pub, participant) => {
+      const peer = peerMap.get(participant.identity);
+      if (!peer) return;
+      try {
+        if (pub && pub.kind === 'video') {
+          peer.hasVideo = false;
+          peer.video.style.display = 'none';
+          peer.video.srcObject = null;
+          peer.avatarEl.style.display = 'flex';
+          peer.tile.classList.remove('screen');
         }
       } catch (e) { }
     });

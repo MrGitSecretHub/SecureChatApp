@@ -42,6 +42,7 @@ public sealed class CallSignalMessage
     public string FromUsername { get; set; } = string.Empty;
     [JsonPropertyName("on")]
     public bool HoldOn { get; set; }
+    public bool Camera { get; set; }
 }
 
 /// <summary>Ожидающий входящий вызов, поступивший во время другого активного звонка.</summary>
