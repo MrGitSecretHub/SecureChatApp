@@ -1518,6 +1518,8 @@ body.native-ui { background: #000 !important; }
   let waitingHint = '';
   let sfuMode = false;
   let sfuRoom = null;
+  let sfuCameraPublication = null;
+  let sfuScreenPublication = null;
 
   function sendToApp(obj) {
     try {
@@ -1544,7 +1546,7 @@ body.native-ui { background: #000 !important; }
       screenActive: screenActive,
       screenPending: nativeScreenPending,
       screenShare: nativeScreenShare,
-      screenShareAvailable: sfuMode ? false : canScreenShareNow(),
+      screenShareAvailable: canScreenShareNow(),
       remoteHasVideo: true,
       pipActive: pipActive,
       connectedAt: connectedAt,
@@ -1615,7 +1617,7 @@ body.native-ui { background: #000 !important; }
     flip.title = labels.flip || 'Flip camera';
 
     const screen = $('screenBtn');
-    screen.style.display = videoCall && !sfuMode && canScreenShareNow() ? '' : 'none';
+    screen.style.display = videoCall && canScreenShareNow() ? '' : 'none';
     screen.classList.toggle('active', screenActive);
     screen.title = screenActive ? (labels.screenStop || 'Stop share') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
@@ -1889,6 +1891,42 @@ body.native-ui { background: #000 !important; }
     } catch (e) { }
   }
 
+  async function startSfuScreenShare(screenTrack) {
+    if (!sfuMode || !sfuRoom || !window.LivekitClient) return false;
+    const LK = window.LivekitClient;
+    if (sfuCameraPublication) {
+      try { await sfuRoom.localParticipant.unpublishTrack(sfuCameraPublication.track, true); } catch (e) { }
+      sfuCameraPublication = null;
+    }
+    try {
+      sfuScreenPublication = await sfuRoom.localParticipant.publishTrack(screenTrack, {
+        source: LK.Track.Source.ScreenShare
+      });
+      return true;
+    } catch (e) {
+      sendToApp({ type: 'error', message: String(e && e.message || e) });
+      return false;
+    }
+  }
+
+  async function stopSfuScreenShare() {
+    if (!sfuMode || !sfuRoom) return;
+    const LK = window.LivekitClient;
+    if (sfuScreenPublication) {
+      try { await sfuRoom.localParticipant.unpublishTrack(sfuScreenPublication.track, true); } catch (e) { }
+      sfuScreenPublication = null;
+    }
+    const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
+    if (LK && cameraTrack && !camOff) {
+      try {
+        cameraTrack.enabled = true;
+        sfuCameraPublication = await sfuRoom.localParticipant.publishTrack(cameraTrack, {
+          source: LK.Track.Source.Camera
+        });
+      } catch (e) { sfuCameraPublication = null; }
+    }
+  }
+
   async function startSfu(msg) {
     const LK = window.LivekitClient;
     if (!LK) throw new Error('LiveKit SDK not loaded');
@@ -1935,9 +1973,10 @@ body.native-ui { background: #000 !important; }
     }
     for (const track of localStream.getTracks()) {
       try {
-        await room.localParticipant.publishTrack(track, {
+        const pub = await room.localParticipant.publishTrack(track, {
           source: track.kind === 'audio' ? LK.Track.Source.Microphone : LK.Track.Source.Camera
         });
+        if (track.kind === 'video') sfuCameraPublication = pub;
       } catch (e) { }
     }
     if (muted) localStream.getAudioTracks().forEach(t => { t.enabled = false; });
@@ -2120,7 +2159,13 @@ body.native-ui { background: #000 !important; }
       camOff = false;
       if (localVideo) localVideo.srcObject = localStream;
       if (sfuMode && sfuRoom && window.LivekitClient) {
-        try { await sfuRoom.localParticipant.publishTrack(track, { source: window.LivekitClient.Track.Source.Camera }); } catch (e) { }
+        if (!screenActive) {
+          try {
+            sfuCameraPublication = await sfuRoom.localParticipant.publishTrack(track, {
+              source: window.LivekitClient.Track.Source.Camera
+            });
+          } catch (e) { sfuCameraPublication = null; }
+        }
       } else {
         for (const peer of peerMap.values()) {
           if (!peer.pc) continue;
@@ -2143,6 +2188,10 @@ body.native-ui { background: #000 !important; }
 
   async function stopLocalVideo() {
     camOff = true;
+    if (sfuMode && sfuRoom && sfuCameraPublication) {
+      try { await sfuRoom.localParticipant.unpublishTrack(sfuCameraPublication.track, true); } catch (e) { }
+      sfuCameraPublication = null;
+    }
     const tracks = localStream ? localStream.getVideoTracks().slice() : [];
     for (const track of tracks) {
       try {
@@ -2164,7 +2213,6 @@ body.native-ui { background: #000 !important; }
   }
 
   async function startScreenShare() {
-    if (sfuMode) return;
     if (!videoCall || screenActive || nativeScreenPending || !canScreenShareNow()) return;
     if (nativeScreenShare) {
       nativeScreenPending = true;
@@ -2176,10 +2224,20 @@ body.native-ui { background: #000 !important; }
       screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       const screenTrack = screenStream.getVideoTracks()[0];
       screenTrack.addEventListener('ended', () => { stopScreenShare(); });
-      for (const peer of peerMap.values()) {
-        const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
-          || peer.pc.getSenders().find(s => s.track === null);
-        if (sender) await sender.replaceTrack(screenTrack);
+      if (sfuMode) {
+        const started = await startSfuScreenShare(screenTrack);
+        if (!started) {
+          try { screenStream.getTracks().forEach(t => t.stop()); } catch (e) { }
+          screenStream = null;
+          applyLabels();
+          return;
+        }
+      } else {
+        for (const peer of peerMap.values()) {
+          const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
+            || peer.pc.getSenders().find(s => s.track === null);
+          if (sender) await sender.replaceTrack(screenTrack);
+        }
       }
       screenActive = true;
       if (localVideo) {
@@ -2195,7 +2253,7 @@ body.native-ui { background: #000 !important; }
   }
 
   async function beginNativeScreenShare(width, height) {
-    if (sfuMode || !nativeScreenShare || screenActive) { sendToApp({ type: 'screenShareError' }); return; }
+    if (!nativeScreenShare || screenActive) { sendToApp({ type: 'screenShareError' }); return; }
     try {
       const w = Math.max(160, Math.floor(width) || 720);
       const h = Math.max(120, Math.floor(height) || 720);
@@ -2209,10 +2267,19 @@ body.native-ui { background: #000 !important; }
       const screenTrack = screenStream.getVideoTracks()[0];
       if (screenTrack.contentHint !== undefined) screenTrack.contentHint = 'detail';
       nativeScreenTrack = screenTrack;
-      for (const peer of peerMap.values()) {
-        const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
-          || peer.pc.getSenders().find(s => s.track === null);
-        if (sender) await sender.replaceTrack(screenTrack);
+      if (sfuMode) {
+        const started = await startSfuScreenShare(screenTrack);
+        if (!started) {
+          screenStream = null;
+          nativeScreenTrack = null;
+          throw new Error('SFU screen share failed');
+        }
+      } else {
+        for (const peer of peerMap.values()) {
+          const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
+            || peer.pc.getSenders().find(s => s.track === null);
+          if (sender) await sender.replaceTrack(screenTrack);
+        }
       }
       screenActive = true;
       nativeScreenPending = false;
@@ -2264,16 +2331,21 @@ body.native-ui { background: #000 !important; }
     if (wasNative && notifyNative !== false) {
       sendToApp({ type: 'screenShare', action: 'stop' });
     }
+    if (sfuMode) {
+      await stopSfuScreenShare();
+    }
     try { screenStream?.getTracks().forEach(t => t.stop()); } catch (e) { }
     screenStream = null;
     nativeScreenTrack = null;
     nativeScreenCanvas = null;
     nativeScreenCtx = null;
     nativeScreenImage = null;
-    const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
-    for (const peer of peerMap.values()) {
-      const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
-      if (sender) await sender.replaceTrack(cameraTrack || null);
+    if (!sfuMode) {
+      const cameraTrack = localStream ? localStream.getVideoTracks()[0] : null;
+      for (const peer of peerMap.values()) {
+        const sender = peer.pc.getSenders().find(s => s.track === null || (s.track && s.track.kind === 'video'));
+        if (sender) await sender.replaceTrack(cameraTrack || null);
+      }
     }
     if (localVideo) localVideo.srcObject = localStream;
     updateControls();
@@ -2295,6 +2367,8 @@ body.native-ui { background: #000 !important; }
       try { sfuRoom.disconnect(); } catch (e) { }
       sfuRoom = null;
     }
+    sfuCameraPublication = null;
+    sfuScreenPublication = null;
     sfuMode = false;
     stopTimer();
     stopSpeakingLoop();
@@ -2535,10 +2609,25 @@ body.native-ui { background: #000 !important; }
       if (oldTrack) oldTrack.stop();
       localStream.addTrack(newTrack);
       newTrack.enabled = !camOff;
-      for (const peer of peerMap.values()) {
-        const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
-          || peer.pc.getSenders().find(s => s.track === null);
-        if (sender) await sender.replaceTrack(newTrack);
+      if (sfuMode && sfuRoom && window.LivekitClient) {
+        if (sfuCameraPublication) {
+          try { await sfuRoom.localParticipant.unpublishTrack(sfuCameraPublication.track, true); } catch (e) { }
+          sfuCameraPublication = null;
+        }
+        if (!screenActive && !camOff) {
+          try {
+            sfuCameraPublication = await sfuRoom.localParticipant.publishTrack(newTrack, {
+              source: window.LivekitClient.Track.Source.Camera
+            });
+          } catch (e) { sfuCameraPublication = null; }
+        }
+      } else {
+        for (const peer of peerMap.values()) {
+          if (!peer.pc) continue;
+          const sender = peer.pc.getSenders().find(s => s.track && s.track.kind === 'video')
+            || peer.pc.getSenders().find(s => s.track === null);
+          if (sender) await sender.replaceTrack(newTrack);
+        }
       }
       facing = next;
       if (localVideo) {
