@@ -2357,10 +2357,15 @@ public sealed class ChatManager
                     message.MediaSize > 0 ? message.MediaSize : 0);
             });
 
-            byte[]? ciphertext = await _apiClient.DownloadMediaAsync(
+            var partPath = Path.Combine(
+                FileSystem.CacheDirectory,
+                "media-download",
+                message.MediaId + ".part");
+            byte[]? ciphertext = await _apiClient.DownloadMediaResumableAsync(
                 _session.ServerUrl,
                 _session.Token!,
                 message.MediaId,
+                partPath,
                 progress,
                 cts.Token);
             CrashLog.Step($"media:dl downloaded len={ciphertext?.Length}");
@@ -2383,6 +2388,7 @@ public sealed class ChatManager
             {
                 CrashLog.Step("media:dl saved");
                 MessageMediaChanged?.Invoke(messageId, username);
+                _ = _localStore.TrimMediaCacheAsync(500L * 1024 * 1024);
             }
         }
         catch (OperationCanceledException)
