@@ -88,6 +88,8 @@ public sealed class VoicePlaybackService
         if (player.IsPlaying)
         {
             player.Pause();
+            _timer?.Stop();
+            _timer = null;
         }
         else
         {
@@ -98,8 +100,8 @@ public sealed class VoicePlaybackService
             }
             player.PlaybackRate = VoicePlaybackSpeed.Current;
             player.Play();
+            StartTimer();
         }
-        StartTimer();
         RaiseState();
     }
 

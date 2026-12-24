@@ -356,6 +356,8 @@ public sealed class LocalStore
     private long _lastPersistedRevision;
     private long _storeGeneration;
     private int _saveDirty;
+    private long _lastMutationTick;
+    private long _firstDirtyTick;
     private int _saveWorkerRunning;
     private Task? _saveTask;
     private string SqlitePath =>
@@ -4160,6 +4162,12 @@ public sealed class LocalStore
         _saveRevision++;
         _searchIndexDirty = true;
         _spaceTextDirty = true;
+        var nowTick = Environment.TickCount64;
+        _lastMutationTick = nowTick;
+        if (Volatile.Read(ref _saveDirty) == 0)
+        {
+            _firstDirtyTick = nowTick;
+        }
         Volatile.Write(ref _saveDirty, 1);
         if (Interlocked.CompareExchange(ref _saveWorkerRunning, 1, 0) == 0)
         {
@@ -4209,6 +4217,16 @@ public sealed class LocalStore
                     {
                         return;
                     }
+                    continue;
+                }
+
+                // Серия частых изменений (статусы, черновики, входящие сообщения):
+                // ждём паузу 350 мс, но пишем не реже раза в 1.8 с.
+                var nowTick = Environment.TickCount64;
+                var quiet = nowTick - Volatile.Read(ref _lastMutationTick);
+                var totalWait = nowTick - Volatile.Read(ref _firstDirtyTick);
+                if (quiet < 350 && totalWait < 1800)
+                {
                     continue;
                 }
 
