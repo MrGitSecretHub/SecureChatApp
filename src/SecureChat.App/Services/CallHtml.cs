@@ -15,7 +15,7 @@ public static class CallHtml
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; color: #fff;
     font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
     background: radial-gradient(circle at 50% 24%, #152a40 0%, #0a111c 48%, #04070c 100%); }
-  #remote { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #05080f; display: none; z-index: 0; }
+  #remote { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #05080f; display: none; z-index: 0; }
   #shade-top { position: fixed; top: 0; left: 0; right: 0; height: 150px; z-index: 1; pointer-events: none;
     background: linear-gradient(180deg, rgba(0,0,0,.62) 0%, rgba(0,0,0,0) 100%); }
   #shade-bottom { position: fixed; bottom: 0; left: 0; right: 0; height: 190px; z-index: 1; pointer-events: none;
@@ -24,6 +24,7 @@ public static class CallHtml
     max-width: 148px; height: 21vh; max-height: 196px; object-fit: cover; border-radius: 16px;
     border: 1px solid rgba(255,255,255,.28); background: #111827; display: none; z-index: 3;
     box-shadow: 0 8px 24px rgba(0,0,0,.45); transform: scaleX(-1); }
+  #local.screen { object-fit: contain; background: #000; }
   #topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: center;
     gap: 12px; padding: calc(14px + env(safe-area-inset-top)) 18px 10px; }
   #avatarSmall { width: 42px; height: 42px; border-radius: 50%; flex: 0 0 auto; display: flex;
@@ -385,6 +386,7 @@ body.native-ui { background: #000 !important; }
     $('endBtn').title = labels.end || 'End';
     const hasLocalVideo = !!localStream && localStream.getVideoTracks().length > 0 && !camOff;
     $('local').srcObject = screenActive && screenStream ? screenStream : localStream;
+    $('local').classList.toggle('screen', screenActive);
     $('local').style.transform = screenActive ? 'none' : 'scaleX(-1)';
     $('local').style.display = videoCall && (screenActive || hasLocalVideo) ? 'block' : 'none';
     $('placeholder').style.display = remoteHasVideo ? 'none' : 'flex';
@@ -1344,6 +1346,7 @@ body.native-ui { background: #000 !important; }
     box-shadow: 0 0 0 2px rgba(34,197,94,.5), 0 0 24px rgba(34,197,94,.45); }
   .tile.speaking .tile-name { background: rgba(22,163,74,.88); }
   .tile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #05080f; display: none; }
+  .tile.screen video { object-fit: contain; background: #000; }
   .tile .avatar { width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center;
     justify-content: center; font-size: 30px; font-weight: 700; background: linear-gradient(135deg,#4C9AFF,#2563EB); }
   .tile .tile-name { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px);
@@ -1639,6 +1642,7 @@ body.native-ui { background: #000 !important; }
       const showVideo = (videoCall && !camOff) || screenActive;
       localVideo.style.display = showVideo ? 'block' : 'none';
       localAvatar.style.display = showVideo ? 'none' : 'flex';
+      localTile.classList.toggle('screen', screenActive);
       localVideo.style.transform = screenActive || facing === 'environment' ? 'none' : 'scaleX(-1)';
     }
     if (localTile) localTile.classList.toggle('speaking', localSpeaking && !muted);
@@ -1873,14 +1877,16 @@ body.native-ui { background: #000 !important; }
     return peer;
   }
 
-  function attachSfuTrack(peer, track) {
+  function attachSfuTrack(peer, track, source) {
     if (!peer || !track) return;
     try {
       const mt = track.mediaStreamTrack || track;
       const kind = track.kind || mt.kind;
+      const src = String(source || track.source || '');
       if (kind === 'video') {
         peer.hasVideo = true;
         peer.avatarEl.style.display = 'none';
+        peer.tile.classList.toggle('screen', src.indexOf('screen') >= 0);
         peer.video.srcObject = new MediaStream([mt]);
         peer.video.style.display = 'block';
         tryPlay(peer.video);
@@ -1938,7 +1944,7 @@ body.native-ui { background: #000 !important; }
     room.on('trackSubscribed', (track, pub, participant) => {
       const id = participant.identity;
       const peer = createSfuPeer(id, participant.name || participant.metadata || id);
-      attachSfuTrack(peer, track);
+      attachSfuTrack(peer, track, pub && pub.source);
     });
     room.on('trackUnsubscribed', (track, pub, participant) => {
       const peer = peerMap.get(participant.identity);
@@ -1970,7 +1976,7 @@ body.native-ui { background: #000 !important; }
     for (const participant of room.remoteParticipants.values()) {
       const peer = createSfuPeer(participant.identity, participant.name || participant.metadata || participant.identity);
       for (const pub of participant.trackPublications.values()) {
-        if (pub.track) attachSfuTrack(peer, pub.track);
+        if (pub.track) attachSfuTrack(peer, pub.track, pub.source);
       }
     }
     for (const track of localStream.getTracks()) {
