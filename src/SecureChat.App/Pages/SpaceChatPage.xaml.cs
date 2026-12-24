@@ -2858,6 +2858,12 @@ KeyWaitBanner.IsVisible = false;
                 return;
             }
 
+            if (!message.IsVoice && IsAudioAttachment(message.Media?.ContentType, message.FileName))
+            {
+                await _voicePlayback.PlayAsync(BuildAudioQueue(), message.Id);
+                return;
+            }
+
             if (message.IsVideoCircle)
             {
                 await page.Navigation.PushModalAsync(
@@ -2931,6 +2937,46 @@ KeyWaitBanner.IsVisible = false;
 
         message.IsPlaying = state.IsPlaying;
         message.UpdatePlayback(state.PositionSeconds, state.DurationSeconds);
+    }
+
+    private static bool IsAudioAttachment(string? contentType, string? fileName)
+    {
+        if (!string.IsNullOrWhiteSpace(contentType) &&
+            contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var ext = Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant();
+        return ext is ".mp3" or ".wav" or ".ogg" or ".oga" or ".aac" or ".flac" or ".wma" or ".m4a";
+    }
+
+    private List<VoicePlaybackItem> BuildAudioQueue()
+    {
+        var queue = new List<VoicePlaybackItem>();
+        foreach (var message in _messages
+                     .Where(item => !item.IsVoice && item.Media is not null &&
+                                    IsAudioAttachment(item.Media.ContentType, item.Media.FileName))
+                     .ToList())
+        {
+            var current = message;
+            var title = string.IsNullOrWhiteSpace(current.FileName)
+                ? Loc.T("s_media_audio", "Аудио")
+                : current.FileName;
+            queue.Add(new VoicePlaybackItem(
+                current.Id,
+                title,
+                _spaceName,
+                async () =>
+                {
+                    if (current.Media is null) return null;
+                    var path = SafeMediaPath.ForMessage(current.Id, current.FileName);
+                    if (File.Exists(path)) return path;
+                    var bytes = await _spaces.DownloadMediaAsync(current.Media);
+                    await File.WriteAllBytesAsync(path, bytes);
+                    return path;
+                }));
+        }
+        return queue;
     }
 
     private List<VoicePlaybackItem> BuildVoiceQueue()

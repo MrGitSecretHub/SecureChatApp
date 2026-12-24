@@ -12,6 +12,7 @@ namespace SecureChat.App.Pages;
 public partial class SpaceMediaPage : ContentPage
 {
     private readonly SpaceService _spaces = AppServices.Get<SpaceService>();
+    private readonly VoicePlaybackService _voicePlayback = AppServices.Get<VoicePlaybackService>();
     private readonly ObservableCollection<SpaceMediaItemVm> _items = new();
     private readonly string _spaceId;
     private readonly string? _topicId;
@@ -83,6 +84,41 @@ public partial class SpaceMediaPage : ContentPage
         }
     }
 
+    private static bool IsAudioAttachment(string? contentType, string? fileName)
+    {
+        if (!string.IsNullOrWhiteSpace(contentType) &&
+            contentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var ext = Path.GetExtension(fileName ?? string.Empty).ToLowerInvariant();
+        return ext is ".mp3" or ".wav" or ".ogg" or ".oga" or ".aac" or ".flac" or ".wma" or ".m4a";
+    }
+
+    private List<VoicePlaybackItem> BuildAudioQueue()
+    {
+        var queue = new List<VoicePlaybackItem>();
+        foreach (var item in _items.Where(entry => entry.IsItem && entry.Message?.Media is not null))
+        {
+            var current = item.Message!;
+            var media = current.Media!;
+            if (!IsAudioAttachment(media.ContentType, media.FileName)) continue;
+            queue.Add(new VoicePlaybackItem(
+                current.Id,
+                string.IsNullOrWhiteSpace(media.FileName) ? Loc.T("s_media_audio", "Аудио") : media.FileName,
+                _spaceId,
+                async () =>
+                {
+                    var path = SafeMediaPath.ForMessage(current.Id, media.FileName);
+                    if (File.Exists(path)) return path;
+                    var data = await _spaces.DownloadMediaAsync(media);
+                    await File.WriteAllBytesAsync(path, data);
+                    return path;
+                }));
+        }
+        return queue;
+    }
+
     private static string FormatDate(DateTime date)
     {
         var today = DateTime.Now.Date;
@@ -125,6 +161,12 @@ public partial class SpaceMediaPage : ContentPage
 
             if (!await AttachmentSafety.ConfirmOpenAsync(this, message.FileName, message.Media?.ContentType))
             {
+                return;
+            }
+
+            if (IsAudioAttachment(message.Media?.ContentType, message.FileName))
+            {
+                await _voicePlayback.PlayAsync(BuildAudioQueue(), message.Id);
                 return;
             }
 
