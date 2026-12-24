@@ -1195,7 +1195,7 @@ public partial class CallPage : ContentPage
         NativeSpeakerButton.IsVisible = _callSpeakerAvailable;
         NativeCameraButton.IsVisible = !_callScreenActive;
         NativeFlipButton.IsVisible = _callVideo && !_callScreenActive;
-        NativeScreenButton.IsVisible = _callVideo && _callScreenAvailable;
+        NativeScreenButton.IsVisible = _callScreenAvailable;
         NativeMuteButton.Opacity = _callMuted ? 0.55 : 1;
         NativeSpeakerButton.Opacity = _callSpeakerOn ? 1 : 0.55;
         NativeCameraButton.Opacity = _callVideo && _callCamOff ? 0.55 : 1;

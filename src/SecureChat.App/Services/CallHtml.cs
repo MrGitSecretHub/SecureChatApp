@@ -358,7 +358,7 @@ body.native-ui { background: #000 !important; }
     flip.title = labels.flip || 'Flip camera';
 
     const screen = $('screenBtn');
-    screen.style.display = videoCall && canScreenShareNow() ? '' : 'none';
+    screen.style.display = canScreenShareNow() ? '' : 'none';
     screen.classList.toggle('active', screenActive);
     screen.title = screenActive ? (labels.screenStop || 'Stop sharing') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
@@ -932,7 +932,7 @@ body.native-ui { background: #000 !important; }
   }
 
   async function startScreenShare() {
-    if (!videoCall || screenActive || nativeScreenPending || !canScreenShareNow() || !pc) return;
+    if (screenActive || nativeScreenPending || !canScreenShareNow() || !pc) return;
     if (nativeScreenShare) {
       nativeScreenPending = true;
       updateControls();
@@ -943,6 +943,7 @@ body.native-ui { background: #000 !important; }
       screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       const screenTrack = screenStream.getVideoTracks()[0];
       screenTrack.addEventListener('ended', () => { stopScreenShare(); });
+      videoCall = true;
       const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video')
         || pc.getSenders().find(s => s.track === null);
       if (sender) {
@@ -981,6 +982,7 @@ body.native-ui { background: #000 !important; }
       const screenTrack = screenStream.getVideoTracks()[0];
       if (screenTrack.contentHint !== undefined) screenTrack.contentHint = 'detail';
       nativeScreenTrack = screenTrack;
+      videoCall = true;
       const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video')
         || pc.getSenders().find(s => s.track === null);
       if (sender) {
@@ -1617,7 +1619,7 @@ body.native-ui { background: #000 !important; }
     flip.title = labels.flip || 'Flip camera';
 
     const screen = $('screenBtn');
-    screen.style.display = videoCall && canScreenShareNow() ? '' : 'none';
+    screen.style.display = canScreenShareNow() ? '' : 'none';
     screen.classList.toggle('active', screenActive);
     screen.title = screenActive ? (labels.screenStop || 'Stop share') : (labels.screen || 'Share screen');
     setLabel('screenBtn', screenActive ? (labels.screenStop || 'Стоп') : (labels.screen || 'Экран'));
@@ -2213,7 +2215,7 @@ body.native-ui { background: #000 !important; }
   }
 
   async function startScreenShare() {
-    if (!videoCall || screenActive || nativeScreenPending || !canScreenShareNow()) return;
+    if (screenActive || nativeScreenPending || !canScreenShareNow()) return;
     if (nativeScreenShare) {
       nativeScreenPending = true;
       updateControls();
@@ -2224,6 +2226,7 @@ body.native-ui { background: #000 !important; }
       screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
       const screenTrack = screenStream.getVideoTracks()[0];
       screenTrack.addEventListener('ended', () => { stopScreenShare(); });
+      videoCall = true;
       if (sfuMode) {
         const started = await startSfuScreenShare(screenTrack);
         if (!started) {
@@ -2267,6 +2270,7 @@ body.native-ui { background: #000 !important; }
       const screenTrack = screenStream.getVideoTracks()[0];
       if (screenTrack.contentHint !== undefined) screenTrack.contentHint = 'detail';
       nativeScreenTrack = screenTrack;
+      videoCall = true;
       if (sfuMode) {
         const started = await startSfuScreenShare(screenTrack);
         if (!started) {
