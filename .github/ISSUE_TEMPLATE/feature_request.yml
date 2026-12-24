@@ -1,0 +1,33 @@
+name: Feature request
+description: Предложение новой функции или улучшения
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу это решает?
+      description: Опишите проблему или неудобство.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Предлагаемое решение
+    validations:
+      required: true
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Платформы
+      multiple: true
+      options:
+        - Windows
+        - Android
+        - Сервер
+        - AI-чаты
+        - Звонки / SFU
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Альтернативы и дополнительный контекст

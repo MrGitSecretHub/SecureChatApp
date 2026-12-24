@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Безопасность и уязвимости
+    url: https://github.com/MrGitSecretHub/SecureChatApp/security/advisories/new
+    about: Пожалуйста, сообщайте об уязвимостях приватно через Security Advisories.

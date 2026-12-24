@@ -1,0 +1,59 @@
+name: Bug report
+description: Сообщение об ошибке или сбое
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за сообщение! Не прикладывайте секреты, пароли, ключи и личные данные.
+  - type: input
+    id: version
+    attributes:
+      label: Версия приложения
+      description: Например, 3.20.39 (см. «О программе» / релиз)
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Платформа
+      options:
+        - Windows
+        - Android
+        - Сервер
+        - Другое
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Устройство / ОС
+      placeholder: "Например, Windows 11 23H2 или Pixel 7, Android 14"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: "1. Открыть...
+2. Нажать...
+3. Увидеть..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Фактическое поведение
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи / скриншоты
+      description: Только после удаления личных данных и секретов.
+      render: text
