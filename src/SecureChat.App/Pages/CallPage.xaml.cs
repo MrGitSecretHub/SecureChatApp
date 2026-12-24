@@ -763,6 +763,15 @@ public partial class CallPage : ContentPage
                 });
                 break;
 
+            case "screen":
+                await SendWebCommandAsync(new
+                {
+                    type = "remoteScreen",
+                    on = signal.HoldOn,
+                    hasCamera = signal.Camera
+                });
+                break;
+
             case "end":
                 await ShowEndedAsync(Loc.T("call_ended", "Звонок завершён."));
                 break;
@@ -927,6 +936,15 @@ public partial class CallPage : ContentPage
                     type = "record",
                     on = signal.HoldOn,
                     fromUsername = signal.FromUsername
+                });
+                break;
+
+            case "screen":
+                await SendWebCommandAsync(new
+                {
+                    type = "remoteScreen",
+                    on = signal.HoldOn,
+                    hasCamera = signal.Camera
                 });
                 break;
 
@@ -1660,6 +1678,37 @@ public partial class CallPage : ContentPage
                         ? onElement.GetBoolean()
                         : false;
                     await _callService.SendHoldSignalAsync(on);
+                    break;
+                }
+
+                case "screenState":
+                {
+                    var on = root.TryGetProperty("on", out var onElement) &&
+                             (onElement.ValueKind == JsonValueKind.True || onElement.ValueKind == JsonValueKind.False)
+                        ? onElement.GetBoolean()
+                        : false;
+                    var camera = root.TryGetProperty("camera", out var cameraElement) &&
+                                 (cameraElement.ValueKind == JsonValueKind.True || cameraElement.ValueKind == JsonValueKind.False)
+                        ? cameraElement.GetBoolean()
+                        : false;
+                    var payload = new
+                    {
+                        type = "screen",
+                        callId = _session.CallId,
+                        on,
+                        camera
+                    };
+                    if (_session.IsGroup)
+                    {
+                        foreach (var target in GetGroupSignalTargets())
+                        {
+                            await _callService.SendSignalAsync(target, payload);
+                        }
+                    }
+                    else
+                    {
+                        await _callService.SendSignalAsync(_session.PeerUserId, payload);
+                    }
                     break;
                 }
 
