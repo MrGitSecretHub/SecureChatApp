@@ -4172,7 +4172,7 @@ public sealed class LocalStore
     public async Task FlushAsync()
     {
         await _lock.WaitAsync();
-        Dictionary<string, string> buckets;
+        LocalState? snapshot;
         byte[] key;
         long generation;
         long revision;
@@ -4183,13 +4183,14 @@ public sealed class LocalStore
             revision = _saveRevision;
             generation = _storeGeneration;
             key = _deviceKey;
-            buckets = SerializeBuckets(_state);
+            snapshot = CloneStateForSave(_state);
         }
         finally
         {
             _lock.Release();
         }
 
+        var buckets = await Task.Run(() => SerializeBuckets(snapshot));
         await PersistSnapshotAsync(buckets, key, generation, revision);
     }
 
@@ -4211,7 +4212,7 @@ public sealed class LocalStore
                     continue;
                 }
 
-                Dictionary<string, string>? buckets = null;
+                LocalState? snapshot = null;
                 byte[] key = Array.Empty<byte>();
                 long generation;
                 long revision;
@@ -4228,14 +4229,15 @@ public sealed class LocalStore
                     generation = _storeGeneration;
                     revision = _saveRevision;
                     key = _deviceKey;
-                    buckets = SerializeBuckets(_state);
+                    snapshot = CloneStateForSave(_state);
                 }
                 finally
                 {
                     _lock.Release();
                 }
 
-                await PersistSnapshotAsync(buckets!, key, generation, revision);
+                var buckets = SerializeBuckets(snapshot!);
+                await PersistSnapshotAsync(buckets, key, generation, revision);
             }
         }
         catch (Exception ex)
@@ -4389,6 +4391,67 @@ public sealed class LocalStore
         pragma.ExecuteNonQuery();
         return connection;
     }
+
+    /// <summary>
+    /// Быстрый снимок состояния под _lock: копии объектов без JSON-сериализации.
+    /// Тяжёлая сериализация и шифрование выполняются уже вне блокировки.
+    /// </summary>
+    private static LocalState CloneStateForSave(LocalState state) => new()
+    {
+        Conversations = state.Conversations.Select(Clone).ToList(),
+        ChatFolders = state.ChatFolders.Select(folder => new StoredChatFolder
+        {
+            Name = folder.Name,
+            Icon = folder.Icon,
+            Color = folder.Color,
+            Usernames = new List<string>(folder.Usernames)
+        }).ToList(),
+        SpaceWallpaperPaths = new Dictionary<string, string>(state.SpaceWallpaperPaths, StringComparer.OrdinalIgnoreCase),
+        SpaceWallpaperDims = new Dictionary<string, bool>(state.SpaceWallpaperDims, StringComparer.OrdinalIgnoreCase),
+        SpaceMutedIds = new List<string>(state.SpaceMutedIds),
+        SpacePinnedIds = new List<string>(state.SpacePinnedIds),
+        CustomPacks = state.CustomPacks.Select(pack => new CustomPack
+        {
+            Id = pack.Id,
+            Name = pack.Name,
+            Kind = pack.Kind,
+            Items = pack.Items.Select(item => new CustomPackItem
+            {
+                Id = item.Id,
+                FileName = item.FileName,
+                ContentType = item.ContentType,
+                Size = item.Size
+            }).ToList()
+        }).ToList(),
+        ScheduledSpacePosts = state.ScheduledSpacePosts.Select(CloneScheduledPost).ToList(),
+        ScheduledPrivateMessages = state.ScheduledPrivateMessages.Select(message => new ScheduledPrivateMessage
+        {
+            Id = message.Id,
+            Username = message.Username,
+            Text = message.Text,
+            SendAtUnixMs = message.SendAtUnixMs
+        }).ToList(),
+        SpaceMessages = state.SpaceMessages.Select(CloneSpaceMessage).ToList(),
+        SpaceCallLogs = state.SpaceCallLogs.Select(log => new StoredSpaceCallLog
+        {
+            Id = log.Id,
+            SpaceId = log.SpaceId,
+            TopicId = log.TopicId,
+            SentAtUnixMs = log.SentAtUnixMs,
+            Text = log.Text
+        }).ToList(),
+        SpaceMemberSigningKeys = new Dictionary<string, string>(state.SpaceMemberSigningKeys, StringComparer.OrdinalIgnoreCase),
+        SpaceTopicLastRead = new Dictionary<string, long>(state.SpaceTopicLastRead, StringComparer.OrdinalIgnoreCase),
+        Stories = state.Stories.Select(story => new StoredStory
+        {
+            Id = story.Id,
+            OwnerUsername = story.OwnerUsername,
+            Text = story.Text,
+            ImageBase64 = story.ImageBase64,
+            CreatedAtUnixMs = story.CreatedAtUnixMs,
+            LifetimeHours = story.LifetimeHours
+        }).ToList()
+    };
 
     private static Dictionary<string, string> SerializeBuckets(LocalState state)
     {
