@@ -242,14 +242,28 @@ public static class AiMarkdown
                     {
                         Flush();
                         var label = text[(start + 1)..close];
-                        output.Spans.Add(new Span
+                        var linkUrl = text[(close + 2)..paren].Trim();
+                        var linkSpan = new Span
                         {
-                            Text = string.IsNullOrWhiteSpace(label) ? text[(close + 2)..paren] : label,
+                            Text = string.IsNullOrWhiteSpace(label) ? linkUrl : label,
                             TextColor = accent,
                             FontAttributes = attributes | FontAttributes.Bold,
                             FontSize = fontSize,
                             TextDecorations = decorations | TextDecorations.Underline
-                        });
+                        };
+                        if (Uri.TryCreate(linkUrl, UriKind.Absolute, out var linkUri) &&
+                            (linkUri.Scheme == Uri.UriSchemeHttp || linkUri.Scheme == Uri.UriSchemeHttps))
+                        {
+                            linkSpan.GestureRecognizers.Add(new TapGestureRecognizer
+                            {
+                                Command = new Command(async () =>
+                                {
+                                    try { await Launcher.Default.OpenAsync(linkUri); }
+                                    catch { }
+                                })
+                            });
+                        }
+                        output.Spans.Add(linkSpan);
                         index = paren + 1;
                         continue;
                     }

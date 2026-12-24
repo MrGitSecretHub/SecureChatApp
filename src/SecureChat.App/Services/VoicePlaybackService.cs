@@ -4,7 +4,7 @@ using SecureChat.App.Services;
 
 namespace SecureChat.App.Services;
 
-/// <summary>Очередь голосовых сообщений для воспроизведения между экранами.</summary>
+/// <summary>Элемент очереди воспроизведения аудио/голосовых сообщений.</summary>
 public sealed record VoicePlaybackItem(
     string Id,
     string Title,
@@ -12,7 +12,7 @@ public sealed record VoicePlaybackItem(
     Func<Task<string?>> GetPathAsync,
     Action? OnFinished = null);
 
-/// <summary>Состояние глобального плеера для мини-панели и инлайн-волны.</summary>
+/// <summary>Состояние мини-плеера.</summary>
 public sealed record VoicePlaybackState(
     string? ItemId,
     string? Title,
@@ -20,7 +20,11 @@ public sealed record VoicePlaybackState(
     bool IsPlaying,
     double PositionSeconds,
     double DurationSeconds,
-    bool HasNext)
+    bool HasNext,
+    bool HasPrevious = false,
+    bool LoopEnabled = false,
+    string SpeedLabel = "1x",
+    bool IsMuted = false)
 {
     public bool HasItem => !string.IsNullOrWhiteSpace(ItemId);
     public double Progress => DurationSeconds > 0
@@ -29,8 +33,8 @@ public sealed record VoicePlaybackState(
 }
 
 /// <summary>
-/// Единый плеер голосовых сообщений: живёт дольше экрана чата,
-/// показывает мини-панель и поддерживает очередь/наушники/скорость.
+/// Очередь воспроизведения аудио: голосовые сообщения, музыка и файлы.
+/// Поддерживает предыдущий/следующий трек, скорость, повтор, звук и фоновое воспроизведение.
 /// </summary>
 public sealed class VoicePlaybackService
 {
@@ -39,6 +43,8 @@ public sealed class VoicePlaybackService
     private IDispatcherTimer? _timer;
     private int _index = -1;
     private bool _starting;
+    private bool _loopEnabled;
+    private bool _muted;
 
     public VoicePlaybackState State { get; private set; } =
         new(null, null, null, false, 0, 0, false);
@@ -102,6 +108,18 @@ public sealed class VoicePlaybackService
             ? StartIndexAsync(_index + 1)
             : Task.CompletedTask;
 
+    public Task PreviousAsync()
+    {
+        var player = _player;
+        if (player is not null && player.PositionSeconds > 3.0)
+        {
+            player.SeekSeconds(0);
+            RaiseState();
+            return Task.CompletedTask;
+        }
+        return _index > 0 ? StartIndexAsync(_index - 1) : Task.CompletedTask;
+    }
+
     public void SeekRatio(double ratio)
     {
         var player = _player;
@@ -121,6 +139,29 @@ public sealed class VoicePlaybackService
         {
             _player.PlaybackRate = VoicePlaybackSpeed.Current;
         }
+        RaiseState();
+    }
+
+    public void CycleSpeed()
+    {
+        VoicePlaybackSpeed.Next();
+        ApplySpeed();
+    }
+
+    public void ToggleLoop()
+    {
+        _loopEnabled = !_loopEnabled;
+        RaiseState();
+    }
+
+    public void ToggleMute()
+    {
+        _muted = !_muted;
+        if (_player is not null)
+        {
+            _player.Volume = _muted ? 0 : 1;
+        }
+        RaiseState();
     }
 
     public void Stop()
@@ -153,9 +194,10 @@ public sealed class VoicePlaybackService
             }
 
             var player = CreatePlayer()
-                ?? throw new InvalidOperationException("Воспроизведение голосовых недоступно.");
+                ?? throw new InvalidOperationException("Нет доступного аудиоплеера.");
             await player.OpenAsync(path);
             player.PlaybackRate = VoicePlaybackSpeed.Current;
+            player.Volume = _muted ? 0 : 1;
             player.PlayRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
             {
                 if (_player == player && !player.IsPlaying) Toggle();
@@ -167,6 +209,10 @@ public sealed class VoicePlaybackService
             player.NextRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
             {
                 _ = NextAsync();
+            });
+            player.PreviousRequested += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
+            {
+                _ = PreviousAsync();
             });
             player.Completed += (_, _) => MainThread.BeginInvokeOnMainThread(() =>
             {
@@ -197,6 +243,12 @@ public sealed class VoicePlaybackService
         if (index >= 0 && index < _queue.Count)
         {
             _queue[index].OnFinished?.Invoke();
+        }
+
+        if (_loopEnabled && index >= 0 && index < _queue.Count)
+        {
+            await StartIndexAsync(index);
+            return;
         }
 
         if (index + 1 < _queue.Count)
@@ -264,7 +316,11 @@ public sealed class VoicePlaybackService
             player?.IsPlaying ?? false,
             player?.PositionSeconds ?? 0,
             player?.DurationSeconds ?? 0,
-            _index >= 0 && _index + 1 < _queue.Count);
+            _index >= 0 && _index + 1 < _queue.Count,
+            _index > 0,
+            _loopEnabled,
+            VoicePlaybackSpeed.Label,
+            _muted);
 
         MainThread.BeginInvokeOnMainThread(() => StateChanged?.Invoke(this, State));
     }

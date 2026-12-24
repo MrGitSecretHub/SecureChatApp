@@ -269,7 +269,8 @@ public sealed class AiService
         IReadOnlyList<AiChatMessage> history,
         Action<string>? onReasoningChunk,
         string? styleInstruction,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? modelOverride = null)
     {
         var apiKey = await GetAccessTokenAsync(cancellationToken);
 
@@ -287,7 +288,7 @@ public sealed class AiService
 
         var payload = new
         {
-            model = _settings.Model,
+            model = string.IsNullOrWhiteSpace(modelOverride) ? _settings.Model : modelOverride,
             messages,
             temperature = 0.7
         };
@@ -364,7 +365,8 @@ public sealed class AiService
         Action<string> onChunk,
         Action<string>? onReasoningChunk,
         string? styleInstruction,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? modelOverride = null)
     {
         var apiKey = await GetAccessTokenAsync(cancellationToken);
 
@@ -382,7 +384,7 @@ public sealed class AiService
 
         var payload = new
         {
-            model = _settings.Model,
+            model = string.IsNullOrWhiteSpace(modelOverride) ? _settings.Model : modelOverride,
             messages,
             temperature = 0.7,
             stream = true

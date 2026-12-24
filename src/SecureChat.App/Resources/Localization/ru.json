@@ -1711,5 +1711,16 @@
   "call_screen_choose": "Выберите, чем поделиться",
   "call_screen_monitor": "Экран {0} ({1}×{2})",
   "call_screen_window": "Окно: {0}",
-  "call_screen_whole": "Весь экран"
+  "call_screen_whole": "Весь экран",
+  "call_connection_poor": "Нестабильное соединение…",
+  "call_screen_sharing": "Демонстрирует экран",
+  "ai_msg_copy": "Копировать",
+  "ai_msg_copy_code": "Копировать код",
+  "ai_chat_menu": "Действия с чатом",
+  "ai_chat_rename": "Переименовать",
+  "ai_chat_export": "Экспорт в Markdown",
+  "ai_model_default": "Как в настройках",
+  "ai_chat_rename_title": "Название чата",
+  "ai_export_saved": "Чат экспортирован: {0}",
+  "ai_model_pick": "Модель для чата"
 }

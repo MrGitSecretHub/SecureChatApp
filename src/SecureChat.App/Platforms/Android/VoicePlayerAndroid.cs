@@ -19,6 +19,17 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
     public double PositionSeconds => _player?.CurrentPosition / 1000.0 ?? 0;
     public double DurationSeconds => _player?.Duration / 1000.0 ?? 0;
 
+    private double _volume = 1.0;
+    public double Volume
+    {
+        get => _volume;
+        set
+        {
+            _volume = Math.Clamp(value, 0.0, 1.0);
+            try { _player?.SetVolume((float)_volume, (float)_volume); } catch { }
+        }
+    }
+
     private double _playbackRate = 1.0;
     public double PlaybackRate
     {
@@ -40,12 +51,18 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
     public event EventHandler? PlayRequested;
     public event EventHandler? PauseRequested;
     public event EventHandler? NextRequested;
+    public event EventHandler? PreviousRequested;
 
     public Task<bool> OpenAsync(string path)
     {
         var player = new Android.Media.MediaPlayer();
         try
         {
+            try
+            {
+                player.SetWakeMode(Android.App.Application.Context, Android.OS.WakeLockFlags.Partial);
+            }
+            catch { }
             player.SetDataSource(path);
             player.Prepare();
         }
@@ -61,6 +78,7 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
             Completed?.Invoke(this, EventArgs.Empty);
         };
         _player = player;
+        try { player.SetVolume((float)_volume, (float)_volume); } catch { }
 
         SetupSystemControls();
         return Task.FromResult(true);
@@ -118,6 +136,7 @@ public sealed class VoicePlayerAndroid : IVoicePlayer
         public override void OnPlay() => _owner.PlayRequested?.Invoke(_owner, EventArgs.Empty);
         public override void OnPause() => _owner.PauseRequested?.Invoke(_owner, EventArgs.Empty);
         public override void OnSkipToNext() => _owner.NextRequested?.Invoke(_owner, EventArgs.Empty);
+        public override void OnSkipToPrevious() => _owner.PreviousRequested?.Invoke(_owner, EventArgs.Empty);
         public override void OnStop() => _owner.PauseRequested?.Invoke(_owner, EventArgs.Empty);
     }
 
