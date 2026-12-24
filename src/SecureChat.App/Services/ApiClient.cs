@@ -840,6 +840,97 @@ public sealed class ApiException : Exception
             : bytes.AsSpan(0, (int)downloaded).ToArray();
     }
 
+    /// <summary>
+    /// Загрузка медиа с докачкой: Range-запросы, промежуточный .part-файл и
+    /// продолжение после обрыва/отмены. Файл удаляется после успешной загрузки.
+    /// </summary>
+    public async Task<byte[]> DownloadMediaResumableAsync(
+        string serverUrl,
+        string token,
+        string mediaId,
+        string partPath,
+        IProgress<long>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        var dir = Path.GetDirectoryName(partPath);
+        if (!string.IsNullOrWhiteSpace(dir)) Directory.CreateDirectory(dir);
+
+        var existing = File.Exists(partPath) ? new FileInfo(partPath).Length : 0;
+        if (existing > MediaLimits.MaxBytes)
+        {
+            try { File.Delete(partPath); } catch { }
+            existing = 0;
+        }
+
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                BuildUri(serverUrl, $"api/media/{Uri.EscapeDataString(mediaId)}"));
+            request.Headers.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+            if (existing > 0)
+            {
+                request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(existing, null);
+            }
+
+            using var response = await _http.SendAsync(
+                request,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken);
+            if (existing > 0 && response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
+            {
+                try { File.Delete(partPath); } catch { }
+                existing = 0;
+                continue;
+            }
+            await EnsureSuccessAsync(response, cancellationToken);
+
+            var remoteLength = response.Content.Headers.ContentLength ?? 0;
+            if (remoteLength > MediaLimits.MaxBytes)
+            {
+                throw new ApiException(response.StatusCode, "Файл слишком большой.");
+            }
+
+            var append = existing > 0 && response.StatusCode == HttpStatusCode.PartialContent;
+            if (!append) existing = 0;
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            await using var file = new FileStream(
+                partPath,
+                append ? FileMode.Append : FileMode.Create,
+                FileAccess.Write,
+                FileShare.Read,
+                128 * 1024,
+                useAsync: true);
+            var buffer = new byte[128 * 1024];
+            long downloaded = existing;
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer, cancellationToken);
+                if (read <= 0) break;
+                downloaded += read;
+                if (downloaded > MediaLimits.MaxBytes)
+                {
+                    throw new ApiException(response.StatusCode, "Файл слишком большой.");
+                }
+                await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                progress?.Report(downloaded);
+            }
+
+            await file.FlushAsync(cancellationToken);
+            file.Close();
+            if (remoteLength > 0 && downloaded < existing + remoteLength)
+            {
+                throw new ApiException(response.StatusCode, "Соединение прервано при загрузке файла.");
+            }
+            break;
+        }
+
+        var result = await File.ReadAllBytesAsync(partPath, cancellationToken);
+        try { File.Delete(partPath); } catch { }
+        return result;
+    }
+
     /// <summary>Удаляет вложение на сервере (в том числе для view-once).</summary>
     public async Task DeleteMediaAsync(
         string serverUrl,
