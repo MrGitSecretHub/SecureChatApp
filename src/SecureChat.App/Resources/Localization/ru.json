@@ -1777,5 +1777,10 @@
   "settings_sfu_checking": "Проверка SFU…",
   "settings_sfu_not_configured": "SFU не настроен на сервере.",
   "settings_sfu_unreachable_fmt": "SFU недоступен: {0}",
-  "settings_sfu_status_fmt": "SFU: доступен · комнат: {0}, участников: {1}, записей: {2} · {3} мс"
+  "settings_sfu_status_fmt": "SFU: доступен · комнат: {0}, участников: {1}, записей: {2} · {3} мс",
+  "home_widget_total_fmt": "Непрочитанных: {0}",
+  "home_widget_empty": "Нет новых сообщений",
+  "home_widget_open_app": "Откройте приложение",
+  "home_widget_no_chats": "Нет чатов",
+  "home_widget_empty_hint": "Откройте приложение"
 }

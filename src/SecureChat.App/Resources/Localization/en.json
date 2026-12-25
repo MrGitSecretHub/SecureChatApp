@@ -1777,5 +1777,10 @@
   "settings_sfu_checking": "Checking SFU…",
   "settings_sfu_not_configured": "SFU is not configured on the server.",
   "settings_sfu_unreachable_fmt": "SFU unavailable: {0}",
-  "settings_sfu_status_fmt": "SFU: available · rooms: {0}, participants: {1}, recordings: {2} · {3} ms"
+  "settings_sfu_status_fmt": "SFU: available · rooms: {0}, participants: {1}, recordings: {2} · {3} ms",
+  "home_widget_total_fmt": "Unread: {0}",
+  "home_widget_empty": "No new messages",
+  "home_widget_open_app": "Open the app",
+  "home_widget_no_chats": "No chats",
+  "home_widget_empty_hint": "Open the app"
 }

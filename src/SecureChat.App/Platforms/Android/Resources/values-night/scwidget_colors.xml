@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="scwidget_bg">#0E1621</color>
+    <color name="scwidget_stroke">#263444</color>
+    <color name="scwidget_row">#17212B</color>
+    <color name="scwidget_title">#F3F6FA</color>
+    <color name="scwidget_text">#E8EEF5</color>
+    <color name="scwidget_muted">#8C9BAA</color>
+    <color name="scwidget_accent">#2563EB</color>
+    <color name="scwidget_badge_text">#FFFFFF</color>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scwidget_title">РТЧ</string>
+    <string name="scwidget_description">Recent chats and unread messages</string>
+    <string name="scwidget_empty">No new messages</string>
+    <string name="scwidget_hint">Open РТЧ</string>
+</resources>

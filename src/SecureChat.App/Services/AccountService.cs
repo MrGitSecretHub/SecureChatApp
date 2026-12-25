@@ -449,6 +449,9 @@ public sealed class AccountService
         await _localStore.DeleteAllAsync();
         await _sessionStore.ClearAllAsync();
         _session.SignOut();
+#if ANDROID
+        try { HomeWidgetUpdater.Clear(); } catch { }
+#endif
     }
 
     private string RequireToken() =>
@@ -474,6 +477,9 @@ public sealed class AccountService
 
         await _sessionStore.ClearSessionAsync();
         _session.SignOut();
+#if ANDROID
+        try { HomeWidgetUpdater.Clear(); } catch { }
+#endif
     }
 
     public static void Validate(string serverUrl, string username, string password)
