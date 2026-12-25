@@ -158,34 +158,98 @@ public partial class ChatsPage : ContentPage
             if (conversations.Count == 0)
             {
                 await DisplayAlert(
-                    Loc.T("share_pick_chat", "Отправить в чат"),
+                    Loc.T("share_pick_chat", "Выберите чат"),
                     Loc.T("share_no_contacts", "Сначала добавьте контакт, затем поделитесь файлом."),
                     Loc.T("common_ok", "OK"));
                 return;
             }
 
-            var cancel = Loc.T("common_cancel", "Отмена");
-            var labels = conversations.Select(item => item.DisplayName).ToArray();
-            var choice = await DisplayActionSheet(
-                Loc.T("share_pick_chat", "Отправить в чат"),
-                cancel,
-                null,
-                labels);
-            if (string.IsNullOrWhiteSpace(choice) || string.Equals(choice, cancel, StringComparison.Ordinal))
+            var targets = await ForwardPickerPage.ShowAsync(
+                Navigation,
+                title: Loc.T("share_pick_chats", "Куда отправить"),
+                hint: Loc.T("share_pick_chats_hint", "Можно выбрать несколько чатов"),
+                sendActionFormat: Loc.T("share_send_fmt", "Отправить ({0})"));
+            if (targets.Count == 0)
             {
                 return;
             }
 
-            var target = conversations.FirstOrDefault(item =>
-                string.Equals(item.DisplayName, choice, StringComparison.Ordinal));
-            if (target is not null)
+            var progressPage = new ShareSendingPage(targets.Count, files.Count);
+            using var cts = new CancellationTokenSource();
+            progressPage.CancelRequested += () =>
             {
-                await Navigation.PushAsync(new ChatPage(target.Username, sharedFiles: files));
+                try { cts.Cancel(); } catch { }
+            };
+            await Navigation.PushModalAsync(progressPage, false);
+
+            ShareSendResult? result = null;
+            var cancelled = false;
+            try
+            {
+                var progress = new Progress<ShareSendProgress>(p =>
+                    MainThread.BeginInvokeOnMainThread(() => progressPage.Update(p)));
+                result = await _chatManager.SendSharedContentAsync(
+                    targets,
+                    files,
+                    MediaQualitySettings.Current,
+                    progress,
+                    cts.Token);
             }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+            catch (Exception ex)
+            {
+                result = new ShareSendResult(0, targets.Count, 0, files.Count, ex.Message);
+            }
+            finally
+            {
+                try { await Navigation.PopModalAsync(false); } catch { }
+            }
+
+            if (cancelled)
+            {
+                await DisplayAlert(
+                    Loc.T("share_cancelled_title", "Отправка отменена"),
+                    Loc.T("share_cancelled_body", "Отправка была отменена."),
+                    Loc.T("common_ok", "OK"));
+                return;
+            }
+
+            if (result is null)
+            {
+                return;
+            }
+
+            if (result.FailedChats == 0)
+            {
+                await DisplayAlert(
+                    Loc.T("share_sent_title", "Отправлено"),
+                    string.Format(Loc.T("share_sent_body_fmt", "Отправлено в чатов: {0}."), result.SentChats),
+                    Loc.T("common_ok", "OK"));
+            }
+            else
+            {
+                await DisplayAlert(
+                    Loc.T("share_sent_partial_title", "Отправлено частично"),
+                    string.Format(
+                        Loc.T("share_sent_partial_body_fmt", "Отправлено в чатов: {0}, с ошибкой: {1}.\n{2}"),
+                        result.SentChats,
+                        result.FailedChats,
+                        result.LastError ?? string.Empty),
+                    Loc.T("common_ok", "OK"));
+            }
+
+            await RefreshAsync();
         }
         finally
         {
             _processingShare = false;
+            if (App.HasPendingShare)
+            {
+                OnPendingShareChanged();
+            }
         }
     }
 

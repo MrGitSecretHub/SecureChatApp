@@ -99,13 +99,18 @@ public partial class ChatView : ContentView
         set => _captionAllItems = value;
     }
     private bool _processingMediaQueue;
+    private MediaUploadQuality _mediaQuality = MediaQualitySettings.Current;
+    private bool _queuePausedAll;
 
     /// <summary>Один элемент очереди отправки с прогрессом и возможностью отмены.</summary>
     public sealed class PendingMediaItem : INotifyPropertyChanged
     {
+        private static readonly ImageSource PauseIcon = ImageSource.FromFile("icon_pause_light.png");
+        private static readonly ImageSource ResumeIcon = ImageSource.FromFile("icon_play_light.png");
+
         public string Id { get; } = Guid.NewGuid().ToString("N");
 
-        /// <summary>Получатель, выбранный при постановке файла в очередь.</summary>
+        /// <summary>Получатель, для которого отправляется вложение.</summary>
         public string Username { get; set; } = string.Empty;
         public string FileName { get; set; } = string.Empty;
         public string ContentType { get; set; } = string.Empty;
@@ -113,25 +118,21 @@ public partial class ChatView : ContentView
         public string? MessageKind { get; set; }
         public long DurationMs { get; set; }
 
-        /// <summary>Изображение уже отредактировано — не пережимать перед отправкой.</summary>
+        /// <summary>Исходный файл не сжимать (документы, аудио, отредактированные изображения).</summary>
         public bool SkipCompression { get; set; }
 
-        /// <summary>Одноразовое вложение: удалится после просмотра.</summary>
+        /// <summary>Качество сжатия, выбранное при отправке.</summary>
+        public MediaUploadQuality Quality { get; set; } = MediaUploadQuality.High;
+
+        /// <summary>Отправить как одноразовое вложение.</summary>
         public bool IsOnce { get; set; }
 
-        /// <summary>Подпись к вложению; для альбома хранится только у первого элемента.</summary>
+        /// <summary>Подпись к элементу; для альбома может быть только у первого.</summary>
         public string? Caption { get; set; }
 
-        /// <summary>Идентификатор альбома (несколько фото одним блоком).</summary>
         public string? AlbumId { get; set; }
-
-        /// <summary>Номер фото в альбоме (с нуля).</summary>
         public int AlbumIndex { get; set; }
-
-        /// <summary>Всего фото в альбоме.</summary>
         public int AlbumCount { get; set; }
-
-        /// <summary>Ответ на сообщение, с которым ушло вложение (если отвечали).</summary>
         public string? ReplyToMessageId { get; set; }
         public string? ReplyToText { get; set; }
         public string? ReplyToFileName { get; set; }
@@ -139,18 +140,95 @@ public partial class ChatView : ContentView
 
         public CancellationTokenSource Cts { get; } = new();
 
+        private readonly object _pauseSync = new();
+        private TaskCompletionSource<bool> _resumeTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _paused;
+        private bool _isFailed;
+        private bool _isWaitingNetwork;
+        private bool _isUploading;
         private int _progress;
+        private string _status = Loc.T("upload_status_preparing", "Подготовка…");
+
+        public bool IsPaused
+        {
+            get
+            {
+                lock (_pauseSync)
+                {
+                    return _paused;
+                }
+            }
+        }
+
+        public bool IsFailed
+        {
+            get => _isFailed;
+            private set
+            {
+                if (_isFailed == value) return;
+                _isFailed = value;
+                Notify();
+                Notify(nameof(ShowPauseButton));
+                Notify(nameof(CanRetry));
+            }
+        }
+
+        public bool IsWaitingNetwork
+        {
+            get => _isWaitingNetwork;
+            private set
+            {
+                if (_isWaitingNetwork == value) return;
+                _isWaitingNetwork = value;
+                Notify();
+            }
+        }
+
+        public bool IsUploading
+        {
+            get => _isUploading;
+            private set
+            {
+                if (_isUploading == value) return;
+                _isUploading = value;
+                Notify();
+            }
+        }
+
+        public bool ShowPauseButton => !IsFailed;
+
+        public bool CanRetry => IsFailed;
+
+        public ImageSource PauseButtonIcon => IsPaused ? ResumeIcon : PauseIcon;
+
+        public string QualityText => string.Format(
+            Loc.T("upload_item_quality_fmt", "Качество: {0}"),
+            MediaQualitySettings.Label(Quality));
+
+        public string ProgressPercentText => $"{Math.Clamp(_progress, 0, 100)}%";
+
         public int Progress
         {
             get => _progress;
-            set { if (_progress != value) { _progress = value; Notify(); } }
+            set
+            {
+                var clamped = Math.Clamp(value, 0, 100);
+                if (_progress == clamped) return;
+                _progress = clamped;
+                Notify();
+                Notify(nameof(ProgressPercentText));
+            }
         }
 
-        private string _status = Loc.T("rs_116", "Отправка…");
         public string Status
         {
             get => _status;
-            set { if (_status != value) { _status = value; Notify(); } }
+            set
+            {
+                if (_status == value) return;
+                _status = value;
+                Notify();
+            }
         }
 
         public bool IsImage => ContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
@@ -163,10 +241,74 @@ public partial class ChatView : ContentView
             _ => "icon_file_light.png"
         };
 
+        public void SetPaused(bool paused)
+        {
+            TaskCompletionSource<bool>? release = null;
+            lock (_pauseSync)
+            {
+                if (_paused == paused) return;
+                _paused = paused;
+                if (!paused)
+                {
+                    release = _resumeTcs;
+                    _resumeTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+                else if (_resumeTcs.Task.IsCompleted)
+                {
+                    _resumeTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                }
+            }
+
+            release?.TrySetResult(true);
+            Notify(nameof(IsPaused));
+            Notify(nameof(PauseButtonIcon));
+        }
+
+        public async Task PauseGateAsync()
+        {
+            while (true)
+            {
+                Task wait;
+                lock (_pauseSync)
+                {
+                    if (!_paused) return;
+                    wait = _resumeTcs.Task;
+                }
+
+                await wait.WaitAsync(Cts.Token).ConfigureAwait(false);
+            }
+        }
+
+        public void SetUploading(bool uploading) => IsUploading = uploading;
+
+        public void MarkFailed(bool waitingNetwork, string status)
+        {
+            IsWaitingNetwork = waitingNetwork;
+            IsFailed = true;
+            IsUploading = false;
+            Status = status;
+        }
+
+        public void ClearFailure()
+        {
+            IsFailed = false;
+            IsWaitingNetwork = false;
+        }
+
+        public void PrepareRetry()
+        {
+            ClearFailure();
+            IsUploading = true;
+            Progress = 0;
+            Status = Loc.T("upload_status_preparing", "Подготовка…");
+        }
+
         public event PropertyChangedEventHandler? PropertyChanged;
-        private void Notify([CallerMemberName] string? n = null) =>
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(n));
+
+        private void Notify([CallerMemberName] string? name = null) =>
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
+
     private string? _scrollToMessageId;
     // Постраничная загрузка переписки: не держим в памяти сразу все сообщения.
     private const int InitialMessagePageSize = 150;
@@ -240,6 +382,7 @@ public partial class ChatView : ContentView
     public ChatView()
     {
         InitializeComponent();
+        ConfigureMediaQualityUi();
         BindingContext = this;
         SetupSendLongPress();
         MessagesView.ItemsSource = _messages;
@@ -1936,7 +2079,14 @@ public partial class ChatView : ContentView
         });
 
     private void OnConnectionStateChanged(bool connected) =>
-        MainThread.BeginInvokeOnMainThread(() => ApplyConnectionState(connected, offline: !connected));
+        MainThread.BeginInvokeOnMainThread(() =>
+        {
+            ApplyConnectionState(connected, offline: !connected);
+            if (connected)
+            {
+                TryResumeWaitingQueue();
+            }
+        });
 
     private void OnReconnectStarted() => MainThread.BeginInvokeOnMainThread(() =>
         SetConnectionStatus(Loc.T("chat_status_connecting", "Соединение…")));
@@ -2802,13 +2952,13 @@ public partial class ChatView : ContentView
             case "file":
                 var files = await FilePicker.Default.PickMultipleAsync(
                     new PickOptions { PickerTitle = Loc.T("rs_035", "Выберите файлы") });
-                await StagePickedFilesAsync(user, files, MessageKinds.File);
+                await StagePickedFilesAsync(user, files, MessageKinds.File, skipCompression: true);
                 break;
 
             case "music":
                 var audioFiles = await FilePicker.Default.PickMultipleAsync(
                     PickerOptions(Loc.T("rs_029", "Выберите музыку"), AttachAudioTypes));
-                await StagePickedFilesAsync(user, audioFiles, MessageKinds.File);
+                await StagePickedFilesAsync(user, audioFiles, MessageKinds.File, skipCompression: true);
                 break;
 
             case "voice":
@@ -2847,7 +2997,7 @@ public partial class ChatView : ContentView
     /// пользователь может добавить подпись в поле ввода и нажать «Отправить».
     /// </summary>
     private async Task StagePickedFilesAsync(
-        string user, IEnumerable<FileResult>? files, string? messageKind)
+        string user, IEnumerable<FileResult>? files, string? messageKind, bool skipCompression = false)
     {
         var picked = files?.ToList() ?? new List<FileResult>();
         if (picked.Count == 0 || !IsCurrent(user))
@@ -2877,7 +3027,8 @@ public partial class ChatView : ContentView
                 FileName = file.FileName,
                 ContentType = contentType,
                 Data = data,
-                MessageKind = kind
+                MessageKind = kind,
+                SkipCompression = skipCompression
             };
             _stagedMedia.Add(entry);
             _ = entry.PreparePreviewAsync();
@@ -2923,6 +3074,22 @@ public partial class ChatView : ContentView
             _stagedMedia.Add(entry);
             _ = entry.PreparePreviewAsync();
             added++;
+        }
+
+        var caption = files
+            .Select(item => item.Caption?.Trim())
+            .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text));
+        var sharedText = string.Join(
+            "\n",
+            files.Where(item => !string.IsNullOrWhiteSpace(item.SharedText))
+                .Select(item => item.SharedText!.Trim()));
+        var composerText = !string.IsNullOrWhiteSpace(caption) ? caption : sharedText;
+        if (string.IsNullOrWhiteSpace(MessageEntry.Text) && !string.IsNullOrWhiteSpace(composerText))
+        {
+            _suppressDraft = true;
+            MessageEntry.Text = composerText;
+            _suppressDraft = false;
+            DraftLabel.IsVisible = true;
         }
 
         if (added > 0)
@@ -3075,7 +3242,7 @@ public partial class ChatView : ContentView
 
             foreach (var (fileName, data, contentType, kind, durationMs, skipCompression) in items)
             {
-                _pendingMedia.Add(new PendingMediaItem
+                var queued = new PendingMediaItem
                 {
                     Username = user,
                     FileName = fileName,
@@ -3084,6 +3251,7 @@ public partial class ChatView : ContentView
                     MessageKind = kind,
                     DurationMs = durationMs,
                     SkipCompression = skipCompression,
+                    Quality = _mediaQuality,
                     IsOnce = isOnce,
                     Caption = albumIndex == 0 || CaptionAllItems ? normalizedCaption : null,
                     AlbumId = isAlbum ? albumId : null,
@@ -3093,12 +3261,17 @@ public partial class ChatView : ContentView
                     ReplyToText = reply?.Text,
                     ReplyToFileName = reply?.FileName,
                     ReplyToSender = reply?.ReplyAuthorName
-                });
+                };
+                if (_queuePausedAll)
+                {
+                    queued.SetPaused(true);
+                }
+                _pendingMedia.Add(queued);
 
                 albumIndex++;
             }
 
-            SendQueuePanel.IsVisible = true;
+            UpdateQueueVisibility();
             _ = ProcessMediaQueueAsync();
         }
         finally
@@ -3113,29 +3286,246 @@ public partial class ChatView : ContentView
     /// элемент с прогрессом; отмена любого элемента удаляет его и локальное
     /// сообщение, которое уже было сохранено как ставящееся в очередь.
     /// </summary>
+    private IEnumerable<(Button Button, MediaUploadQuality Quality)> GetQualityButtons()
+    {
+        yield return (QualityOriginalButton, MediaUploadQuality.Original);
+        yield return (QualityHighButton, MediaUploadQuality.High);
+        yield return (QualityMediumButton, MediaUploadQuality.Medium);
+        yield return (QualityLowButton, MediaUploadQuality.Low);
+    }
+
+    private void ConfigureMediaQualityUi()
+    {
+        foreach (var (button, _) in GetQualityButtons())
+        {
+            button.BorderWidth = 1;
+            button.CornerRadius = 10;
+            button.Padding = new Thickness(8, 4);
+            button.MinimumHeightRequest = 28;
+            button.HeightRequest = 28;
+            button.FontSize = 11;
+        }
+
+        UpdateMediaQualityUi();
+    }
+
+    private void UpdateMediaQualityUi()
+    {
+        foreach (var (button, quality) in GetQualityButtons())
+        {
+            var selected = quality == _mediaQuality;
+            button.SetDynamicResource(Button.BackgroundColorProperty, selected ? "Accent" : "SurfaceAlt");
+            button.SetDynamicResource(Button.TextColorProperty, selected ? "AccentText" : "TextPrimary");
+            button.SetDynamicResource(Button.BorderColorProperty, selected ? "Accent" : "BorderColor");
+        }
+    }
+
+    private void OnMediaQualityClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string raw } ||
+            !Enum.TryParse<MediaUploadQuality>(raw, ignoreCase: true, out var quality))
+        {
+            return;
+        }
+
+        _mediaQuality = quality;
+        MediaQualitySettings.Current = quality;
+        UpdateMediaQualityUi();
+    }
+
+    private static bool CanApplyMediaQuality(PendingMediaItem item)
+    {
+        if (item.SkipCompression || item.Quality == MediaUploadQuality.Original)
+        {
+            return false;
+        }
+
+        if (item.MessageKind is not null && item.MessageKind != MessageKinds.File)
+        {
+            return false;
+        }
+
+        var contentType = item.ContentType ?? string.Empty;
+        if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            return item.MessageKind is null;
+        }
+
+        return contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task PrepareQueuedMediaAsync(PendingMediaItem item)
+    {
+        if (!CanApplyMediaQuality(item))
+        {
+            return;
+        }
+
+        var rawData = item.Data;
+        var rawContentType = item.ContentType;
+        if (rawContentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            var (maxSide, jpegQuality) = MediaQualitySettings.ImageParameters(item.Quality);
+            var prepared = await Task.Run(
+                () => MediaCompression.CompressImage(rawData, rawContentType, maxSide, jpegQuality));
+            if (prepared.Data.Length > 0)
+            {
+                item.Data = prepared.Data;
+                item.ContentType = prepared.ContentType;
+            }
+        }
+        else if (rawContentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+        {
+            var maxHeight = MediaQualitySettings.VideoMaxHeight(item.Quality);
+            var prepared = await MediaCompression.CompressVideoAsync(rawData, rawContentType, maxHeight);
+            if (prepared.Data.Length > 0)
+            {
+                item.Data = prepared.Data;
+                item.ContentType = prepared.ContentType;
+            }
+        }
+    }
+
+    private static string QueueProgressText(int percent) =>
+        string.Format(
+            Loc.T("upload_status_progress_fmt", "Загрузка… {0}%"),
+            Math.Clamp(percent, 0, 100));
+
+    private static bool IsPermanentQueueError(Exception ex) =>
+        (ex is ApiException api &&
+            (int)api.StatusCode < 500 &&
+            api.StatusCode != System.Net.HttpStatusCode.RequestTimeout) ||
+        ex is InvalidOperationException or ArgumentException
+            or System.Security.Cryptography.CryptographicException;
+
+    private void UpdateQueueVisibility()
+    {
+        SendQueuePanel.IsVisible = _pendingMedia.Count > 0;
+        if (_pendingMedia.Count == 0)
+        {
+            _queuePausedAll = false;
+        }
+
+        UpdateQueuePauseAllUi();
+    }
+
+    private void UpdateQueuePauseAllUi()
+    {
+        if (QueuePauseAllButton is null)
+        {
+            return;
+        }
+
+        QueuePauseAllButton.ImageSource = ImageSource.FromFile(
+            _queuePausedAll ? "icon_play_light.png" : "icon_pause_light.png");
+    }
+
+    private void SetQueueStatus(PendingMediaItem item, string status)
+    {
+        if (MainThread.IsMainThread)
+        {
+            item.Status = status;
+        }
+        else
+        {
+            MainThread.BeginInvokeOnMainThread(() => item.Status = status);
+        }
+    }
+
+    private void UpdateQueueItemPauseStatus(PendingMediaItem item)
+    {
+        if (item.IsFailed)
+        {
+            return;
+        }
+
+        SetQueueStatus(
+            item,
+            item.IsPaused
+                ? Loc.T("upload_status_paused", "Пауза")
+                : item.IsUploading
+                    ? QueueProgressText(item.Progress)
+                    : Loc.T("upload_status_preparing", "Подготовка…"));
+    }
+
+    private void OnToggleQueueItemPauseClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string id })
+        {
+            return;
+        }
+
+        var item = _pendingMedia.FirstOrDefault(entry => entry.Id == id);
+        if (item is null || item.IsFailed)
+        {
+            return;
+        }
+
+        item.SetPaused(!item.IsPaused);
+        UpdateQueueItemPauseStatus(item);
+    }
+
+    private void OnToggleQueuePauseAllClicked(object? sender, EventArgs e)
+    {
+        _queuePausedAll = !_queuePausedAll;
+        foreach (var item in _pendingMedia.Where(entry => !entry.IsFailed))
+        {
+            item.SetPaused(_queuePausedAll);
+            UpdateQueueItemPauseStatus(item);
+        }
+
+        UpdateQueuePauseAllUi();
+    }
+
+    private void OnRetryQueuedMediaClicked(object? sender, EventArgs e)
+    {
+        if (sender is not Button { CommandParameter: string id } || _processingMediaQueue)
+        {
+            return;
+        }
+
+        var item = _pendingMedia.FirstOrDefault(entry => entry.Id == id);
+        if (item is null || !item.IsFailed)
+        {
+            return;
+        }
+
+        _ = RetryQueuedItemAsync(item);
+    }
+
     private async Task ProcessMediaQueueAsync()
     {
-        if (_processingMediaQueue)
+        if (_processingMediaQueue || _pendingMedia.Count == 0)
         {
             return;
         }
 
         _processingMediaQueue = true;
+        _sendingAttachment = true;
         try
         {
+            UpdateQueueVisibility();
             while (_pendingMedia.Count > 0)
             {
                 var item = _pendingMedia[0];
-
                 if (item.Cts.Token.IsCancellationRequested)
                 {
                     await RemoveQueuedItemAsync(item);
                     continue;
                 }
 
-                // Отчёт о прогрессе приходит из сетевого потока — маршалим в UI-поток.
-                var progress = new Progress<int>(p =>
-                    MainThread.BeginInvokeOnMainThread(() => item.Progress = p));
+                if (item.IsFailed)
+                {
+                    break;
+                }
+
+                item.ClearFailure();
+                item.SetUploading(true);
+                item.Progress = 0;
+                if (_queuePausedAll)
+                {
+                    item.SetPaused(true);
+                }
 
                 try
                 {
@@ -3145,16 +3535,39 @@ public partial class ChatView : ContentView
                         continue;
                     }
 
-                    if (!item.SkipCompression && item.MessageKind is null)
+                    if (CanApplyMediaQuality(item))
                     {
-                        var rawData = item.Data;
-                        var rawContentType = item.ContentType;
-                        var prepared = await Task.Run(
-                            () => MediaCompression.CompressImage(rawData, rawContentType));
-                        item.Data = prepared.Data;
-                        item.ContentType = prepared.ContentType;
+                        SetQueueStatus(item, Loc.T("upload_status_compressing", "Сжатие…"));
+                        await PrepareQueuedMediaAsync(item);
+                        if (item.Cts.Token.IsCancellationRequested)
+                        {
+                            await RemoveQueuedItemAsync(item);
+                            continue;
+                        }
                     }
 
+                    item.Status = item.IsPaused
+                        ? Loc.T("upload_status_paused", "Пауза")
+                        : QueueProgressText(0);
+                    var progress = new Progress<int>(percent =>
+                    {
+                        if (item.Cts.Token.IsCancellationRequested)
+                        {
+                            return;
+                        }
+
+                        var value = Math.Clamp(percent, 0, 100);
+                        MainThread.BeginInvokeOnMainThread(() =>
+                        {
+                            item.Progress = value;
+                            if (!item.IsPaused)
+                            {
+                                item.Status = QueueProgressText(value);
+                            }
+                        });
+                    });
+
+                    var onlineBeforeSend = _chatManager.IsOnline;
                     await _chatManager.SendMediaAsync(
                         item.Username,
                         item.FileName,
@@ -3173,12 +3586,22 @@ public partial class ChatView : ContentView
                         replyToSender: item.ReplyToSender,
                         caption: item.Caption,
                         isOnce: item.IsOnce,
-                        durationMs: item.DurationMs);
+                        durationMs: item.DurationMs,
+                        uploadPauseGate: item.PauseGateAsync);
 
+                    if (!onlineBeforeSend)
+                    {
+                        item.SetUploading(false);
+                        item.MarkFailed(
+                            waitingNetwork: true,
+                            Loc.T("upload_status_waiting_network", "Ожидание сети"));
+                        break;
+                    }
+
+                    item.SetUploading(false);
                     item.Progress = 100;
-                    item.Status = Loc.T("set_036", "Готово");
-                    await Task.Delay(350);
-                    // Успех — убираем только из панели очереди, сообщение в чате остаётся.
+                    item.Status = Loc.T("upload_status_sent", "Отправлено");
+                    await Task.Delay(350, item.Cts.Token);
                     await RemoveFromQueueAsync(item);
                 }
                 catch (OperationCanceledException)
@@ -3187,18 +3610,135 @@ public partial class ChatView : ContentView
                 }
                 catch (Exception ex)
                 {
-                    item.Status = Loc.T("common_error", "Ошибка");
-                    MainThread.BeginInvokeOnMainThread(() =>
-                        ShowHint(string.Format(Loc.T("uc_036"), item.FileName, ex.Message), isError: true));
-                    await RemoveQueuedItemAsync(item);
+                    item.SetUploading(false);
+                    if (IsPermanentQueueError(ex))
+                    {
+                        ShowHint(
+                            string.Format(Loc.T("uc_036"), item.FileName, ex.Message),
+                            isError: true);
+                        await RemoveQueuedItemAsync(item);
+                    }
+                    else
+                    {
+                        var waiting = !_chatManager.IsOnline;
+                        item.MarkFailed(
+                            waiting,
+                            waiting
+                                ? Loc.T("upload_status_waiting_network", "Ожидание сети")
+                                : Loc.T("upload_status_error", "Ошибка отправки"));
+                        ShowHint(
+                            string.Format(Loc.T("uc_036"), item.FileName, ex.Message),
+                            isError: true);
+                        break;
+                    }
                 }
             }
         }
         finally
         {
             _processingMediaQueue = false;
-            _sendingAttachment = false;
-            SendQueuePanel.IsVisible = false;
+            _sendingAttachment = _pendingMedia.Count > 0;
+            UpdateQueueVisibility();
+        }
+    }
+
+    private async Task RetryQueuedItemAsync(PendingMediaItem item)
+    {
+        if (_processingMediaQueue || item.Cts.Token.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _processingMediaQueue = true;
+        _sendingAttachment = true;
+        item.PrepareRetry();
+        if (_queuePausedAll)
+        {
+            item.SetPaused(true);
+        }
+
+        try
+        {
+            item.Status = item.IsPaused
+                ? Loc.T("upload_status_paused", "Пауза")
+                : QueueProgressText(0);
+            var progress = new Progress<int>(percent =>
+            {
+                if (item.Cts.Token.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                var value = Math.Clamp(percent, 0, 100);
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    item.Progress = value;
+                    if (!item.IsPaused)
+                    {
+                        item.Status = QueueProgressText(value);
+                    }
+                });
+            });
+
+            var resumed = await _chatManager.RetryPendingMediaUploadAsync(
+                item.Username,
+                item.Id,
+                progress,
+                item.Cts.Token,
+                item.PauseGateAsync);
+            if (!resumed)
+            {
+                item.SetUploading(false);
+                ShowHint(
+                    Loc.T("upload_retry_missing", "Не удалось продолжить загрузку. Повторите отправку сообщения."),
+                    isError: true);
+                await RemoveFromQueueAsync(item);
+            }
+            else
+            {
+                item.SetUploading(false);
+                item.Progress = 100;
+                item.Status = Loc.T("upload_status_sent", "Отправлено");
+                await Task.Delay(350, item.Cts.Token);
+                await RemoveFromQueueAsync(item);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            await RemoveQueuedItemAsync(item);
+        }
+        catch (Exception ex)
+        {
+            item.SetUploading(false);
+            if (IsPermanentQueueError(ex))
+            {
+                ShowHint(
+                    string.Format(Loc.T("uc_036"), item.FileName, ex.Message),
+                    isError: true);
+                await RemoveQueuedItemAsync(item);
+            }
+            else
+            {
+                var waiting = !_chatManager.IsOnline;
+                item.MarkFailed(
+                    waiting,
+                    waiting
+                        ? Loc.T("upload_status_waiting_network", "Ожидание сети")
+                        : Loc.T("upload_status_error", "Ошибка отправки"));
+                ShowHint(
+                    string.Format(Loc.T("uc_036"), item.FileName, ex.Message),
+                    isError: true);
+            }
+        }
+        finally
+        {
+            _processingMediaQueue = false;
+            _sendingAttachment = _pendingMedia.Count > 0;
+            UpdateQueueVisibility();
+            if (_pendingMedia.Count > 0 && !_pendingMedia[0].IsFailed)
+            {
+                _ = ProcessMediaQueueAsync();
+            }
         }
     }
 
@@ -3207,14 +3747,11 @@ public partial class ChatView : ContentView
         await MainThread.InvokeOnMainThreadAsync(() =>
         {
             _pendingMedia.Remove(item);
-
             var message = _messages.FirstOrDefault(m => m.Id == item.Id);
             if (message is not null)
             {
                 _messages.Remove(message);
             }
-
-            SendQueuePanel.IsVisible = _pendingMedia.Count > 0;
         });
 
         try
@@ -3223,29 +3760,62 @@ public partial class ChatView : ContentView
         }
         catch
         {
-            // Локальная копия уже убрана из интерфейса.
+            // Локальное сообщение могло ещё не успеть сохраниться.
         }
+
+        UpdateQueueVisibility();
     }
 
-    /// <summary>Убрать элемент только из панели очереди (сообщение в чате остаётся).</summary>
     private async Task RemoveFromQueueAsync(PendingMediaItem item)
     {
         await MainThread.InvokeOnMainThreadAsync(() =>
         {
             _pendingMedia.Remove(item);
-            SendQueuePanel.IsVisible = _pendingMedia.Count > 0;
+            UpdateQueueVisibility();
         });
+    }
+
+    private async Task CancelFailedQueuedItemAsync(PendingMediaItem item)
+    {
+        await RemoveQueuedItemAsync(item);
+        _sendingAttachment = _pendingMedia.Count > 0;
+        if (_pendingMedia.Count > 0)
+        {
+            _ = ProcessMediaQueueAsync();
+        }
     }
 
     private void OnCancelMediaClicked(object? sender, EventArgs e)
     {
-        if (sender is Button { CommandParameter: string id })
+        if (sender is not Button { CommandParameter: string id })
         {
-            var item = _pendingMedia.FirstOrDefault(i => i.Id == id);
-            if (item is not null)
-            {
-                item.Cts.Cancel();
-            }
+            return;
+        }
+
+        var item = _pendingMedia.FirstOrDefault(i => i.Id == id);
+        if (item is null)
+        {
+            return;
+        }
+
+        item.Cts.Cancel();
+        if (!_processingMediaQueue)
+        {
+            _ = CancelFailedQueuedItemAsync(item);
+        }
+    }
+
+    private void TryResumeWaitingQueue()
+    {
+        if (_processingMediaQueue || _pendingMedia.Count == 0)
+        {
+            return;
+        }
+
+        var first = _pendingMedia[0];
+        if (first.IsFailed && first.IsWaitingNetwork)
+        {
+            _ = RetryQueuedItemAsync(first);
         }
     }
 

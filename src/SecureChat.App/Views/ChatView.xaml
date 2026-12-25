@@ -1629,6 +1629,36 @@
                         <RoundRectangle CornerRadius="10" />
                     </Border.StrokeShape>
                     <VerticalStackLayout Spacing="4">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <Label Text="{DynamicResource media_quality_label}"
+                                   FontSize="11"
+                                   TextColor="{DynamicResource TextMuted}"
+                                   VerticalOptions="Center" />
+                            <ScrollView Grid.Column="1" Orientation="Horizontal" HorizontalScrollBarVisibility="Never">
+                                <HorizontalStackLayout Spacing="4">
+                                    <Button x:Name="QualityOriginalButton"
+                                            Text="{DynamicResource media_quality_original}"
+                                            Clicked="OnMediaQualityClicked"
+                                            CommandParameter="original"
+                                            Style="{DynamicResource GhostButton}" />
+                                    <Button x:Name="QualityHighButton"
+                                            Text="{DynamicResource media_quality_high}"
+                                            Clicked="OnMediaQualityClicked"
+                                            CommandParameter="high"
+                                            Style="{DynamicResource GhostButton}" />
+                                    <Button x:Name="QualityMediumButton"
+                                            Text="{DynamicResource media_quality_medium}"
+                                            Clicked="OnMediaQualityClicked"
+                                            CommandParameter="medium"
+                                            Style="{DynamicResource GhostButton}" />
+                                    <Button x:Name="QualityLowButton"
+                                            Text="{DynamicResource media_quality_low}"
+                                            Clicked="OnMediaQualityClicked"
+                                            CommandParameter="low"
+                                            Style="{DynamicResource GhostButton}" />
+                                </HorizontalStackLayout>
+                            </ScrollView>
+                        </Grid>
                         <Label Text="{DynamicResource attach_caption_hint}"
                                FontSize="11"
                                TextColor="{DynamicResource TextMuted}" />
@@ -1683,43 +1713,80 @@
                         <Border.StrokeShape>
                             <RoundRectangle CornerRadius="10" />
                         </Border.StrokeShape>
-                        <VerticalStackLayout BindableLayout.ItemsSource="{Binding PendingMedia}"
-                                             Spacing="4">
-                            <BindableLayout.ItemTemplate>
-                                <DataTemplate>
-                                    <Grid ColumnDefinitions="36,Auto,*,32" ColumnSpacing="6" Padding="4">
-                                        <Image Grid.Column="0"
-                                               Source="{Binding KindIconSource}"
-                                               WidthRequest="22"
-                                               HeightRequest="22"
-                                               HorizontalOptions="Center"
-                                               VerticalOptions="Center" />
-                                        <VerticalStackLayout Grid.Column="1" Spacing="0">
-                                            <Label Text="{Binding FileName}"
-                                                   FontSize="12"
-                                                   TextColor="{DynamicResource TextPrimary}"
-                                                   LineBreakMode="TailTruncation"
-                                                   MaxLines="1" />
-                                            <Label Text="{Binding Status}"
-                                                   FontSize="11"
-                                                   TextColor="{DynamicResource TextMuted}" />
-                                        </VerticalStackLayout>
-                                        <ProgressBar Grid.Column="2"
-                                                     Progress="{Binding Progress, Converter={StaticResource PercentToDoubleConverter}}"
-                                                     HeightRequest="6"
-                                                     VerticalOptions="Center" />
-                                        <Button Grid.Column="3"
-                                                ImageSource="icon_close_light.png"
-                                                Style="{DynamicResource IconButton}"
-                                                Clicked="OnCancelMediaClicked"
-                                                CommandParameter="{Binding Id}"
-                                                WidthRequest="32"
-                                                HeightRequest="32"
-                                                Padding="8"
-                                                VerticalOptions="Center" />
-                                    </Grid>
-                                </DataTemplate>
-                            </BindableLayout.ItemTemplate>
+                        <VerticalStackLayout Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <Label Text="{DynamicResource upload_queue_title}"
+                                       FontSize="11"
+                                       FontAttributes="Bold"
+                                       TextColor="{DynamicResource TextMuted}"
+                                       VerticalOptions="Center" />
+                                <Button x:Name="QueuePauseAllButton"
+                                        Grid.Column="1"
+                                        ImageSource="icon_pause_light.png"
+                                        Style="{DynamicResource IconButton}"
+                                        Clicked="OnToggleQueuePauseAllClicked"
+                                        WidthRequest="28"
+                                        HeightRequest="28"
+                                        Padding="6"
+                                        ToolTipProperties.Text="{DynamicResource upload_queue_pause_toggle}" />
+                            </Grid>
+                            <VerticalStackLayout BindableLayout.ItemsSource="{Binding PendingMedia}" Spacing="4">
+                                <BindableLayout.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="32,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="2" Padding="4">
+                                            <Image Grid.Row="0" Grid.Column="0"
+                                                   Source="{Binding KindIconSource}"
+                                                   WidthRequest="22" HeightRequest="22"
+                                                   HorizontalOptions="Center" VerticalOptions="Center" />
+                                            <VerticalStackLayout Grid.Row="0" Grid.Column="1" Spacing="0" VerticalOptions="Center">
+                                                <Label Text="{Binding FileName}"
+                                                       FontSize="12"
+                                                       TextColor="{DynamicResource TextPrimary}"
+                                                       LineBreakMode="TailTruncation"
+                                                       MaxLines="1" />
+                                                <Label Text="{Binding Status}"
+                                                       FontSize="11"
+                                                       TextColor="{DynamicResource TextMuted}"
+                                                       LineBreakMode="TailTruncation"
+                                                       MaxLines="1" />
+                                                <Label Text="{Binding QualityText}"
+                                                       FontSize="10"
+                                                       TextColor="{DynamicResource TextMuted}"
+                                                       LineBreakMode="TailTruncation"
+                                                       MaxLines="1" />
+                                            </VerticalStackLayout>
+                                            <HorizontalStackLayout Grid.Row="0" Grid.Column="2" Spacing="2" VerticalOptions="Center">
+                                                <Button ImageSource="{Binding PauseButtonIcon}"
+                                                        IsVisible="{Binding ShowPauseButton}"
+                                                        Style="{DynamicResource IconButton}"
+                                                        Clicked="OnToggleQueueItemPauseClicked"
+                                                        CommandParameter="{Binding Id}"
+                                                        WidthRequest="28" HeightRequest="28" Padding="6" />
+                                                <Button ImageSource="icon_reload_light.png"
+                                                        IsVisible="{Binding CanRetry}"
+                                                        Style="{DynamicResource IconButton}"
+                                                        Clicked="OnRetryQueuedMediaClicked"
+                                                        CommandParameter="{Binding Id}"
+                                                        WidthRequest="28" HeightRequest="28" Padding="6" />
+                                                <Button ImageSource="icon_close_light.png"
+                                                        Style="{DynamicResource IconButton}"
+                                                        Clicked="OnCancelMediaClicked"
+                                                        CommandParameter="{Binding Id}"
+                                                        WidthRequest="28" HeightRequest="28" Padding="7" />
+                                            </HorizontalStackLayout>
+                                            <ProgressBar Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                                                         Progress="{Binding Progress, Converter={StaticResource PercentToDoubleConverter}}"
+                                                         HeightRequest="5" VerticalOptions="Center" />
+                                            <Label Grid.Row="1" Grid.Column="2"
+                                                   Text="{Binding ProgressPercentText}"
+                                                   FontSize="10"
+                                                   TextColor="{DynamicResource TextMuted}"
+                                                   HorizontalTextAlignment="End"
+                                                   VerticalOptions="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </BindableLayout.ItemTemplate>
+                            </VerticalStackLayout>
                         </VerticalStackLayout>
                     </Border>
 

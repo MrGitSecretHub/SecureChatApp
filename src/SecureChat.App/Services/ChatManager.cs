@@ -1441,6 +1441,186 @@ public sealed class ChatManager
         _localStore.GetMessageEditHistoryAsync(username, messageId);
 
     /// <summary>
+    /// Отправляет общий контент (файлы и/или текст) в несколько выбранных чатов.
+    /// Используется системным «Поделиться» для массовой отправки.
+    /// </summary>
+    public async Task<ShareSendResult> SendSharedContentAsync(
+        IReadOnlyList<string> usernames,
+        IReadOnlyList<SharedIncomingFile> sharedItems,
+        MediaUploadQuality quality,
+        IProgress<ShareSendProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(usernames);
+        ArgumentNullException.ThrowIfNull(sharedItems);
+
+        var targets = usernames
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Select(name => name.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var textParts = sharedItems
+            .Where(item => !string.IsNullOrWhiteSpace(item.SharedText))
+            .Select(item => item.SharedText!.Trim())
+            .Where(text => text.Length > 0)
+            .ToList();
+        var files = sharedItems
+            .Where(item => item.Bytes is { Length: > 0 } && !string.IsNullOrWhiteSpace(item.FileName))
+            .ToList();
+        var caption = files
+            .Select(item => item.Caption?.Trim())
+            .FirstOrDefault(text => !string.IsNullOrWhiteSpace(text));
+        if (string.IsNullOrWhiteSpace(caption) && textParts.Count > 0)
+        {
+            caption = string.Join("\n", textParts);
+        }
+
+        if (targets.Count == 0 || (files.Count == 0 && textParts.Count == 0))
+        {
+            return new ShareSendResult(0, 0, 0, 0, null);
+        }
+
+        var itemsPerChat = files.Count > 0 ? files.Count : 1;
+        var totalSteps = Math.Max(1, targets.Count * itemsPerChat);
+        var completed = 0;
+        var sentChats = 0;
+        var failedChats = 0;
+        var sentItems = 0;
+        var failedItems = 0;
+        string? lastError = null;
+
+        void Report(string label, double fraction = 0) =>
+            progress?.Report(new ShareSendProgress(completed, totalSteps, fraction, label));
+
+        for (var chatIndex = 0; chatIndex < targets.Count; chatIndex++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var target = targets[chatIndex];
+            try
+            {
+                if (files.Count == 0)
+                {
+                    var text = string.Join("\n", textParts);
+                    if (string.IsNullOrWhiteSpace(text))
+                    {
+                        failedChats++;
+                        continue;
+                    }
+
+                    var textLabel = $"{target} · {Loc.T("share_item_text", "Текст")}";
+                    Report(textLabel);
+                    await SendMessageAsync(target, text);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    sentItems++;
+                    completed = Math.Min(totalSteps, chatIndex * itemsPerChat + 1);
+                    Report(textLabel, 1);
+                    sentChats++;
+                    continue;
+                }
+
+                var albumId = files.Count > 1 ? Guid.NewGuid().ToString("N") : null;
+                var itemsDoneForChat = 0;
+                var sentForChat = 0;
+                for (var fileIndex = 0; fileIndex < files.Count; fileIndex++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var file = files[fileIndex];
+                    var label = $"{target} · {file.FileName}";
+                    Report(label, 0);
+                    var (data, contentType) = await PrepareSharedFileAsync(file, quality);
+                    if (data.Length == 0 || data.LongLength > MediaLimits.MaxBytes)
+                    {
+                        failedItems++;
+                        lastError = Loc.T("share_file_skipped", "Файл пропущен: превышен допустимый размер.");
+                        completed = Math.Min(totalSteps, chatIndex * itemsPerChat + itemsDoneForChat + 1);
+                        itemsDoneForChat++;
+                        continue;
+                    }
+
+                    var kind = contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                        ? (string?)null
+                        : MessageKinds.File;
+                    var fileProgress = new Progress<int>(percent =>
+                        Report(label, Math.Clamp(percent, 0, 100) / 100.0));
+                    await SendMediaAsync(
+                        target,
+                        file.FileName,
+                        contentType,
+                        data,
+                        messageKind: kind,
+                        progress: fileProgress,
+                        cancellationToken: cancellationToken,
+                        albumId: albumId,
+                        albumIndex: albumId is null ? 0 : fileIndex,
+                        albumCount: albumId is null ? 0 : files.Count,
+                        caption: fileIndex == 0 ? caption : null);
+                    sentItems++;
+                    sentForChat++;
+                    itemsDoneForChat++;
+                    completed = Math.Min(totalSteps, chatIndex * itemsPerChat + itemsDoneForChat);
+                    Report(label, 1);
+                }
+
+                if (sentForChat > 0)
+                {
+                    sentChats++;
+                }
+                else
+                {
+                    failedChats++;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                failedChats++;
+                lastError = ex.Message;
+                completed = Math.Min(totalSteps, (chatIndex + 1) * itemsPerChat);
+                Report(target, 0);
+            }
+        }
+
+        if (completed < totalSteps)
+        {
+            completed = totalSteps;
+        }
+
+        return new ShareSendResult(sentChats, failedChats, sentItems, failedItems, lastError);
+    }
+
+    private static async Task<(byte[] Data, string ContentType)> PrepareSharedFileAsync(
+        SharedIncomingFile file,
+        MediaUploadQuality quality)
+    {
+        var data = file.Bytes ?? Array.Empty<byte>();
+        var contentType = string.IsNullOrWhiteSpace(file.ContentType)
+            ? "application/octet-stream"
+            : file.ContentType.Trim();
+        if (data.Length == 0 || quality == MediaUploadQuality.Original)
+        {
+            return (data, contentType);
+        }
+
+        if (contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        {
+            var (maxSide, jpegQuality) = MediaQualitySettings.ImageParameters(quality);
+            return await Task.Run(() => MediaCompression.CompressImage(data, contentType, maxSide, jpegQuality));
+        }
+
+        if (contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+        {
+            var maxHeight = MediaQualitySettings.VideoMaxHeight(quality);
+            return await MediaCompression.CompressVideoAsync(data, contentType, maxHeight);
+        }
+
+        return (data, contentType);
+    }
+
+
+    /// <summary>
     /// Редактирует отправленное сообщение. Перешифровывает новый текст и отправляет
     /// на сервер как обычное сообщение с тем же id — получатель увидит отметку
     /// «отредактировано» и актуальный текст.

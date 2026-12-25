@@ -20,8 +20,10 @@ public sealed class ForwardPickerPage : ContentPage
     private readonly ObservableCollection<RecipientRow> _filtered = new();
     private readonly HashSet<string> _preselect;
     private readonly string? _excludeUsername;
+    private readonly string _sendActionFormat;
 
     private readonly Label _counterLabel;
+    private readonly Button _selectAllButton;
     private readonly Button _sendButton;
     private readonly Label _emptyLabel;
     private readonly ActivityIndicator _spinner;
@@ -34,7 +36,9 @@ public sealed class ForwardPickerPage : ContentPage
     private ForwardPickerPage(
         string? excludeUsername,
         string? title,
-        IReadOnlyCollection<string>? preselect)
+        IReadOnlyCollection<string>? preselect,
+        string? hint,
+        string? sendActionFormat)
     {
         _excludeUsername = string.IsNullOrWhiteSpace(excludeUsername)
             ? null
@@ -44,6 +48,9 @@ public sealed class ForwardPickerPage : ContentPage
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .Select(name => name.Trim()),
             StringComparer.OrdinalIgnoreCase);
+        _sendActionFormat = string.IsNullOrWhiteSpace(sendActionFormat)
+            ? Loc.T("forward_send_fmt", "Переслать ({0})")
+            : sendActionFormat;
 
         var pageTitle = string.IsNullOrWhiteSpace(title)
             ? Loc.T("forward_picker_title", "Переслать")
@@ -99,6 +106,17 @@ public sealed class ForwardPickerPage : ContentPage
             _query = e.NewTextValue?.Trim() ?? string.Empty;
             ApplyFilter();
         };
+
+        var hintLabel = new Label
+        {
+            Text = string.IsNullOrWhiteSpace(hint)
+                ? Loc.T("forward_picker_hint", "Можно выбрать один или несколько чатов")
+                : hint.Trim(),
+            FontSize = 11,
+            LineBreakMode = LineBreakMode.WordWrap,
+            Margin = new Thickness(4, 0, 4, 4)
+        };
+        hintLabel.SetDynamicResource(Label.TextColorProperty, "TextMuted");
 
         _emptyLabel = new Label
         {
@@ -158,19 +176,33 @@ public sealed class ForwardPickerPage : ContentPage
         };
         _sendButton.Clicked += OnSendClicked;
 
+        _selectAllButton = new Button
+        {
+            Text = Loc.T("forward_select_all_short", "Все"),
+            Style = AppStyle("GhostButton"),
+            VerticalOptions = LayoutOptions.Center,
+            Padding = new Thickness(10, 8),
+            MinimumHeightRequest = 38,
+            FontSize = 12
+        };
+        _selectAllButton.Clicked += OnSelectAllClicked;
+
         var footer = new Grid
         {
             ColumnDefinitions = new ColumnDefinitionCollection
             {
                 new ColumnDefinition(GridLength.Star),
+                new ColumnDefinition(GridLength.Auto),
                 new ColumnDefinition(GridLength.Auto)
             },
-            ColumnSpacing = 12,
+            ColumnSpacing = 8,
             Padding = new Thickness(0, 8, 0, 0)
         };
         footer.Children.Add(_counterLabel);
+        footer.Children.Add(_selectAllButton);
         footer.Children.Add(_sendButton);
-        Grid.SetColumn(_sendButton, 1);
+        Grid.SetColumn(_selectAllButton, 1);
+        Grid.SetColumn(_sendButton, 2);
 
         var rootPadding = OperatingSystem.IsAndroid()
             ? new Thickness(16, 24, 16, 20)
@@ -182,6 +214,7 @@ public sealed class ForwardPickerPage : ContentPage
             {
                 new RowDefinition(GridLength.Auto),
                 new RowDefinition(GridLength.Auto),
+                new RowDefinition(GridLength.Auto),
                 new RowDefinition(GridLength.Star),
                 new RowDefinition(GridLength.Auto)
             },
@@ -190,11 +223,13 @@ public sealed class ForwardPickerPage : ContentPage
         };
         root.Children.Add(header);
         root.Children.Add(search);
+        root.Children.Add(hintLabel);
         root.Children.Add(list);
         root.Children.Add(footer);
         Grid.SetRow(search, 1);
-        Grid.SetRow(list, 2);
-        Grid.SetRow(footer, 3);
+        Grid.SetRow(hintLabel, 2);
+        Grid.SetRow(list, 3);
+        Grid.SetRow(footer, 4);
 
         Content = root;
 
@@ -211,10 +246,12 @@ public sealed class ForwardPickerPage : ContentPage
         INavigation navigation,
         string? excludeUsername = null,
         string? title = null,
-        IReadOnlyCollection<string>? preselect = null)
+        IReadOnlyCollection<string>? preselect = null,
+        string? hint = null,
+        string? sendActionFormat = null)
     {
         ArgumentNullException.ThrowIfNull(navigation);
-        var page = new ForwardPickerPage(excludeUsername, title, preselect);
+        var page = new ForwardPickerPage(excludeUsername, title, preselect, hint, sendActionFormat);
         await navigation.PushModalAsync(page, animated: true);
         return await page._completion.Task;
     }
@@ -298,6 +335,7 @@ public sealed class ForwardPickerPage : ContentPage
         }
 
         UpdateEmptyText();
+        UpdateFooter();
     }
 
     private void UpdateEmptyText()
@@ -321,16 +359,40 @@ public sealed class ForwardPickerPage : ContentPage
 
     private void OnRowSelectionChanged(RecipientRow row) => UpdateFooter();
 
+    private void OnSelectAllClicked(object? sender, EventArgs e)
+    {
+        if (_filtered.Count == 0)
+        {
+            return;
+        }
+
+        var select = !_filtered.All(row => row.IsSelected);
+        foreach (var row in _filtered.ToList())
+        {
+            row.IsSelected = select;
+        }
+        UpdateFooter();
+    }
+
     private void UpdateFooter()
     {
         var count = _all.Count(row => row.IsSelected);
         _counterLabel.Text = string.Format(
             Loc.T("forward_selected_fmt", "Выбрано: {0}"),
             count);
-        _sendButton.Text = string.Format(
-            Loc.T("forward_send_fmt", "Переслать ({0})"),
-            count);
+        _sendButton.Text = string.Format(_sendActionFormat, count);
         _sendButton.IsEnabled = count > 0;
+
+        if (_selectAllButton is null)
+        {
+            return;
+        }
+
+        var allVisibleSelected = _filtered.Count > 0 && _filtered.All(row => row.IsSelected);
+        _selectAllButton.Text = allVisibleSelected
+            ? Loc.T("forward_clear_selection_short", "Сброс")
+            : Loc.T("forward_select_all_short", "Все");
+        _selectAllButton.IsEnabled = _filtered.Count > 0;
     }
 
     private void OnSendClicked(object? sender, EventArgs e)
