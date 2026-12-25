@@ -6,12 +6,14 @@ using SecureChat.Core.Contracts;
 namespace SecureChat.App.Services;
 
 /// <summary>
-/// Подписка на ntfy-topic текущего пользователя. В уведомление приходит только
-/// имя отправителя — сервер не знает содержимое E2E-сообщений.
+/// Подписка на self-hosted ntfy через WebSocket с проверкой сертификата по пину.
+/// Адрес и topic выдаёт сервер; fallback на внешний ntfy.sh отсутствует.
 /// </summary>
 public sealed class NtfyPushService
 {
-    private const string NtfyBase = "https://ntfy.sh";
+    private const string AppTitle = "SecureChat";
+    private const string TopicFileName = "securechat.push.topic";
+    private const string WsUrlFileName = "securechat.push.ws";
     private readonly AppSession _session;
     private readonly ApiClient _api;
     private readonly NotificationService _notifications;
@@ -44,37 +46,60 @@ public sealed class NtfyPushService
 
     private async Task RunAsync(CancellationToken token)
     {
-        // topic тоже доступен в профиле после логина, но запрос с сервера
-        // гарантирует актуальное значение после перерегистрации.
-        string topic;
+        PushTopicDto? info = null;
         try
         {
-            topic = await _api.GetPushTopicAsync(_session.ServerUrl, _session.Token!, token);
+            info = await _api.GetPushTopicAsync(_session.ServerUrl, _session.Token!, token);
         }
         catch
         {
+            // Сервер недоступен — попробуем при следующем запуске/входе.
+        }
+
+        var topic = info?.Topic;
+        if (string.IsNullOrWhiteSpace(topic))
+        {
             topic = _session.User?.PushTopic ?? string.Empty;
         }
-        if (string.IsNullOrWhiteSpace(topic)) return;
+        var wsUrl = info?.WsUrl ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(wsUrl))
+        {
+            wsUrl = BuildWsUrl(info?.Url, topic);
+        }
+
+        if (string.IsNullOrWhiteSpace(topic))
+        {
+            return;
+        }
 
         try
         {
-            File.WriteAllText(
-                Path.Combine(FileSystem.AppDataDirectory, "securechat.push.topic"), topic);
+            var appData = FileSystem.AppDataDirectory;
+            Directory.CreateDirectory(appData);
+            File.WriteAllText(Path.Combine(appData, TopicFileName), topic);
+            File.WriteAllText(Path.Combine(appData, WsUrlFileName), wsUrl ?? string.Empty);
             var account = _session.Username;
             if (!string.IsNullOrWhiteSpace(account))
             {
-                // Аккаунт нужен фоновой службе Android для действий из уведомлений
-                // (в холодном процессе DI-сессия ещё не восстановлена).
                 File.WriteAllText(
-                    Path.Combine(FileSystem.AppDataDirectory, "securechat.push.account"),
+                    Path.Combine(appData, "securechat.push.account"),
                     account.Trim());
             }
         }
-        catch { }
+        catch
+        {
+            // Файлы нужны только Android foreground-службе и не критичны на других платформах.
+        }
+
+        if (string.IsNullOrWhiteSpace(wsUrl) ||
+            !Uri.TryCreate(wsUrl, UriKind.Absolute, out var uri) ||
+            (!string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase) &&
+             !string.Equals(uri.Scheme, "ws", StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
 
 #if ANDROID
-        // На Android доставку после остановки процесса ведёт foreground-служба.
         try
         {
             var context = Android.App.Application.Context;
@@ -84,34 +109,45 @@ public sealed class NtfyPushService
             else
                 context.StartService(intent);
         }
-        catch { }
+        catch
+        {
+            // Android может запретить запуск FGS из фона.
+        }
         return;
 #endif
 
-        var uri = new Uri($"wss://ntfy.sh/{Uri.EscapeDataString(topic)}/ws");
         var retrySeconds = 5;
         while (!token.IsCancellationRequested)
         {
             using var socket = new ClientWebSocket();
             try
             {
-                await socket.ConnectAsync(uri, token);
+                await ServerCertificatePin.ConnectWebSocketAsync(socket, uri, token);
                 retrySeconds = 5;
                 var buffer = new byte[16 * 1024];
+                using var messageBuffer = new MemoryStream();
                 while (!token.IsCancellationRequested &&
                        socket.State == WebSocketState.Open)
                 {
                     var result = await socket.ReceiveAsync(
                         new ArraySegment<byte>(buffer), token);
                     if (result.MessageType == WebSocketMessageType.Close) break;
-                    var json = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                    if (result.MessageType != WebSocketMessageType.Text)
+                    {
+                        messageBuffer.SetLength(0);
+                        continue;
+                    }
+                    messageBuffer.Write(buffer, 0, result.Count);
+                    if (!result.EndOfMessage) continue;
+                    var json = Encoding.UTF8.GetString(messageBuffer.ToArray());
+                    messageBuffer.SetLength(0);
                     Handle(json);
                 }
             }
             catch (OperationCanceledException) { break; }
             catch
             {
-                // Временный сбой сети — повторяем подписку позже.
+                // Обрыв соединения с ntfy — переподключимся с backoff.
             }
 
             if (token.IsCancellationRequested) break;
@@ -119,6 +155,34 @@ public sealed class NtfyPushService
             catch (OperationCanceledException) { break; }
             retrySeconds = Math.Min(60, retrySeconds * 2);
         }
+    }
+
+    private static string BuildWsUrl(string? publicUrl, string? topic)
+    {
+        if (string.IsNullOrWhiteSpace(publicUrl) || string.IsNullOrWhiteSpace(topic))
+        {
+            return string.Empty;
+        }
+        var baseUrl = publicUrl.Trim().TrimEnd('/');
+        string wsBase;
+        if (baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            wsBase = "wss://" + baseUrl["https://".Length..];
+        }
+        else if (baseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            wsBase = "ws://" + baseUrl["http://".Length..];
+        }
+        else if (baseUrl.StartsWith("wss://", StringComparison.OrdinalIgnoreCase) ||
+                 baseUrl.StartsWith("ws://", StringComparison.OrdinalIgnoreCase))
+        {
+            wsBase = baseUrl;
+        }
+        else
+        {
+            return string.Empty;
+        }
+        return $"{wsBase.TrimEnd('/')}/{Uri.EscapeDataString(topic.Trim())}/ws";
     }
 
     private void Handle(string json)
@@ -134,20 +198,30 @@ public sealed class NtfyPushService
                 : string.Empty;
             if (string.IsNullOrWhiteSpace(body)) return;
 
-            // Push входящего звонка обрабатывает фоновая служба Android;
-            // на Windows/в основном процессе не показываем служебный payload.
+            // Служебный push для входящего звонка обрабатывается Android-службой.
             if (body.StartsWith(CallPushCodec.Prefix, StringComparison.Ordinal)) return;
 
-            var sender = body.StartsWith("New message from ", StringComparison.Ordinal)
-                ? body["New message from ".Length..]
-                : string.Empty;
+            // Новый сервер присылает нейтральный текст; старый формат с именем
+            // отправителя поддерживаем только для совместимости.
+            var sender = string.Empty;
+            const string legacyPrefix = "New message from ";
+            if (body.StartsWith(legacyPrefix, StringComparison.Ordinal))
+            {
+                sender = body[legacyPrefix.Length..];
+                body = "Новое сообщение";
+            }
             if (!string.IsNullOrWhiteSpace(sender) &&
                 DndScheduleService.IsSuppressedFor(sender))
             {
                 return;
             }
+            if (string.IsNullOrWhiteSpace(sender) &&
+                DndScheduleService.IsSuppressedFor(string.Empty))
+            {
+                return;
+            }
             _notifications.ShowNotification(
-                "SecureChat", body, sender, 1, silent: false, NotificationKind.GenericPush);
+                AppTitle, body, sender, 1, silent: false, NotificationKind.GenericPush);
         }
         catch (JsonException) { }
     }

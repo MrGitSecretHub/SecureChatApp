@@ -509,8 +509,8 @@ public sealed class ApiException : Exception
         await EnsureSuccessAsync(response, cancellationToken);
     }
 
-    /// <summary>Свой случайный ntfy-topic для push-уведомлений.</summary>
-    public async Task<string> GetPushTopicAsync(
+    /// <summary>Возвращает topic и self-hosted URL ntfy для подписки устройства.</summary>
+    public async Task<PushTopicDto?> GetPushTopicAsync(
         string serverUrl,
         string token,
         CancellationToken cancellationToken = default)
@@ -520,8 +520,7 @@ public sealed class ApiException : Exception
         request.Headers.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
         using var response = await _http.SendAsync(request, cancellationToken);
-        var data = await ReadAsync<Dictionary<string, string>>(response, cancellationToken);
-        return data.TryGetValue("topic", out var topic) ? topic : string.Empty;
+        return await ReadAsync<PushTopicDto>(response, cancellationToken);
     }
 
     public async Task<IReadOnlyList<StoryDto>> GetStoriesAsync(

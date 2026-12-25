@@ -70,6 +70,9 @@ public sealed class PushForegroundService : Service
     private string TopicPath =>
         System.IO.Path.Combine(ApplicationContext!.FilesDir!.AbsolutePath, "securechat.push.topic");
 
+    private string WsUrlPath =>
+        System.IO.Path.Combine(ApplicationContext!.FilesDir!.AbsolutePath, "securechat.push.ws");
+
     private void CreateChannel()
     {
         if ((int)Build.VERSION.SdkInt < 26) return;
@@ -98,9 +101,13 @@ public sealed class PushForegroundService : Service
         while (!token.IsCancellationRequested)
         {
             var topic = ReadTopic();
-            if (string.IsNullOrWhiteSpace(topic))
+            var wsUrl = ReadWsUrl();
+            if (string.IsNullOrWhiteSpace(topic) ||
+                string.IsNullOrWhiteSpace(wsUrl) ||
+                !Uri.TryCreate(wsUrl, UriKind.Absolute, out var uri) ||
+                (!string.Equals(uri.Scheme, "wss", StringComparison.OrdinalIgnoreCase) &&
+                 !string.Equals(uri.Scheme, "ws", StringComparison.OrdinalIgnoreCase)))
             {
-                // Темы ещё нет — не будим устройство каждые 5 секунд.
                 await Delay(30, token);
                 continue;
             }
@@ -108,8 +115,7 @@ public sealed class PushForegroundService : Service
             using var socket = new ClientWebSocket();
             try
             {
-                await socket.ConnectAsync(
-                    new Uri($"wss://ntfy.sh/{Uri.EscapeDataString(topic)}/ws"), token);
+                await ServerCertificatePin.ConnectWebSocketAsync(socket, uri, token);
                 retrySeconds = 5;
                 var buffer = new byte[16 * 1024];
                 using var messageBuffer = new MemoryStream();
@@ -145,6 +151,12 @@ public sealed class PushForegroundService : Service
     private string? ReadTopic()
     {
         try { return File.Exists(TopicPath) ? File.ReadAllText(TopicPath).Trim() : null; }
+        catch { return null; }
+    }
+
+    private string? ReadWsUrl()
+    {
+        try { return File.Exists(WsUrlPath) ? File.ReadAllText(WsUrlPath).Trim() : null; }
         catch { return null; }
     }
 

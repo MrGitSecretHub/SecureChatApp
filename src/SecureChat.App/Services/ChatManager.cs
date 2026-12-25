@@ -2959,6 +2959,14 @@ public sealed class ChatManager
         }
         try
         {
+            AppServices.Get<NtfyPushService>().Stop();
+        }
+        catch
+        {
+            // ignore
+        }
+        try
+        {
             // При выходе из аккаунта отложенные действия из уведомлений больше не нужны.
             await MessageNotificationActionService.ClearPendingIfAvailableAsync();
         }

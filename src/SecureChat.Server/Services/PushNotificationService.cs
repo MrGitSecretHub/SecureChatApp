@@ -36,7 +36,7 @@ public sealed class PushNotificationService
     public PushNotificationService(IConfiguration configuration, ILogger<PushNotificationService> logger)
     {
         _logger = logger;
-        _baseUrl = (configuration["Ntfy:BaseUrl"] ?? "https://ntfy.sh").TrimEnd('/');
+        _baseUrl = (configuration["Ntfy:BaseUrl"] ?? NtfySettings.DefaultBaseUrl).TrimEnd('/');
         var handler = new SocketsHttpHandler { UseProxy = false };
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
 
@@ -63,10 +63,11 @@ public sealed class PushNotificationService
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(topic)) return Task.CompletedTask;
+        _ = senderName;
         _queue.Writer.TryWrite(new PushJob(
             topic,
             "SecureChat",
-            $"New message from {senderName}",
+            NtfySettings.NewMessageText,
             "envelope",
             null));
         return Task.CompletedTask;
@@ -109,11 +110,9 @@ public sealed class PushNotificationService
 
             using var response = await _http.SendAsync(request);
             // topic — это bearer-капабилити: зная его, можно слушать уведомления.
-            var topicHash = Convert.ToHexString(
-                SHA256.HashData(Encoding.UTF8.GetBytes(job.Topic)))[..8].ToLowerInvariant();
             _logger.LogInformation(
-                "ntfy push: recipient={Recipient}, status={Status}",
-                topicHash, (int)response.StatusCode);
+                "ntfy push: status={Status}",
+                (int)response.StatusCode);
         }
         catch (Exception ex)
         {
@@ -128,6 +127,8 @@ public sealed class PushNotificationService
         string senderName,
         CancellationToken cancellationToken = default)
     {
+        _ = senderName;
+        _ = cancellationToken;
         foreach (var topic in topics.Distinct(StringComparer.Ordinal))
         {
             if (!string.IsNullOrWhiteSpace(topic))
@@ -135,7 +136,7 @@ public sealed class PushNotificationService
                 _queue.Writer.TryWrite(new PushJob(
                     topic,
                     "SecureChat",
-                    $"New message from {senderName}",
+                    NtfySettings.NewMessageText,
                     "envelope",
                     null));
             }
