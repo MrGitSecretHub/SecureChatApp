@@ -155,7 +155,7 @@ public sealed class ForwardPickerPage : ContentPage
                 ItemSpacing = 6
             },
             EmptyView = emptyView,
-            ItemTemplate = new DataTemplate(BuildRecipientTemplate)
+            ItemTemplate = BuildRecipientTemplate()
         };
 
         // Подвал: счётчик выбранных и кнопка пересылки.
