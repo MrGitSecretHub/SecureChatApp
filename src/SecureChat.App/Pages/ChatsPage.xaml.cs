@@ -54,6 +54,7 @@ public partial class ChatsPage : ContentPage
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        ScreenshotProtection.Refresh();
         AppServices.Get<VoiceMiniPlayer>().AttachTo(ChatsRoot, 5);
         _ = RefreshStoriesStripAsync();
         _ = RefreshContactAvatarsAsync();

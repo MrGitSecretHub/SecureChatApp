@@ -33,6 +33,7 @@ public sealed class MessageVm : INotifyPropertyChanged
     private bool _isPinned;
     private bool _isEdited;
     private string? _editedText;
+    private string? _editHistoryJson;
     private bool _isForwarded;
     private bool _isPlaying;
     private double _playbackProgress;
@@ -764,6 +765,21 @@ public sealed class MessageVm : INotifyPropertyChanged
         private set => Set(ref _editedText, value);
     }
 
+    /// <summary>JSON с предыдущими версиями текста (см. LocalStore.ReadEditHistory).</summary>
+    public string? EditHistoryJson
+    {
+        get => _editHistoryJson;
+        private set
+        {
+            if (Set(ref _editHistoryJson, value))
+            {
+                Notify(nameof(HasEditHistory));
+            }
+        }
+    }
+
+    public bool HasEditHistory => !string.IsNullOrWhiteSpace(EditHistoryJson);
+
     /// <summary>Одноразовое сообщение: исчезает после просмотра получателем.</summary>
     public bool IsOnce { get; set; }
 
@@ -1324,6 +1340,7 @@ public sealed class MessageVm : INotifyPropertyChanged
         IsBookmarked = message.IsBookmarked;
         IsEdited = message.IsEdited;
         EditedText = message.EditedText;
+        EditHistoryJson = message.EditHistoryJson;
         IsForwarded = message.IsForwarded;
         ForwardedFrom = message.ForwardedFrom;
         var replyAuthor = message.ReplyToSender ?? string.Empty;

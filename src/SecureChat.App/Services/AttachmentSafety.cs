@@ -106,6 +106,64 @@ public static class AttachmentSafety
         return false;
     }
 
+    /// <summary>
+    /// Можно ли сохранять или пересылать вложение. Запрещено в защищённом чате
+    /// и для одноразовых вложений (вне зависимости от отправителя).
+    /// Возвращает ключ причины для локализации (пустой, если разрешено).
+    /// </summary>
+    public static bool CanSaveOrForward(bool isProtectedChat, bool isViewOnce, out string reasonKey)
+    {
+        if (isViewOnce)
+        {
+            reasonKey = "attach_view_once_action_blocked";
+            return false;
+        }
+
+        if (isProtectedChat)
+        {
+            reasonKey = "attach_protected_action_blocked";
+            return false;
+        }
+
+        reasonKey = string.Empty;
+        return true;
+    }
+
+    public static bool CanSave(bool isProtectedChat, bool isViewOnce) =>
+        CanSaveOrForward(isProtectedChat, isViewOnce, out _);
+
+    public static bool CanForward(bool isProtectedChat, bool isViewOnce) =>
+        CanSaveOrForward(isProtectedChat, isViewOnce, out _);
+
+    /// <summary>
+    /// Проверяет MIME/имя файла и ограничения защищённого/одноразового чата,
+    /// показывает понятное предупреждение и возвращает true только при полном разрешении.
+    /// Вызов из ChatView:
+    /// if (!await AttachmentSafety.ConfirmSaveOrForwardAsync(this, IsProtectedChat, message.IsOnce))
+    ///     return;
+    /// </summary>
+    public static async Task<bool> ConfirmSaveOrForwardAsync(
+        Page page,
+        bool isProtectedChat,
+        bool isViewOnce,
+        string? fileName = null,
+        string? contentType = null)
+    {
+        if (!CanSaveOrForward(isProtectedChat, isViewOnce, out var reasonKey))
+        {
+            CrashLog.Security("attachment", isViewOnce ? "view_once_action_blocked" : "protected_action_blocked");
+            await page.DisplayAlert(
+                Loc.T("attach_action_blocked_title", "Действие запрещено"),
+                Loc.T(reasonKey, isViewOnce
+                    ? "Одноразовые вложения нельзя сохранять и пересылать."
+                    : "В защищённом чате сохранение и пересылка вложений запрещены."),
+                Loc.T("common_ok", "OK"));
+            return false;
+        }
+
+        return await ConfirmOpenAsync(page, fileName, contentType);
+    }
+
     /// <summary>Показывает предупреждение и возвращает true, только если пользователь подтвердил открытие.</summary>
     public static async Task<bool> ConfirmOpenAsync(
         Page page,

@@ -46,6 +46,13 @@ public sealed class StoredMessage
     public string? ReplyToSender { get; set; }
     public bool IsEdited { get; set; }
     public string? EditedText { get; set; }
+
+    /// <summary>
+    /// Предыдущие версии текста сообщения (JSON-массив <see cref="MessageEditVersion"/>).
+    /// Отсутствует у сообщений, созданных до появления истории правок.
+    /// </summary>
+    public string? EditHistoryJson { get; set; }
+
     public string DeliveryStatus { get; set; } = "Отправка";
     public string SenderUsername { get; set; } = string.Empty;
     public string? SenderAvatarBase64 { get; set; }
@@ -66,6 +73,15 @@ public sealed class StoredMessage
 
     /// <summary>Одноразовое сообщение: исчезает у получателя после просмотра.</summary>
     public bool IsOnce { get; set; }
+}
+
+/// <summary>Одна предыдущая версия текста сообщения в истории правок.</summary>
+public sealed class MessageEditVersion
+{
+    public string Text { get; set; } = string.Empty;
+
+    /// <summary>Время, когда эта версия была активна (Unix мс).</summary>
+    public long AtUnixMs { get; set; }
 }
 
 public sealed class StoredConversation
@@ -2398,6 +2414,30 @@ public sealed class LocalStore
     }
 
     /// <summary>Отмечает входящие сообщения прочитанными и возвращает их id для отправки отправителю.</summary>
+    /// <summary>Возвращает ID последнего сообщения в чате (для синхронизации курсора прочтения).</summary>
+    public async Task<string?> GetLastMessageIdAsync(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return null;
+        }
+
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var conversation = Find(username);
+            return conversation?.Messages
+                .OrderByDescending(item => item.SentAtUnixMs)
+                .Select(item => item.Id)
+                .FirstOrDefault();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     public async Task<IReadOnlyList<string>> MarkIncomingReadAsync(string username)
     {
         await _lock.WaitAsync();
@@ -2591,6 +2631,124 @@ public sealed class LocalStore
         }
     }
 
+    /// <summary>Максимум предыдущих версий текста в одной истории правок.</summary>
+    public const int MaxEditHistoryEntries = 50;
+
+    /// <summary>Читает историю правок из JSON; старые записи без поля возвращают пустой список.</summary>
+    public static IReadOnlyList<MessageEditVersion> ReadEditHistory(string? editHistoryJson)
+    {
+        if (string.IsNullOrWhiteSpace(editHistoryJson))
+        {
+            return Array.Empty<MessageEditVersion>();
+        }
+
+        try
+        {
+            var versions = JsonSerializer.Deserialize<List<MessageEditVersion>>(editHistoryJson);
+            if (versions is null || versions.Count == 0)
+            {
+                return Array.Empty<MessageEditVersion>();
+            }
+
+            return versions
+                .Where(item => item is not null)
+                .Select(item => new MessageEditVersion
+                {
+                    Text = item.Text ?? string.Empty,
+                    AtUnixMs = item.AtUnixMs
+                })
+                .ToList();
+        }
+        catch
+        {
+            // Повреждённый JSON не должен ломать открытие чата.
+            return Array.Empty<MessageEditVersion>();
+        }
+    }
+
+    /// <summary>История правок конкретного сообщения (в хронологическом порядке).</summary>
+    public async Task<IReadOnlyList<MessageEditVersion>> GetMessageEditHistoryAsync(
+        string username,
+        string messageId)
+    {
+        var message = await GetMessageAsync(username, messageId);
+        return message is null
+            ? Array.Empty<MessageEditVersion>()
+            : ReadEditHistory(message.EditHistoryJson);
+    }
+
+    /// <summary>
+    /// Добавляет предыдущий текст в историю правок перед перезаписью.
+    /// Первая версия получает время отправки исходного сообщения.
+    /// </summary>
+    private static void AppendEditHistory(
+        StoredMessage message,
+        string previousText,
+        long editedAtUnixMs)
+    {
+        if (string.IsNullOrEmpty(previousText) ||
+            string.Equals(previousText, message.Text, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var versions = ReadEditHistory(message.EditHistoryJson).ToList();
+        if (versions.Count > 0 &&
+            string.Equals(versions[^1].Text, previousText, StringComparison.Ordinal))
+        {
+            // Не дублируем подряд идущие одинаковые версии.
+            return;
+        }
+
+        var first = versions.Count == 0;
+        versions.Add(new MessageEditVersion
+        {
+            Text = previousText,
+            AtUnixMs = first && message.SentAtUnixMs > 0 ? message.SentAtUnixMs : editedAtUnixMs
+        });
+        if (versions.Count > MaxEditHistoryEntries)
+        {
+            versions.RemoveRange(0, versions.Count - MaxEditHistoryEntries);
+        }
+
+        message.EditHistoryJson = JsonSerializer.Serialize(versions);
+    }
+
+    /// <summary>Объединяет историю правок с HISTORY, пришедшей с другого устройства.</summary>
+    private static void MergeEditHistory(StoredMessage target, string? incomingJson)
+    {
+        if (string.IsNullOrWhiteSpace(incomingJson))
+        {
+            return;
+        }
+
+        var versions = ReadEditHistory(target.EditHistoryJson).ToList();
+        foreach (var item in ReadEditHistory(incomingJson))
+        {
+            if (versions.Any(existing =>
+                    existing.AtUnixMs == item.AtUnixMs &&
+                    string.Equals(existing.Text, item.Text, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            versions.Add(item);
+        }
+
+        if (versions.Count == 0)
+        {
+            return;
+        }
+
+        versions = versions.OrderBy(item => item.AtUnixMs).ToList();
+        if (versions.Count > MaxEditHistoryEntries)
+        {
+            versions.RemoveRange(0, versions.Count - MaxEditHistoryEntries);
+        }
+
+        target.EditHistoryJson = JsonSerializer.Serialize(versions);
+    }
+
     public async Task<bool> EditMessageAsync(string username, string messageId, string newText)
     {
         await _lock.WaitAsync();
@@ -2604,11 +2762,13 @@ public sealed class LocalStore
             }
 
             var message = conversation.Messages.FirstOrDefault(item => item.Id == messageId);
-            if (message is null || !message.IsMine)
+            if (message is null || !message.IsMine ||
+                string.Equals(message.Text, newText, StringComparison.Ordinal))
             {
                 return false;
             }
 
+            AppendEditHistory(message, message.Text, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             message.Text = newText;
             message.EditedText = newText;
             message.IsEdited = true;
@@ -2639,6 +2799,11 @@ public sealed class LocalStore
             if (message is null || string.Equals(message.EditedText, newText, StringComparison.Ordinal))
             {
                 return false;
+            }
+
+            if (!string.Equals(message.Text, newText, StringComparison.Ordinal))
+            {
+                AppendEditHistory(message, message.Text, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             }
 
             message.Text = newText;
@@ -2744,6 +2909,42 @@ public sealed class LocalStore
 
         var path = PendingUploadPath(messageId);
         return File.Exists(path) ? await File.ReadAllBytesAsync(path) : null;
+    }
+
+    /// <summary>
+    /// Открывает сохранённый шифротекст как поток только для чтения,
+    /// чтобы докачивать файл чанками без загрузки всего файла в память.
+    /// </summary>
+    public async Task<FileStream?> OpenPendingUploadAsync(string messageId)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+        }
+        finally
+        {
+            _lock.Release();
+        }
+
+        if (!Guid.TryParse(messageId, out _))
+        {
+            return null;
+        }
+
+        var path = PendingUploadPath(messageId);
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        return new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            bufferSize: 64 * 1024,
+            useAsync: true);
     }
 
     public async Task DeletePendingUploadAsync(string messageId)
@@ -4095,10 +4296,21 @@ public sealed class LocalStore
             // предпочитаем вариант, где оно уже есть.
             if (message.IsEdited && !existing.IsEdited)
             {
+                AppendEditHistory(existing, existing.Text, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                MergeEditHistory(existing, message.EditHistoryJson);
                 existing.IsEdited = true;
                 existing.EditedText = message.EditedText;
                 existing.Text = message.Text;
                 changed = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(message.EditHistoryJson))
+            {
+                var before = existing.EditHistoryJson;
+                MergeEditHistory(existing, message.EditHistoryJson);
+                if (!string.Equals(before, existing.EditHistoryJson, StringComparison.Ordinal))
+                {
+                    changed = true;
+                }
             }
 
             if (message.IsPinned && !existing.IsPinned)
@@ -4898,6 +5110,7 @@ public sealed class LocalStore
         ReplyToSender = source.ReplyToSender,
         IsEdited = source.IsEdited,
         EditedText = source.EditedText,
+        EditHistoryJson = source.EditHistoryJson,
         DeliveryStatus = source.DeliveryStatus,
         SenderUsername = source.SenderUsername,
         SenderAvatarBase64 = source.SenderAvatarBase64,

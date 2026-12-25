@@ -1711,5 +1711,18 @@
   "ai_model_default": "Use default",
   "ai_chat_rename_title": "Chat name",
   "ai_export_saved": "Chat exported: {0}",
-  "ai_model_pick": "Chat model"
+  "ai_model_pick": "Chat model",
+  "notif_private_message": "Neue Nachricht",
+  "edit_history_action": "Edit history",
+  "edit_history_title": "Edit history",
+  "edit_history_empty": "Previous versions are not saved.",
+  "edit_history_current": "Current version",
+  "edit_history_truncated": "…Older versions hidden.",
+  "attach_action_blocked_title": "Action blocked",
+  "attach_view_once_action_blocked": "View-once attachments cannot be saved or forwarded.",
+  "attach_protected_action_blocked": "Saving and forwarding are disabled in protected chats.",
+  "settings_private_notifications": "Hide text in notifications",
+  "settings_private_notifications_hint": "Notifications will show only “New message”.",
+  "settings_screen_protection": "Screen capture protection",
+  "settings_screen_protection_hint": "Blocks screenshots and screen recording of the app."
 }

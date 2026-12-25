@@ -51,6 +51,55 @@ public partial class SettingsPage : ContentPage
     public SettingsPage()
     {
         InitializeComponent();
+        AttachPrivacyToggles();
+    }
+
+    private void AttachPrivacyToggles()
+    {
+        if (SectionPrivacy.Content is not VerticalStackLayout stack) return;
+        var notifications = AppServices.Get<NotificationService>();
+        stack.Children.Add(BuildPrivacySwitchRow(
+            Loc.T("settings_private_notifications", "Скрывать текст в уведомлениях"),
+            Loc.T("settings_private_notifications_hint", "В уведомлениях будет только «Новое сообщение»."),
+            NotificationService.IsPrivateNotificationMode,
+            value => notifications.SetPrivateNotificationMode(value)));
+        stack.Children.Add(BuildPrivacySwitchRow(
+            Loc.T("settings_screen_protection", "Защита от скриншотов"),
+            Loc.T("settings_screen_protection_hint", "Запрещает скриншоты и запись экрана приложения."),
+            ScreenshotProtection.IsGlobalProtectionEnabled,
+            value => ScreenshotProtection.SetGlobalProtectionEnabled(value)));
+    }
+
+    private static Grid BuildPrivacySwitchRow(string title, string hint, bool initial, Action<bool> changed)
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitionCollection { new(GridLength.Star), new(GridLength.Auto) },
+            ColumnSpacing = 12
+        };
+        var text = new VerticalStackLayout { Spacing = 2 };
+        text.Children.Add(new Label
+        {
+            Text = title,
+            Style = (Style)Application.Current!.Resources["SectionTitle"],
+            Margin = 0
+        });
+        text.Children.Add(new Label
+        {
+            Text = hint,
+            Style = (Style)Application.Current!.Resources["Caption"]
+        });
+        var toggle = new Switch
+        {
+            IsToggled = initial,
+            HorizontalOptions = LayoutOptions.End,
+            VerticalOptions = LayoutOptions.Center
+        };
+        toggle.Toggled += (_, e) => changed(e.Value);
+        grid.Children.Add(text);
+        grid.Children.Add(toggle);
+        Grid.SetColumn(toggle, 1);
+        return grid;
     }
 
     /// <summary>Телефон: показываем только один раздел настроек.</summary>

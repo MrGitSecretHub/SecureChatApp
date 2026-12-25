@@ -570,12 +570,40 @@ public sealed class ApiException : Exception
             ? value.GetString()!.Trim()
             : null;
 
-    public async Task UploadMediaAsync(
+    public Task UploadMediaAsync(
         string serverUrl,
         string token,
         string mediaId,
         string recipientId,
         byte[] ciphertext,
+        IProgress<long>? progress = null,
+        CancellationToken cancellationToken = default,
+        string? spaceId = null)
+    {
+        ArgumentNullException.ThrowIfNull(ciphertext);
+        return UploadMediaFromStreamAsync(
+            serverUrl,
+            token,
+            mediaId,
+            recipientId,
+            new MemoryStream(ciphertext, writable: false),
+            ciphertext.LongLength,
+            progress,
+            cancellationToken,
+            spaceId);
+    }
+
+    /// <summary>
+    /// Потоковая загрузка шифротекста: не создаёт дополнительную копию файла в памяти.
+    /// Переданный поток закрывается вместе с HTTP-запросом.
+    /// </summary>
+    public async Task UploadMediaFromStreamAsync(
+        string serverUrl,
+        string token,
+        string mediaId,
+        string recipientId,
+        Stream ciphertextStream,
+        long ciphertextLength,
         IProgress<long>? progress = null,
         CancellationToken cancellationToken = default,
         string? spaceId = null)
@@ -590,14 +618,14 @@ public sealed class ApiException : Exception
         request.Headers.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
 
-        Stream contentStream = new MemoryStream(ciphertext, writable: false);
+        Stream contentStream = ciphertextStream;
         if (progress is not null)
         {
-            contentStream = new ProgressStream(contentStream, progress, ciphertext.Length);
+            contentStream = new ProgressStream(contentStream, progress, ciphertextLength);
         }
 
         request.Content = new StreamContent(contentStream);
-        request.Content.Headers.ContentLength = ciphertext.Length;
+        request.Content.Headers.ContentLength = ciphertextLength;
         request.Content.Headers.ContentType =
             new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
 
@@ -627,8 +655,10 @@ public sealed class ApiException : Exception
     /// <summary>
     /// Докачиваемая загрузка шифротекста. Возвращает false, если сервер — старый
     /// и не поддерживает чанки: тогда вызывающий делает обычный POST.
+    /// <paramref name="pauseGate"/> позволяет приостановить загрузку на границе чанка
+    /// без сброса уже принятых сервером частей.
     /// </summary>
-    public async Task<bool> UploadMediaChunkedAsync(
+    public Task<bool> UploadMediaChunkedAsync(
         string serverUrl,
         string token,
         string mediaId,
@@ -637,17 +667,49 @@ public sealed class ApiException : Exception
         string sha256Hex,
         IProgress<long>? progress,
         CancellationToken cancellationToken,
-        string? spaceId = null)
+        string? spaceId = null,
+        Func<Task>? pauseGate = null)
+    {
+        ArgumentNullException.ThrowIfNull(ciphertext);
+        return UploadMediaChunkedFromStreamAsync(
+            serverUrl,
+            token,
+            mediaId,
+            recipientId,
+            new MemoryStream(ciphertext, writable: false),
+            ciphertext.LongLength,
+            sha256Hex,
+            progress,
+            cancellationToken,
+            spaceId,
+            pauseGate);
+    }
+
+    /// <summary>
+    /// Чанковая докачка из потока: единовременно в памяти не более одного чанка (1 МБ).
+    /// </summary>
+    public async Task<bool> UploadMediaChunkedFromStreamAsync(
+        string serverUrl,
+        string token,
+        string mediaId,
+        string recipientId,
+        Stream ciphertextStream,
+        long ciphertextLength,
+        string sha256Hex,
+        IProgress<long>? progress,
+        CancellationToken cancellationToken,
+        string? spaceId = null,
+        Func<Task>? pauseGate = null)
     {
         const int chunkSize = 1024 * 1024;
-        var totalChunks = (ciphertext.Length + chunkSize - 1) / chunkSize;
+        var totalChunks = (int)((ciphertextLength + chunkSize - 1) / chunkSize);
 
         using var initRequest = new HttpRequestMessage(
             HttpMethod.Post, BuildUri(serverUrl, $"api/media/{mediaId}/upload-init"));
         Authorize(initRequest, token);
         initRequest.Content = JsonContent.Create(new
         {
-            size = ciphertext.Length,
+            size = ciphertextLength,
             totalChunks,
             hash = sha256Hex,
             recipientId = spaceId is null ? recipientId : null,
@@ -665,24 +727,43 @@ public sealed class ApiException : Exception
         var confirmed = new HashSet<int>(
             initJson.RootElement.GetProperty("received").EnumerateArray()
                 .Select(item => item.GetInt32()));
-        progress?.Report(Math.Min(confirmed.Count * chunkSize, ciphertext.Length));
+        progress?.Report(Math.Min((long)confirmed.Count * chunkSize, ciphertextLength));
 
+        var buffer = new byte[chunkSize];
         for (var i = 0; i < totalChunks; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (pauseGate is not null)
+            {
+                await pauseGate();
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
             if (confirmed.Contains(i)) continue;
 
-            var offset = i * chunkSize;
-            var length = Math.Min(chunkSize, ciphertext.Length - offset);
+            var offset = (long)i * chunkSize;
+            var length = (int)Math.Min(chunkSize, ciphertextLength - offset);
+            if (!ciphertextStream.CanSeek)
+            {
+                throw new InvalidOperationException("Для чанковой загрузки поток должен поддерживать позиционирование.");
+            }
+
+            ciphertextStream.Position = offset;
+            var read = await ReadExactlyAsync(ciphertextStream, buffer, length, cancellationToken);
+            if (read != length)
+            {
+                throw new IOException("Файл загрузки изменился или был усечён.");
+            }
+
             using var chunkRequest = new HttpRequestMessage(
                 HttpMethod.Put, BuildUri(serverUrl, $"api/media/{mediaId}/chunks/{i}"));
             Authorize(chunkRequest, token);
-            chunkRequest.Content = new ByteArrayContent(ciphertext, offset, length);
+            chunkRequest.Content = new ByteArrayContent(buffer, 0, read);
             chunkRequest.Content.Headers.ContentType =
                 new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
             using var chunkResponse = await _http.SendAsync(chunkRequest, cancellationToken);
             await EnsureSuccessAsync(chunkResponse, cancellationToken);
-            progress?.Report(Math.Min(offset + length, ciphertext.Length));
+            progress?.Report(Math.Min(offset + read, ciphertextLength));
         }
 
         using var completeRequest = new HttpRequestMessage(
@@ -690,8 +771,21 @@ public sealed class ApiException : Exception
         Authorize(completeRequest, token);
         using var completeResponse = await _http.SendAsync(completeRequest, cancellationToken);
         await EnsureSuccessAsync(completeResponse, cancellationToken);
-        progress?.Report(ciphertext.Length);
+        progress?.Report(ciphertextLength);
         return true;
+    }
+
+    private static async Task<int> ReadExactlyAsync(
+        Stream stream, byte[] buffer, int count, CancellationToken cancellationToken)
+    {
+        var total = 0;
+        while (total < count)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, count - total), cancellationToken);
+            if (read == 0) break;
+            total += read;
+        }
+        return total;
     }
 
     /// <summary>Поток, сообщающий о количестве переданных байт.</summary>

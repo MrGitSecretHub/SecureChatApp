@@ -825,6 +825,18 @@ public partial class ChatView : ContentView
 
     private void UpdateScreenshotProtection() => SetScreenshotProtection(IsProtectedChat);
 
+    /// <summary>Проверяет запрет сохранения/пересылки для view-once и защищённых чатов.</summary>
+    private bool EnsureAttachmentSharingAllowed(MessageVm message)
+    {
+        if (AttachmentSafety.CanSaveOrForward(IsProtectedChat, message.IsOnce, out var reasonKey))
+        {
+            return true;
+        }
+
+        ShowHint(Loc.T(reasonKey, "Действие запрещено"), isError: true);
+        return false;
+    }
+
     private bool EnsureSharingAllowed()
     {
         if (!IsProtectedChat)
@@ -4719,7 +4731,7 @@ public partial class ChatView : ContentView
 
     private async Task ForwardAsync(MessageVm message)
     {
-        if (!EnsureSharingAllowed())
+        if (!EnsureSharingAllowed() || !EnsureAttachmentSharingAllowed(message))
         {
             return;
         }
@@ -5770,6 +5782,12 @@ public partial class ChatView : ContentView
                     () => { StartEdit(message); return Task.CompletedTask; }, false));
             }
 
+            if (message.IsEdited)
+            {
+                items.Add((Loc.T("edit_history_action", "История правок"),
+                    () => ShowEditHistoryAsync(message), false));
+            }
+
             items.Add((Loc.T("dg_075", "Удалить для себя"),
                 () => DeleteForMeAsync(message), true));
             items.Add((Loc.T("dg_074", "Удалить для всех"),
@@ -5807,6 +5825,62 @@ public partial class ChatView : ContentView
         items.Add((Loc.T("rs_184", "Информация"), () => ShowMessageInfo(message), false));
         return items;
     }
+
+    /// <summary>Показывает предыдущие версии текста отредактированного сообщения.</summary>
+    private async Task ShowEditHistoryAsync(MessageVm message)
+    {
+        var page = HostPage;
+        var user = _username;
+        if (page is null || user is null)
+        {
+            return;
+        }
+
+        var title = Loc.T("edit_history_title", "История правок");
+        IReadOnlyList<MessageEditVersion> versions;
+        try
+        {
+            versions = await _chatManager.GetMessageEditHistoryAsync(user, message.Id);
+        }
+        catch
+        {
+            versions = LocalStore.ReadEditHistory(message.EditHistoryJson);
+        }
+
+        if (versions.Count == 0)
+        {
+            await page.DisplayAlert(
+                title,
+                Loc.T("edit_history_empty", "Предыдущие версии текста не сохранены."),
+                Loc.T("common_ok", "Ок"));
+            return;
+        }
+
+        var sb = new StringBuilder();
+        sb.Append(Loc.T("edit_history_current", "Текущая версия"));
+        sb.Append(" (").Append(FormatEditTime(message.SentAtUnixMs)).Append("):\n");
+        sb.Append(message.DisplayText).Append('\n');
+
+        foreach (var version in versions.AsEnumerable().Reverse().Take(20))
+        {
+            if (sb.Length > 3500)
+            {
+                sb.Append(Loc.T("edit_history_truncated", "…Старшие версии скрыты."));
+                break;
+            }
+
+            sb.Append('\n').Append(FormatEditTime(version.AtUnixMs)).Append(":\n");
+            sb.Append(version.Text).Append('\n');
+        }
+
+        await page.DisplayAlert(title, sb.ToString(), Loc.T("common_ok", "Ок"));
+    }
+
+    private static string FormatEditTime(long unixMs) =>
+        unixMs > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(unixMs)
+                .ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+            : string.Empty;
 
     /// <summary>Контекст переписки для ИИ: последние сообщения в хронологическом порядке.</summary>
     private string AiChatContext(int count)
@@ -5900,7 +5974,7 @@ public partial class ChatView : ContentView
     /// <summary>Сохраняет вложение сообщения в галерею или в папку на устройстве.</summary>
     private async Task SaveMessageMediaAsync(MessageVm message)
     {
-        if (!EnsureSharingAllowed())
+        if (!EnsureSharingAllowed() || !EnsureAttachmentSharingAllowed(message))
         {
             return;
         }

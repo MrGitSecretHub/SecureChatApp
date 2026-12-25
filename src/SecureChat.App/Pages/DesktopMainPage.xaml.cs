@@ -187,6 +187,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     protected override async void OnAppearing()
     {
         base.OnAppearing();
+        ScreenshotProtection.Refresh();
 
         _pageVisible = true;
         AppServices.Get<VoiceMiniPlayer>().AttachTo(MainRoot, 0);

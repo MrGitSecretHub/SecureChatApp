@@ -1,5 +1,9 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Maui.Storage;
 using SecureChat.Core.Contracts;
 using SecureChat.Core.Crypto;
@@ -17,12 +21,20 @@ namespace SecureChat.App.Services;
 public sealed class DeviceSyncService : IDisposable
 {
     private const int EventsPageSize = 200;
+    private const int DeviceStatePageSize = 200;
+    private const int MaxReactionHistory = 400;
+    private const int MaxDeviceStateChars = 262_144;
     private const int ArchiveJsonLimitBytes = 24 * 1024 * 1024;
     private const int ArchiveUploadLimitBytes = 32 * 1024 * 1024;
     private const string ImportedAtPrefix = "sync.archive.importedAt.";
+    private const string DeviceStateAfterPrefix = "sync.deviceState.after.";
+    private const string DeviceStateKind = "state";
+    private const string DeviceStateType = "device-state-v1";
+    private const string PayloadPrefix = "SCSYNC1:";
 
     private static readonly TimeSpan ContactDebounce = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan ArchiveDebounce = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan DeviceStateDebounce = TimeSpan.FromMilliseconds(800);
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(20);
 
     private readonly ApiClient _api;
@@ -40,6 +52,8 @@ public sealed class DeviceSyncService : IDisposable
     private Task? _loopTask;
     private System.Threading.Timer? _contactTimer;
     private System.Threading.Timer? _archiveTimer;
+    private System.Threading.Timer? _deviceStateTimer;
+    private HttpClient? _fallbackHttp;
     private bool _started;
     private bool _chatSubscribed;
     private bool _disposed;
@@ -48,6 +62,10 @@ public sealed class DeviceSyncService : IDisposable
     private string _accountKey = string.Empty;
     private string? _lastMetaHash;
     private string? _lastUploadedArchiveHash;
+    private DeviceStateEnvelope _ownState = new();
+    private long _lastPublishedOwnStateUnixMs;
+    private readonly Dictionary<string, DeviceStateSnapshot> _remoteStates =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public DeviceSyncService(
         ApiClient api,
@@ -66,6 +84,24 @@ public sealed class DeviceSyncService : IDisposable
 
         _chatService.SyncAvailable += OnSyncAvailable;
         _chatService.ConnectionStateChanged += OnConnectionStateChanged;
+    }
+
+    /// <summary>
+    /// Возникает при получении зашифрованного состояния других устройств
+    /// аккаунта (после расшифровки ключом идентичности).
+    /// </summary>
+    public event Action<DeviceStateSnapshot>? DeviceStateReceived;
+
+    /// <summary>Последнее известное состояние устройств аккаунта (объединено по времени).</summary>
+    public DeviceStateSnapshot CurrentDeviceState
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return MergeSnapshots(_remoteStates.Values);
+            }
+        }
     }
 
     private bool CanSync =>
@@ -110,6 +146,7 @@ public sealed class DeviceSyncService : IDisposable
             _started = false;
             _contactTimer?.Change(Timeout.Infinite, Timeout.Infinite);
             _archiveTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            _deviceStateTimer?.Change(Timeout.Infinite, Timeout.Infinite);
             cts = _loopCts;
             _loopCts = null;
             _loopTask = null;
@@ -130,6 +167,9 @@ public sealed class DeviceSyncService : IDisposable
             _accountKey = string.Empty;
             _lastMetaHash = null;
             _lastUploadedArchiveHash = null;
+            _ownState = new DeviceStateEnvelope();
+            _lastPublishedOwnStateUnixMs = 0;
+            _remoteStates.Clear();
         }
     }
 
@@ -255,6 +295,20 @@ public sealed class DeviceSyncService : IDisposable
             if (!CanSync) return;
             try
             {
+                await SyncDeviceStateAsync(serverUrl, token, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Step($"sync:device-state {ex.GetType().Name}");
+            }
+
+            if (!CanSync) return;
+            try
+            {
                 await SyncArchiveAsync(serverUrl, token, cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -290,6 +344,9 @@ public sealed class DeviceSyncService : IDisposable
                 _accountKey = key;
                 _lastMetaHash = null;
                 _lastUploadedArchiveHash = null;
+                _ownState = new DeviceStateEnvelope();
+                _lastPublishedOwnStateUnixMs = 0;
+                _remoteStates.Clear();
             }
         }
         return true;
@@ -883,6 +940,615 @@ public sealed class DeviceSyncService : IDisposable
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
     }
 
+    // ================================================================
+    // СОСТОЯНИЕ УСТРОЙСТВА: КУРСОРЫ ЧТЕНИЯ / ЧЕРНОВИКИ / РЕАКЦИИ
+    // ================================================================
+
+    /// <summary>Публикует курсор последнего прочитанного сообщения чата.</summary>
+    public Task PublishReadCursorAsync(
+        string chatUsername,
+        string lastReadMessageId,
+        long? lastReadAtUnixMs = null,
+        CancellationToken cancellationToken = default)
+    {
+        var chat = NormalizeChat(chatUsername);
+        var messageId = lastReadMessageId?.Trim() ?? string.Empty;
+        if (chat.Length == 0 || messageId.Length == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        lock (_stateLock)
+        {
+            var now = NextOwnTimestamp();
+            var existing = _ownState.ReadCursors.FirstOrDefault(
+                c => string.Equals(c.Chat, chat, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                if (string.Equals(existing.LastReadMessageId, messageId, StringComparison.Ordinal))
+                {
+                    return Task.CompletedTask;
+                }
+                _ownState.ReadCursors.Remove(existing);
+            }
+
+            _ownState.ReadCursors.Add(new DeviceReadCursor
+            {
+                Chat = chat,
+                LastReadMessageId = messageId,
+                LastReadAtUnixMs = lastReadAtUnixMs ?? now,
+                UpdatedAtUnixMs = now
+            });
+            _ownState.UpdatedAtUnixMs = now;
+        }
+
+        return UploadOwnDeviceStateAsync(cancellationToken);
+    }
+
+    /// <summary>Публикует текст черновика чата (пустая строка — очистка черновика).</summary>
+    public Task PublishDraftAsync(
+        string chatUsername,
+        string draftText,
+        CancellationToken cancellationToken = default)
+    {
+        var chat = NormalizeChat(chatUsername);
+        if (chat.Length == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var text = draftText ?? string.Empty;
+        lock (_stateLock)
+        {
+            var now = NextOwnTimestamp();
+            var existing = _ownState.Drafts.FirstOrDefault(
+                d => string.Equals(d.Chat, chat, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                if (string.Equals(existing.Text, text, StringComparison.Ordinal))
+                {
+                    return Task.CompletedTask;
+                }
+                _ownState.Drafts.Remove(existing);
+            }
+
+            if (text.Length > 0)
+            {
+                _ownState.Drafts.Add(new DeviceDraftState
+                {
+                    Chat = chat,
+                    Text = text,
+                    UpdatedAtUnixMs = now
+                });
+            }
+
+            _ownState.UpdatedAtUnixMs = now;
+        }
+
+        return UploadOwnDeviceStateAsync(cancellationToken);
+    }
+
+    /// <summary>Публикует изменение реакции на сообщение для других устройств аккаунта.</summary>
+    public Task PublishReactionAsync(
+        string chatUsername,
+        string messageId,
+        string emoji,
+        bool added,
+        CancellationToken cancellationToken = default)
+    {
+        var chat = NormalizeChat(chatUsername);
+        var id = messageId?.Trim() ?? string.Empty;
+        var reaction = emoji?.Trim() ?? string.Empty;
+        if (chat.Length == 0 || id.Length == 0 || reaction.Length == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        lock (_stateLock)
+        {
+            var now = NextOwnTimestamp();
+            _ownState.Reactions.Add(new DeviceReactionChange
+            {
+                Chat = chat,
+                MessageId = id,
+                Emoji = reaction,
+                Added = added,
+                UpdatedAtUnixMs = now
+            });
+            if (_ownState.Reactions.Count > MaxReactionHistory)
+            {
+                _ownState.Reactions.RemoveRange(0, _ownState.Reactions.Count - MaxReactionHistory);
+            }
+
+            _ownState.UpdatedAtUnixMs = now;
+        }
+
+        return UploadOwnDeviceStateAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Принудительно загружает состояния всех устройств аккаунта и возвращает
+    /// объединённый снимок (без ожидания следующего фонового цикла).
+    /// </summary>
+    public async Task<DeviceStateSnapshot> PullDeviceStateAsync(
+        CancellationToken cancellationToken = default)
+    {
+        if (!CanSync)
+        {
+            return CurrentDeviceState;
+        }
+
+        var serverUrl = _session.ServerUrl;
+        var token = _session.Token;
+        var username = _session.Username;
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(username))
+        {
+            return CurrentDeviceState;
+        }
+
+        if (!await _syncGate.WaitAsync(0, cancellationToken))
+        {
+            return CurrentDeviceState;
+        }
+
+        try
+        {
+            await SyncDeviceStateAsync(serverUrl, token, cancellationToken);
+            return CurrentDeviceState;
+        }
+        finally
+        {
+            _syncGate.Release();
+        }
+    }
+
+    /// <summary>Сбрасывает отложенную публикацию состояния устройства немедленно.</summary>
+    public Task FlushDeviceStateAsync(CancellationToken cancellationToken = default) =>
+        UploadOwnDeviceStateAsync(cancellationToken);
+
+    private static string NormalizeChat(string? chatUsername) =>
+        (chatUsername ?? string.Empty).Trim().ToLowerInvariant();
+
+    /// <summary>Строго возрастающая метка изменений собственного состояния.</summary>
+    private long NextOwnTimestamp()
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return Math.Max(
+            now,
+            Math.Max(_ownState.UpdatedAtUnixMs, _lastPublishedOwnStateUnixMs) + 1);
+    }
+
+    private string DeviceStateAfterKey(string username) =>
+        DeviceStateAfterPrefix + username.Trim().ToLowerInvariant();
+
+    private long GetDeviceStateAfter(string username)
+    {
+        try
+        {
+            return Preferences.Get(DeviceStateAfterKey(username), 0L);
+        }
+        catch
+        {
+            return 0;
+        }
+    }
+
+    private void SetDeviceStateAfter(string username, long updatedAtUnixMs)
+    {
+        if (updatedAtUnixMs <= 0) return;
+        try
+        {
+            Preferences.Set(DeviceStateAfterKey(username), updatedAtUnixMs);
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private async Task UploadOwnDeviceStateAsync(CancellationToken cancellationToken = default)
+    {
+        if (!CanSync) return;
+        if (!await _syncGate.WaitAsync(0, cancellationToken))
+        {
+            ScheduleDeviceStateUpload();
+            return;
+        }
+
+        try
+        {
+            if (!CanSync) return;
+            var identity = _session.Identity;
+            var username = _session.Username;
+            var token = _session.Token;
+            var serverUrl = _session.ServerUrl;
+            if (identity is null ||
+                string.IsNullOrWhiteSpace(username) ||
+                string.IsNullOrWhiteSpace(token))
+            {
+                return;
+            }
+
+            string encrypted;
+            string deviceId;
+            lock (_stateLock)
+            {
+                if (_ownState.UpdatedAtUnixMs <= _lastPublishedOwnStateUnixMs)
+                {
+                    return;
+                }
+
+                deviceId = DeviceIdentity.GetDeviceId();
+                var snapshot = _ownState;
+                snapshot.DeviceId = deviceId;
+                encrypted = DeviceSyncCrypto.EncryptText(
+                    identity, username, ChatJson.Serialize(snapshot));
+            }
+
+            if (encrypted.Length > MaxDeviceStateChars)
+            {
+                CrashLog.Step("sync:device-state-too-large");
+                return;
+            }
+
+            await SendDeviceStateAsync(serverUrl, token, deviceId, encrypted, cancellationToken);
+
+            lock (_stateLock)
+            {
+                _lastPublishedOwnStateUnixMs = _ownState.UpdatedAtUnixMs;
+            }
+        }
+        finally
+        {
+            _syncGate.Release();
+        }
+    }
+
+    private void ScheduleDeviceStateUpload()
+    {
+        if (!_started) return;
+        lock (_timerGate)
+        {
+            if (!_started) return;
+            _deviceStateTimer ??= new System.Threading.Timer(
+                _ => _ = SafeUploadOwnStateAsync(),
+                null,
+                Timeout.Infinite,
+                Timeout.Infinite);
+            _deviceStateTimer.Change(DeviceStateDebounce, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    private async Task SafeUploadOwnStateAsync()
+    {
+        try
+        {
+            await UploadOwnDeviceStateAsync();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Step($"sync:device-state-upload {ex.GetType().Name}");
+        }
+    }
+
+    private async Task SyncDeviceStateAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken)
+    {
+        var identity = _session.Identity;
+        var username = _session.Username;
+        if (identity is null || string.IsNullOrWhiteSpace(username))
+        {
+            return;
+        }
+
+        // Небольшое окно перекрытия защищает от потери правки в той же мс.
+        var after = Math.Max(0, GetDeviceStateAfter(username) - 1000);
+        var response = await FetchDeviceStatesAsync(serverUrl, token, after, cancellationToken);
+        if (response is null || response.States.Count == 0)
+        {
+            return;
+        }
+
+        var ownDeviceId = DeviceIdentity.GetDeviceId();
+        var snapshots = new List<DeviceStateSnapshot>();
+        long maxUpdated = after;
+
+        foreach (var record in response.States)
+        {
+            if (record is null ||
+                !string.Equals(record.Kind, DeviceStateKind, StringComparison.OrdinalIgnoreCase) ||
+                string.IsNullOrWhiteSpace(record.Payload) ||
+                !record.Payload.StartsWith(PayloadPrefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (record.UpdatedAtUnixMs > maxUpdated)
+            {
+                maxUpdated = record.UpdatedAtUnixMs;
+            }
+
+            DeviceStateEnvelope? envelope;
+            try
+            {
+                var json = DeviceSyncCrypto.DecryptText(identity, username, record.Payload);
+                envelope = ChatJson.Deserialize<DeviceStateEnvelope>(json);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                CrashLog.Step($"sync:device-state-decrypt {ex.GetType().Name}");
+                continue;
+            }
+
+            if (envelope is null ||
+                !string.Equals(envelope.Type, DeviceStateType, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var deviceId = string.IsNullOrWhiteSpace(record.DeviceId)
+                ? envelope.DeviceId
+                : record.DeviceId;
+            if (string.IsNullOrWhiteSpace(deviceId))
+            {
+                continue;
+            }
+
+            var snapshot = new DeviceStateSnapshot
+            {
+                DeviceId = deviceId,
+                UpdatedAtUnixMs = envelope.UpdatedAtUnixMs > 0
+                    ? envelope.UpdatedAtUnixMs
+                    : record.UpdatedAtUnixMs,
+                ReadCursors = envelope.ReadCursors ?? new List<DeviceReadCursor>(),
+                Drafts = envelope.Drafts ?? new List<DeviceDraftState>(),
+                Reactions = envelope.Reactions ?? new List<DeviceReactionChange>()
+            };
+
+            if (string.Equals(deviceId, ownDeviceId, StringComparison.OrdinalIgnoreCase))
+            {
+                MergeOwnState(envelope, record.UpdatedAtUnixMs);
+            }
+
+            lock (_stateLock)
+            {
+                if (_remoteStates.TryGetValue(deviceId, out var prev) &&
+                    prev.UpdatedAtUnixMs >= snapshot.UpdatedAtUnixMs)
+                {
+                    continue;
+                }
+                _remoteStates[deviceId] = snapshot;
+            }
+
+            snapshots.Add(snapshot);
+        }
+
+        if (maxUpdated > after)
+        {
+            SetDeviceStateAfter(username, maxUpdated);
+        }
+
+        if (snapshots.Count > 0)
+        {
+            var merged = MergeSnapshots(snapshots);
+            try
+            {
+                DeviceStateReceived?.Invoke(merged);
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Step($"sync:device-state-handler {ex.GetType().Name}");
+            }
+        }
+    }
+
+    private void MergeOwnState(DeviceStateEnvelope remote, long serverUpdatedAtUnixMs)
+    {
+        lock (_stateLock)
+        {
+            var ownUpdated = _ownState.UpdatedAtUnixMs;
+            foreach (var cursor in remote.ReadCursors)
+            {
+                var local = _ownState.ReadCursors.FirstOrDefault(
+                    c => string.Equals(c.Chat, cursor.Chat, StringComparison.OrdinalIgnoreCase));
+                if (local is null)
+                {
+                    _ownState.ReadCursors.Add(cursor);
+                }
+                else if (cursor.UpdatedAtUnixMs > local.UpdatedAtUnixMs)
+                {
+                    _ownState.ReadCursors.Remove(local);
+                    _ownState.ReadCursors.Add(cursor);
+                }
+            }
+
+            foreach (var draft in remote.Drafts)
+            {
+                var local = _ownState.Drafts.FirstOrDefault(
+                    d => string.Equals(d.Chat, draft.Chat, StringComparison.OrdinalIgnoreCase));
+                if (local is null)
+                {
+                    _ownState.Drafts.Add(draft);
+                }
+                else if (draft.UpdatedAtUnixMs > local.UpdatedAtUnixMs)
+                {
+                    _ownState.Drafts.Remove(local);
+                    _ownState.Drafts.Add(draft);
+                }
+            }
+
+            foreach (var reaction in remote.Reactions)
+            {
+                if (_ownState.Reactions.Any(r =>
+                        r.UpdatedAtUnixMs == reaction.UpdatedAtUnixMs &&
+                        string.Equals(r.MessageId, reaction.MessageId, StringComparison.Ordinal) &&
+                        string.Equals(r.Emoji, reaction.Emoji, StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+                _ownState.Reactions.Add(reaction);
+            }
+
+            if (_ownState.Reactions.Count > MaxReactionHistory)
+            {
+                _ownState.Reactions = _ownState.Reactions
+                    .OrderBy(r => r.UpdatedAtUnixMs)
+                    .TakeLast(MaxReactionHistory)
+                    .ToList();
+            }
+
+            _ownState.UpdatedAtUnixMs = Math.Max(ownUpdated, serverUpdatedAtUnixMs);
+            _lastPublishedOwnStateUnixMs = Math.Max(
+                _lastPublishedOwnStateUnixMs, serverUpdatedAtUnixMs);
+        }
+    }
+
+    private static DeviceStateSnapshot MergeSnapshots(IEnumerable<DeviceStateSnapshot> states)
+    {
+        var read = new Dictionary<string, DeviceReadCursor>(StringComparer.OrdinalIgnoreCase);
+        var drafts = new Dictionary<string, DeviceDraftState>(StringComparer.OrdinalIgnoreCase);
+        var reactions = new List<DeviceReactionChange>();
+        long latest = 0;
+
+        foreach (var state in states)
+        {
+            if (state.UpdatedAtUnixMs > latest)
+            {
+                latest = state.UpdatedAtUnixMs;
+            }
+
+            foreach (var cursor in state.ReadCursors)
+            {
+                if (!read.TryGetValue(cursor.Chat, out var prev) ||
+                    cursor.UpdatedAtUnixMs > prev.UpdatedAtUnixMs)
+                {
+                    read[cursor.Chat] = cursor;
+                }
+            }
+
+            foreach (var draft in state.Drafts)
+            {
+                if (!drafts.TryGetValue(draft.Chat, out var prev) ||
+                    draft.UpdatedAtUnixMs > prev.UpdatedAtUnixMs)
+                {
+                    drafts[draft.Chat] = draft;
+                }
+            }
+
+            reactions.AddRange(state.Reactions);
+        }
+
+        return new DeviceStateSnapshot
+        {
+            DeviceId = DeviceIdentity.GetDeviceId(),
+            UpdatedAtUnixMs = latest,
+            ReadCursors = read.Values.OrderBy(c => c.Chat, StringComparer.OrdinalIgnoreCase).ToList(),
+            Drafts = drafts.Values.OrderBy(d => d.Chat, StringComparer.OrdinalIgnoreCase).ToList(),
+            Reactions = reactions
+                .GroupBy(r => (r.Chat, r.MessageId, r.Emoji, r.UpdatedAtUnixMs))
+                .Select(g => g.First())
+                .OrderBy(r => r.UpdatedAtUnixMs)
+                .TakeLast(MaxReactionHistory)
+                .ToList()
+        };
+    }
+
+    // --- HTTP: используем тот же HttpClient ApiClient (прокси + pinning) ---
+
+    private HttpClient ResolveHttpClient()
+    {
+        var field = typeof(ApiClient).GetField("_http", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (field?.GetValue(_api) is HttpClient http)
+        {
+            return http;
+        }
+
+        return _fallbackHttp ??= new HttpClient(new SocketsHttpHandler
+        {
+            UseProxy = false,
+            SslOptions = new System.Net.Security.SslClientAuthenticationOptions
+            {
+                RemoteCertificateValidationCallback = ServerCertificatePin.Validate
+            }
+        })
+        { Timeout = TimeSpan.FromSeconds(90) };
+    }
+
+    private static Uri BuildDeviceStateUri(string serverUrl)
+    {
+        var normalized = AppSession.NormalizeServerUrl(serverUrl);
+        if (!Uri.TryCreate(normalized + "/", UriKind.Absolute, out var baseUri))
+        {
+            throw new ArgumentException("Некорректный адрес сервера.");
+        }
+
+        return new Uri(baseUri, "api/sync/device-state");
+    }
+
+    private async Task SendDeviceStateAsync(
+        string serverUrl,
+        string token,
+        string deviceId,
+        string encryptedPayload,
+        CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Put, BuildDeviceStateUri(serverUrl))
+        {
+            Content = JsonContent.Create(new DeviceStatePutDto
+            {
+                DeviceId = deviceId,
+                Kind = DeviceStateKind,
+                Payload = encryptedPayload
+            })
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        request.Headers.TryAddWithoutValidation(
+            "X-Identity-Fingerprint", _session.Identity?.Fingerprint ?? string.Empty);
+
+        using var response = await ResolveHttpClient().SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    private async Task<DeviceStateResponseDto?> FetchDeviceStatesAsync(
+        string serverUrl,
+        string token,
+        long afterUnixMs,
+        CancellationToken cancellationToken)
+    {
+        var builder = new UriBuilder(BuildDeviceStateUri(serverUrl))
+        {
+            Query = "afterUnixMs=" +
+                    afterUnixMs.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                    "&limit=" +
+                    DeviceStatePageSize.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Get, builder.Uri);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        using var response = await ResolveHttpClient().SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        var json = await response.Content.ReadAsStringAsync(cancellationToken);
+        return JsonSerializer.Deserialize<DeviceStateResponseDto>(
+            json, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+    }
+
+    private static async Task EnsureSuccessAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        throw new ApiException(response.StatusCode,
+            body.Length > 200 ? body[..200] : body);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -913,8 +1579,80 @@ public sealed class DeviceSyncService : IDisposable
             _contactTimer = null;
             _archiveTimer?.Dispose();
             _archiveTimer = null;
+            _deviceStateTimer?.Dispose();
+            _deviceStateTimer = null;
         }
 
+        _fallbackHttp?.Dispose();
         _syncGate.Dispose();
     }
+}
+
+/// <summary>Курсор последнего прочитанного сообщения в чате (для синхронизации устройств).</summary>
+public sealed class DeviceReadCursor
+{
+    public string Chat { get; set; } = string.Empty;
+    public string LastReadMessageId { get; set; } = string.Empty;
+    public long LastReadAtUnixMs { get; set; }
+    public long UpdatedAtUnixMs { get; set; }
+}
+
+/// <summary>Текст черновика чата для синхронизации между устройствами.</summary>
+public sealed class DeviceDraftState
+{
+    public string Chat { get; set; } = string.Empty;
+    public string Text { get; set; } = string.Empty;
+    public long UpdatedAtUnixMs { get; set; }
+}
+
+/// <summary>Запись об изменении реакции на сообщение между своими устройствами.</summary>
+public sealed class DeviceReactionChange
+{
+    public string Chat { get; set; } = string.Empty;
+    public string MessageId { get; set; } = string.Empty;
+    public string Emoji { get; set; } = string.Empty;
+    public bool Added { get; set; }
+    public long UpdatedAtUnixMs { get; set; }
+}
+
+/// <summary>Расшифрованный снимок состояния устройств аккаунта.</summary>
+public sealed class DeviceStateSnapshot
+{
+    public string DeviceId { get; set; } = string.Empty;
+    public long UpdatedAtUnixMs { get; set; }
+    public List<DeviceReadCursor> ReadCursors { get; set; } = new();
+    public List<DeviceDraftState> Drafts { get; set; } = new();
+    public List<DeviceReactionChange> Reactions { get; set; } = new();
+}
+
+internal sealed class DeviceStateEnvelope
+{
+    public string Type { get; set; } = "device-state-v1";
+    public int Version { get; set; } = 1;
+    public string DeviceId { get; set; } = string.Empty;
+    public long UpdatedAtUnixMs { get; set; }
+    public List<DeviceReadCursor> ReadCursors { get; set; } = new();
+    public List<DeviceDraftState> Drafts { get; set; } = new();
+    public List<DeviceReactionChange> Reactions { get; set; } = new();
+}
+
+internal sealed class DeviceStatePutDto
+{
+    public string DeviceId { get; set; } = string.Empty;
+    public string Kind { get; set; } = "state";
+    public string Payload { get; set; } = string.Empty;
+}
+
+internal sealed class DeviceStateRecordDto
+{
+    public string DeviceId { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string Payload { get; set; } = string.Empty;
+    public long UpdatedAtUnixMs { get; set; }
+}
+
+internal sealed class DeviceStateResponseDto
+{
+    public List<DeviceStateRecordDto> States { get; set; } = new();
+    public long LatestUpdatedAtUnixMs { get; set; }
 }

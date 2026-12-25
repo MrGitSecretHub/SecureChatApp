@@ -569,8 +569,8 @@ public sealed class ChatManager
         StoredMessage message,
         StoredConversation conversation)
     {
-        var ciphertext = await _localStore.LoadPendingUploadAsync(message.Id);
-        if (ciphertext is null)
+        var ciphertextStream = await _localStore.OpenPendingUploadAsync(message.Id);
+        if (ciphertextStream is null)
         {
             // Файл уже был загружен ранее, осталось отправить конверт.
             return true;
@@ -578,48 +578,70 @@ public sealed class ChatManager
 
         if (string.IsNullOrWhiteSpace(message.MediaId))
         {
+            ciphertextStream.Dispose();
             await SetStatusAsync(new[] { message.Id }, "Ошибка");
             Error?.Invoke("Не удалось отправить вложение: потеряны параметры файла.");
             return false;
         }
 
+        string? permanentError = null;
         try
         {
-            var digest = Convert.ToHexString(SHA256.HashData(ciphertext));
-            var chunked = await _apiClient.UploadMediaChunkedAsync(
-                _session.ServerUrl,
-                _session.Token!,
-                message.MediaId,
-                conversation.UserId,
-                ciphertext,
-                digest,
-                progress: null,
-                cancellationToken: default);
-            if (!chunked)
+            // Поток закрываем до удаления .pending (важно на Windows).
+            using (ciphertextStream)
             {
-                await _apiClient.UploadMediaAsync(
-                    _session.ServerUrl,
-                    _session.Token!,
-                    message.MediaId,
-                    conversation.UserId,
-                    ciphertext);
+                try
+                {
+                    var digest = Convert.ToHexString(
+                        await SHA256.HashDataAsync(ciphertextStream, CancellationToken.None));
+                    var chunked = await _apiClient.UploadMediaChunkedFromStreamAsync(
+                        _session.ServerUrl,
+                        _session.Token!,
+                        message.MediaId,
+                        conversation.UserId,
+                        ciphertextStream,
+                        ciphertextStream.Length,
+                        digest,
+                        progress: null,
+                        cancellationToken: default);
+                    if (!chunked)
+                    {
+                        ciphertextStream.Position = 0;
+                        await _apiClient.UploadMediaFromStreamAsync(
+                            _session.ServerUrl,
+                            _session.Token!,
+                            message.MediaId,
+                            conversation.UserId,
+                            ciphertextStream,
+                            ciphertextStream.Length);
+                    }
+                }
+                catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+                {
+                    // Файл уже на сервере (например, предыдущая попытка прервалась).
+                }
+                catch (ApiException ex) when ((int)ex.StatusCode < 500 &&
+                                              ex.StatusCode != HttpStatusCode.RequestTimeout)
+                {
+                    permanentError = ex.Message;
+                }
+                catch
+                {
+                    // Сеть/5xx: сохраняем .pending для следующей попытки.
+                    return false;
+                }
             }
         }
-        catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        finally
         {
-            // Файл уже на сервере (например, предыдущая попытка прервалась).
+            ciphertextStream.Dispose();
         }
-        catch (ApiException ex) when ((int)ex.StatusCode < 500)
+
+        if (permanentError is not null)
         {
-            // Неверные параметры — повтор не поможет.
             await _localStore.DeletePendingUploadAsync(message.Id);
             await SetStatusAsync(new[] { message.Id }, "Ошибка");
-            Error?.Invoke($"Не удалось отправить вложение: {ex.Message}");
-            return false;
-        }
-        catch
-        {
-            // Сеть/5xx: сохраняем .pending для следующей попытки.
+            Error?.Invoke($"Не удалось отправить вложение: {permanentError}");
             return false;
         }
 
@@ -1278,6 +1300,7 @@ public sealed class ChatManager
         await _localStore.MarkReadAsync(username);
         ConversationsChanged?.Invoke();
         await SendReadReceiptsAsync(username);
+        await PublishReadCursorSafeAsync(username);
     }
 
     /// <summary>
@@ -1308,6 +1331,7 @@ public sealed class ChatManager
         await _localStore.MarkReadAsync(conversation.Username);
         ConversationsChanged?.Invoke();
         await SendReadReceiptsAsync(conversation.Username);
+        await PublishReadCursorSafeAsync(conversation.Username);
         return true;
     }
 
@@ -1409,6 +1433,12 @@ public sealed class ChatManager
             isOnce: isOnce,
             expireAtUnixMs: expireAtUnixMs);
     }
+
+    /// <summary>Предыдущие версии текста сообщения (пусто для старых записей).</summary>
+    public Task<IReadOnlyList<MessageEditVersion>> GetMessageEditHistoryAsync(
+        string username,
+        string messageId) =>
+        _localStore.GetMessageEditHistoryAsync(username, messageId);
 
     /// <summary>
     /// Редактирует отправленное сообщение. Перешифровывает новый текст и отправляет
@@ -1934,6 +1964,18 @@ public sealed class ChatManager
 
             var reactions = LocalStore.ReadReactions(message.ReactionsJson);
             await SendMessageStateAsync(username, messageId, null, reactions);
+            try
+            {
+                var added = reactions.Any(item =>
+                    string.Equals(item.Emoji, reaction, StringComparison.Ordinal) &&
+                    string.Equals(item.UserId, _session.Username, StringComparison.Ordinal));
+                _ = AppServices.Get<DeviceSyncService>()
+                    .PublishReactionAsync(username, messageId, reaction, added);
+            }
+            catch
+            {
+                // Синхронизация состояния устройства не должна ломать реакции.
+            }
         }
 
         return changed;
@@ -2081,8 +2123,15 @@ public sealed class ChatManager
         }
     }
 
-    public Task SaveDraftAsync(string username, string text) =>
-        _localStore.SaveDraftAsync(username, text);
+    public async Task SaveDraftAsync(string username, string text)
+    {
+        await _localStore.SaveDraftAsync(username, text);
+        try
+        {
+            _ = AppServices.Get<DeviceSyncService>().PublishDraftAsync(username, text ?? string.Empty);
+        }
+        catch { }
+    }
 
     public Task<string> GetDraftAsync(string username) =>
         _localStore.GetDraftAsync(username);
@@ -2112,7 +2161,8 @@ public sealed class ChatManager
         string? replyToSender = null,
         bool isOnce = false,
         string? caption = null,
-        long durationMs = 0)
+        long durationMs = 0,
+        Func<Task>? uploadPauseGate = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(username);
         ArgumentNullException.ThrowIfNull(data);
@@ -2236,11 +2286,12 @@ public sealed class ChatManager
 
         try
         {
+            var cipherLength = encryptedMedia.Ciphertext.LongLength;
             var uploadProgress = new Progress<long>(bytes =>
             {
-                if (data.Length > 0)
+                if (cipherLength > 0)
                 {
-                    progress?.Report((int)(bytes * 100 / data.Length));
+                    progress?.Report((int)Math.Min(100, bytes * 100 / cipherLength));
                 }
             });
             var digest = Convert.ToHexString(SHA256.HashData(encryptedMedia.Ciphertext));
@@ -2252,7 +2303,8 @@ public sealed class ChatManager
                 encryptedMedia.Ciphertext,
                 digest,
                 uploadProgress,
-                cancellationToken);
+                cancellationToken,
+                pauseGate: uploadPauseGate);
             if (!chunked)
             {
                 // Старый сервер без чанков — обычная загрузка целиком.
@@ -2278,17 +2330,22 @@ public sealed class ChatManager
             await _localStore.DeletePendingUploadAsync(messageId);
             throw;
         }
-        catch (ApiException ex)
+        catch (ApiException ex) when ((int)ex.StatusCode < 500 &&
+                                      ex.StatusCode != HttpStatusCode.RequestTimeout)
         {
+            // Неверные параметры файла — повтор с тем же медиа не поможет.
             await _localStore.DeletePendingUploadAsync(messageId);
             await SetStatusAsync(new[] { messageId }, "Ошибка");
             Error?.Invoke($"Не удалось отправить вложение: {ex.Message}");
-            return;
+            throw;
         }
-        catch
+        catch (Exception ex)
         {
+            // Сеть/5xx: шифротекст остаётся в .pending, докачка продолжится
+            // с уже принятых сервером чанков при повторе.
             await SetStatusAsync(new[] { messageId }, LocalStore.QueuedStatus);
-            return;
+            Error?.Invoke($"Не удалось отправить вложение: {ex.Message}");
+            throw;
         }
 
         using var signingKey = identity.CreateSigningKey();
@@ -2313,6 +2370,138 @@ public sealed class ChatManager
             conversation.UserId);
 
         await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
+    }
+
+    /// <summary>
+    /// Повторяет загрузку вложения из сохранённого шифротекста: сервер возвращает
+    /// список уже принятых чанков, поэтому передаются только недостающие.
+    /// После успешной загрузки отправляется E2E-конверт. Возвращает false, если
+    /// отложенного шифротекста нет (тогда вызывающий делает полную повторную отправку).
+    /// </summary>
+    public async Task<bool> RetryPendingMediaUploadAsync(
+        string username,
+        string messageId,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default,
+        Func<Task>? uploadPauseGate = null)
+    {
+        var user = RequireUser();
+        var identity = _session.Identity
+            ?? throw new InvalidOperationException("Ключи устройства не загружены.");
+        var conversation = await _localStore.GetConversationAsync(username)
+            ?? throw new InvalidOperationException("Контакт не найден.");
+        EnsureKeysTrusted(conversation);
+
+        var message = await _localStore.GetMessageAsync(username, messageId);
+        if (message is null || !message.IsMine || string.IsNullOrWhiteSpace(message.MediaId))
+        {
+            return false;
+        }
+
+        var ciphertextStream = await _localStore.OpenPendingUploadAsync(messageId);
+        if (ciphertextStream is null)
+        {
+            return false;
+        }
+
+        string? permanentError = null;
+        try
+        {
+            using (ciphertextStream)
+            {
+                try
+                {
+                    var length = ciphertextStream.Length;
+                    var uploadProgress = new Progress<long>(bytes =>
+                    {
+                        if (length > 0)
+                        {
+                            progress?.Report((int)Math.Min(100, bytes * 100 / length));
+                        }
+                    });
+                    var digest = Convert.ToHexString(
+                        await SHA256.HashDataAsync(ciphertextStream, cancellationToken));
+                    var chunked = await _apiClient.UploadMediaChunkedFromStreamAsync(
+                        _session.ServerUrl,
+                        _session.Token!,
+                        message.MediaId,
+                        conversation.UserId,
+                        ciphertextStream,
+                        length,
+                        digest,
+                        uploadProgress,
+                        cancellationToken,
+                        pauseGate: uploadPauseGate);
+                    if (!chunked)
+                    {
+                        ciphertextStream.Position = 0;
+                        await _apiClient.UploadMediaFromStreamAsync(
+                            _session.ServerUrl,
+                            _session.Token!,
+                            message.MediaId,
+                            conversation.UserId,
+                            ciphertextStream,
+                            length,
+                            uploadProgress,
+                            cancellationToken);
+                    }
+                }
+                catch (ApiException ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+                {
+                    // Вложение уже принято сервером.
+                }
+                catch (ApiException ex) when ((int)ex.StatusCode < 500 &&
+                                              ex.StatusCode != HttpStatusCode.RequestTimeout)
+                {
+                    permanentError = ex.Message;
+                }
+                catch
+                {
+                    // Сеть/5xx или отмена: .pending оставляем для следующей попытки.
+                    throw;
+                }
+            }
+        }
+        finally
+        {
+            ciphertextStream.Dispose();
+        }
+
+        if (permanentError is not null)
+        {
+            await _localStore.DeletePendingUploadAsync(messageId);
+            await SetStatusAsync(new[] { messageId }, "Ошибка");
+            Error?.Invoke($"Не удалось отправить вложение: {permanentError}");
+            throw new InvalidOperationException(permanentError);
+        }
+
+        await _localStore.DeletePendingUploadAsync(messageId);
+
+        using var signingKey = identity.CreateSigningKey();
+        var payload = CreatePayload(message);
+        var envelope = MessageCrypto.EncryptPayload(
+            messageId,
+            user.Id,
+            user.Username,
+            conversation.UserId,
+            conversation.Username,
+            message.SentAtUnixMs,
+            payload,
+            conversation.EncryptionPublicKey,
+            signingKey,
+            message.ExpireAtUnixMs > 0 ? message.ExpireAtUnixMs : (long?)null);
+        var selfCopy = TryCreateSelfCopyEnvelope(
+            user,
+            signingKey,
+            messageId,
+            message.SentAtUnixMs,
+            payload,
+            conversation.Username,
+            conversation.UserId,
+            message.ExpireAtUnixMs > 0 ? message.ExpireAtUnixMs : (long?)null);
+
+        await SendEnvelopeAndUpdateStatusAsync(messageId, envelope, selfCopy);
+        return true;
     }
 
     private async Task DownloadMediaCoreAsync(string username, string messageId, bool force = false)
@@ -3105,6 +3294,7 @@ public sealed class ChatManager
             {
                 await _localStore.MarkReadAsync(conversation.Username);
                 await SendReadReceiptsAsync(conversation.Username);
+                await PublishReadCursorSafeAsync(conversation.Username);
             }
 
             if (!IsTextLike(kind))
@@ -3115,6 +3305,23 @@ public sealed class ChatManager
         catch (Exception ex)
         {
             Error?.Invoke($"Ошибка обработки входящего сообщения: {ex.Message}");
+        }
+    }
+
+    private async Task PublishReadCursorSafeAsync(string username)
+    {
+        try
+        {
+            var lastMessageId = await _localStore.GetLastMessageIdAsync(username);
+            if (!string.IsNullOrWhiteSpace(lastMessageId))
+            {
+                _ = AppServices.Get<DeviceSyncService>()
+                    .PublishReadCursorAsync(username, lastMessageId);
+            }
+        }
+        catch
+        {
+            // Синхронизация курсора не должна ломать открытие чата.
         }
     }
 

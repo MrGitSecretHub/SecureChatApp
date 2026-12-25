@@ -214,10 +214,14 @@ public sealed partial class NotificationService
                 (string.Equals(normalizedUsername, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase) ||
                  (account.Length > 0 &&
                   string.Equals(normalizedUsername, account, StringComparison.OrdinalIgnoreCase)));
-            var rich = kind == NotificationKind.PrivateChat &&
+            var privateMode = ShouldHideNotificationDetails(kind);
+            var rich = !privateMode &&
+                       kind == NotificationKind.PrivateChat &&
                        account.Length > 0 &&
                        MessageNotificationActions.IsValidUsername(normalizedUsername) &&
                        !isSelf;
+            var shownTitle = privateMode ? PrivateNotificationText : title;
+            var shownBody = privateMode ? PrivateNotificationText : body;
 
             var notificationId = NotificationIdFor(normalizedUsername);
             var nonce = MessageNotificationActions.CreateNonce();
@@ -225,7 +229,8 @@ public sealed partial class NotificationService
 
             var contentIntent = new Intent(context, typeof(MainActivity));
             contentIntent.AddFlags(ActivityFlags.ClearTop | ActivityFlags.SingleTop | ActivityFlags.NewTask);
-            if (normalizedUsername.Length > 0)
+            // В приватном режиме не кладём имя чата в extras — тап просто открывает приложение.
+            if (!privateMode && normalizedUsername.Length > 0)
             {
                 contentIntent.PutExtra("open_chat", normalizedUsername);
             }
@@ -237,8 +242,8 @@ public sealed partial class NotificationService
                 PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
 
             var builder = new NotificationCompat.Builder(context, channelId)
-                .SetContentTitle(title)
-                .SetContentText(body)
+                .SetContentTitle(shownTitle)
+                .SetContentText(shownBody)
                 .SetSmallIcon(Resource.Drawable.ic_notification)
                 .SetColor(AndroidColor.ParseColor("#0088CC"))
                 .SetAutoCancel(true)
@@ -250,7 +255,14 @@ public sealed partial class NotificationService
                 .SetShowWhen(true)
                 .SetWhen(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
 
-            if (rich)
+            if (privateMode)
+            {
+                // Скрываем содержимое на экране блокировки; rich-действия с
+                // RemoteInput/extras не добавляются вовсе.
+                builder.SetVisibility((int)NotificationVisibility.Private);
+                builder.SetCategory(NotificationCompat.CategoryMessage);
+            }
+            else if (rich)
             {
                 builder.SetCategory(NotificationCompat.CategoryMessage);
                 AddMessageActions(context, builder, notificationId, normalizedUsername, account, nonce);
@@ -266,12 +278,16 @@ public sealed partial class NotificationService
                 deleteIntent.PutExtra(
                     MessageNotificationActionReceiver.ExtraAction,
                     MessageNotificationActionReceiver.ActionDismissed);
-                deleteIntent.PutExtra(
-                    MessageNotificationActionReceiver.ExtraUsername,
-                    normalizedUsername);
-                deleteIntent.PutExtra(
-                    MessageNotificationActionReceiver.ExtraAccount,
-                    account);
+                if (!privateMode)
+                {
+                    deleteIntent.PutExtra(
+                        MessageNotificationActionReceiver.ExtraUsername,
+                        normalizedUsername);
+                    deleteIntent.PutExtra(
+                        MessageNotificationActionReceiver.ExtraAccount,
+                        account);
+                }
+
                 var deletePending = PendingIntent.GetBroadcast(
                     context,
                     ActionRequestCode(notificationId, ActionSlotDismiss),
@@ -297,13 +313,15 @@ public sealed partial class NotificationService
             var showSummary = false;
             lock (TrackedSync)
             {
-                if (normalizedUsername.Length > 0)
+                // В приватном режиме в памяти не держим пары «чат → уведомление»:
+                // смахивание не должно раскрывать имя чата через extras.
+                if (!privateMode && normalizedUsername.Length > 0)
                 {
                     TrackedChats[normalizedUsername] = new ChatNotificationState(
                         notificationId,
                         normalizedUsername,
-                        title,
-                        body,
+                        shownTitle,
+                        shownBody,
                         unreadCount,
                         silent,
                         account);

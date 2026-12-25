@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
@@ -122,6 +122,82 @@ public sealed class DeviceSyncTests : IAsyncLifetime
         var deleted = await _ctx.Sync.PruneOlderThanAsync(now - DeviceSyncRepository.EventRetentionMs);
         Assert.Equal(1, deleted);
         Assert.Equal("fresh", Assert.Single(await _ctx.Sync.GetEventsAsync(userId, 0, 100)).EventId);
+    }
+
+    [Fact]
+    public async Task Repository_DeviceState_StoreFetchDeleteAndPurgeOnUserDelete()
+    {
+        var (user, _, _, _) = await _ctx.RegisterAsync("devstate1");
+        const string payload = "SCSYNC1:AAAA";
+
+        var saved = await _ctx.Sync.PutDeviceStateAsync(user.Id, "device-a", "state", payload);
+        Assert.True(saved.UpdatedAtUnixMs > 0);
+        var fetched = await _ctx.Sync.GetDeviceStateAsync(user.Id, "device-a", "state");
+        Assert.NotNull(fetched);
+        Assert.Equal(payload, fetched!.Payload);
+        Assert.Equal("state", fetched.Kind);
+
+        await _ctx.Sync.PutDeviceStateAsync(user.Id, "device-b", "state", "SCSYNC1:BBBB");
+        var all = await _ctx.Sync.GetDeviceStatesAsync(user.Id, 0, 10);
+        Assert.Equal(2, all.Count);
+        Assert.Contains(all, r => r.DeviceId == "device-a" && r.Payload == payload);
+        Assert.Contains(all, r => r.DeviceId == "device-b");
+        Assert.Single(await _ctx.Sync.GetDeviceStatesAsync(user.Id, 0, 1));
+        Assert.Empty(await _ctx.Sync.GetDeviceStatesAsync(user.Id, long.MaxValue - 1, 10));
+        Assert.Empty(await _ctx.Sync.GetDeviceStatesAsync(Guid.NewGuid().ToString(), 0, 10));
+
+        Assert.True(await _ctx.Sync.DeleteDeviceStateAsync(user.Id, "device-a", "state"));
+        Assert.False(await _ctx.Sync.DeleteDeviceStateAsync(user.Id, "device-a", "state"));
+        Assert.Null(await _ctx.Sync.GetDeviceStateAsync(user.Id, "device-a", "state"));
+
+        // Удаление пользователя должно очищать DeviceState через триггер.
+        Assert.True(await _ctx.Chats.DeleteUserAsync(user.Id));
+        Assert.Empty(await _ctx.Sync.GetDeviceStatesAsync(user.Id, 0, 100));
+    }
+
+    [Fact]
+    public async Task Repository_PurgeExpiredMessages_UsesEnvelopeExpireAt()
+    {
+        var (sender, _, _, _) = await _ctx.RegisterAsync("ttlsender");
+        var (recipient, _, _, _) = await _ctx.RegisterAsync("ttlrecipient");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        string BuildEnvelope(string id, long? expireAt)
+        {
+            return ChatJson.Serialize(new EncryptedEnvelope
+            {
+                Id = id,
+                SenderId = sender.Id,
+                SenderUsername = sender.Username,
+                RecipientId = recipient.Id,
+                RecipientUsername = recipient.Username,
+                SentAtUnixMs = now,
+                SenderEphemeralPublicKey = "epk",
+                Nonce = "nonce",
+                Ciphertext = "cipher",
+                Tag = "tag",
+                Signature = "sig",
+                ExpireAtUnixMs = expireAt
+            });
+        }
+
+        var expiredJson = BuildEnvelope("expired-1", now - 1_000);
+        var freshJson = BuildEnvelope("fresh-1", now + 60_000);
+        var permanentJson = BuildEnvelope("permanent-1", null);
+        Assert.Equal(now - 1_000, DeviceSyncRepository.TryGetExpireAtUnixMs(expiredJson));
+        Assert.Equal(0, DeviceSyncRepository.TryGetExpireAtUnixMs(permanentJson));
+        Assert.Equal(0, DeviceSyncRepository.TryGetExpireAtUnixMs("not-json"));
+        Assert.Equal(0, DeviceSyncRepository.TryGetExpireAtUnixMs("{\"other\":1}"));
+
+        Assert.True(await _ctx.Chats.SaveMessageAsync("expired-1", sender.Id, recipient.Id, expiredJson));
+        Assert.True(await _ctx.Chats.SaveMessageAsync("fresh-1", sender.Id, recipient.Id, freshJson));
+        Assert.True(await _ctx.Chats.SaveMessageAsync("permanent-1", sender.Id, recipient.Id, permanentJson));
+
+        var deleted = await _ctx.Sync.PurgeExpiredMessagesAsync(now);
+        Assert.Equal(1, deleted);
+
+        var pending = await _ctx.Chats.GetPendingAsync(recipient.Id);
+        Assert.Equal(new[] { "fresh-1", "permanent-1" }, pending.Select(p => p.Id).OrderBy(id => id).ToArray());
     }
 
     [Fact]

@@ -91,12 +91,25 @@ public sealed partial class NotificationService
                 (string.Equals(normalizedUsername, ChatManager.SelfChatUsername, StringComparison.OrdinalIgnoreCase) ||
                  (account.Length > 0 &&
                   string.Equals(normalizedUsername, account, StringComparison.OrdinalIgnoreCase)));
-            var rich = kind == NotificationKind.PrivateChat &&
+            var privateMode = ShouldHideNotificationDetails(kind);
+            var rich = !privateMode &&
+                       kind == NotificationKind.PrivateChat &&
                        account.Length > 0 &&
                        MessageNotificationActions.IsValidUsername(normalizedUsername) &&
                        !isSelf;
 
-            if (rich)
+            if (privateMode)
+            {
+                // Общее уведомление без имени отправителя, текста, аргументов и
+                // поля ввода ответа: не раскрываем данные даже в activation-arguments.
+                builder
+                    .AddArgument("action", MessageNotificationActions.ActionOpenChat)
+                    .AddText(PrivateNotificationText)
+                    .SetTag("sc-private")
+                    .SetGroup(GroupName)
+                    .MuteAudio(); // звук проигрывает SoundService — без двойного сигнала
+            }
+            else if (rich)
             {
                 var nonce = MessageNotificationActions.CreateNonce();
                 var tag = MessageNotificationActions.BuildNotificationTag(normalizedUsername);

@@ -1711,5 +1711,18 @@
   "ai_model_default": "Как в настройках",
   "ai_chat_rename_title": "Название чата",
   "ai_export_saved": "Чат экспортирован: {0}",
-  "ai_model_pick": "Модель для чата"
+  "ai_model_pick": "Модель для чата",
+  "notif_private_message": "Новое сообщение",
+  "edit_history_action": "История правок",
+  "edit_history_title": "История правок",
+  "edit_history_empty": "Предыдущие версии текста не сохранены.",
+  "edit_history_current": "Текущая версия",
+  "edit_history_truncated": "…Старшие версии скрыты.",
+  "attach_action_blocked_title": "Действие запрещено",
+  "attach_view_once_action_blocked": "Одноразовые вложения нельзя сохранять и пересылать.",
+  "attach_protected_action_blocked": "В защищённом чате сохранение и пересылка вложений запрещены.",
+  "settings_private_notifications": "Скрывать текст в уведомлениях",
+  "settings_private_notifications_hint": "В уведомлениях будет только «Новое сообщение».",
+  "settings_screen_protection": "Защита от скриншотов",
+  "settings_screen_protection_hint": "Запрещает скриншоты и запись экрана приложения."
 }

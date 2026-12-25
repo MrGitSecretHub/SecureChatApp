@@ -13,7 +13,11 @@ public static class MediaCompression
     /// Если пережать не удалось или результат больше оригинала — возвращается
     /// исходный файл.
     /// </summary>
-    public static (byte[] Data, string ContentType) CompressImage(byte[] data, string contentType)
+    public static (byte[] Data, string ContentType) CompressImage(
+        byte[] data,
+        string contentType,
+        int maxSide = 2560,
+        int jpegQuality = 85)
     {
         if (data.Length < 400 * 1024 ||
             !contentType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) ||
@@ -35,7 +39,6 @@ public static class MediaCompression
                 return (data, contentType);
             }
 
-            const int maxSide = 2560;
             var scale = Math.Min(1.0, (double)maxSide / Math.Max(image.Width, image.Height));
             var targetW = Math.Max(1, (int)Math.Round(image.Width * scale));
             var targetH = Math.Max(1, (int)Math.Round(image.Height * scale));
@@ -44,7 +47,10 @@ public static class MediaCompression
             using var target = new MemoryStream();
 
             var keepPng = contentType.Contains("png", StringComparison.OrdinalIgnoreCase);
-            resized.Save(target, keepPng ? ImageFormat.Png : ImageFormat.Jpeg, keepPng ? 100 : 85);
+            resized.Save(
+                target,
+                keepPng ? ImageFormat.Png : ImageFormat.Jpeg,
+                keepPng ? 100 : Math.Clamp(jpegQuality, 40, 95));
 
             var result = target.ToArray();
             if (result.Length == 0 || result.Length >= data.Length)
@@ -285,4 +291,123 @@ public static class MediaCompression
             return data;
         }
     }
+
+    /// <summary>
+    /// Перекодирует видео до 720p (или ниже) платформенным кодеком для варианта
+    /// «Сжато» перед отправкой. Если перекодировка не удалась или файл не стал
+    /// меньше — возвращает исходные байты и ContentType.
+    /// </summary>
+    public static async Task<(byte[] Data, string ContentType)> CompressVideoAsync(
+        byte[] data,
+        string contentType,
+        int maxHeight = 720)
+    {
+        if (data.Length < 512 * 1024 ||
+            !contentType.StartsWith("video/", StringComparison.OrdinalIgnoreCase))
+        {
+            return (data, contentType);
+        }
+
+        var id = Guid.NewGuid().ToString("N");
+        var sourcePath = Path.Combine(FileSystem.CacheDirectory, $"vq_{id}.mp4");
+        var targetPath = Path.Combine(FileSystem.CacheDirectory, $"vq_{id}_out.mp4");
+        try
+        {
+            await File.WriteAllBytesAsync(sourcePath, data);
+            var ok = await Task.Run(() => TranscodeVideoFile(sourcePath, targetPath, maxHeight));
+            if (!ok)
+            {
+                return (data, contentType);
+            }
+
+            var info = new FileInfo(targetPath);
+            if (!info.Exists || info.Length <= 0 || info.Length >= data.Length)
+            {
+                return (data, contentType);
+            }
+
+            var result = await File.ReadAllBytesAsync(targetPath);
+            return result.Length > 0 && result.Length < data.Length
+                ? (result, "video/mp4")
+                : (data, contentType);
+        }
+        catch
+        {
+            return (data, contentType);
+        }
+        finally
+        {
+            TryDelete(sourcePath);
+            TryDelete(targetPath);
+        }
+    }
+
+    private static bool TranscodeVideoFile(string sourcePath, string destinationPath, int maxHeight)
+    {
+#if ANDROID
+        return TryTranscodeVideoAndroid(sourcePath, destinationPath, maxHeight);
+#elif WINDOWS
+        return TryTranscodeVideoWindowsAsync(sourcePath, destinationPath, maxHeight)
+            .GetAwaiter().GetResult();
+#else
+        _ = sourcePath;
+        _ = destinationPath;
+        _ = maxHeight;
+        return false;
+#endif
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // Временный файл удалит система.
+        }
+    }
+
+#if WINDOWS
+    private static async Task<bool> TryTranscodeVideoWindowsAsync(
+        string sourcePath, string destinationPath, int maxHeight)
+    {
+        try
+        {
+            var source = await Windows.Storage.StorageFile.GetFileFromPathAsync(sourcePath);
+            await File.WriteAllBytesAsync(destinationPath, Array.Empty<byte>());
+            var target = await Windows.Storage.StorageFile.GetFileFromPathAsync(destinationPath);
+            var clip = await Windows.Media.Editing.MediaClip.CreateFromFileAsync(source);
+            var composition = new Windows.Media.Editing.MediaComposition();
+            composition.Clips.Add(clip);
+            var quality = maxHeight <= 480
+                ? Windows.Media.MediaProperties.VideoEncodingQuality.Vga
+                : Windows.Media.MediaProperties.VideoEncodingQuality.HD720p;
+            var profile = Windows.Media.MediaProperties.MediaEncodingProfile.CreateMp4(quality);
+            await composition.RenderToFileAsync(
+                target,
+                Windows.Media.Editing.MediaTrimmingPreference.Fast,
+                profile).AsTask();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+#endif
+
+#if ANDROID
+    private static bool TryTranscodeVideoAndroid(
+        string sourcePath, string destinationPath, int maxHeight)
+    {
+        // На Android WebView/MediaCodec-перекодирование недоступно без нативных зависимостей:
+        // возвращаем false — отправитель использует оригинал файла.
+        _ = sourcePath;
+        _ = destinationPath;
+        _ = maxHeight;
+        return false;
+    }
+#endif
 }
