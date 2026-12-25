@@ -12,6 +12,7 @@ namespace SecureChat.App.Pages;
 public partial class ChatsPage : ContentPage
 {
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
+    private readonly MediaUploadQueueService _uploadQueue = AppServices.Get<MediaUploadQueueService>();
     private readonly AccountService _account = AppServices.Get<AccountService>();
     private readonly AppSession _session = AppServices.Get<AppSession>();
     private readonly UpdateService _updates = AppServices.Get<UpdateService>();
@@ -48,6 +49,7 @@ public partial class ChatsPage : ContentPage
         };
         ToolbarItems.Add(_transfersToolbarItem);
         _chatManager.TransfersChanged += OnTransfersChanged;
+        _uploadQueue.Changed += OnTransfersChanged;
         OnTransfersChanged();
     }
 
@@ -274,7 +276,7 @@ public partial class ChatsPage : ContentPage
     private void OnTransfersChanged() =>
         MainThread.BeginInvokeOnMainThread(() =>
         {
-            var count = _chatManager.ActiveTransfers.Count;
+            var count = _chatManager.ActiveTransfers.Count + _uploadQueue.Items.Count;
             _transfersToolbarItem.Text = count > 0 ? $"⇩{count}" : "⇩";
         });
 

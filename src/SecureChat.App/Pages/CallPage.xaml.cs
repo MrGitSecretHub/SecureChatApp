@@ -27,6 +27,75 @@ public partial class CallPage : ContentPage
     /// <summary>Завершает текущий вызов при переключении на ожидающий (EndCall + закрытие страницы).</summary>
     internal Task CloseForSwitchAsync() => CloseFromUserAsync();
 
+    internal bool IsClosedForResume => _closed || _ended;
+
+    /// <summary>Переводит установленный звонок на удержание перед ответом на второй вызов.</summary>
+    internal async Task<bool> PrepareForWaitingAsync()
+    {
+        if (_closed || _ended)
+        {
+            return false;
+        }
+        if (!_accepted && !_started)
+        {
+            // Ещё не принятый/не соединённый вызов удерживать бессмысленно —
+            // для такого случая используется прежнее завершение.
+            return false;
+        }
+
+        _timeoutTimer?.Stop();
+        StopAcceptRetry();
+        _callHold = true;
+        UpdateNativeCallUi();
+        try
+        {
+            await SendWebCommandAsync(new { type = "setHold", on = true });
+        }
+        catch
+        {
+            // WebView мог ещё не инициализироваться — удержание всё равно
+            // отмечается в сигналинге и нативном UI.
+        }
+        try
+        {
+            await _callService.SendHoldSignalAsync(true);
+        }
+        catch
+        {
+            // ignore
+        }
+        return true;
+    }
+
+    /// <summary>Снимает удержание после завершения второго звонка.</summary>
+    internal async Task ResumeFromHoldingAsync()
+    {
+        if (_closed || _ended)
+        {
+            return;
+        }
+
+        _callHold = false;
+        UpdateNativeCallUi();
+        try
+        {
+            await SendWebCommandAsync(new { type = "setHold", on = false });
+        }
+        catch
+        {
+            // ignore
+        }
+        try
+        {
+            await _callService.SendHoldSignalAsync(false);
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+
     public Task DeclineFromNotificationAsync()
     {
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -205,7 +274,23 @@ public partial class CallPage : ContentPage
         {
             _ = _session.IsGroup ? SendGroupInvitesAsync() : SendInviteAsync();
         }
+
+        if (_isIncoming && _session.AutoAccept)
+        {
+            _ = AutoAcceptAsync();
+        }
     }
+
+    private async Task AutoAcceptAsync()
+    {
+        await Task.Delay(150);
+        if (_closed || _ended || !_isIncoming || _session.CallId.Length == 0)
+        {
+            return;
+        }
+        MainThread.BeginInvokeOnMainThread(() => OnAnswerClicked(this, EventArgs.Empty));
+    }
+
 
     private void OnPageUnloaded(object? sender, EventArgs e)
     {
@@ -749,6 +834,7 @@ public partial class CallPage : ContentPage
                 {
                     type = "hold",
                     on = signal.HoldOn,
+                    fromUserId = signal.FromUserId,
                     fromUsername = signal.FromUsername
                 });
                 break;
@@ -925,6 +1011,7 @@ public partial class CallPage : ContentPage
                 {
                     type = "hold",
                     on = signal.HoldOn,
+                    fromUserId = signal.FromUserId,
                     fromUsername = signal.FromUsername
                 });
                 break;

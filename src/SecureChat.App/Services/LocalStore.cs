@@ -1519,6 +1519,46 @@ public sealed class LocalStore
         }
     }
 
+    public async Task<IReadOnlyList<PendingUploadMessage>> GetPendingUploadMessagesAsync()
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            EnsureInitialized();
+            var result = new List<PendingUploadMessage>();
+            foreach (var conversation in _state!.Conversations)
+            {
+                foreach (var message in conversation.Messages)
+                {
+                    if (!message.IsMine || string.IsNullOrWhiteSpace(message.MediaId))
+                    {
+                        continue;
+                    }
+                    if (!string.Equals(message.DeliveryStatus, QueuedStatus, StringComparison.Ordinal) &&
+                        !string.Equals(message.Status, QueuedStatus, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (!Guid.TryParse(message.Id, out _))
+                    {
+                        continue;
+                    }
+                    var path = PendingUploadPath(message.Id);
+                    if (!File.Exists(path))
+                    {
+                        continue;
+                    }
+                    result.Add(new PendingUploadMessage(conversation.Username, CloneMessage(message)));
+                }
+            }
+            return result;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     /// <summary>
     /// Ищет подстроку во всех сообщениях (включая архив). Черновики
     /// и служебные записи без текста пропускаются.
