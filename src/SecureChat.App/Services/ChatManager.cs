@@ -210,6 +210,16 @@ public sealed class ChatManager
 
         IsOffline = _session.RestoredOffline;
         _started = true;
+#if ANDROID
+        try
+        {
+            HomeWidgetUpdater.Attach(this);
+        }
+        catch
+        {
+            // Виджет не критичен для запуска чата.
+        }
+#endif
         try
         {
             AppServices.Get<DeviceSyncService>().Start();
@@ -2933,6 +2943,16 @@ public sealed class ChatManager
     {
         _activeChat = null;
         _started = false;
+#if ANDROID
+        try
+        {
+            HomeWidgetUpdater.Clear();
+        }
+        catch
+        {
+            // ignore
+        }
+#endif
         try
         {
             await _localStore.FlushAsync();

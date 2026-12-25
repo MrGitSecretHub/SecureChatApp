@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="scwidget_title">SecureChat</string>
+    <string name="scwidget_description">Последние чаты и непрочитанные сообщения</string>
+    <string name="scwidget_empty">Нет новых сообщений</string>
+    <string name="scwidget_hint">Откройте SecureChat</string>
+</resources>

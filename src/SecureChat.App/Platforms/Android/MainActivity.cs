@@ -296,6 +296,7 @@ public class MainActivity : MauiAppCompatActivity
     {
         base.OnResume();
         AppLifecycle.IsForeground = true;
+        try { HomeWidgetUpdater.RequestRefresh(100); } catch { }
     }
 
     protected override void OnPause()
