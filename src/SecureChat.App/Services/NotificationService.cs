@@ -11,13 +11,87 @@ public enum NotificationKind
 
 /// <summary>
 /// Системные уведомления о новых сообщениях. На Windows используются
-/// AppNotification (Windows App SDK), на остальных платформах — заглушка.
+/// AppNotification (Windows App SDK), на Android — NotificationCompat,
+/// на остальных платформах — заглушка.
 /// </summary>
 public sealed partial class NotificationService
 {
+    /// <summary>Ключ настройки приватного режима уведомлений.</summary>
+    public const string PrivateModePreferenceKey = "notif.privateMode";
+
     private string? _pendingUsername;
 
+    /// <summary>Изменение приватного режима (для мгновенного обновления UI).</summary>
+    public event Action<bool>? PrivateModeChanged;
+
     public event Action<string>? Activated;
+
+    /// <summary>
+    /// Приватный режим: в системных уведомлениях не показываются имя отправителя
+    /// и текст сообщения, а также не передаются они в extras/RemoteInput.
+    /// Статическое свойство доступно и в холодном процессе (Android FGS).
+    /// </summary>
+    public static bool IsPrivateNotificationMode
+    {
+        get
+        {
+            try
+            {
+                return Preferences.Get(PrivateModePreferenceKey, false);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        set
+        {
+            try
+            {
+                Preferences.Set(PrivateModePreferenceKey, value);
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+    }
+
+    /// <summary>Экземплярный доступ к настройке для привязки из SettingsPage.</summary>
+    public bool PrivateNotificationMode
+    {
+        get => IsPrivateNotificationMode;
+        set => SetPrivateNotificationMode(value);
+    }
+
+    public void SetPrivateNotificationMode(bool enabled)
+    {
+        if (IsPrivateNotificationMode == enabled)
+        {
+            return;
+        }
+
+        IsPrivateNotificationMode = enabled;
+        try
+        {
+            PrivateModeChanged?.Invoke(enabled);
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    /// <summary>Общий текст-заглушка для приватного режима (RU/EN через локализацию).</summary>
+    internal static string PrivateNotificationText =>
+        NotificationText.Get("notif_private_message", "Новое сообщение");
+
+    /// <summary>
+    /// Скрывать ли детали сообщения. Звонки не затрагиваются: пользователю
+    /// нужен идентификатор звонящего, чтобы решить, отвечать ли.
+    /// </summary>
+    internal static bool ShouldHideNotificationDetails(NotificationKind kind) =>
+        kind != NotificationKind.Call && IsPrivateNotificationMode;
 
     public partial void Initialize();
 

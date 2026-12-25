@@ -6,6 +6,17 @@ public sealed class NotificationRulesService
     private const string KeywordsPrefix = "notif.keywords.";
     private const string PriorityPrefix = "notif.priority.";
 
+    /// <summary>Приватный режим уведомлений (скрывать отправителя и текст).</summary>
+    public bool IsPrivateMode
+    {
+        get => NotificationService.IsPrivateNotificationMode;
+        set => NotificationService.IsPrivateNotificationMode = value;
+    }
+
+    /// <summary>Включает/выключает приватный режим уведомлений.</summary>
+    public void SetPrivateMode(bool enabled) =>
+        NotificationService.IsPrivateNotificationMode = enabled;
+
     public string GetKeywords(string username) =>
         Preferences.Get(KeywordsPrefix + username.ToLowerInvariant(), string.Empty);
 

@@ -57,6 +57,7 @@ public static class AppLockService
     {
         _isLocked = true;
         _unlockedWithPasscode = false;
+        ScreenshotProtection.Refresh();
     }
 
     public static void MarkUnlocked()
@@ -64,6 +65,7 @@ public static class AppLockService
         _isLocked = false;
         _backgroundAtUnixMs = 0;
         _unlockedWithPasscode = true;
+        ScreenshotProtection.Refresh();
     }
 
     /// <summary>

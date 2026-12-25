@@ -3,14 +3,21 @@ using System.Runtime.InteropServices;
 namespace SecureChat.App.Services;
 
 /// <summary>
-/// Защита окна от скриншотов и записи экрана для просмотрщиков одноразовых
-/// вложений. Android: FLAG_SECURE; Windows: SetWindowDisplayAffinity.
+/// Защита окна от скриншотов и записи экрана: глобальная настройка,
+/// экран блокировки и просмотрщики одноразовых вложений.
+/// Android: FLAG_SECURE; Windows: SetWindowDisplayAffinity.
 /// Внешние приложения (открытие файла системным приложением) защитить нельзя,
 /// но временная копия удаляется после открытия.
 /// </summary>
 public static class ScreenshotProtection
 {
+    /// <summary>Локальная настройка «Защита от снимков экрана» (по умолчанию выключена).</summary>
+    public const string GlobalProtectionKey = "security.screenCaptureProtection";
+
     private static int _activeCount;
+
+    /// <summary>Изменяется при переключении настройки или состояния просмотрщиков.</summary>
+    public static event Action? StateChanged;
 
 #if WINDOWS
     private const uint WdaNone = 0;
@@ -22,12 +29,31 @@ public static class ScreenshotProtection
     private static extern bool SetWindowDisplayAffinity(IntPtr hwnd, uint affinity);
 #endif
 
+    public static bool IsGlobalProtectionEnabled => Preferences.Get(GlobalProtectionKey, false);
+
+    /// <summary>Защита должна быть включена хотя бы по одному из оснований.</summary>
+    public static bool ShouldProtectWindow =>
+        IsGlobalProtectionEnabled ||
+        Volatile.Read(ref _activeCount) > 0 ||
+        AppLockService.IsLocked;
+
+    public static void SetGlobalProtectionEnabled(bool enabled)
+    {
+        Preferences.Set(GlobalProtectionKey, enabled);
+        Refresh();
+    }
+
+    /// <summary>Повторно применяет актуальное состояние к окну.</summary>
+    public static void Refresh()
+    {
+        Apply(ShouldProtectWindow);
+        StateChanged?.Invoke();
+    }
+
     public static void Enable()
     {
-        if (Interlocked.Increment(ref _activeCount) == 1)
-        {
-            Apply(enabled: true);
-        }
+        Interlocked.Increment(ref _activeCount);
+        Refresh();
     }
 
     public static void Disable()
@@ -35,8 +61,9 @@ public static class ScreenshotProtection
         if (Interlocked.Decrement(ref _activeCount) <= 0)
         {
             Interlocked.Exchange(ref _activeCount, 0);
-            Apply(enabled: false);
         }
+
+        Refresh();
     }
 
     private static void Apply(bool enabled)
@@ -52,7 +79,9 @@ public static class ScreenshotProtection
 
             if (enabled)
             {
-                window.AddFlags(Android.Views.WindowManagerFlags.Secure);
+                window.SetFlags(
+                    Android.Views.WindowManagerFlags.Secure,
+                    Android.Views.WindowManagerFlags.Secure);
             }
             else
             {
