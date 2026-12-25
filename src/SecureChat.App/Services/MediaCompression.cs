@@ -383,7 +383,9 @@ public static class MediaCompression
             composition.Clips.Add(clip);
             var quality = maxHeight <= 480
                 ? Windows.Media.MediaProperties.VideoEncodingQuality.Vga
-                : Windows.Media.MediaProperties.VideoEncodingQuality.HD720p;
+                : maxHeight <= 720
+                    ? Windows.Media.MediaProperties.VideoEncodingQuality.HD720p
+                    : Windows.Media.MediaProperties.VideoEncodingQuality.HD1080p;
             var profile = Windows.Media.MediaProperties.MediaEncodingProfile.CreateMp4(quality);
             await composition.RenderToFileAsync(
                 target,

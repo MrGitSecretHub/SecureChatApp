@@ -1,4 +1,5 @@
 using System.Text;
+using System.Linq;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
@@ -7,6 +8,7 @@ using Android.Provider;
 using Android.Views;
 using Microsoft.Maui;
 using SecureChat.App.Services;
+using SecureChat.Core.Contracts;
 
 namespace SecureChat.App;
 
@@ -110,6 +112,9 @@ public class MainActivity : MauiAppCompatActivity
         var files = new List<SharedIncomingFile>();
         try
         {
+            var text = NormalizeSharedText(intent.GetStringExtra(Intent.ExtraText));
+            var uris = new List<Android.Net.Uri>();
+
             if (string.Equals(intent.Action, Intent.ActionSendMultiple, StringComparison.Ordinal))
             {
                 var clip = intent.ClipData;
@@ -117,31 +122,60 @@ public class MainActivity : MauiAppCompatActivity
                 {
                     for (var i = 0; i < clip.ItemCount; i++)
                     {
-                        var uri = clip.GetItemAt(i)?.Uri;
-                        if (uri is not null)
+                        var item = clip.GetItemAt(i);
+                        if (item?.Uri is not null)
                         {
-                            await AddSharedUriAsync(files, uri, intent.Type);
+                            uris.Add(item.Uri);
+                        }
+                        else if (string.IsNullOrWhiteSpace(text) && !string.IsNullOrWhiteSpace(item?.Text))
+                        {
+                            text = NormalizeSharedText(item.Text);
                         }
                     }
+                }
+
+                var stream = intent.GetParcelableExtra(Intent.ExtraStream) as Android.Net.Uri;
+                if (uris.Count == 0 && stream is not null)
+                {
+                    uris.Add(stream);
                 }
             }
             else
             {
                 var uri = intent.GetParcelableExtra(Intent.ExtraStream) as Android.Net.Uri;
+                if (uri is null && intent.ClipData is { ItemCount: > 0 })
+                {
+                    uri = intent.ClipData.GetItemAt(0)?.Uri;
+                }
                 if (uri is not null)
                 {
-                    await AddSharedUriAsync(files, uri, intent.Type);
+                    uris.Add(uri);
                 }
-                else
+            }
+
+            var captionAssigned = false;
+            foreach (var uri in uris.Distinct())
+            {
+                var before = files.Count;
+                await AddSharedUriAsync(files, uri, intent.Type);
+                if (files.Count > before && !captionAssigned)
                 {
-                    var text = intent.GetStringExtra(Intent.ExtraText);
-                    if (!string.IsNullOrWhiteSpace(text) && !App.HandleIncomingLink(text))
+                    captionAssigned = true;
+                    if (!string.IsNullOrWhiteSpace(text))
                     {
-                        files.Add(new SharedIncomingFile(
-                            "shared-text.txt",
-                            "text/plain",
-                            Encoding.UTF8.GetBytes(text)));
+                        files[^1] = files[^1] with { Caption = text };
                     }
+                }
+            }
+
+            if (files.Count == 0 && !string.IsNullOrWhiteSpace(text))
+            {
+                if (!App.HandleIncomingLink(text))
+                {
+                    files.Add(new SharedIncomingFile("shared-text.txt", "text/plain", Array.Empty<byte>())
+                    {
+                        SharedText = text
+                    });
                 }
             }
 
@@ -156,6 +190,15 @@ public class MainActivity : MauiAppCompatActivity
         }
     }
 
+    private static string? NormalizeSharedText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        return text.Trim();
+    }
+
     private static async Task AddSharedUriAsync(
         List<SharedIncomingFile> files,
         Android.Net.Uri uri,
@@ -167,6 +210,19 @@ public class MainActivity : MauiAppCompatActivity
             return;
         }
 
+        try
+        {
+            using var descriptor = resolver.OpenAssetFileDescriptor(uri, "r");
+            if (descriptor is { Length: > MediaLimits.MaxBytes })
+            {
+                return;
+            }
+        }
+        catch
+        {
+            // Некоторые провайдеры не отдают длину — проверим при чтении.
+        }
+
         using var input = resolver.OpenInputStream(uri);
         if (input is null)
         {
@@ -174,8 +230,28 @@ public class MainActivity : MauiAppCompatActivity
         }
 
         using var buffer = new MemoryStream();
-        await input.CopyToAsync(buffer);
-        var contentType = resolver.GetType(uri) ?? fallbackType ?? "application/octet-stream";
+        var chunk = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = await input.ReadAsync(chunk, 0, chunk.Length)) > 0)
+        {
+            total += read;
+            if (total > MediaLimits.MaxBytes)
+            {
+                return;
+            }
+            await buffer.WriteAsync(chunk, 0, read);
+        }
+        if (buffer.Length == 0)
+        {
+            return;
+        }
+
+        var contentType = resolver.GetType(uri);
+        if (string.IsNullOrWhiteSpace(contentType) || contentType == "*/*")
+        {
+            contentType = string.IsNullOrWhiteSpace(fallbackType) ? "application/octet-stream" : fallbackType!;
+        }
         var fileName = ResolveDisplayName(resolver, uri)
             ?? $"shared-{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}{ExtensionFor(contentType)}";
         files.Add(new SharedIncomingFile(fileName, contentType, buffer.ToArray()));
