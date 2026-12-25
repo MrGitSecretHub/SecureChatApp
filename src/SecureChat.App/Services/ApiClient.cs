@@ -259,6 +259,26 @@ public sealed class ApiException : Exception
     }
 
     /// <summary>Токен подключения к SFU (LiveKit) для группового звонка.</summary>
+    public async Task<SfuMetricsDto?> GetSfuMetricsAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get,
+            BuildUri(serverUrl, "api/calls/sfu-metrics"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+
+        using var response = await _http.SendAsync(request, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.ServiceUnavailable)
+        {
+            return null;
+        }
+
+        return await ReadAsync<SfuMetricsDto>(response, cancellationToken);
+    }
+
     public async Task<SfuTokenDto?> GetSfuTokenAsync(
         string serverUrl,
         string token,

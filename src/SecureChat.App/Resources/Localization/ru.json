@@ -1758,5 +1758,13 @@
   "share_cancelled_title": "Отправка отменена",
   "share_cancelled_body": "Отправка была отменена.",
   "share_item_text": "Текст",
-  "share_file_skipped": "Файл пропущен: превышен допустимый размер."
+  "share_file_skipped": "Файл пропущен: превышен допустимый размер.",
+  "upload_item_resumed": "Из очереди",
+  "upload_queue_foreground_channel": "Загрузка файлов",
+  "media_downloads_title": "Скачивание файлов",
+  "settings_sfu_check": "Проверить SFU",
+  "settings_sfu_checking": "Проверка SFU…",
+  "settings_sfu_not_configured": "SFU не настроен на сервере.",
+  "settings_sfu_unreachable_fmt": "SFU недоступен: {0}",
+  "settings_sfu_status_fmt": "SFU: доступен · комнат: {0}, участников: {1}, записей: {2} · {3} мс"
 }

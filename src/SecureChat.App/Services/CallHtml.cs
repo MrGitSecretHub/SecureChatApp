@@ -240,6 +240,9 @@ body.native-ui { background: #000 !important; }
   let speechBuf = null;
   let holding = false;
   let remoteHolding = false;
+  let iceRestartTimer = null;
+  let iceRestartAttempts = 0;
+  let iceRestarting = false;
   let remoteScreenActive = false;
   let savedTrackStates = null;
   let waitingHint = '';
@@ -436,7 +439,7 @@ body.native-ui { background: #000 !important; }
     if (audio) audio.muted = mutedByHold;
   }
 
-  function applyHold(on) {
+  function applyHold(on, silent) {
     if (holding === on) return;
     holding = on;
     if (on) {
@@ -476,7 +479,7 @@ body.native-ui { background: #000 !important; }
     }
     applyRemoteMute();
     updateControls();
-    sendToApp({ type: 'holdChanged', on: holding });
+    if (!silent) sendToApp({ type: 'holdChanged', on: holding });
   }
 
   function applyRemoteScreen(on, hasCamera) {
@@ -659,6 +662,40 @@ body.native-ui { background: #000 !important; }
     applyRemoteMute();
   }
 
+  async function tryIceRestart() {
+    if (!pc || !config || !config.isCaller || iceRestarting) return;
+    if (iceRestartAttempts >= 4) {
+      sendToApp({ type: 'state', state: 'failed' });
+      return;
+    }
+    if (pc.connectionState === 'connected') return;
+    iceRestarting = true;
+    iceRestartAttempts++;
+    try {
+      if (pc.restartIce) pc.restartIce();
+      const offer = await pc.createOffer({ iceRestart: true, offerToReceiveAudio: true, offerToReceiveVideo: !!videoCall });
+      await pc.setLocalDescription(offer);
+      sendToApp({
+        type: 'localDescription',
+        description: { type: pc.localDescription.type, sdp: pc.localDescription.sdp }
+      });
+    } catch (e) {
+    } finally {
+      iceRestarting = false;
+    }
+  }
+
+  window.addEventListener('online', () => {
+    if (config && config.isCaller) {
+      iceRestartAttempts = 0;
+      tryIceRestart();
+    }
+  });
+  window.addEventListener('offline', () => {
+    setStatus(labels.reconnecting || 'Переподключение…');
+    sendToApp({ type: 'state', state: 'disconnected' });
+  });
+
   async function start() {
     try {
       $('name').textContent = config.peerName || '';
@@ -701,16 +738,25 @@ body.native-ui { background: #000 !important; }
       pc.onconnectionstatechange = () => {
         const state = pc ? pc.connectionState : 'closed';
         if (state === 'connected') {
-          setStatus(labels.connected || 'Connected');
+          iceRestartAttempts = 0;
+          if (iceRestartTimer) { clearTimeout(iceRestartTimer); iceRestartTimer = null; }
+          setStatus(labels.connected || 'Соединено');
           startTimer();
           sendToApp({ type: 'state', state: state });
         } else if (state === 'failed') {
-          setStatus(labels.failed || 'Connection failed');
-          stopTimer();
-          sendToApp({ type: 'state', state: state });
+          setStatus(labels.reconnecting || 'Переподключение…');
+          sendToApp({ type: 'state', state: 'disconnected' });
+          if (config && config.isCaller) {
+            if (iceRestartTimer) clearTimeout(iceRestartTimer);
+            iceRestartTimer = setTimeout(() => { iceRestartTimer = null; tryIceRestart(); }, 600);
+          }
         } else if (state === 'disconnected') {
-          setStatus(labels.reconnecting || 'Reconnecting...');
+          setStatus(labels.reconnecting || 'Переподключение…');
           sendToApp({ type: 'state', state: state });
+          if (config && config.isCaller) {
+            if (iceRestartTimer) clearTimeout(iceRestartTimer);
+            iceRestartTimer = setTimeout(() => { iceRestartTimer = null; tryIceRestart(); }, 1500);
+          }
         } else if (state === 'closed') {
           stopTimer();
           sendToApp({ type: 'state', state: state });
@@ -821,6 +867,11 @@ body.native-ui { background: #000 !important; }
 
     if (msg.type === 'screenShareStopped') {
       await stopScreenShare(false);
+      return;
+    }
+
+    if (msg.type === 'setHold') {
+      applyHold(!!msg.on, true);
       return;
     }
 
@@ -1562,7 +1613,7 @@ body.native-ui { background: #000 !important; }
   const SPEAK_HOLD_MS = 500;
   let holding = false;
   let savedTrackStates = null;
-  const heldPeers = new Set();
+  const heldPeers = new Map();
   let waitingHint = '';
   let sfuMode = false;
   let sfuRoom = null;
@@ -1614,7 +1665,7 @@ body.native-ui { background: #000 !important; }
       remoteHold: heldPeers.size > 0,
       recording: groupRecording,
       peerRecording: peerRecording,
-      connectionState: sfuMode ? (sfuRoom && sfuRoom.state === 'connected' ? 'connected' : 'connecting') : (peerMap.size ? (Array.from(peerMap.values()).some(p => p.pc && p.pc.connectionState === 'connected') ? 'connected' : 'connecting') : 'connecting'),
+      connectionState: sfuMode ? (sfuRoom && sfuRoom.state === 'connected' ? 'connected' : (sfuRoom && sfuRoom.state === 'reconnecting' ? 'disconnected' : 'connecting')) : (peerMap.size ? (Array.from(peerMap.values()).some(p => p.pc && p.pc.connectionState === 'connected') ? 'connected' : 'connecting') : 'connecting'),
       participantCount: peerMap.size + 1
     };
     const signature = JSON.stringify(state);
@@ -1654,6 +1705,71 @@ body.native-ui { background: #000 !important; }
     if (heldPeers.size > 0) $('remoteHoldBanner').textContent = labels.peerOnHold || 'Собеседник на удержании';
     if (waitingHint) $('waitingBanner').textContent = waitingHint;
     updateControls();
+  }
+
+  function applyGroupRemoteMute() {
+    const silent = holding || heldPeers.size > 0;
+    for (const peer of peerMap.values()) {
+      try { if (peer.audio) peer.audio.muted = silent; } catch (e) { }
+      if (!silent && peer.audio) {
+        try { const p = peer.audio.play(); if (p && p.catch) p.catch(() => { }); } catch (e) { }
+      }
+    }
+  }
+
+  function applyHold(on, silent) {
+    if (holding === on) return;
+    holding = !!on;
+    if (holding) {
+      savedTrackStates = [];
+      for (const stream of [localStream, screenStream].filter(Boolean)) {
+        for (const track of stream.getTracks()) {
+          savedTrackStates.push({ track: track, enabled: track.enabled });
+          try { track.enabled = false; } catch (e) { }
+        }
+      }
+      stopSpeakingLoop();
+      if (nativeUi && screenActive) {
+        sendToApp({ type: 'screenShare', action: 'stop' });
+      }
+      screenActive = false;
+      nativeScreenPending = false;
+      if (sfuScreenPublication && sfuRoom) {
+        try { sfuRoom.localParticipant.unpublishTrack(sfuScreenPublication.track, true); } catch (e) { }
+        sfuScreenPublication = null;
+      }
+      $('holdBanner').textContent = labels.onHold || 'На удержании';
+      $('holdBanner').style.display = 'flex';
+    } else {
+      if (savedTrackStates) {
+        for (const item of savedTrackStates) {
+          try { item.track.enabled = item.enabled; } catch (e) { }
+        }
+        savedTrackStates = null;
+      }
+      startSpeakingLoop();
+      $('holdBanner').style.display = 'none';
+    }
+    applyGroupRemoteMute();
+    updateControls();
+    if (!silent) sendToApp({ type: 'holdChanged', on: holding });
+  }
+
+  function applyRemoteHold(on, fromId, fromName) {
+    const key = fromId || fromName || 'peer';
+    if (on) heldPeers.set(key, fromName || '');
+    else heldPeers.delete(key);
+    const banner = $('remoteHoldBanner');
+    if (heldPeers.size > 0) {
+      const names = Array.from(heldPeers.values()).filter(Boolean).join(', ');
+      banner.textContent = (labels.peerOnHold || 'Собеседник на удержании') + (names ? ' · ' + names : '');
+      banner.style.display = 'flex';
+    } else {
+      banner.style.display = 'none';
+    }
+    applyGroupRemoteMute();
+    updateControls();
+    sendUiState(true);
   }
 
   function updateControls() {
@@ -2235,8 +2351,11 @@ body.native-ui { background: #000 !important; }
     pc.onconnectionstatechange = () => {
       peer.connected = pc.connectionState === 'connected';
       updateConnectionStatus();
-      if (pc.connectionState === 'failed') {
-        try { makeOffer(peer); } catch (e) { }
+      if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
+        try {
+          if (pc.restartIce) pc.restartIce();
+          makeOffer(peer);
+        } catch (e) { }
       }
     };
 
@@ -2763,6 +2882,16 @@ body.native-ui { background: #000 !important; }
       return;
     }
 
+    if (msg.type === 'setHold') {
+      applyHold(!!msg.on, true);
+      return;
+    }
+
+    if (msg.type === 'hold') {
+      applyRemoteHold(!!msg.on, msg.fromUserId, msg.fromUsername || '');
+      return;
+    }
+
     if (msg.type === 'groupRoster') {
       if (sfuMode) return;
       const members = msg.members || [];
@@ -2856,6 +2985,26 @@ body.native-ui { background: #000 !important; }
       applyLabels();
     }
   }
+
+  window.addEventListener('online', () => {
+    if (sfuMode) {
+      setStatus(labels.reconnecting || 'Переподключение…');
+      sendUiState(true);
+      return;
+    }
+    for (const peer of peerMap.values()) {
+      if (peer.pc && peer.pc.connectionState !== 'connected') {
+        try {
+          if (peer.pc.restartIce) peer.pc.restartIce();
+          makeOffer(peer);
+        } catch (e) { }
+      }
+    }
+  });
+  window.addEventListener('offline', () => {
+    setStatus(labels.reconnecting || 'Переподключение…');
+    sendUiState(true);
+  });
 
   $('muteBtn').addEventListener('click', () => {
     if (!localStream) return;

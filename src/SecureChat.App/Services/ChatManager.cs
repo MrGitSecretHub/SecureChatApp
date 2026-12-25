@@ -218,6 +218,14 @@ public sealed class ChatManager
         {
             // Синхронизация устройств не должна мешать запуску чата.
         }
+        try
+        {
+            AppServices.Get<MediaUploadQueueService>().Start();
+        }
+        catch
+        {
+            // Очередь загрузок запустится при первом использовании.
+        }
         EnsureReconnectLoop();
         EnsureForegroundReconnect();
     }
@@ -2940,6 +2948,14 @@ public sealed class ChatManager
         catch
         {
             // Сервис синхронизации мог не успеть зарегистрироваться.
+        }
+        try
+        {
+            AppServices.Get<MediaUploadQueueService>().Stop();
+        }
+        catch
+        {
+            // ignore
         }
         try
         {

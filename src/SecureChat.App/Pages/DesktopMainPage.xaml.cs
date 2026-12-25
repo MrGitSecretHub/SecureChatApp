@@ -22,6 +22,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private readonly AppSession _session = AppServices.Get<AppSession>();
     private readonly AccountService _account = AppServices.Get<AccountService>();
     private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
+    private readonly MediaUploadQueueService _uploadQueue = AppServices.Get<MediaUploadQueueService>();
     private readonly NotificationService _notifications = AppServices.Get<NotificationService>();
     private readonly UpdateService _updates = AppServices.Get<UpdateService>();
     private readonly ObservableCollection<ConversationVm> _conversations = new();
@@ -212,6 +213,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         {
             _transfersSubscribed = true;
             _chatManager.TransfersChanged += OnTransfersChanged;
+            _uploadQueue.Changed += OnTransfersChanged;
             OnTransfersChanged();
         }
         await ProcessPendingLinkAsync();
@@ -331,6 +333,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
         {
             _transfersSubscribed = false;
             _chatManager.TransfersChanged -= OnTransfersChanged;
+            _uploadQueue.Changed -= OnTransfersChanged;
         }
 
         if (_versionSubscribed)
@@ -853,7 +856,7 @@ public partial class DesktopMainPage : ContentPage, IDisposable
     private void OnTransfersChanged() =>
         MainThread.BeginInvokeOnMainThread(() =>
         {
-            var count = _chatManager.ActiveTransfers.Count;
+            var count = _chatManager.ActiveTransfers.Count + _uploadQueue.Items.Count;
             TransfersButton.Text = count > 0 ? $"⇩{count}" : "⇩";
         });
 

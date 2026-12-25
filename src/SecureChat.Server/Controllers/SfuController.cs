@@ -12,10 +12,26 @@ namespace SecureChat.Server.Controllers;
 public sealed class SfuController : ControllerBase
 {
     private readonly SfuTokenService _sfu;
+    private readonly SfuMetricsService _metrics;
 
-    public SfuController(SfuTokenService sfu)
+    public SfuController(SfuTokenService sfu, SfuMetricsService metrics)
     {
         _sfu = sfu;
+        _metrics = metrics;
+    }
+
+
+    [HttpGet("sfu-metrics")]
+    public async Task<IActionResult> Metrics(CancellationToken cancellationToken)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId))
+        {
+            return Unauthorized();
+        }
+
+        Response.Headers.CacheControl = "no-store";
+        return Ok(await _metrics.GetMetricsAsync(cancellationToken));
     }
 
     [HttpPost("sfu-token")]

@@ -57,6 +57,7 @@ builder.Services.AddSingleton<TcpSessionRegistry>();
 builder.Services.AddSingleton<PushNotificationService>();
 builder.Services.AddSingleton<TurnCredentialService>();
 builder.Services.AddSingleton<SfuTokenService>();
+builder.Services.AddSingleton<SfuMetricsService>();
 builder.Services.AddSingleton(sp => new LoginGuard(
     Path.Combine(ServerDataPaths.ResolveDataDirectory(builder.Environment), "login-guard.json")));
 builder.Services.AddHostedService<TcpChatServer>();

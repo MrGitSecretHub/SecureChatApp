@@ -52,6 +52,98 @@ public partial class SettingsPage : ContentPage
     {
         InitializeComponent();
         AttachPrivacyToggles();
+        AttachSfuStatus();
+    }
+
+    private void AttachSfuStatus()
+    {
+        if (SectionServer.Content is not VerticalStackLayout stack)
+        {
+            return;
+        }
+
+        var button = new Button
+        {
+            Text = Loc.T("settings_sfu_check", "Проверить SFU"),
+            HorizontalOptions = LayoutOptions.Start
+        };
+        try
+        {
+            button.Style = CheckUpdateButton.Style;
+        }
+        catch
+        {
+            // Стиль не критичен.
+        }
+
+        var status = new Label
+        {
+            Text = string.Empty,
+            IsVisible = false,
+            LineBreakMode = LineBreakMode.WordWrap
+        };
+        status.SetDynamicResource(Label.TextColorProperty, "TextMuted");
+
+        button.Clicked += async (_, _) =>
+        {
+            if (!button.IsEnabled)
+            {
+                return;
+            }
+            button.IsEnabled = false;
+            status.IsVisible = true;
+            status.Text = Loc.T("settings_sfu_checking", "Проверка SFU…");
+            try
+            {
+                var token = _session.Token;
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    status.Text = Loc.T("uc_052", "Нет соединения с сервером.");
+                    return;
+                }
+
+                var metrics = await _apiClient.GetSfuMetricsAsync(_session.ServerUrl, token);
+                if (metrics is null)
+                {
+                    status.Text = Loc.T("settings_sfu_not_configured", "SFU не настроен на сервере.");
+                    return;
+                }
+                if (!metrics.Configured)
+                {
+                    status.Text = Loc.T("settings_sfu_not_configured", "SFU не настроен на сервере.");
+                    return;
+                }
+                if (!metrics.Reachable)
+                {
+                    status.Text = string.Format(
+                        Loc.T("settings_sfu_unreachable_fmt", "SFU недоступен: {0}"),
+                        metrics.Error ?? Loc.T("common_error", "Ошибка"));
+                    return;
+                }
+
+                status.Text = string.Format(
+                    Loc.T(
+                        "settings_sfu_status_fmt",
+                        "SFU: доступен · комнат: {0}, участников: {1}, записей: {2} · {3} мс"),
+                    metrics.ActiveRooms,
+                    metrics.ActiveParticipants,
+                    metrics.RecordingRooms,
+                    metrics.LatencyMs);
+            }
+            catch (Exception ex)
+            {
+                status.Text = string.Format(
+                    Loc.T("settings_sfu_unreachable_fmt", "SFU недоступен: {0}"),
+                    ex.Message);
+            }
+            finally
+            {
+                button.IsEnabled = true;
+            }
+        };
+
+        stack.Children.Add(button);
+        stack.Children.Add(status);
     }
 
     private void AttachPrivacyToggles()

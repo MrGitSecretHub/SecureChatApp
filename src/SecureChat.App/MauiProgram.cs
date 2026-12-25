@@ -34,6 +34,7 @@ public static class MauiProgram
         builder.Services.AddSingleton<ImageClipboardService>();
         builder.Services.AddSingleton<VoicePlaybackService>();
         builder.Services.AddSingleton<VoiceMiniPlayer>();
+        builder.Services.AddSingleton<MediaUploadQueueService>();
 #if WINDOWS
         builder.Services.AddSingleton<IVoiceTranscriber, VoiceTranscriberWindows>();
 #elif ANDROID

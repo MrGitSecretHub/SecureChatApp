@@ -23,6 +23,9 @@ public sealed class CallSession
     public string SpaceId { get; init; } = string.Empty;
     public string? TopicId { get; init; }
     public List<CallParticipant> Invitees { get; init; } = new();
+
+    /// <summary>Автоматически принять входящий вызов (переключение с удержанного).</summary>
+    public bool AutoAccept { get; init; }
 }
 
 public sealed class CallSignalMessage
@@ -78,6 +81,10 @@ public sealed class CallService
     private CallPage? _activePage;
     private CallWaitingInfo? _waiting;
     private bool _switchingToWaiting;
+    private readonly object _heldSync = new();
+    private HeldCall? _held;
+
+    private sealed record HeldCall(CallSession Session, CallPage Page);
     private string _pageShownCallId = string.Empty;
     private CancellationTokenSource? _deferredTimeoutCts;
     private readonly ConcurrentDictionary<string, DateTimeOffset> _recentIncomingEnded = new(StringComparer.Ordinal);
@@ -300,6 +307,7 @@ public sealed class CallService
 
     public void EndSession(string callId)
     {
+        var endedActive = false;
         if (_active is not null && string.Equals(_active.CallId, callId, StringComparison.Ordinal))
         {
             if (!_active.IsCaller)
@@ -313,9 +321,10 @@ public sealed class CallService
             _deferredTimeoutCts?.Cancel();
             _deferredTimeoutCts?.Dispose();
             _deferredTimeoutCts = null;
+            endedActive = true;
 
-            // Если активный звонок завершился, пока висел ожидающий, отказываем
-            // ожидающему звонящему — показывать баннер переключения больше некому.
+            // Если до этого был входящий вызов в ожидании, а активный завершился
+            // не из-за переключения на ожидающий, отклоняем ожидающий.
             if (!_switchingToWaiting && _waiting is { } stale)
             {
                 ClearWaitingState(stale.CallId);
@@ -335,6 +344,62 @@ public sealed class CallService
                     stale.IsGroup ? null : stale.FromUserId);
             }
         }
+
+        if (endedActive && !_switchingToWaiting)
+        {
+            ResumeHeldAfterDelay();
+        }
+    }
+
+    /// <summary>Возвращает ранее удержанный звонок после завершения второго звонка.</summary>
+    private void ResumeHeldAfterDelay()
+    {
+        HeldCall? held;
+        lock (_heldSync)
+        {
+            held = _held;
+            _held = null;
+        }
+
+        if (held is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(180);
+            await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                if (_active is not null)
+                {
+                    lock (_heldSync)
+                    {
+                        _held ??= held;
+                    }
+                    return;
+                }
+
+                if (held.Page.IsClosedForResume)
+                {
+                    await _callLogs.EndAsync(held.Session.CallId, "completed");
+                    return;
+                }
+
+                _active = held.Session;
+                _activePage = held.Page;
+                _pageShownCallId = held.Session.CallId;
+                try
+                {
+                    await held.Page.ResumeFromHoldingAsync();
+                }
+                catch
+                {
+                    // Если страница уже не может продолжить звонок, завершаем сессию.
+                    EndSession(held.Session.CallId);
+                }
+            });
+        });
     }
 
     private void RememberRecentIncomingEnded(string callId)
@@ -660,7 +725,8 @@ public sealed class CallService
         CallSignalMessage signal,
         string fromUserId,
         string fromUsername,
-        bool isGroupInvite)
+        bool isGroupInvite,
+        bool autoAccept = false)
     {
         var session = new CallSession
         {
@@ -674,7 +740,8 @@ public sealed class CallService
             IsGroup = isGroupInvite,
             GroupTitle = isGroupInvite ? signal.GroupTitle : string.Empty,
             SpaceId = isGroupInvite ? signal.SpaceId : string.Empty,
-            TopicId = isGroupInvite ? signal.TopicId : null
+            TopicId = isGroupInvite ? signal.TopicId : null,
+            AutoAccept = autoAccept
         };
         _active = session;
         await _callLogs.BeginIncomingAsync(
@@ -771,11 +838,8 @@ public sealed class CallService
     }
 
     /// <summary>
-    /// Переключение на ожидающий вызов ПУТЁМ ЗАВЕРШЕНИЯ текущего активного вызова.
-    /// Ограничение текущего WebView WebRTC-движка: одновременно может существовать
-    /// только один активный вызов, поэтому настоящие параллельные две линии
-    /// не поддерживаются — текущий вызов завершается (end/groupLeave), после чего
-    /// запускается обычный сценарий входящего вызова для ожидающего приглашения.
+    /// Переводит текущий активный звонок на удержание и сохраняет его страницу,
+    /// чтобы после завершения второго звонка вернуться к разговору.
     /// </summary>
     public async Task AcceptWaitingCallAsync()
     {
@@ -790,14 +854,42 @@ public sealed class CallService
             _switchingToWaiting = true;
             if (_active is not null)
             {
+                var current = _active;
                 var currentPage = _activePage;
+                var heldOk = false;
                 if (currentPage is not null)
+                {
+                    try
+                    {
+                        heldOk = await MainThread.InvokeOnMainThreadAsync(
+                            () => currentPage.PrepareForWaitingAsync());
+                    }
+                    catch
+                    {
+                        heldOk = false;
+                    }
+                }
+
+                if (heldOk && currentPage is not null)
+                {
+                    lock (_heldSync)
+                    {
+                        _held = new HeldCall(current, currentPage);
+                    }
+                    _active = null;
+                    _activePage = null;
+                    _pageShownCallId = string.Empty;
+                    _deferredTimeoutCts?.Cancel();
+                    _deferredTimeoutCts?.Dispose();
+                    _deferredTimeoutCts = null;
+                }
+                else if (currentPage is not null)
                 {
                     await MainThread.InvokeOnMainThreadAsync(() => currentPage.CloseForSwitchAsync());
                 }
                 else
                 {
-                    EndSession(_active.CallId);
+                    EndSession(current.CallId);
                 }
             }
         }
@@ -822,7 +914,7 @@ public sealed class CallService
             TopicId = waiting.TopicId
         };
         await MainThread.InvokeOnMainThreadAsync(() =>
-            StartIncomingAsync(signal, waiting.FromUserId, waiting.FromUsername, waiting.IsGroup));
+            StartIncomingAsync(signal, waiting.FromUserId, waiting.FromUsername, waiting.IsGroup, autoAccept: true));
     }
 
     /// <summary>Отклоняет ожидающий входящий вызов, не затрагивая активный.</summary>

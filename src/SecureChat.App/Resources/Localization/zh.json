@@ -1758,5 +1758,13 @@
   "share_cancelled_title": "Sending cancelled",
   "share_cancelled_body": "Sending was cancelled.",
   "share_item_text": "Text",
-  "share_file_skipped": "File skipped: exceeds the size limit."
+  "share_file_skipped": "File skipped: exceeds the size limit.",
+  "upload_item_resumed": "From queue",
+  "upload_queue_foreground_channel": "File uploads",
+  "media_downloads_title": "Downloads",
+  "settings_sfu_check": "Check SFU",
+  "settings_sfu_checking": "Checking SFU…",
+  "settings_sfu_not_configured": "SFU is not configured on the server.",
+  "settings_sfu_unreachable_fmt": "SFU unavailable: {0}",
+  "settings_sfu_status_fmt": "SFU: available · rooms: {0}, participants: {1}, recordings: {2} · {3} ms"
 }
