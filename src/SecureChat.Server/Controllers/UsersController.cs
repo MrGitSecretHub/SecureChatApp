@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Microsoft.AspNetCore.SignalR;
 using SecureChat.Core.Contracts;
 using SecureChat.Server.Data;
@@ -23,17 +24,20 @@ public sealed class UsersController : ControllerBase
     private readonly PresenceTracker _presence;
     private readonly IHubContext<ChatHub>? _hub;
     private readonly TcpSessionRegistry? _tcpSessions;
+    private readonly IConfiguration _configuration;
 
     public UsersController(
         ChatRepository repository,
         PresenceTracker presence,
         IHubContext<ChatHub>? hub = null,
-        TcpSessionRegistry? tcpSessions = null)
+        TcpSessionRegistry? tcpSessions = null,
+        IConfiguration? configuration = null)
     {
         _repository = repository;
         _presence = presence;
         _hub = hub;
         _tcpSessions = tcpSessions;
+        _configuration = configuration ?? new ConfigurationBuilder().Build();
     }
 
     [HttpGet("me")]
@@ -57,9 +61,17 @@ public sealed class UsersController : ControllerBase
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(userId)) return Unauthorized();
         var user = await _repository.GetUserByIdAsync(userId, cancellationToken);
-        return user is null
-            ? NotFound()
-            : Ok(new { topic = user.PushTopic });
+        if (user is null)
+        {
+            return NotFound();
+        }
+        var publicUrl = (_configuration["Ntfy:PublicUrl"] ?? string.Empty).Trim().TrimEnd('/');
+        return Ok(new PushTopicDto
+        {
+            Topic = user.PushTopic,
+            Url = publicUrl,
+            WsUrl = NtfySettings.BuildWsUrl(publicUrl, user.PushTopic)
+        });
     }
 
     [HttpGet]

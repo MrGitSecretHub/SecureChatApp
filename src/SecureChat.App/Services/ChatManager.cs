@@ -205,6 +205,14 @@ public sealed class ChatManager
         // Не позволяем кэшу вложений расти бесконечно (лимит 500 МБ).
         _ = _localStore.TrimMediaCacheAsync(500L * 1024 * 1024);
         // Внешние push-сервисы в РТЧ не используются.
+        try
+        {
+            AppServices.Get<NtfyPushService>().Start();
+        }
+        catch
+        {
+            // Push-подписка не критична для запуска чата.
+        }
         _ = AppServices.Get<CallLogService>().MigrateLegacyGroupLogsAsync();
         await RefreshMuteCacheAsync();
 
@@ -2952,6 +2960,14 @@ public sealed class ChatManager
         try
         {
             AppServices.Get<MediaUploadQueueService>().Stop();
+        }
+        catch
+        {
+            // ignore
+        }
+        try
+        {
+            AppServices.Get<NtfyPushService>().Stop();
         }
         catch
         {

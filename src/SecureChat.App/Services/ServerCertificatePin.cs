@@ -1,4 +1,6 @@
+using System.Net.Http;
 using System.Net.Security;
+using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
@@ -70,6 +72,27 @@ public static class ServerCertificatePin
             "tls",
             $"certificate_rejected errors={errors} spki={spkiHash ?? "unknown"} cert_sha256={certSha256}");
         return false;
+    }
+
+
+    /// <summary>
+    /// Подключает ClientWebSocket с той же проверкой сертификата по SPKI/thumbprint,
+    /// что и основной API-клиент. Используется для self-hosted ntfy.
+    /// </summary>
+    public static async Task ConnectWebSocketAsync(
+        ClientWebSocket socket,
+        Uri uri,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(socket);
+        ArgumentNullException.ThrowIfNull(uri);
+        using var handler = new SocketsHttpHandler
+        {
+            UseProxy = false
+        };
+        handler.SslOptions.RemoteCertificateValidationCallback = Validate;
+        using var invoker = new HttpMessageInvoker(handler);
+        await socket.ConnectAsync(uri, invoker, cancellationToken);
     }
 
     private static string? GetSpkiSha256(X509Certificate? certificate)

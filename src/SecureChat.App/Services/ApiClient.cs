@@ -509,6 +509,20 @@ public sealed class ApiException : Exception
         await EnsureSuccessAsync(response, cancellationToken);
     }
 
+    /// <summary>Возвращает topic и self-hosted URL ntfy для подписки устройства.</summary>
+    public async Task<PushTopicDto?> GetPushTopicAsync(
+        string serverUrl,
+        string token,
+        CancellationToken cancellationToken = default)
+    {
+        using var request = new HttpRequestMessage(
+            HttpMethod.Get, BuildUri(serverUrl, "api/users/me/push-topic"));
+        request.Headers.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        return await ReadAsync<PushTopicDto>(response, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<StoryDto>> GetStoriesAsync(
         string serverUrl,
         string token,

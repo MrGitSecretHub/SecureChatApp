@@ -8,7 +8,7 @@ public sealed class ServerVersionTests
     public void ReportsSemanticVersionFromAssembly()
     {
         Assert.Matches(@"^\d+\.\d+\.\d+$", ServerVersion.Current);
-        Assert.Equal("3.17.0", ServerVersion.Current);
+        Assert.Equal("3.18.0", ServerVersion.Current);
         Assert.Matches(@"^\d+\.\d+\.\d+$", ServerVersion.MinClientVersion);
     }
 
