@@ -351,7 +351,7 @@ export async function encryptMedia(bytes, mediaId) {
     aesKey,
     data));
   return {
-    ciphertext: encrypted.slice(0, encrypted.length - 16),
+    ciphertext: encrypted.subarray(0, encrypted.length - 16),
     key: b64(key),
     nonce: b64(nonce),
     tag: b64(encrypted.slice(encrypted.length - 16)),

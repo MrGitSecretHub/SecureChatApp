@@ -1854,9 +1854,9 @@ async function sendFile(file, options = {}) {
     showToast('Файл пуст или недоступен.', 'error');
     return;
   }
-  const maxBytes = 50 * 1024 * 1024;
+  const maxBytes = 150 * 1024 * 1024;
   if (file.size > maxBytes) {
-    showToast('В веб-версии максимальный размер файла — 50 МБ.', 'error', 5000);
+    showToast('Максимальный размер файла — 150 МБ (как в приложениях для ПК и Android).', 'error', 5500);
     return;
   }
   state.busy = true;
@@ -1879,9 +1879,11 @@ async function sendFile(file, options = {}) {
       conv.profile = mergeProfileFields(conv.profile, fresh);
       profile = conv.profile;
     }
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    const plainSize = bytes.length;
     const mediaId = SC.newGuid();
     const encrypted = await SC.encryptMedia(bytes, mediaId);
+    bytes = null;
     setUploadStatus(fileName, 5, 'Шифрование');
     const hash = await SC.sha256Hex(encrypted.ciphertext);
     await uploadMediaChunks(mediaId, profile.id, encrypted.ciphertext, hash,
@@ -1893,7 +1895,7 @@ async function sendFile(file, options = {}) {
       id: mediaId,
       fileName,
       contentType,
-      size: bytes.length,
+      size: plainSize,
       key: encrypted.key,
       nonce: encrypted.nonce,
       tag: encrypted.tag,
@@ -1927,7 +1929,7 @@ async function sendFile(file, options = {}) {
     if (!result || !result.accepted) {
       throw new Error((result && result.error) || 'Сервер отклонил сообщение.');
     }
-    const localUrl = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+    const localUrl = URL.createObjectURL(file);
     state.mediaUrls.set(mediaId, localUrl);
     const preview = isVoice
       ? '🎤 Голосовое сообщение' + (replySnapshot ? '' : '')
