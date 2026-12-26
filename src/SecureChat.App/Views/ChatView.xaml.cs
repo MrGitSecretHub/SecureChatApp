@@ -5196,15 +5196,15 @@ public partial class ChatView : ContentView
 
             if (IsPlayableMedia(message.ContentType, message.FileName))
             {
-                await page.Navigation.PushModalAsync(
-                    new NavigationPage(new MediaPlayerPage(
-                        path,
-                        message.FileName,
-                        message.ContentType,
-                        sensitive: message.IsOnce,
-                        onClosed: message.IsOnce
-                            ? () => SafeMediaPath.DeleteViewOnceCopies(message.Id)
-                            : null)));
+                await MediaPlayerLauncher.OpenAsync(
+                    page,
+                    path,
+                    message.FileName,
+                    message.ContentType,
+                    sensitive: message.IsOnce,
+                    onClosed: message.IsOnce
+                        ? () => SafeMediaPath.DeleteViewOnceCopies(message.Id)
+                        : null);
                 if (message.IsOnce && !message.IsMine)
                 {
                     await _chatManager.ConsumeViewOnceAsync(message.Id);
@@ -5555,16 +5555,16 @@ public partial class ChatView : ContentView
                 : SafeMediaPath.ForMessageWithExtension(message.Id, ".mp4");
             await File.WriteAllBytesAsync(path, bytes);
 
-            await page.Navigation.PushModalAsync(
-                new NavigationPage(new MediaPlayerPage(
-                    path,
-                    message.FileName,
-                    message.ContentType,
-                    isVideoCircle: true,
-                    sensitive: message.IsOnce,
-                    onClosed: message.IsOnce
-                        ? () => SafeMediaPath.DeleteViewOnceCopies(message.Id)
-                        : null)));
+            await MediaPlayerLauncher.OpenAsync(
+                page,
+                path,
+                message.FileName,
+                message.ContentType,
+                isVideoCircle: true,
+                sensitive: message.IsOnce,
+                onClosed: message.IsOnce
+                    ? () => SafeMediaPath.DeleteViewOnceCopies(message.Id)
+                    : null);
 
             if (message.IsOnce && !message.IsMine)
             {

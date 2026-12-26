@@ -181,8 +181,11 @@ public partial class SpaceMediaPage : ContentPage
             // Видео открываем встроенным плеером, остальное — системным приложением.
             if (message.Media?.ContentType?.StartsWith("video", StringComparison.OrdinalIgnoreCase) == true)
             {
-                await Navigation.PushModalAsync(
-                    new NavigationPage(new MediaPlayerPage(path, message.FileName, message.Media.ContentType)));
+                await MediaPlayerLauncher.OpenAsync(
+                    this,
+                    path,
+                    message.FileName,
+                    message.Media.ContentType);
                 return;
             }
 

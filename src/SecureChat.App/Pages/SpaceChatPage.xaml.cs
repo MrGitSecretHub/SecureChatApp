@@ -2906,8 +2906,12 @@ KeyWaitBanner.IsVisible = false;
 
             if (message.IsVideoCircle)
             {
-                await page.Navigation.PushModalAsync(
-                    new NavigationPage(new MediaPlayerPage(path, message.FileName, message.Media?.ContentType, isVideoCircle: true)));
+                await MediaPlayerLauncher.OpenAsync(
+                    page,
+                    path,
+                    message.FileName,
+                    message.Media?.ContentType,
+                    isVideoCircle: true);
                 return;
             }
 

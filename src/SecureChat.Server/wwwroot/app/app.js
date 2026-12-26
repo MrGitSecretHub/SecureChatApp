@@ -57,6 +57,7 @@ const state = {
   miniElement: null,
   video: null,
   videoElement: null,
+  detachedPopup: null,
   recorder: null,
   recordStream: null,
   recordChunks: [],
@@ -2569,12 +2570,97 @@ async function openMiniPlayer(conv, msg) {
   updateMiniUi();
 }
 
-async function openVideoPlayer(conv, msg) {
+function openDetachedVideoWindow() {
+  const existing = state.detachedPopup;
+  if (existing && existing.window && !existing.window.closed) {
+    try { existing.window.focus(); } catch { /* ignore */ }
+    return existing.window;
+  }
+  let win = null;
+  try {
+    win = window.open(
+      '/app/player.html?embedded=1',
+      'scweb-video-player',
+      'popup=yes,width=1040,height=760,resizable=yes,scrollbars=no');
+  } catch {
+    win = null;
+  }
+  if (!win) {
+    state.detachedPopup = null;
+    return null;
+  }
+  state.detachedPopup = { window: win, ready: false, payload: null, mediaId: '' };
+  try { win.focus(); } catch { /* ignore */ }
+  return win;
+}
+
+function sendToDetachedPlayer(payload, mediaId = '') {
+  const entry = state.detachedPopup;
+  if (!entry || !entry.window || entry.window.closed) return false;
+  entry.payload = payload;
+  entry.mediaId = mediaId;
+  if (entry.ready) {
+    try {
+      entry.window.postMessage({ type: 'sc-player-load', ...payload }, window.location.origin);
+      entry.window.focus();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  try { entry.window.postMessage({ type: 'sc-player-ping' }, window.location.origin); } catch { /* ignore */ }
+  return true;
+}
+
+function initDetachedPlayerBridge() {
+  window.addEventListener('message', (event) => {
+    if (event.origin !== window.location.origin) return;
+    const entry = state.detachedPopup;
+    if (!entry || !entry.window || event.source !== entry.window) return;
+    const data = event.data || {};
+    if (data.type === 'sc-player-ready') {
+      entry.ready = true;
+      if (entry.payload) {
+        try {
+          entry.window.postMessage({ type: 'sc-player-load', ...entry.payload }, window.location.origin);
+        } catch { /* ignore */ }
+      }
+    }
+  });
+}
+
+async function openVideoPlayer(conv, msg, options = {}) {
   const media = msg && msg.media;
   if (!media || !media.id) return;
+  const allowDetached = options.detached !== false;
+  const existing = state.detachedPopup;
+  if (allowDetached && existing && existing.window && !existing.window.closed && existing.mediaId === media.id) {
+    try { existing.window.focus(); return; } catch { /* ignore */ }
+  }
+  let popup = null;
+  if (allowDetached) popup = openDetachedVideoWindow();
   let url = state.mediaUrls.get(media.id);
   if (!url) url = await ensureMediaLoaded(msg);
-  if (!url) return;
+  if (!url) {
+    if (popup && state.detachedPopup && !state.detachedPopup.ready) {
+      try { popup.close(); } catch { /* ignore */ }
+      state.detachedPopup = null;
+    }
+    return;
+  }
+  if (popup) {
+    const payload = {
+      url,
+      title: media.fileName || 'Видео',
+      brand: 'SecureChat',
+      startTime: 0,
+      autoplay: true,
+    };
+    if (sendToDetachedPlayer(payload, media.id)) {
+      renderMessages();
+      return;
+    }
+  }
   if (state.miniElement) { try { state.miniElement.pause(); } catch { /* ignore */ } }
   const video = $('webVideoPlayer');
   try { video.pause(); } catch { /* ignore */ }
@@ -2696,6 +2782,26 @@ function initVideoPlayer() {
     });
   }
   $('videoClose').addEventListener('click', closeVideoPlayer);
+  $('vcPopout').addEventListener('click', () => {
+    if (!state.video || !state.videoElement) return;
+    const popup = openDetachedVideoWindow();
+    if (!popup) {
+      showToast('Разрешите всплывающие окна для сайта, чтобы открыть плеер в отдельном окне.', 'error', 4500);
+      return;
+    }
+    const video = state.videoElement;
+    const startTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    const wasPlaying = !video.paused && !video.ended;
+    const payload = {
+      url: state.video.url || video.currentSrc || video.src,
+      title: state.video.title || 'Видео',
+      brand: 'SecureChat',
+      startTime,
+      autoplay: wasPlaying,
+    };
+    if (!sendToDetachedPlayer(payload, state.video.mediaId)) return;
+    closeVideoPlayer();
+  });
   overlay.addEventListener('click', (event) => {
     if (event.target === overlay) closeVideoPlayer();
   });
@@ -3588,6 +3694,10 @@ async function resetForAuth() {
   state.syncEventsAgain = false;
   closeVideoPlayer();
   closeMiniPlayer();
+  if (state.detachedPopup) {
+    try { if (!state.detachedPopup.window.closed) state.detachedPopup.window.close(); } catch { /* ignore */ }
+    state.detachedPopup = null;
+  }
   closeForwardPicker();
   closeSettings();
   closeChatSearch(true);
@@ -6158,6 +6268,7 @@ async function init() {
     });
   } catch { /* ignore */ }
   bindUi();
+  initDetachedPlayerBridge();
   initMiniPlayer();
   initVideoPlayer();
   if (!window.crypto || !window.crypto.subtle) {
