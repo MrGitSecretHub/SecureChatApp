@@ -1,4 +1,4 @@
-const CACHE = 'rtch-web-v3';
+const CACHE = 'rtch-web-v4';
 const ASSETS = [
   '/app/',
   '/app/index.html',
@@ -14,16 +14,27 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then((cache) => cache.addAll(ASSETS))
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    const oldCaches = keys.filter((key) => key !== CACHE && key.startsWith('rtch-web-'));
+    await Promise.all(oldCaches.map((key) => caches.delete(key)));
+    await self.clients.claim();
+    if (oldCaches.length > 0) {
+      const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clients) {
+        if (client.url && client.url.includes('/app/')) {
+          try { await client.navigate(client.url); } catch { /* ignore */ }
+        }
+      }
+    }
+  })());
 });
 
 self.addEventListener('fetch', (event) => {
@@ -34,22 +45,32 @@ self.addEventListener('fetch', (event) => {
   if (!url.pathname.startsWith('/app/')) return;
 
   if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(() => caches.match('/app/index.html').then((r) => r || Response.error()))
-    );
+    event.respondWith((async () => {
+      try {
+        const fresh = await fetch(request, { cache: 'no-cache' });
+        const cache = await caches.open(CACHE);
+        cache.put('/app/index.html', fresh.clone()).catch(() => {});
+        return fresh;
+      } catch {
+        return (await caches.match('/app/index.html')) ||
+          (await caches.match('/app/')) ||
+          Response.error();
+      }
+    })());
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response && response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy)).catch(() => {});
-        }
-        return response;
-      });
-    })
-  );
+  event.respondWith((async () => {
+    try {
+      const fresh = await fetch(request, { cache: 'no-cache' });
+      if (fresh && fresh.ok) {
+        const cache = await caches.open(CACHE);
+        cache.put(request, fresh.clone()).catch(() => {});
+      }
+      return fresh;
+    } catch {
+      const cached = await caches.match(request);
+      return cached || Response.error();
+    }
+  })());
 });
