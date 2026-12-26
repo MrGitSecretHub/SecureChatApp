@@ -1771,5 +1771,16 @@
   "home_widget_empty": "Нет новых сообщений",
   "home_widget_open_app": "Откройте приложение",
   "home_widget_no_chats": "Нет чатов",
-  "home_widget_empty_hint": "Откройте приложение"
+  "home_widget_empty_hint": "Откройте приложение",
+  "update_progress_preparing": "Подготовка обновления…",
+  "update_progress_bytes_fmt": "{0} из {1}",
+  "update_progress_speed_fmt": "Скорость: {0}",
+  "update_progress_eta_fmt": "Осталось: ~{0}",
+  "update_progress_elapsed_fmt": "Прошло: {0}",
+  "update_progress_mb_s": "МБ/с",
+  "update_progress_kb_s": "КБ/с",
+  "update_progress_note": "Не закрывайте приложение — установка начнётся автоматически.",
+  "update_unit_b": "Б",
+  "update_unit_kb": "КБ",
+  "update_unit_mb": "МБ"
 }

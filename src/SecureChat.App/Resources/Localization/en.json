@@ -1771,5 +1771,16 @@
   "home_widget_empty": "No new messages",
   "home_widget_open_app": "Open the app",
   "home_widget_no_chats": "No chats",
-  "home_widget_empty_hint": "Open the app"
+  "home_widget_empty_hint": "Open the app",
+  "update_progress_preparing": "Preparing update…",
+  "update_progress_bytes_fmt": "{0} of {1}",
+  "update_progress_speed_fmt": "Speed: {0}",
+  "update_progress_eta_fmt": "Remaining: ~{0}",
+  "update_progress_elapsed_fmt": "Elapsed: {0}",
+  "update_progress_mb_s": "MB/s",
+  "update_progress_kb_s": "KB/s",
+  "update_progress_note": "Keep the app open — installation will start automatically.",
+  "update_unit_b": "B",
+  "update_unit_kb": "KB",
+  "update_unit_mb": "MB"
 }
