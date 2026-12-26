@@ -1,10 +1,13 @@
-﻿const CACHE = 'rtch-web-v14';
+﻿const CACHE = 'rtch-web-v15';
 const ASSETS = [
   '/app/',
   '/app/index.html',
   '/app/styles.css',
   '/app/app.js',
   '/app/crypto.js',
+  '/app/player.html',
+  '/app/player.css',
+  '/app/player.js',
   '/app/manifest.json',
   '/app/vendor/signalr.min.js',
   '/app/icons/icon-192.png',
@@ -45,14 +48,18 @@ self.addEventListener('fetch', (event) => {
   if (!url.pathname.startsWith('/app/')) return;
 
   if (request.mode === 'navigate') {
+    const pagePath = url.pathname === '/app/player.html' ? '/app/player.html' : '/app/index.html';
     event.respondWith((async () => {
       try {
         const fresh = await fetch(request, { cache: 'no-cache' });
-        const cache = await caches.open(CACHE);
-        cache.put('/app/index.html', fresh.clone()).catch(() => {});
+        if (pagePath === '/app/index.html') {
+          const cache = await caches.open(CACHE);
+          cache.put('/app/index.html', fresh.clone()).catch(() => {});
+        }
         return fresh;
       } catch {
-        return (await caches.match('/app/index.html')) ||
+        return (await caches.match(pagePath)) ||
+          (await caches.match('/app/index.html')) ||
           (await caches.match('/app/')) ||
           Response.error();
       }

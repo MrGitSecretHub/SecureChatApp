@@ -18,6 +18,7 @@ public partial class MediaPlayerPage : ContentPage
     private readonly string _filePath;
     private readonly string? _contentType;
     private readonly bool _sensitive;
+    private readonly bool _closeWindowOnClose;
     private readonly Action? _onClosed;
     private bool _screenshotProtection;
     private bool _closedNotified;
@@ -31,13 +32,15 @@ public partial class MediaPlayerPage : ContentPage
         string? contentType,
         bool isVideoCircle = false,
         bool sensitive = false,
-        Action? onClosed = null)
+        Action? onClosed = null,
+        bool closeWindowOnClose = false)
     {
         InitializeComponent();
 
         _filePath = filePath;
         _contentType = contentType;
         _sensitive = sensitive;
+        _closeWindowOnClose = closeWindowOnClose;
         _onClosed = onClosed;
         SaveButton.IsVisible = !sensitive;
 
@@ -129,9 +132,15 @@ public partial class MediaPlayerPage : ContentPage
 
     protected override void OnDisappearing()
     {
+        HandleHostClosed();
+        base.OnDisappearing();
+    }
+
+    /// <summary>Освобождает WebView/медиасервер и уведомляет подписчика (закрытие страницы или отдельного окна).</summary>
+    public void HandleHostClosed()
+    {
         try { MediaWebView.Source = null; } catch { }
         DisposeMediaServer();
-        base.OnDisappearing();
         if (_screenshotProtection)
         {
             _screenshotProtection = false;
@@ -740,6 +749,18 @@ public partial class MediaPlayerPage : ContentPage
     {
         try { MediaWebView.Source = null; } catch { }
         DisposeMediaServer();
+        if (_closeWindowOnClose && Window is not null && Application.Current is not null)
+        {
+            try
+            {
+                Application.Current.CloseWindow(Window);
+                return;
+            }
+            catch
+            {
+                // Окно уже закрыто — ниже обычный путь через навигацию.
+            }
+        }
         await Navigation.PopModalAsync();
     }
 

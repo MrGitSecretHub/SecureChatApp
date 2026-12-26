@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Видеоплеер</title>
+  <link rel="stylesheet" href="/app/player.css">
+</head>
+<body>
+  <div class="player-shell">
+    <div class="player-topbar">
+      <div id="playerTitle" class="player-title">Видео</div>
+      <button id="playerClose" class="player-close" type="button" title="Закрыть окно" aria-label="Закрыть окно">✕</button>
+    </div>
+    <div class="player-stage">
+      <div id="playerMessage" class="player-message">Загрузка видео…</div>
+      <video id="detachedVideo" playsinline webkit-playsinline preload="metadata"></video>
+    </div>
+    <div class="player-controls">
+      <div class="pc-row main">
+        <div class="pc-group left">
+          <button id="pcMute" type="button" title="Звук" aria-label="Звук">🔊</button>
+          <input id="pcVol" type="range" min="0" max="1" step="0.02" value="1" aria-label="Громкость">
+        </div>
+        <button id="pcPlay" class="pc-play" type="button" title="Воспроизвести" aria-label="Воспроизвести">▶</button>
+        <div class="pc-group right">
+          <button id="pcPip" type="button" title="Картинка в картинке" aria-label="Картинка в картинке">🖼</button>
+          <button id="pcFull" type="button" title="Во весь экран" aria-label="Во весь экран">⛶</button>
+          <button id="pcSpeed" type="button" title="Скорость" aria-label="Скорость">1×</button>
+        </div>
+      </div>
+      <div class="pc-row seek-row">
+        <span id="pcCur" class="pc-time">0:00</span>
+        <input id="pcSeek" type="range" min="0" max="1000" value="0" aria-label="Перемотка">
+        <span id="pcDur" class="pc-time">-0:00</span>
+      </div>
+    </div>
+  </div>
+  <script src="/app/player.js"></script>
+</body>
+</html>
