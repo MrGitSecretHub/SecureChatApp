@@ -88,4 +88,28 @@ public sealed class DeepLinkTests
         Assert.False(DeepLink.TryParse(new Uri("https://chat.example/invite/abcdef123456"), out _));
         Assert.False(DeepLink.TryParse(new Uri("securechat://unknown/1"), out _));
     }
+
+    [Fact]
+    public void CallLink_RoundTrips_WithKeyInFragmentOnly()
+    {
+        var callId = new string('a', 32);
+        var key = new string('k', 43);
+        var link = DeepLink.BuildCallLink(callId, key, video: true);
+        Assert.Contains("#k=" + key, link);
+        Assert.DoesNotContain("?" + key, link);
+        var head = link.Split('#')[0];
+        Assert.DoesNotContain(key, head);
+        Assert.True(DeepLink.TryParseCallLink(link, out var parsed));
+        Assert.NotNull(parsed);
+        Assert.Equal(callId, parsed!.CallId);
+        Assert.Equal(key, parsed.Key);
+        Assert.True(parsed.Video);
+    }
+
+    [Fact]
+    public void CallLink_WithoutKey_IsRejected()
+    {
+        Assert.False(DeepLink.TryParseCallLink("securechat://call/" + new string('a', 32), out _));
+        Assert.False(DeepLink.TryParseCallLink("securechat://call/" + new string('a', 32) + "#k=short", out _));
+    }
 }

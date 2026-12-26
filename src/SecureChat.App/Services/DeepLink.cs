@@ -38,7 +38,7 @@ public static class DeepLink
     /// <summary>Ссылка на групповой E2EE-звонок. Ключ хранится во fragment (#k=...).</summary>
     public static string BuildCallLink(string callId, string key, bool video)
     {
-        if (string.IsNullOrWhiteSpace(callId) || !CallE2ee.IsValidKey(key))
+        if (string.IsNullOrWhiteSpace(callId) || !IsValidCallKey(key))
         {
             throw new ArgumentException("Некорректные параметры ссылки на звонок.");
         }
@@ -104,7 +104,7 @@ public static class DeepLink
             }
         }
 
-        if (!CallE2ee.IsValidKey(key))
+        if (!IsValidCallKey(key))
         {
             return false;
         }
@@ -180,6 +180,11 @@ public static class DeepLink
         username = segments[1].Trim().TrimStart('@');
         return username.Length is > 0 and <= 64;
     }
+
+    private static bool IsValidCallKey(string? key) =>
+        !string.IsNullOrWhiteSpace(key) &&
+        key.Length is >= 32 and <= 128 &&
+        key.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_' or '=');
 
     private static bool Accept(string raw, out string token)
     {
