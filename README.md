@@ -1,9 +1,9 @@
 # SecureChat
 
-Защищённый мессенджер для **Windows** и **Android** на .NET MAUI со своим сервером
-ASP.NET Core + SignalR и сквозным шифрованием (E2E). Сервер пересылает только
-зашифрованные конверты и публичные ключи — текст сообщений читают лишь устройства
-участников.
+Защищённый мессенджер для **Windows**, **Android** и **веб-браузера** (PWA `/app/`)
+на .NET MAUI со своим сервером ASP.NET Core + SignalR и сквозным шифрованием (E2E).
+Сервер пересылает только зашифрованные конверты и публичные ключи — текст сообщений
+читают лишь устройства участников.
 
 ## Возможности
 
@@ -31,7 +31,15 @@ ASP.NET Core + SignalR и сквозным шифрованием (E2E). Сер�
 
 - `SecureChat-<версия>-arm64.apk` — телефоны на ARM64;
 - `SecureChat-<версия>-universal.apk` — эмуляторы (LDPlayer и др.);
-- `SecureChat-<версия>-win-x64.zip` — Windows (распаковать и запустить exe).
+- `SecureChat-<версия>-win-x64.zip` — Windows (распаковать и запустить exe);
+- веб-клиент / PWA — `https://<сервер>:5443/app/` (без установки, работает в браузере на Windows, macOS, Linux, Android и iOS).
+
+## Веб-клиент / PWA
+
+Сервер версии 3.18.1+ отдаёт облегчённый веб-клиент `/app/`: вход и регистрация с той же
+E2EE-криптографией (резервная копия ключей `SCKEY1`, личные текстовые сообщения),
+SignalR в реальном времени, установка как PWA и зашифрованный локальный кэш истории.
+Подробности и этапы развития — в [docs/CROSS_PLATFORM_PLAN.md](docs/CROSS_PLATFORM_PLAN.md).
 
 ## Сборка
 
@@ -68,4 +76,5 @@ dotnet test tests/SecureChat.Server.Tests/SecureChat.Server.Tests.csproj -c Rele
 - [docs/INSTALL_APK.md](docs/INSTALL_APK.md) — установка на телефон и эмулятор;
 - [docs/RELEASE.md](docs/RELEASE.md) — выпуск версий;
 - [docs/AI_ASSISTANT.md](docs/AI_ASSISTANT.md) — настройка ИИ-ассистента;
+- [docs/CROSS_PLATFORM_PLAN.md](docs/CROSS_PLATFORM_PLAN.md) — веб/PWA, Linux, iOS/macOS и этапы кроссплатформенности;
 - [docs/QR_CONTACTS.md](docs/QR_CONTACTS.md) — добавление контактов по QR.

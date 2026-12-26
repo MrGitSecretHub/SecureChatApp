@@ -97,6 +97,16 @@ builder.Services
         // «выхода со всех устройств» старые токены перестают работать.
         options.Events = new JwtBearerEvents
         {
+            OnMessageReceived = context =>
+            {
+                var accessToken = context.Request.Query["access_token"];
+                if (!string.IsNullOrEmpty(accessToken) &&
+                    context.HttpContext.Request.Path.StartsWithSegments("/hubs/chat"))
+                {
+                    context.Token = accessToken;
+                }
+                return Task.CompletedTask;
+            },
             OnTokenValidated = async context =>
             {
                 var validator = context.HttpContext.RequestServices
@@ -176,16 +186,31 @@ builder.WebHost.ConfigureKestrel(options =>
 // exe из bin\Release рабочий каталог другой, и файл не находился бы.
 static string ResolveProjectWebRoot()
 {
-    var current = Directory.GetCurrentDirectory();
-    while (!string.IsNullOrEmpty(current) &&
-           !File.Exists(Path.Combine(current, "SecureChat.Server.csproj")))
+    var current = new DirectoryInfo(Directory.GetCurrentDirectory());
+    while (current is not null)
     {
-        current = Directory.GetParent(current)?.FullName ?? string.Empty;
+        if (File.Exists(Path.Combine(current.FullName, "SecureChat.Server.csproj")))
+        {
+            return Path.Combine(current.FullName, "wwwroot");
+        }
+
+        var repositoryWebRoot = Path.Combine(current.FullName, "src", "SecureChat.Server", "wwwroot");
+        if (Directory.Exists(repositoryWebRoot))
+        {
+            return repositoryWebRoot;
+        }
+
+        current = current.Parent;
     }
 
-    return string.IsNullOrEmpty(current)
-        ? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot")
-        : Path.Combine(current, "wwwroot");
+    var baseWebRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+    if (Directory.Exists(baseWebRoot))
+    {
+        return baseWebRoot;
+    }
+
+    var cwdWebRoot = Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
+    return Directory.Exists(cwdWebRoot) ? cwdWebRoot : baseWebRoot;
 }
 
 var app = builder.Build();
@@ -218,8 +243,45 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-// Статические файлы (в том числе админский редактор БД /admin/db.html).
-app.UseStaticFiles();
+// PWA-клиент /app: строгий CSP только для веб-клиента.
+const string WebCsp =
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
+    "connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path == "/app")
+    {
+        context.Response.Redirect("/app/");
+        return;
+    }
+
+    await next();
+});
+
+app.UseDefaultFiles();
+
+// Статические файлы (в том числе админский редактор БД /admin/db.html и PWA /app/).
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        if (context.Context.Request.Path.StartsWithSegments("/app"))
+        {
+            context.Context.Response.Headers["Content-Security-Policy"] = WebCsp;
+        }
+    }
+});
+
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/app"))
+    {
+        context.Response.Headers["Content-Security-Policy"] = WebCsp;
+    }
+
+    await next();
+});
 
 app.UseAuthentication();
 app.UseAuthorization();

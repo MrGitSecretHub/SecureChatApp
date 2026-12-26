@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="referrer" content="no-referrer">
+  <title>SecureChat Web</title>
+  <link rel="manifest" href="/app/manifest.json">
+  <link rel="icon" type="image/png" href="/app/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/app/icons/icon-192.png">
+  <link rel="stylesheet" href="/app/styles.css">
+</head>
+<body>
+  <div id="authView" class="auth-view">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark">SC</div>
+        <div>
+          <h1>SecureChat Web</h1>
+          <p class="subtitle">Сквозное шифрование в браузере</p>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button id="tabLogin" class="tab active" type="button">Вход</button>
+        <button id="tabRegister" class="tab" type="button">Регистрация</button>
+      </div>
+
+      <form id="loginForm" class="auth-form" autocomplete="on">
+        <label>Имя пользователя
+          <input id="loginUsername" name="username" type="text" autocomplete="username"
+                 autocapitalize="none" spellcheck="false" maxlength="32" required>
+        </label>
+        <label>Пароль
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+        </label>
+        <button id="loginSubmit" class="primary-btn" type="submit">Войти</button>
+      </form>
+
+      <form id="registerForm" class="auth-form" autocomplete="on" hidden>
+        <label>Имя пользователя
+          <input id="regUsername" name="username" type="text" autocomplete="username"
+                 autocapitalize="none" spellcheck="false" maxlength="32" minlength="3"
+                 pattern="[A-Za-z0-9_]+" required>
+        </label>
+        <label>Пароль
+          <input id="regPassword" name="password" type="password" autocomplete="new-password" required>
+        </label>
+        <label>Повторите пароль
+          <input id="regPassword2" name="password2" type="password" autocomplete="new-password" required>
+        </label>
+        <button id="registerSubmit" class="primary-btn" type="submit">Создать аккаунт</button>
+        <p class="hint">Ключи шифрования генерируются в браузере. Пароль не отправляется на сервер.</p>
+      </form>
+
+      <div id="authError" class="error" role="alert" hidden></div>
+      <p class="auth-foot">Веб-клиент SecureChat · E2EE PWA</p>
+    </div>
+  </div>
+
+  <div id="appView" class="app-view" hidden>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark small">SC</div>
+        <div class="self-box">
+          <span id="selfName" class="self-name"></span>
+          <span id="selfFingerprint" class="self-fp" title="Ваш отпечаток ключа"></span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="connBadge" class="conn-badge reconnecting">Подключение…</span>
+        <button id="logoutBtn" class="ghost-btn" type="button">Выйти</button>
+      </div>
+    </header>
+
+    <div class="layout" id="layout">
+      <aside class="sidebar">
+        <form id="newChatForm" class="new-chat">
+          <input id="newChatInput" type="text" placeholder="Найти @username"
+                 autocapitalize="none" spellcheck="false" maxlength="32" aria-label="Имя пользователя">
+          <button type="submit" class="small-btn">Найти</button>
+        </form>
+        <div id="conversationList" class="conv-list"></div>
+        <div id="sidebarEmpty" class="sidebar-empty">
+          <p>Пока нет чатов.</p>
+          <p>Найдите пользователя по имени, чтобы начать защищённую переписку.</p>
+        </div>
+      </aside>
+
+      <main class="chat-pane">
+        <div id="emptyState" class="empty-state">
+          <div class="empty-mark">🔒</div>
+          <h2>Выберите чат</h2>
+          <p>Личные сообщения шифруются на устройстве. Сервер видит только конверты.</p>
+          <p class="small-note">Веб-версия не показывает вложения и звонки; для них используйте приложение SecureChat.</p>
+        </div>
+
+        <div id="chatView" class="chat-view" hidden>
+          <div class="chat-head">
+            <button id="backBtn" class="ghost-btn back-btn" type="button" aria-label="Назад">←</button>
+            <div id="chatAvatar" class="avatar">?</div>
+            <div class="chat-title">
+              <div id="chatName" class="chat-name"></div>
+              <div id="chatSub" class="chat-sub"></div>
+            </div>
+            <div class="e2ee-pill" title="Сквозное шифрование">🔒 E2EE</div>
+          </div>
+          <div id="messages" class="messages"></div>
+          <div id="typingIndicator" class="typing" hidden></div>
+          <form id="composer" class="composer">
+            <textarea id="messageInput" rows="1" maxlength="4096"
+                      placeholder="Сообщение…" autocomplete="off"></textarea>
+            <button id="sendBtn" class="send-btn" type="submit" aria-label="Отправить">➤</button>
+          </form>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div id="modalBackdrop" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h2 id="modalTitle"></h2>
+      <div id="modalBody" class="modal-body"></div>
+      <button id="modalAction" class="primary-btn" type="button"></button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/app/vendor/signalr.min.js"></script>
+  <script type="module" src="/app/app.js"></script>
+</body>
+</html>
