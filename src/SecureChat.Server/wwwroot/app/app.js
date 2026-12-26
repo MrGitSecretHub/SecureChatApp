@@ -27,6 +27,8 @@ const state = {
   syncAgain: false,
   mediaUrls: new Map(),
   mediaLoading: new Set(),
+  mediaFailed: new Set(),
+  autoLoadTimer: null,
   busy: false,
 };
 
@@ -905,7 +907,9 @@ async function ensureMediaLoaded(message, triggerDownload = false) {
       const blob = new Blob([plaintext], { type: media.contentType || 'application/octet-stream' });
       url = URL.createObjectURL(blob);
       state.mediaUrls.set(media.id, url);
+      state.mediaFailed.delete(media.id);
     } catch (err) {
+      state.mediaFailed.add(media.id);
       showToast(err && err.message ? err.message : 'Не удалось загрузить вложение.', 'error');
     } finally {
       state.mediaLoading.delete(media.id);
@@ -1030,6 +1034,28 @@ function renderMediaInto(container, msg) {
   }
   if (actions.children.length) wrap.appendChild(actions);
   container.appendChild(wrap);
+}
+
+function scheduleAutoLoadImages() {
+  clearTimeout(state.autoLoadTimer);
+  state.autoLoadTimer = setTimeout(() => {
+    const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+    if (!conv) return;
+    if (state.mediaLoading.size >= 2) {
+      scheduleAutoLoadImages();
+      return;
+    }
+    for (const msg of conv.messages) {
+      const media = msg.media;
+      if (!media || !media.id) continue;
+      const isImage = msg.kind === 'image' || String(media.contentType || '').startsWith('image/');
+      if (!isImage) continue;
+      if (state.mediaUrls.has(media.id) || state.mediaLoading.has(media.id) || state.mediaFailed.has(media.id)) continue;
+      if (media.size > 15 * 1024 * 1024) continue;
+      ensureMediaLoaded(msg).catch(() => {});
+      break;
+    }
+  }, 80);
 }
 
 async function sendFile(file) {
@@ -1197,6 +1223,7 @@ function renderMessages() {
     container.appendChild(bubble);
   }
   requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+  scheduleAutoLoadImages();
 }
 
 function openConversation(key) {
@@ -1329,6 +1356,9 @@ async function resetForAuth() {
   }
   state.mediaUrls.clear();
   state.mediaLoading.clear();
+  state.mediaFailed.clear();
+  clearTimeout(state.autoLoadTimer);
+  state.autoLoadTimer = null;
   hideUploadStatus();
   $('fileInput').value = '';
   if (state.hub) {
@@ -1573,7 +1603,7 @@ async function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
   try {
-    await navigator.serviceWorker.register('/app/sw.js', { scope: '/app/' });
+    await navigator.serviceWorker.register('/app/sw.js', { scope: '/app/', updateViaCache: 'none' });
   } catch {
     // PWA-офлайн не критичен для работы мессенджера.
   }
