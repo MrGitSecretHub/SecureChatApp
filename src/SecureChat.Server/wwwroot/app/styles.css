@@ -282,6 +282,56 @@ h1 { margin: 0; font-size: 22px; }
 }
 .send-btn:disabled { opacity: .5; }
 
+/* Telegram-style fullscreen video overlay */
+.video-overlay {
+  position: fixed; inset: 0; z-index: 40;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(6, 9, 14, .78); backdrop-filter: blur(4px);
+  padding: 18px 16px 104px;
+}
+.video-overlay[hidden] { display: none; }
+.video-stage { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+#webVideoPlayer {
+  display: block; max-width: min(92vw, 1180px); max-height: calc(100vh - 132px);
+  width: auto; height: auto; background: #000; border-radius: 3px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .72); outline: none;
+}
+.video-close {
+  position: absolute; top: 14px; right: 16px; z-index: 2;
+  width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(20, 24, 32, .72); color: #fff; font-size: 14px; display: grid; place-items: center;
+}
+.video-controls {
+  position: absolute; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%); width: min(640px, calc(100vw - 24px));
+  padding: 9px 13px 11px; border-radius: 18px;
+  background: rgba(25, 27, 32, .78); border: 1px solid rgba(255, 255, 255, .09);
+  box-shadow: 0 16px 44px rgba(0, 0, 0, .5); backdrop-filter: blur(20px);
+  display: flex; flex-direction: column; gap: 7px;
+}
+.vc-row { display: flex; align-items: center; }
+.vc-row.main { justify-content: space-between; gap: 10px; }
+.vc-row.seek-row { gap: 9px; }
+.vc-group { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.vc-group.left { width: 126px; }
+.vc-group.right { justify-content: flex-end; }
+.video-controls button {
+  border: 0; background: transparent; color: #f1f5f9; width: 30px; height: 30px;
+  border-radius: 50%; font-size: 15px; display: grid; place-items: center;
+}
+.video-controls button:hover { background: rgba(255, 255, 255, .12); }
+.video-controls .vc-play { width: 42px; height: 42px; font-size: 22px; }
+#vcSpeed { width: 40px; height: 28px; border-radius: 8px; font-size: 11px; background: rgba(255, 255, 255, .08); }
+#vcVol { width: 74px; height: 3px; flex: 0 0 auto; accent-color: #60a5fa; border: 0; padding: 0; background: transparent; }
+#vcSeek { flex: 1; min-width: 40px; height: 3px; accent-color: #60a5fa; border: 0; padding: 0; background: transparent; }
+.vc-time { min-width: 38px; font-size: 11px; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#vcDur { text-align: right; }
+@media (max-width: 700px) {
+  #webVideoPlayer { max-width: 100%; max-height: calc(100vh - 150px); }
+  .vc-group.left { width: auto; }
+  #vcVol { display: none; }
+}
+
 /* Мини-плеер поверх чата */
 .mini-player {
   position: fixed; z-index: 16; right: 18px; bottom: calc(82px + env(safe-area-inset-bottom));
