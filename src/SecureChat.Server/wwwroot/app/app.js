@@ -3,6 +3,17 @@ import * as SC from './crypto.js';
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
 const APP_VERSION = 'web-3.20.68';
+const SETTINGS_KEY = 'scweb.settings';
+const DEFAULT_SETTINGS = {
+  theme: 'dark',
+  fontSize: 14,
+  density: 'cozy',
+  enterToSend: true,
+  autoLoadMedia: true,
+  notify: true,
+  sound: true,
+  hidePresence: false,
+};
 
 const state = {
   token: null,
@@ -47,7 +58,67 @@ const state = {
   recordMime: '',
   recordSendAfterStop: false,
   busy: false,
+  settings: loadSettings(),
+  settingsTab: 'profile',
+  settingsAvatarDraft: undefined,
+  drafts: {},
+  searchQuery: '',
+  searchMatches: [],
+  searchIndex: 0,
+  forwarding: null,
+  audioCtx: null,
 };
+
+function loadSettings() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+    return Object.assign({}, DEFAULT_SETTINGS, raw && typeof raw === 'object' ? raw : {});
+  } catch {
+    return Object.assign({}, DEFAULT_SETTINGS);
+  }
+}
+
+function applySettings() {
+  const s = state.settings;
+  let theme = s.theme;
+  if (theme === 'system') {
+    try { theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; }
+    catch { theme = 'dark'; }
+  }
+  document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.density = s.density === 'compact' ? 'compact' : 'cozy';
+  const fontSize = Math.min(20, Math.max(12, Number(s.fontSize) || 14));
+  document.documentElement.style.setProperty('--msg-font-size', fontSize + 'px');
+}
+
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); } catch { /* ignore */ }
+  applySettings();
+}
+
+function updateSetting(key, value) {
+  state.settings[key] = value;
+  saveSettings();
+}
+
+function makeElement(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined && text !== null) el.textContent = text;
+  return el;
+}
+
+function formatDateTime(ts) {
+  const n = Number(ts) || 0;
+  if (!n) return '—';
+  try { return new Date(n).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); }
+  catch { return '—'; }
+}
+
+async function applyPresenceSetting() {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
+  try { await state.hub.invoke('SetPresenceHidden', !!state.settings.hidePresence); } catch { /* ignore */ }
+}
 
 function keyOf(username) {
   return String(username || '').trim().toLowerCase();
@@ -265,6 +336,11 @@ async function initCache(password) {
         lastAt: Number(item.lastAt) || 0,
       });
     }
+    if (data.drafts && typeof data.drafts === 'object' && !Array.isArray(data.drafts)) {
+      for (const [key, value] of Object.entries(data.drafts)) {
+        if (typeof value === 'string' && value.trim()) state.drafts[key] = value.slice(0, 4096);
+      }
+    }
   } catch {
     try { localStorage.removeItem(dataKey); } catch { /* ignore */ }
   }
@@ -404,7 +480,11 @@ function cacheSnapshot() {
       })),
     });
   }
-  return { v: 2, conversations };
+  const drafts = {};
+  for (const [key, value] of Object.entries(state.drafts || {})) {
+    if (typeof value === 'string' && value.trim()) drafts[key] = value.slice(0, 4096);
+  }
+  return { v: 3, conversations, drafts };
 }
 
 function saveCacheSoon() {
@@ -518,6 +598,25 @@ async function connectHub() {
     scheduleHistorySync(900);
     scheduleSyncEvents(350);
   });
+  connection.on('ProfileUpdated', (profile) => {
+    if (!profile || !profile.username) return;
+    const clean = ensureProfileCache(profile);
+    const key = keyOf(clean.username);
+    if (state.user && key === keyOf(state.user.username)) {
+      state.user = mergeProfileFields(state.user, clean);
+      renderSelf();
+    }
+    const conv = state.conversations.get(key);
+    if (conv) {
+      conv.profile = mergeProfileFields(conv.profile, clean);
+      state.profiles.set(key, conv.profile);
+      renderConversations();
+      if (state.activeKey === key) {
+        fillAvatar($('chatAvatar'), displayName(conv.profile), conv.profile);
+        $('chatName').textContent = displayName(conv.profile);
+      }
+    }
+  });
   connection.on('MessagesRead', (ids) => updateMessageStatus(ids, 'прочитано'));
   connection.on('MessagesDelivered', (ids) => updateMessageStatus(ids, 'доставлено'));
 
@@ -525,6 +624,7 @@ async function connectHub() {
   connection.onreconnected(async () => {
     setConnectionBadge('Онлайн', 'online');
     try { await loadContacts(); renderConversations(); } catch { /* ignore */ }
+    applyPresenceSetting();
     scheduleHistorySync(300);
     scheduleSyncEvents(200);
   });
@@ -931,6 +1031,7 @@ async function handleIncomingEnvelope(envelope) {
   saveCacheSoon();
   renderConversations();
   if (state.activeKey === conv.key) renderMessages();
+  notifyIncoming(conv, msg);
 }
 
 function ackMessages(ids) {
@@ -958,7 +1059,8 @@ function handleMessageDeleted(messageId) {
 // ---------- UI rendering ----------
 function renderSelf() {
   if (!state.user) return;
-  $('selfName').textContent = `@${state.user.username}`;
+  const nick = (state.user.nickname || '').trim();
+  $('selfName').textContent = nick ? `${nick} · @${state.user.username}` : `@${state.user.username}`;
   $('selfFingerprint').textContent = 'Отпечаток: ' + (state.user.fingerprint || '—');
 }
 
@@ -1045,8 +1147,14 @@ function renderConversations() {
     nameEl.textContent = name;
     const preview = document.createElement('div');
     preview.className = 'conv-preview';
+    const draft = state.drafts[conv.key];
     const last = conv.messages.length ? conv.messages[conv.messages.length - 1] : null;
-    preview.textContent = last ? (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ') : 'Нет сообщений';
+    if (draft && draft.trim()) {
+      preview.textContent = 'Черновик: ' + draft.replace(/\s+/g, ' ');
+      preview.classList.add('draft-preview');
+    } else {
+      preview.textContent = last ? (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ') : 'Нет сообщений';
+    }
     main.appendChild(nameEl);
     main.appendChild(preview);
     item.appendChild(main);
@@ -1066,6 +1174,56 @@ function renderConversations() {
     item.addEventListener('click', () => openConversation(conv.key));
     list.appendChild(item);
   }
+  updateDocumentBadge();
+}
+
+function updateDocumentBadge() {
+  let total = 0;
+  for (const conv of state.conversations.values()) total += Math.max(0, Number(conv.unread) || 0);
+  document.title = (total > 0 ? `(${Math.min(total, 99)}${total > 99 ? '+' : ''}) ` : '') + 'РТЧ Web';
+}
+
+function notifyIncoming(conv, msg) {
+  if (!state.settings.notify) return;
+  if (state.activeKey === conv.key && !document.hidden) return;
+  if (state.settings.sound) playNotificationSound();
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const body = String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 180) || 'Новое сообщение';
+    const notification = new Notification(displayName(conv.profile), {
+      body,
+      tag: 'scweb-' + msg.id,
+      icon: '/app/icons/icon-192.png',
+      silent: true,
+    });
+    notification.onclick = () => {
+      try { window.focus(); } catch { /* ignore */ }
+      notification.close();
+      openConversation(conv.key);
+    };
+  } catch { /* ignore */ }
+}
+
+function playNotificationSound() {
+  try {
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return;
+    if (!state.audioCtx) state.audioCtx = new AudioCtor();
+    const ctx = state.audioCtx;
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(660, now + 0.12);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.07, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  } catch { /* ignore */ }
 }
 
 function formatBytes(bytes) {
@@ -1313,6 +1471,7 @@ function renderMediaInto(container, msg, conv) {
 
 function scheduleAutoLoadImages() {
   clearTimeout(state.autoLoadTimer);
+  if (!state.settings.autoLoadMedia) return;
   state.autoLoadTimer = setTimeout(() => {
     const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
     if (!conv) return;
@@ -1612,6 +1771,7 @@ function renderMessageTools(conv, msg, bubble) {
   };
   addTool('↩', 'Ответить', () => startReply(conv, msg));
   addTool('☺', 'Реакция', () => openReactionPicker(bubble, conv, msg));
+  addTool('➦', 'Переслать', () => openForwardPicker(conv, msg));
   if (msg.outgoing && msg.kind === 'text' && !msg.media) {
     addTool('✎', 'Редактировать', () => startEdit(conv, msg));
   }
@@ -2116,6 +2276,7 @@ async function sendFile(file, options = {}) {
     conv.messages.push(localMessage);
     conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
     $('messageInput').value = '';
+    delete state.drafts[conv.key];
     autoResizeInput();
     cancelReply();
     saveCacheSoon();
@@ -2137,20 +2298,278 @@ async function sendFile(file, options = {}) {
   }
 }
 
+// ---------- Поиск по чату ----------
+function messageSearchHaystack(msg) {
+  return [msg.text, msg.rawText, msg.caption, msg.media && msg.media.fileName]
+    .filter((v) => typeof v === 'string' && v)
+    .join('\n')
+    .toLowerCase();
+}
+
+function updateSearchCount(count) {
+  const countEl = $('chatSearchCount');
+  if (!countEl) return;
+  if (!state.searchQuery.trim()) { countEl.textContent = ''; return; }
+  if (!count) { countEl.textContent = '0'; return; }
+  const index = Math.min(Math.max(0, state.searchIndex), count - 1);
+  countEl.textContent = `${index + 1}/${count}`;
+}
+
+function openChatSearch() {
+  if (!state.activeKey) return;
+  $('chatSearchBar').hidden = false;
+  const input = $('chatSearchInput');
+  try { input.focus({ preventScroll: true }); input.select(); } catch { /* ignore */ }
+  if (state.searchQuery) renderMessages();
+}
+
+function closeChatSearch(skipRender = false) {
+  state.searchQuery = '';
+  state.searchMatches = [];
+  state.searchIndex = 0;
+  const input = $('chatSearchInput');
+  if (input) input.value = '';
+  const countEl = $('chatSearchCount');
+  if (countEl) countEl.textContent = '';
+  const bar = $('chatSearchBar');
+  if (bar) bar.hidden = true;
+  if (!skipRender && state.activeKey) renderMessages();
+}
+
+function navigateSearch(delta) {
+  if (!state.searchMatches.length) return;
+  state.searchIndex = (state.searchIndex + delta + state.searchMatches.length) % state.searchMatches.length;
+  renderMessages();
+}
+
+// ---------- Пересылка сообщений ----------
+function forwardPreviewText(msg) {
+  if (!msg) return '';
+  if (msg.media) {
+    const name = msg.media.fileName || 'Вложение';
+    const caption = String(msg.caption || '').trim();
+    return (caption ? name + ' — ' + caption : name).slice(0, 400);
+  }
+  return String(msg.rawText || msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+}
+
+function closeForwardPicker() {
+  state.forwarding = null;
+  $('forwardOverlay').hidden = true;
+  $('forwardPreview').textContent = '';
+  $('forwardList').textContent = '';
+}
+
+function renderForwardList(query = '') {
+  const list = $('forwardList');
+  list.textContent = '';
+  const needle = String(query || '').trim().toLowerCase();
+  const items = Array.from(state.conversations.values())
+    .filter((conv) => conv.profile && conv.profile.id && conv.profile.encryptionPublicKey && conv.profile.signingPublicKey)
+    .filter((conv) => {
+      if (!needle) return true;
+      const hay = [displayName(conv.profile), conv.profile.username, conv.profile.tag].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(needle);
+    })
+    .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || displayName(a.profile).localeCompare(displayName(b.profile)));
+  if (items.length === 0) {
+    const empty = makeElement('div', 'forward-empty', state.conversations.size === 0
+      ? 'Нет доступных чатов. Сначала найдите пользователя через поиск в левой панели.'
+      : 'Чаты не найдены.');
+    list.appendChild(empty);
+    return;
+  }
+  for (const conv of items) {
+    const button = makeElement('button', 'forward-item');
+    button.type = 'button';
+    button.disabled = !!state.busy;
+    button.appendChild(makeAvatar(displayName(conv.profile), conv.profile));
+    const main = makeElement('div', 'forward-main');
+    main.appendChild(makeElement('div', 'forward-title', displayName(conv.profile)));
+    const tag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
+    main.appendChild(makeElement('div', 'forward-sub', tag));
+    button.appendChild(main);
+    button.addEventListener('click', () => { forwardToConversation(conv).catch(() => {}); });
+    list.appendChild(button);
+  }
+}
+
+function openForwardPicker(conv, msg) {
+  if (!conv || !msg) return;
+  state.forwarding = { conversationKey: conv.key, messageId: msg.id };
+  $('forwardPreview').textContent = forwardPreviewText(msg);
+  $('forwardSearch').value = '';
+  renderForwardList('');
+  $('forwardOverlay').hidden = false;
+  setTimeout(() => { try { $('forwardSearch').focus({ preventScroll: true }); } catch { /* ignore */ } }, 30);
+}
+
+async function forwardToConversation(target) {
+  const fwd = state.forwarding;
+  if (!fwd || !target || state.busy) return;
+  const sourceConv = state.conversations.get(fwd.conversationKey);
+  const sourceMsg = sourceConv ? sourceConv.messages.find((item) => item.id === fwd.messageId) : null;
+  if (!sourceMsg) {
+    closeForwardPicker();
+    showToast('Исходное сообщение не найдено.', 'error');
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  renderForwardList($('forwardSearch').value);
+  try {
+    let profile = target.profile;
+    if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
+      const fresh = await fetchProfile(profile.username);
+      target.profile = mergeProfileFields(target.profile, fresh);
+      profile = target.profile;
+    }
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const sourceKind = String(sourceMsg.kind || 'text');
+    let payload;
+    let localMessage;
+    if (sourceMsg.media && sourceMsg.media.id) {
+      const sourceMedia = sourceMsg.media;
+      const fileName = sourceMedia.fileName || 'Файл';
+      setUploadStatus(fileName, 5, 'Подготовка пересылки');
+      const plaintext = await downloadMediaAndDecrypt(sourceMedia);
+      const newMediaId = SC.newGuid();
+      const encrypted = await SC.encryptMedia(plaintext, newMediaId);
+      const hash = await SC.sha256Hex(encrypted.ciphertext);
+      await uploadMediaChunks(newMediaId, profile.id, encrypted.ciphertext, hash,
+        (percent) => setUploadStatus(fileName, percent, 'Пересылка'));
+      const mediaPayload = {
+        id: newMediaId,
+        fileName,
+        contentType: sourceMedia.contentType || 'application/octet-stream',
+        size: plaintext.length,
+        key: encrypted.key,
+        nonce: encrypted.nonce,
+        tag: encrypted.tag,
+        width: Number(sourceMedia.width) || 0,
+        height: Number(sourceMedia.height) || 0,
+        durationMs: Number(sourceMedia.durationMs) || 0,
+        thumbnailBase64: sourceMedia.thumbnailBase64 || null,
+        thumbnailContentType: sourceMedia.thumbnailContentType || null,
+      };
+      const contentType = mediaPayload.contentType;
+      const kind = ['image', 'video', 'videocircle', 'voice', 'file'].includes(sourceKind)
+        ? sourceKind
+        : (contentType.startsWith('image/') ? 'image' : contentType.startsWith('video/') ? 'video' : 'file');
+      const text = sourceMsg.rawText || (kind === 'image' ? 'Фото'
+        : kind === 'voice' ? 'Голосовое сообщение'
+        : (kind === 'video' || kind === 'videocircle') ? 'Видео' : fileName);
+      const caption = sourceMsg.caption || '';
+      payload = { text, kind, sentAtUnixMs, caption, media: mediaPayload };
+      const localUrl = URL.createObjectURL(new Blob([plaintext], { type: contentType }));
+      state.mediaUrls.set(newMediaId, localUrl);
+      localMessage = {
+        id,
+        text: formatPayloadText(payload),
+        rawText: text,
+        kind,
+        sentAt: sentAtUnixMs,
+        outgoing: true,
+        status: 'доставлено',
+        caption,
+        reactions: [],
+        edited: false,
+        media: mapPayloadMedia(mediaPayload),
+      };
+    } else {
+      const text = String(sourceMsg.rawText || sourceMsg.text || '').trim();
+      if (!text) throw new Error('Это сообщение нельзя переслать.');
+      const kind = sourceKind === 'sticker' ? 'sticker' : 'text';
+      payload = { text, kind, sentAtUnixMs };
+      localMessage = {
+        id,
+        text,
+        rawText: text,
+        kind,
+        sentAt: sentAtUnixMs,
+        outgoing: true,
+        status: 'доставлено',
+        reactions: [],
+        edited: false,
+      };
+    }
+    const envelope = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+      { id, sentAtUnixMs, text: payload.text, payload });
+    const selfPayload = Object.assign({}, payload, {
+      syncPeerUsername: profile.username,
+      syncPeerUserId: profile.id,
+    });
+    const selfCopy = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+      { id, sentAtUnixMs, text: payload.text, payload: selfPayload });
+    const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+    if (!result || !result.accepted) {
+      throw new Error((result && result.error) || 'Сервер отклонил сообщение.');
+    }
+    target.messages.push(localMessage);
+    target.messages.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+    target.lastAt = Math.max(target.lastAt || 0, sentAtUnixMs);
+    saveCacheSoon();
+    renderConversations();
+    if (state.activeKey === target.key) renderMessages();
+    closeForwardPicker();
+    showToast('Сообщение переслано', 'ok', 1800);
+  } catch (err) {
+    renderForwardList($('forwardSearch').value);
+    showToast(err && err.message ? err.message : 'Не удалось переслать сообщение.', 'error', 5000);
+  } finally {
+    state.busy = false;
+    hideUploadStatus();
+    $('sendBtn').disabled = false;
+    $('attachBtn').disabled = !!state.editing || !!state.forwarding;
+    $('voiceBtn').disabled = !!state.editing;
+    $('messageInput').disabled = false;
+  }
+}
+
 function renderMessages() {
   const container = $('messages');
   container.textContent = '';
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv) return;
   if (conv.messages.length === 0) {
+    state.searchMatches = [];
+    updateSearchCount(0);
     const empty = document.createElement('div');
     empty.className = 'messages-empty';
     empty.textContent = 'Сообщений пока нет. Напишите первым — сообщение будет зашифровано в браузере.';
     container.appendChild(empty);
     return;
   }
+  const query = state.searchQuery.trim().toLowerCase();
+  const visibleMessages = query
+    ? conv.messages.filter((m) => messageSearchHaystack(m).includes(query))
+    : conv.messages;
+  state.searchMatches = query ? visibleMessages.map((m) => m.id) : [];
+  if (state.searchIndex >= visibleMessages.length) state.searchIndex = 0;
+  updateSearchCount(visibleMessages.length);
+  if (query && visibleMessages.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'messages-empty';
+    empty.textContent = 'По запросу ничего не найдено.';
+    container.appendChild(empty);
+    return;
+  }
+  const currentSearchId = query ? state.searchMatches[state.searchIndex] : null;
   let currentDay = null;
-  for (const msg of conv.messages) {
+  for (const msg of visibleMessages) {
     const day = formatDay(msg.sentAt);
     if (day !== currentDay) {
       currentDay = day;
@@ -2160,7 +2579,8 @@ function renderMessages() {
       container.appendChild(sep);
     }
     const bubble = document.createElement('div');
-    bubble.className = 'msg ' + (msg.outgoing ? 'out' : 'in');
+    bubble.className = 'msg ' + (msg.outgoing ? 'out' : 'in') + (msg.id === currentSearchId ? ' search-current' : '');
+    bubble.dataset.messageId = msg.id;
     if (msg.replyToText) {
       const quote = document.createElement('div');
       quote.className = 'msg-reply';
@@ -2195,14 +2615,31 @@ function renderMessages() {
     bubble.appendChild(foot);
     container.appendChild(bubble);
   }
-  requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+  requestAnimationFrame(() => {
+    if (currentSearchId) {
+      const hit = container.querySelector('.msg.search-current');
+      if (hit) {
+        try { hit.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        catch { container.scrollTop = Math.max(0, hit.offsetTop - container.clientHeight / 2); }
+        return;
+      }
+    }
+    container.scrollTop = container.scrollHeight;
+  });
   scheduleAutoLoadImages();
 }
 
 function openConversation(key) {
   const conv = state.conversations.get(key);
   if (!conv) return;
+  const previousKey = state.activeKey;
+  if (previousKey && !state.editing) {
+    const previousValue = $('messageInput').value;
+    if (previousValue.trim()) state.drafts[previousKey] = previousValue.slice(0, 4096);
+    else delete state.drafts[previousKey];
+  }
   if (state.recorder) cancelVoiceRecording();
+  closeChatSearch(true);
   cancelReply();
   cancelEdit(true);
   state.activeKey = key;
@@ -2214,7 +2651,7 @@ function openConversation(key) {
   $('chatName').textContent = displayName(conv.profile);
   const publicTag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
   $('chatSub').textContent = `${publicTag} · ключ ${conv.profile.fingerprint || '—'}`;
-  $('messageInput').value = '';
+  $('messageInput').value = state.drafts[key] || '';
   $('messageInput').disabled = false;
   $('sendBtn').disabled = false;
   autoResizeInput();
@@ -2232,6 +2669,13 @@ function openConversation(key) {
 }
 
 function closeConversationOnMobile() {
+  if (state.activeKey && !state.editing) {
+    const value = $('messageInput').value;
+    if (value.trim()) state.drafts[state.activeKey] = value.slice(0, 4096);
+    else delete state.drafts[state.activeKey];
+    saveCacheSoon();
+  }
+  closeChatSearch(true);
   state.activeKey = null;
   document.body.classList.remove('chat-open');
   $('chatView').hidden = true;
@@ -2317,6 +2761,7 @@ async function sendActiveMessage() {
     conv.messages.push(localMessage);
     conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
     input.value = '';
+    delete state.drafts[conv.key];
     autoResizeInput();
     cancelReply();
     saveCacheSoon();
@@ -2351,6 +2796,9 @@ async function resetForAuth() {
   state.syncEventsAgain = false;
   closeVideoPlayer();
   closeMiniPlayer();
+  closeForwardPicker();
+  closeSettings();
+  closeChatSearch(true);
   for (const url of state.mediaUrls.values()) {
     try { URL.revokeObjectURL(url); } catch { /* ignore */ }
   }
@@ -2386,6 +2834,16 @@ async function resetForAuth() {
   state.cacheSaltKey = null;
   state.cacheDataKey = null;
   state.busy = false;
+  state.drafts = {};
+  state.settingsAvatarDraft = undefined;
+  state.forwarding = null;
+  state.searchQuery = '';
+  state.searchMatches = [];
+  state.searchIndex = 0;
+  document.title = 'РТЧ Web';
+  $('forwardOverlay').hidden = true;
+  $('settingsOverlay').hidden = true;
+  $('chatSearchBar').hidden = true;
   document.body.classList.remove('chat-open');
   $('conversationList').textContent = '';
   $('messages').textContent = '';
@@ -2419,6 +2877,7 @@ async function startSession(auth, identity, password) {
   setConnectionBadge('Подключение…', 'reconnecting');
   try {
     await connectHub();
+    await applyPresenceSetting();
   } catch (err) {
     showToast(err.message || 'Нет связи с сервером сообщений.', 'error', 6000);
   }
@@ -2553,6 +3012,716 @@ async function handleNewChat(event) {
   }
 }
 
+// ---------- Настройки ----------
+function settingsSection(title) {
+  const section = makeElement('div', 'settings-section');
+  if (title) section.appendChild(makeElement('h3', null, title));
+  return section;
+}
+
+function settingsField(labelText, control, hint) {
+  const label = makeElement('label', 'settings-field');
+  label.appendChild(document.createTextNode(labelText));
+  label.appendChild(control);
+  if (hint) label.appendChild(makeElement('small', 'settings-hint', hint));
+  return label;
+}
+
+function settingsSwitch(text, checked, onChange, hint) {
+  const row = makeElement('div', 'settings-row');
+  const info = makeElement('div', 'settings-label');
+  info.appendChild(makeElement('span', null, text));
+  if (hint) info.appendChild(makeElement('small', null, hint));
+  const wrap = makeElement('label', 'switch');
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = !!checked;
+  checkbox.addEventListener('change', () => onChange(checkbox.checked));
+  wrap.appendChild(checkbox);
+  row.appendChild(info);
+  row.appendChild(wrap);
+  return row;
+}
+
+function settingsControlRow(text, control, hint) {
+  const row = makeElement('div', 'settings-row');
+  const info = makeElement('div', 'settings-label');
+  info.appendChild(makeElement('span', null, text));
+  if (hint) info.appendChild(makeElement('small', null, hint));
+  row.appendChild(info);
+  row.appendChild(control);
+  return row;
+}
+
+function settingsSegmented(options, current, onPick) {
+  const wrap = makeElement('div', 'segmented');
+  for (const option of options) {
+    const button = makeElement('button', option.value === current ? 'active' : '', option.label);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      onPick(option.value);
+      for (const child of wrap.children) child.classList.toggle('active', child === button);
+    });
+    wrap.appendChild(button);
+  }
+  return wrap;
+}
+
+function openSettings(tab = 'profile') {
+  if (!state.user) return;
+  state.settingsTab = tab || 'profile';
+  state.settingsAvatarDraft = undefined;
+  $('settingsOverlay').hidden = false;
+  renderSettingsTabs();
+  renderSettingsBody();
+}
+
+function closeSettings() {
+  $('settingsOverlay').hidden = true;
+  state.settingsAvatarDraft = undefined;
+}
+
+function renderSettingsTabs() {
+  document.querySelectorAll('#settingsTabs .settings-tab').forEach((btn) => {
+    const active = btn.dataset.settingsTab === state.settingsTab;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+}
+
+function renderSettingsBody() {
+  const body = $('settingsBody');
+  if (!body) return;
+  body.textContent = '';
+  switch (state.settingsTab) {
+    case 'chats':
+      buildChatsSettings(body);
+      break;
+    case 'appearance':
+      buildAppearanceSettings(body);
+      break;
+    case 'notifications':
+      buildNotificationsSettings(body);
+      break;
+    case 'security':
+      buildSecuritySettings(body);
+      break;
+    case 'about':
+      buildAboutSettings(body);
+      break;
+    default:
+      buildProfileSettings(body);
+      break;
+  }
+}
+
+function readImageFileAsBase64(file, maxDim = 256) {
+  return new Promise((resolve, reject) => {
+    if (!file || !String(file.type || '').startsWith('image/')) {
+      reject(new Error('Выберите изображение.'));
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      reject(new Error('Изображение больше 8 МБ.'));
+      return;
+    }
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        URL.revokeObjectURL(url);
+        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const width = Math.max(1, Math.round((img.naturalWidth || maxDim) * scale));
+        const height = Math.max(1, Math.round((img.naturalHeight || maxDim) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.86).split(',')[1]);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => {
+      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      reject(new Error('Не удалось открыть изображение.'));
+    };
+    img.src = url;
+  });
+}
+
+function buildProfileSettings(body) {
+  const user = state.user || {};
+  const section = settingsSection('Публичный профиль');
+  const previewProfile = Object.assign({}, user, {
+    avatarBase64: typeof state.settingsAvatarDraft === 'string'
+      ? state.settingsAvatarDraft
+      : (state.settingsAvatarDraft === null ? '' : (user.avatarBase64 || '')),
+  });
+  const avatarRow = makeElement('div', 'profile-avatar-row');
+  const avatar = makeElement('div', 'avatar');
+  fillAvatar(avatar, displayName(previewProfile), previewProfile);
+  avatarRow.appendChild(avatar);
+  const avatarActions = makeElement('div', 'profile-avatar-actions');
+  const file = document.createElement('input');
+  file.type = 'file';
+  file.accept = 'image/*';
+  file.hidden = true;
+  const pick = makeElement('button', 'ghost-btn', 'Загрузить фото');
+  pick.type = 'button';
+  pick.addEventListener('click', () => file.click());
+  const removePhoto = makeElement('button', 'ghost-btn', 'Удалить фото');
+  removePhoto.type = 'button';
+  removePhoto.addEventListener('click', () => {
+    state.settingsAvatarDraft = null;
+    fillAvatar(avatar, displayName(user), Object.assign({}, user, { avatarBase64: '' }));
+  });
+  file.addEventListener('change', async () => {
+    const selected = file.files && file.files[0];
+    file.value = '';
+    if (!selected) return;
+    try {
+      const base64 = await readImageFileAsBase64(selected, 256);
+      state.settingsAvatarDraft = base64;
+      fillAvatar(avatar, displayName(user), Object.assign({}, user, { avatarBase64: base64 }));
+    } catch (err) {
+      showToast(err && err.message ? err.message : 'Не удалось прочитать изображение.', 'error');
+    }
+  });
+  avatarActions.appendChild(pick);
+  avatarActions.appendChild(removePhoto);
+  avatarActions.appendChild(file);
+  avatarRow.appendChild(avatarActions);
+  section.appendChild(avatarRow);
+  section.appendChild(makeElement('p', 'settings-hint', 'Имя, тег, описание и аватар видны другим пользователям. Логин @' + user.username + ' не меняется.'));
+
+  const nicknameInput = document.createElement('input');
+  nicknameInput.value = user.nickname || '';
+  nicknameInput.maxLength = 64;
+  nicknameInput.placeholder = 'Как вас показывать';
+  section.appendChild(settingsField('Отображаемое имя', nicknameInput));
+
+  const tagInput = document.createElement('input');
+  tagInput.value = user.tag || user.username || '';
+  tagInput.maxLength = 32;
+  tagInput.autocapitalize = 'none';
+  tagInput.spellcheck = false;
+  section.appendChild(settingsField('Публичный тег', tagInput, '3–32 символа: латиница, цифры и «_».'));
+
+  const bioInput = document.createElement('textarea');
+  bioInput.value = user.bio || '';
+  bioInput.maxLength = 500;
+  bioInput.rows = 2;
+  bioInput.placeholder = 'Несколько слов о себе';
+  section.appendChild(settingsField('О себе', bioInput));
+
+  const statusSelect = document.createElement('select');
+  for (const value of ['Онлайн', 'Неактивен', 'Занят']) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = value;
+    statusSelect.appendChild(option);
+  }
+  statusSelect.value = ['Онлайн', 'Неактивен', 'Занят'].includes(user.statusMessage) ? user.statusMessage : 'Онлайн';
+  section.appendChild(settingsField('Личный статус', statusSelect));
+
+  const statusInput = document.createElement('input');
+  statusInput.value = user.statusText || '';
+  statusInput.maxLength = 100;
+  statusInput.placeholder = 'Например: 🎧 В дороге';
+  section.appendChild(settingsField('Текстовый статус', statusInput, 'До 100 символов. Оставьте пустым, чтобы убрать статус.'));
+
+  const actions = makeElement('div', 'settings-actions');
+  const saveButton = makeElement('button', 'primary-btn', 'Сохранить профиль');
+  saveButton.type = 'button';
+  const statusBox = makeElement('div', 'settings-status');
+  statusBox.setAttribute('role', 'status');
+  saveButton.addEventListener('click', async () => {
+    if (saveButton.disabled) return;
+    const nickname = nicknameInput.value.trim();
+    const tag = tagInput.value.trim().replace(/^@/, '');
+    const bio = bioInput.value.trim();
+    const statusMessage = statusSelect.value;
+    const statusText = statusInput.value.trim();
+    if (nickname.length > 64) {
+      statusBox.className = 'settings-status error';
+      statusBox.textContent = 'Имя не длиннее 64 символов.';
+      return;
+    }
+    if (!/^[A-Za-z0-9_]{3,32}$/.test(tag)) {
+      statusBox.className = 'settings-status error';
+      statusBox.textContent = 'Тег: 3–32 символа, латиница, цифры и «_».';
+      return;
+    }
+    if (bio.length > 500) {
+      statusBox.className = 'settings-status error';
+      statusBox.textContent = 'Описание не длиннее 500 символов.';
+      return;
+    }
+    if (statusText.length > 100) {
+      statusBox.className = 'settings-status error';
+      statusBox.textContent = 'Текстовый статус не длиннее 100 символов.';
+      return;
+    }
+    saveButton.disabled = true;
+    statusBox.className = 'settings-status';
+    statusBox.textContent = 'Сохранение…';
+    try {
+      let avatarValue = user.avatarBase64 || '';
+      if (state.settingsAvatarDraft === null) avatarValue = '';
+      else if (typeof state.settingsAvatarDraft === 'string') avatarValue = state.settingsAvatarDraft;
+      const statusChanged = statusText !== String(user.statusText || '');
+      const updated = await api('/api/users/me/profile', {
+        method: 'PUT',
+        body: {
+          nickname,
+          tag,
+          bio,
+          avatarBase64: avatarValue,
+          statusMessage,
+          statusText,
+          statusExpiresAtUnixMs: statusChanged ? 0 : (Number(user.statusExpiresAtUnixMs) || 0),
+          coverBase64: user.coverBase64 || '',
+        },
+      });
+      if (updated && typeof updated === 'object') {
+        state.user = Object.assign({}, state.user, updated);
+      }
+      state.settingsAvatarDraft = undefined;
+      renderSelf();
+      renderConversations();
+      renderSettingsBody();
+      showToast('Профиль обновлён', 'ok', 1800);
+    } catch (err) {
+      saveButton.disabled = false;
+      statusBox.className = 'settings-status error';
+      statusBox.textContent = err && err.message ? err.message : 'Не удалось сохранить профиль.';
+    }
+  });
+  actions.appendChild(saveButton);
+  actions.appendChild(statusBox);
+  section.appendChild(actions);
+  body.appendChild(section);
+}
+
+function buildChatsSettings(body) {
+  const behavior = settingsSection('Сообщения и медиа');
+  behavior.appendChild(settingsSwitch(
+    'Отправлять по Enter',
+    state.settings.enterToSend,
+    (value) => updateSetting('enterToSend', value),
+    'Если выключено, Enter переносит строку, а отправка — Ctrl+Enter.'
+  ));
+  behavior.appendChild(settingsSwitch(
+    'Автозагрузка вложений',
+    state.settings.autoLoadMedia,
+    (value) => {
+      updateSetting('autoLoadMedia', value);
+      if (value) {
+        scheduleAutoLoadImages();
+      } else {
+        clearTimeout(state.autoLoadTimer);
+        state.autoLoadTimer = null;
+      }
+    },
+    'Фото до 15 МБ и другие файлы до 20 МБ загружаются автоматически при открытии чата.'
+  ));
+  body.appendChild(behavior);
+
+  const draftsSection = settingsSection('Черновики');
+  draftsSection.appendChild(makeElement('p', 'settings-hint', 'Неотправленный текст хранится только в зашифрованном локальном кэше этого браузера и отдельно для каждого чата.'));
+  const count = Object.values(state.drafts).filter((value) => value && value.trim()).length;
+  draftsSection.appendChild(makeElement('p', 'settings-hint', 'Сохранено черновиков: ' + count));
+  const clearButton = makeElement('button', 'ghost-btn', 'Очистить все черновики');
+  clearButton.type = 'button';
+  clearButton.disabled = count === 0;
+  clearButton.addEventListener('click', () => {
+    state.drafts = {};
+    if (state.activeKey && !state.editing) {
+      $('messageInput').value = '';
+      autoResizeInput();
+    }
+    saveCacheSoon();
+    renderConversations();
+    renderSettingsBody();
+    showToast('Черновики очищены', 'ok', 1600);
+  });
+  draftsSection.appendChild(clearButton);
+  body.appendChild(draftsSection);
+}
+
+function buildAppearanceSettings(body) {
+  const themeSection = settingsSection('Тема интерфейса');
+  themeSection.appendChild(settingsControlRow(
+    'Оформление',
+    settingsSegmented([
+      { value: 'dark', label: 'Тёмная' },
+      { value: 'light', label: 'Светлая' },
+      { value: 'system', label: 'Системная' },
+    ], state.settings.theme, (value) => {
+      updateSetting('theme', value);
+      applySettings();
+    })
+  ));
+  body.appendChild(themeSection);
+
+  const messagesSection = settingsSection('Сообщения');
+  const range = document.createElement('input');
+  range.type = 'range';
+  range.min = '12';
+  range.max = '20';
+  range.step = '1';
+  range.value = String(Number(state.settings.fontSize) || 14);
+  const rangeValue = makeElement('span', 'settings-hint', range.value + ' px');
+  range.addEventListener('input', () => {
+    updateSetting('fontSize', Number(range.value) || 14);
+    rangeValue.textContent = range.value + ' px';
+  });
+  messagesSection.appendChild(settingsField('Размер текста сообщений', range));
+  messagesSection.appendChild(rangeValue);
+  messagesSection.appendChild(settingsControlRow(
+    'Плотность чата',
+    settingsSegmented([
+      { value: 'cozy', label: 'Обычная' },
+      { value: 'compact', label: 'Компактная' },
+    ], state.settings.density, (value) => {
+      updateSetting('density', value);
+      applySettings();
+    })
+  ));
+  body.appendChild(messagesSection);
+}
+
+function notificationStatusText() {
+  if (!('Notification' in window)) return 'Браузер не поддерживает системные уведомления.';
+  if (Notification.permission === 'granted') return 'Системные уведомления разрешены.';
+  if (Notification.permission === 'denied') return 'Уведомления запрещены в настройках браузера для этого сайта.';
+  return 'Уведомления ещё не разрешены.';
+}
+
+function buildNotificationsSettings(body) {
+  const section = settingsSection('Уведомления о новых сообщениях');
+  const status = makeElement('p', 'notify-permission', notificationStatusText());
+  section.appendChild(status);
+  if ('Notification' in window && Notification.permission === 'default') {
+    const ask = makeElement('button', 'ghost-btn', 'Разрешить уведомления');
+    ask.type = 'button';
+    ask.addEventListener('click', async () => {
+      try {
+        const permission = await Notification.requestPermission();
+        status.textContent = notificationStatusText();
+        if (permission === 'granted') showToast('Уведомления разрешены', 'ok', 1800);
+      } catch {
+        showToast('Не удалось запросить разрешение.', 'error');
+      }
+    });
+    section.appendChild(ask);
+  }
+  section.appendChild(settingsSwitch('Показывать уведомления', state.settings.notify, (value) => updateSetting('notify', value)));
+  section.appendChild(settingsSwitch('Звук уведомлений', state.settings.sound, (value) => updateSetting('sound', value)));
+  const test = makeElement('button', 'ghost-btn', 'Проверить уведомление');
+  test.type = 'button';
+  test.addEventListener('click', async () => {
+    if ('Notification' in window && Notification.permission === 'default') {
+      try { await Notification.requestPermission(); } catch { /* ignore */ }
+    }
+    if (state.settings.sound) playNotificationSound();
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification('РТЧ', { body: 'Уведомления работают', icon: '/app/icons/icon-192.png', silent: true });
+      } catch { /* ignore */ }
+    } else {
+      showToast('Системные уведомления недоступны — проверьте разрешение в браузере.', 'error', 4500);
+    }
+    status.textContent = notificationStatusText();
+  });
+  section.appendChild(test);
+  section.appendChild(makeElement('p', 'settings-hint', 'Уведомления работают, пока открыт Web-клиент (вкладка или установленное PWA). Системные push-уведомления при закрытом браузере требуют отдельной настройки push-сервера.'));
+  body.appendChild(section);
+}
+
+async function loadSessionsIntoSettings(container) {
+  if (!container) return;
+  container.textContent = '';
+  container.appendChild(makeElement('p', 'settings-hint', 'Загрузка сессий…'));
+  try {
+    const data = await api('/api/auth/sessions');
+    const sessions = Array.isArray(data && data.sessions) ? data.sessions : [];
+    container.textContent = '';
+    if (sessions.length === 0) {
+      container.appendChild(makeElement('p', 'settings-hint', 'Активных сессий нет.'));
+      return;
+    }
+    for (const session of sessions) {
+      const item = makeElement('div', 'session-item');
+      const meta = makeElement('div', 'session-meta');
+      const title = makeElement('div', 'session-title', (session.deviceName || session.platform || 'Устройство') + ' · ' + (session.platform || 'Web'));
+      if (session.isCurrent) title.appendChild(makeElement('span', 'badge-current', 'это устройство'));
+      meta.appendChild(title);
+      const details = [
+        session.appVersion ? String(session.appVersion) : '',
+        'создана ' + formatDateTime(session.createdAtUnixMs),
+        'активна ' + formatDateTime(session.lastSeenAtUnixMs),
+      ].filter(Boolean).join(' · ');
+      meta.appendChild(makeElement('div', 'session-sub', details));
+      item.appendChild(meta);
+      if (!session.isCurrent) {
+        const revoke = makeElement('button', 'ghost-btn', 'Завершить');
+        revoke.type = 'button';
+        revoke.addEventListener('click', async () => {
+          revoke.disabled = true;
+          try {
+            await api('/api/auth/sessions/' + encodeURIComponent(session.id), { method: 'DELETE' });
+            showToast('Сессия завершена', 'ok', 1600);
+            await loadSessionsIntoSettings(container);
+          } catch (err) {
+            revoke.disabled = false;
+            showToast(err && err.message ? err.message : 'Не удалось завершить сессию.', 'error');
+          }
+        });
+        item.appendChild(revoke);
+      }
+      container.appendChild(item);
+    }
+  } catch (err) {
+    container.textContent = '';
+    container.appendChild(makeElement('p', 'settings-status error', err && err.message ? err.message : 'Не удалось загрузить сессии.'));
+  }
+}
+
+async function reconnectHubWithCurrentToken() {
+  if (state.hub) {
+    try { await state.hub.stop(); } catch { /* ignore */ }
+    state.hub = null;
+  }
+  try {
+    await connectHub();
+    await applyPresenceSetting();
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось переподключиться.', 'error', 5000);
+  }
+}
+
+async function revokeOtherSessionsFromSettings(container) {
+  if (!window.confirm('Завершить все остальные сессии? Текущее устройство останется в системе.')) return;
+  try {
+    const resp = await api('/api/auth/sessions/revoke-others', { method: 'POST', body: deviceInfo() });
+    if (resp && resp.token) state.token = resp.token;
+    await reconnectHubWithCurrentToken();
+    showToast('Другие сессии завершены', 'ok', 1800);
+    await loadSessionsIntoSettings(container);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось завершить другие сессии.', 'error', 5000);
+  }
+}
+
+async function changePassword(currentPassword, newPassword) {
+  const username = state.user.username;
+  const currentAuthSecret = await SC.deriveAuthSecret(currentPassword, username);
+  const newAuthSecret = await SC.deriveAuthSecret(newPassword, username);
+  const resp = await api('/api/auth/change-password', {
+    method: 'POST',
+    body: { currentAuthSecret, newAuthSecret },
+  });
+  if (!resp || !resp.token) throw new Error('Сервер не выдал новый токен.');
+  state.token = resp.token;
+
+  let saved = false;
+  for (let attempt = 0; attempt < 3 && !saved; attempt++) {
+    try {
+      const backup = await SC.encryptIdentityBackup(state.identity, username, newPassword);
+      const fingerprint = await SC.fingerprintFromPublicKey(state.identity.signingPublicKey);
+      await api('/api/users/me/identity', {
+        method: 'PUT',
+        rawBody: new TextEncoder().encode(backup),
+        contentType: 'application/octet-stream',
+        headers: { 'X-Identity-Fingerprint': fingerprint },
+      });
+      saved = true;
+    } catch {
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 600));
+    }
+  }
+  if (!saved) {
+    throw new Error('Пароль изменён, но резервную копию ключей не удалось обновить. Не выходите из аккаунта и попробуйте сохранить копию ещё раз.');
+  }
+
+  state.password = newPassword;
+  clearTimeout(state.saveTimer);
+  state.saveTimer = null;
+  try {
+    if (state.cacheDataKey) localStorage.removeItem(state.cacheDataKey);
+    if (state.cacheSaltKey) localStorage.removeItem(state.cacheSaltKey);
+  } catch { /* ignore */ }
+  await initCache(newPassword);
+  await saveCacheNow();
+  await reconnectHubWithCurrentToken();
+  renderSelf();
+}
+
+function buildSecuritySettings(body) {
+  const privacy = settingsSection('Приватность');
+  privacy.appendChild(settingsSwitch(
+    'Скрывать статус «онлайн»',
+    state.settings.hidePresence,
+    async (value) => {
+      updateSetting('hidePresence', value);
+      await applyPresenceSetting();
+      showToast(value ? 'Статус скрыт от других пользователей' : 'Статус снова виден', 'ok', 1800);
+    },
+    'Другие пользователи не будут видеть ваш онлайн-статус.'
+  ));
+  body.appendChild(privacy);
+
+  const passwordSection = settingsSection('Сменить пароль');
+  passwordSection.appendChild(makeElement('p', 'settings-hint', 'После смены пароля другие сессии завершаются, а локальный кэш и резервная копия ключей перешифровываются новым паролем.'));
+  const currentInput = document.createElement('input');
+  currentInput.type = 'password';
+  currentInput.autocomplete = 'current-password';
+  currentInput.placeholder = 'Текущий пароль';
+  currentInput.maxLength = 256;
+  const newInput = document.createElement('input');
+  newInput.type = 'password';
+  newInput.autocomplete = 'new-password';
+  newInput.placeholder = 'Новый пароль (не короче 8 символов)';
+  newInput.maxLength = 256;
+  const confirmInput = document.createElement('input');
+  confirmInput.type = 'password';
+  confirmInput.autocomplete = 'new-password';
+  confirmInput.placeholder = 'Повторите новый пароль';
+  confirmInput.maxLength = 256;
+  passwordSection.appendChild(settingsField('Текущий пароль', currentInput));
+  passwordSection.appendChild(settingsField('Новый пароль', newInput));
+  passwordSection.appendChild(settingsField('Повтор нового пароля', confirmInput));
+  const passwordActions = makeElement('div', 'settings-actions');
+  const passwordButton = makeElement('button', 'primary-btn', 'Сменить пароль');
+  passwordButton.type = 'button';
+  const passwordStatus = makeElement('div', 'settings-status');
+  passwordStatus.setAttribute('role', 'status');
+  passwordButton.addEventListener('click', async () => {
+    if (passwordButton.disabled) return;
+    const current = currentInput.value;
+    const next = newInput.value;
+    if (!current) {
+      passwordStatus.className = 'settings-status error';
+      passwordStatus.textContent = 'Введите текущий пароль.';
+      return;
+    }
+    if (next.length < 8) {
+      passwordStatus.className = 'settings-status error';
+      passwordStatus.textContent = 'Новый пароль должен быть не короче 8 символов.';
+      return;
+    }
+    if (next !== confirmInput.value) {
+      passwordStatus.className = 'settings-status error';
+      passwordStatus.textContent = 'Новые пароли не совпадают.';
+      return;
+    }
+    if (next === current) {
+      passwordStatus.className = 'settings-status error';
+      passwordStatus.textContent = 'Новый пароль должен отличаться от текущего.';
+      return;
+    }
+    passwordButton.disabled = true;
+    passwordStatus.className = 'settings-status';
+    passwordStatus.textContent = 'Смена пароля и перешифрование…';
+    try {
+      await changePassword(current, next);
+      currentInput.value = '';
+      newInput.value = '';
+      confirmInput.value = '';
+      passwordStatus.className = 'settings-status ok';
+      passwordStatus.textContent = 'Пароль изменён, ключи и кэш перешифрованы.';
+      showToast('Пароль изменён', 'ok', 2200);
+    } catch (err) {
+      passwordStatus.className = 'settings-status error';
+      passwordStatus.textContent = err && err.message ? err.message : 'Не удалось сменить пароль.';
+    } finally {
+      passwordButton.disabled = false;
+    }
+  });
+  passwordActions.appendChild(passwordButton);
+  passwordActions.appendChild(passwordStatus);
+  passwordSection.appendChild(passwordActions);
+  body.appendChild(passwordSection);
+
+  const sessionsSection = settingsSection('Активные сессии');
+  const sessionsBox = makeElement('div');
+  sessionsBox.style.display = 'flex';
+  sessionsBox.style.flexDirection = 'column';
+  sessionsBox.style.gap = '8px';
+  sessionsSection.appendChild(sessionsBox);
+  const sessionActions = makeElement('div', 'settings-actions');
+  const revokeOthers = makeElement('button', 'ghost-btn', 'Завершить другие сессии');
+  revokeOthers.type = 'button';
+  revokeOthers.addEventListener('click', () => { revokeOtherSessionsFromSettings(sessionsBox); });
+  const logoutAll = makeElement('button', 'ghost-btn danger-btn', 'Выйти на всех устройствах');
+  logoutAll.type = 'button';
+  logoutAll.addEventListener('click', async () => {
+    if (!window.confirm('Выйти на всех устройствах, включая это? Потребуется снова войти.')) return;
+    try {
+      await api('/api/auth/revoke-all', { method: 'POST' });
+      showToast('Вы вышли на всех устройствах', 'ok', 2000);
+      await resetForAuth();
+    } catch (err) {
+      showToast(err && err.message ? err.message : 'Не удалось выйти на всех устройствах.', 'error');
+    }
+  });
+  const refreshSessions = makeElement('button', 'ghost-btn', 'Обновить список');
+  refreshSessions.type = 'button';
+  refreshSessions.addEventListener('click', () => { loadSessionsIntoSettings(sessionsBox); });
+  sessionActions.appendChild(revokeOthers);
+  sessionActions.appendChild(logoutAll);
+  sessionActions.appendChild(refreshSessions);
+  sessionsSection.appendChild(sessionActions);
+  body.appendChild(sessionsSection);
+  loadSessionsIntoSettings(sessionsBox);
+}
+
+function buildAboutSettings(body) {
+  const user = state.user || {};
+  const about = settingsSection('РТЧ Web');
+  const addRow = (label, value) => {
+    const row = makeElement('div', 'settings-about-row');
+    row.appendChild(makeElement('span', null, label));
+    row.appendChild(makeElement('span', null, value));
+    about.appendChild(row);
+  };
+  addRow('Версия Web-клиента', APP_VERSION);
+  addRow('Логин', '@' + (user.username || '—'));
+  addRow('Публичный тег', '@' + (user.tag || user.username || '—'));
+  addRow('Отпечаток ключа', user.fingerprint || '—');
+  addRow('Шифрование', 'E2EE · WebCrypto P-256 / AES-256-GCM');
+  about.appendChild(makeElement('p', 'settings-hint', 'Ключи шифрования создаются и хранятся в браузере. Сервер получает только зашифрованные конверты и вложения.'));
+  body.appendChild(about);
+
+  const service = settingsSection('Обновления и обслуживание');
+  const check = makeElement('button', 'ghost-btn', 'Проверить обновления');
+  check.type = 'button';
+  check.addEventListener('click', async () => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const registration = await navigator.serviceWorker.getRegistration('/app/');
+        if (registration) await registration.update();
+      }
+      showToast('Проверка обновлений выполнена. При наличии новой версии страница перезагрузится.', 'ok', 4000);
+    } catch {
+      showToast('Не удалось проверить обновления.', 'error');
+    }
+  });
+  const reload = makeElement('button', 'ghost-btn', 'Перезагрузить приложение');
+  reload.type = 'button';
+  reload.addEventListener('click', () => location.reload());
+  const actions = makeElement('div', 'settings-actions');
+  actions.appendChild(check);
+  actions.appendChild(reload);
+  service.appendChild(actions);
+  body.appendChild(service);
+}
+
 function bindUi() {
   $('tabLogin').addEventListener('click', () => {
     $('tabLogin').classList.add('active');
@@ -2572,6 +3741,53 @@ function bindUi() {
   $('registerForm').addEventListener('submit', handleRegister);
   $('logoutBtn').addEventListener('click', handleLogout);
   $('newChatForm').addEventListener('submit', handleNewChat);
+  $('settingsBtn').addEventListener('click', () => openSettings(state.settingsTab || 'profile'));
+  $('settingsClose').addEventListener('click', closeSettings);
+  $('settingsOverlay').addEventListener('click', (event) => {
+    if (event.target === $('settingsOverlay')) closeSettings();
+  });
+  $('settingsTabs').addEventListener('click', (event) => {
+    const tab = event.target && event.target.closest ? event.target.closest('[data-settings-tab]') : null;
+    if (!tab) return;
+    state.settingsTab = tab.dataset.settingsTab || 'profile';
+    state.settingsAvatarDraft = undefined;
+    renderSettingsTabs();
+    renderSettingsBody();
+  });
+  $('forwardClose').addEventListener('click', closeForwardPicker);
+  $('forwardOverlay').addEventListener('click', (event) => {
+    if (event.target === $('forwardOverlay')) closeForwardPicker();
+  });
+  $('forwardSearch').addEventListener('input', () => renderForwardList($('forwardSearch').value));
+  $('chatSearchBtn').addEventListener('click', () => {
+    if ($('chatSearchBar').hidden) openChatSearch();
+    else closeChatSearch();
+  });
+  $('chatSearchInput').addEventListener('input', () => {
+    state.searchQuery = $('chatSearchInput').value;
+    state.searchIndex = 0;
+    renderMessages();
+  });
+  $('chatSearchInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      navigateSearch(event.shiftKey ? -1 : 1);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      closeChatSearch();
+    }
+  });
+  $('chatSearchPrev').addEventListener('click', () => navigateSearch(-1));
+  $('chatSearchNext').addEventListener('click', () => navigateSearch(1));
+  $('chatSearchClose').addEventListener('click', () => closeChatSearch());
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (!$('forwardOverlay').hidden) { closeForwardPicker(); return; }
+    if (!$('settingsOverlay').hidden) { closeSettings(); return; }
+  });
+  document.addEventListener('pointerdown', () => {
+    if (state.audioCtx && state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(() => {});
+  });
   $('composer').addEventListener('submit', (event) => {
     event.preventDefault();
     sendActiveMessage();
@@ -2597,16 +3813,39 @@ function bindUi() {
   $('messageInput').addEventListener('input', () => {
     autoResizeInput();
     const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
-    if (conv && state.hub && state.hub.state === signalR.HubConnectionState.Connected) {
-      const now = Date.now();
-      if (!state.typingTimer || now - state.typingTimer > 3000) {
-        state.typingTimer = now;
-        state.hub.invoke('Typing', conv.profile.id, 'typing').catch(() => {});
+    if (conv) {
+      if (!state.editing) {
+        const value = $('messageInput').value;
+        if (value.trim()) state.drafts[conv.key] = value.slice(0, 4096);
+        else delete state.drafts[conv.key];
+        saveCacheSoon();
+        const item = $('conversationList').querySelector('.conv-item.active .conv-preview');
+        if (item) {
+          if (value.trim()) {
+            item.textContent = 'Черновик: ' + value.replace(/\s+/g, ' ');
+            item.classList.add('draft-preview');
+          } else {
+            const last = conv.messages.length ? conv.messages[conv.messages.length - 1] : null;
+            item.textContent = last ? (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ') : 'Нет сообщений';
+            item.classList.remove('draft-preview');
+          }
+        }
+      }
+      if (state.hub && state.hub.state === signalR.HubConnectionState.Connected) {
+        const now = Date.now();
+        if (!state.typingTimer || now - state.typingTimer > 3000) {
+          state.typingTimer = now;
+          state.hub.invoke('Typing', conv.profile.id, 'typing').catch(() => {});
+        }
       }
     }
   });
   $('messageInput').addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key !== 'Enter') return;
+    const wantsSend = state.settings.enterToSend
+      ? !event.shiftKey
+      : (event.ctrlKey || event.metaKey);
+    if (wantsSend) {
       event.preventDefault();
       sendActiveMessage();
     }
@@ -2630,6 +3869,12 @@ async function registerServiceWorker() {
 }
 
 async function init() {
+  applySettings();
+  try {
+    window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+      if (state.settings.theme === 'system') applySettings();
+    });
+  } catch { /* ignore */ }
   bindUi();
   initMiniPlayer();
   initVideoPlayer();

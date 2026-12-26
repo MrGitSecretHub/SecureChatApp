@@ -70,6 +70,7 @@
       </div>
       <div class="topbar-actions">
         <span id="connBadge" class="conn-badge reconnecting">Подключение…</span>
+        <button id="settingsBtn" class="ghost-btn settings-open-btn" type="button" title="Настройки" aria-label="Настройки">⚙ <span class="btn-label">Настройки</span></button>
         <button id="logoutBtn" class="ghost-btn" type="button">Выйти</button>
       </div>
     </header>
@@ -105,6 +106,15 @@
               <div id="chatSub" class="chat-sub"></div>
             </div>
             <div class="e2ee-pill" title="Сквозное шифрование">🔒 E2EE</div>
+            <button id="chatSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск в чате" aria-label="Поиск в чате">🔍</button>
+          </div>
+          <div id="chatSearchBar" class="chat-search-bar" hidden>
+            <input id="chatSearchInput" type="search" placeholder="Поиск в этом чате…" maxlength="200"
+                   autocomplete="off" aria-label="Поиск в чате">
+            <span id="chatSearchCount" class="chat-search-count"></span>
+            <button id="chatSearchPrev" class="ghost-btn search-nav" type="button" title="Предыдущее совпадение" aria-label="Предыдущее совпадение">↑</button>
+            <button id="chatSearchNext" class="ghost-btn search-nav" type="button" title="Следующее совпадение" aria-label="Следующее совпадение">↓</button>
+            <button id="chatSearchClose" class="ghost-btn search-nav" type="button" title="Закрыть поиск" aria-label="Закрыть поиск">✕</button>
           </div>
           <div id="messages" class="messages"></div>
           <div id="typingIndicator" class="typing" hidden></div>
@@ -186,6 +196,36 @@
           <input id="vcSeek" type="range" min="0" max="1000" value="0" aria-label="Перемотка">
           <span id="vcDur" class="vc-time">-0:00</span>
         </div>
+      </div>
+    </div>
+
+    <div id="forwardOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="forwardTitle">
+        <div class="picker-head">
+          <h2 id="forwardTitle">Переслать сообщение</h2>
+          <button id="forwardClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="forwardPreview" class="forward-preview"></div>
+        <input id="forwardSearch" type="search" placeholder="Поиск по чатам" maxlength="64" autocomplete="off" aria-label="Поиск по чатам">
+        <div id="forwardList" class="forward-list"></div>
+      </div>
+    </div>
+
+    <div id="settingsOverlay" class="settings-overlay" hidden>
+      <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <div class="settings-head">
+          <h2 id="settingsTitle">Настройки</h2>
+          <button id="settingsClose" class="icon-btn" type="button" aria-label="Закрыть настройки">✕</button>
+        </div>
+        <div id="settingsTabs" class="settings-tabs" role="tablist">
+          <button type="button" class="settings-tab active" data-settings-tab="profile" role="tab">Профиль</button>
+          <button type="button" class="settings-tab" data-settings-tab="chats" role="tab">Чаты</button>
+          <button type="button" class="settings-tab" data-settings-tab="appearance" role="tab">Оформление</button>
+          <button type="button" class="settings-tab" data-settings-tab="notifications" role="tab">Уведомления</button>
+          <button type="button" class="settings-tab" data-settings-tab="security" role="tab">Безопасность</button>
+          <button type="button" class="settings-tab" data-settings-tab="about" role="tab">О приложении</button>
+        </div>
+        <div id="settingsBody" class="settings-body"></div>
       </div>
     </div>
   </div>
