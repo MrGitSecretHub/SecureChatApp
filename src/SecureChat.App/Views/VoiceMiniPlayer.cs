@@ -21,7 +21,9 @@ public sealed class VoiceMiniPlayer : Grid
     private readonly Button _volume;
     private readonly Button _speed;
     private readonly Button _loop;
-    private readonly ProgressBar _progress;
+    private readonly Slider _progress;
+    private bool _updatingSeek;
+    private bool _draggingSeek;
     private Grid? _host;
     private static readonly HashSet<Grid> FlowPrepared = new();
     private static readonly Dictionary<Grid, int> FlowRows = new();
@@ -95,14 +97,39 @@ public sealed class VoiceMiniPlayer : Grid
         };
         _time.SetDynamicResource(Label.TextColorProperty, "TextMuted");
 
-        _progress = new ProgressBar
+        _progress = new Slider
         {
-            HeightRequest = 2,
-            Progress = 0,
-            Margin = new Thickness(8, 0, 8, 0)
+            Minimum = 0,
+            Maximum = 1,
+            Value = 0,
+            HeightRequest = 28,
+            MinimumHeightRequest = 0,
+            Margin = new Thickness(8, -8, 8, -2)
         };
-        _progress.SetDynamicResource(ProgressBar.ProgressColorProperty, "Accent");
-        _progress.SetDynamicResource(ProgressBar.BackgroundColorProperty, "BorderColor");
+        SemanticProperties.SetDescription(_progress, "Позиция воспроизведения");
+        _progress.SetDynamicResource(Slider.MinimumTrackColorProperty, "Accent");
+        _progress.SetDynamicResource(Slider.MaximumTrackColorProperty, "BorderColor");
+        _progress.SetDynamicResource(Slider.ThumbColorProperty, "Accent");
+        _progress.DragStarted += (_, _) => _draggingSeek = true;
+        _progress.DragCompleted += (_, _) =>
+        {
+            _draggingSeek = false;
+            if (!_updatingSeek)
+            {
+                _service.SeekRatio(_progress.Value);
+            }
+        };
+        _progress.ValueChanged += (_, e) =>
+        {
+            if (_updatingSeek || _draggingSeek)
+            {
+                return;
+            }
+            if (Math.Abs(e.NewValue - _service.State.Progress) > 0.004)
+            {
+                _service.SeekRatio(e.NewValue);
+            }
+        };
 
         var row = new Grid
         {
@@ -262,7 +289,24 @@ public sealed class VoiceMiniPlayer : Grid
         _volume.Text = state.IsMuted ? "🔇" : "🔊";
         _speed.Text = state.SpeedLabel.ToUpperInvariant();
         _loop.TextColor = state.LoopEnabled ? AccentOrange : Color.FromArgb("#64748B");
-        _progress.Progress = state.Progress;
+        _updatingSeek = true;
+        try
+        {
+            if (!_draggingSeek)
+            {
+                var progress = double.IsFinite(state.Progress)
+                    ? Math.Clamp(state.Progress, 0, 1)
+                    : 0;
+                if (Math.Abs(_progress.Value - progress) > 0.0005)
+                {
+                    _progress.Value = progress;
+                }
+            }
+        }
+        finally
+        {
+            _updatingSeek = false;
+        }
         var seconds = Math.Max(0, (int)state.PositionSeconds);
         _time.Text = $"{seconds / 60:00}:{seconds % 60:00}";
     }
