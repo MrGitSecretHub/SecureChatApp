@@ -206,6 +206,15 @@ h1 { margin: 0; font-size: 22px; }
 .media-btn:disabled { opacity: .55; }
 .media-player { margin-top: 6px; width: 100%; max-width: 320px; }
 .msg-time { margin-top: 3px; font-size: 10px; opacity: .66; text-align: right; }
+.msg-foot { display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-top: 3px; }
+.msg-foot .msg-time { margin-top: 0; }
+.msg-tools { display: flex; gap: 2px; opacity: .55; }
+.msg:hover .msg-tools, .msg-tools:focus-within { opacity: 1; }
+.msg-tool-btn {
+  border: 0; background: transparent; color: inherit; padding: 1px 4px; font-size: 11px;
+  border-radius: 6px; line-height: 1.2;
+}
+.msg-tool-btn:hover { background: rgba(255, 255, 255, .16); }
 .messages-empty { margin: auto; max-width: 320px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; }
 .typing { padding: 4px 16px 0; color: var(--muted); font-size: 12px; }
 .upload-status {
@@ -224,6 +233,27 @@ h1 { margin: 0; font-size: 22px; }
   background: rgba(255, 255, 255, .06); color: #cbd5e1; font-size: 17px; display: grid; place-items: center;
 }
 .attach-btn:disabled { opacity: .5; }
+.reply-bar {
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px;
+  background: rgba(37, 99, 235, .18); border-top: 1px solid rgba(96, 165, 250, .35);
+}
+.reply-bar[hidden] { display: none; }
+.reply-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.reply-label { font-size: 10px; font-weight: 700; color: #93c5fd; text-transform: uppercase; letter-spacing: .04em; }
+#replyPreview { font-size: 12px; color: #dbeafe; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reply-cancel { padding: 4px 8px; font-size: 11px; }
+.record-bar {
+  display: flex; align-items: center; gap: 9px; padding: 9px 12px;
+  background: rgba(127, 29, 29, .28); border-top: 1px solid rgba(248, 113, 113, .35);
+  font-size: 13px;
+}
+.record-bar[hidden] { display: none; }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: #ef4444; animation: recPulse 1s infinite; }
+@keyframes recPulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+#recordTimer { font-variant-numeric: tabular-nums; font-weight: 650; min-width: 34px; }
+.record-label { flex: 1; color: #fecaca; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.record-bar .ghost-btn { padding: 6px 9px; font-size: 11px; }
+.record-send { padding: 7px 11px; font-size: 12px; }
 .composer textarea {
   resize: none; max-height: 132px; height: 42px; border-radius: 14px; padding: 10px 13px; line-height: 1.35;
   overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(148, 163, 184, .35) transparent;
