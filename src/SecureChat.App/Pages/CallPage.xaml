@@ -173,6 +173,14 @@
                            TextColor="#CCFFFFFF"
                            LineBreakMode="TailTruncation"
                            MaxLines="1" />
+                    <Label x:Name="NativeE2eeLabel"
+                           Text="E2EE"
+                           FontSize="9"
+                           FontAttributes="Bold"
+                           TextColor="#86EFAC"
+                           IsVisible="False"
+                           LineBreakMode="TailTruncation"
+                           MaxLines="1" />
                 </VerticalStackLayout>
                 <VerticalStackLayout Grid.Column="2" Spacing="0" VerticalOptions="Center">
                     <Label x:Name="NativeTimerLabel"
@@ -185,6 +193,18 @@
                            TextColor="#B3FFFFFF"
                            HorizontalTextAlignment="End"
                            IsVisible="False" />
+                    <Button x:Name="NativeInviteButton"
+                            Text="Ссылка"
+                            FontSize="10"
+                            HeightRequest="26"
+                            MinimumHeightRequest="0"
+                            MinimumWidthRequest="0"
+                            Padding="8,0"
+                            BackgroundColor="#334155"
+                            TextColor="#E2E8F0"
+                            CornerRadius="13"
+                            IsVisible="False"
+                            Clicked="OnNativeShareLinkClicked" />
                 </VerticalStackLayout>
             </Grid>
 

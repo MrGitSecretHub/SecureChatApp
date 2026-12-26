@@ -1409,6 +1409,9 @@ body.native-ui { background: #000 !important; }
   #status { font-size: 12px; opacity: .82; margin-top: 1px; }
   #count { font-size: 12px; padding: 4px 9px; border-radius: 12px; background: rgba(0,0,0,.35);
     border: 1px solid rgba(255,255,255,.12); }
+  #e2eeBadge { display: none; font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 4px 8px;
+    border-radius: 10px; background: rgba(22,163,74,.28); color: #86EFAC;
+    border: 1px solid rgba(134,239,172,.45); }
   #timer { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; display: none;
     padding: 5px 10px; border-radius: 14px; background: rgba(0,0,0,.32);
     border: 1px solid rgba(255,255,255,.14); }
@@ -1503,6 +1506,7 @@ body.native-ui { background: #000 !important; }
     <div id="status"></div>
   </div>
   <div id="count">👥 1</div>
+  <div id="e2eeBadge">E2EE</div>
   <div id="timer">00:00</div>
 </div>
 
@@ -1629,6 +1633,9 @@ body.native-ui { background: #000 !important; }
   let groupRecordMime = 'video/webm';
   let sfuCameraPublication = null;
   let sfuScreenPublication = null;
+  let sfuWorker = null;
+  let sfuE2eeActive = false;
+  let linkRoom = false;
 
   function sendToApp(obj) {
     try {
@@ -1665,6 +1672,7 @@ body.native-ui { background: #000 !important; }
       remoteHold: heldPeers.size > 0,
       recording: groupRecording,
       peerRecording: peerRecording,
+      e2ee: sfuE2eeActive,
       connectionState: sfuMode ? (sfuRoom && sfuRoom.state === 'connected' ? 'connected' : (sfuRoom && sfuRoom.state === 'reconnecting' ? 'disconnected' : 'connecting')) : (peerMap.size ? (Array.from(peerMap.values()).some(p => p.pc && p.pc.connectionState === 'connected') ? 'connected' : 'connecting') : 'connecting'),
       participantCount: peerMap.size + 1
     };
@@ -1701,6 +1709,8 @@ body.native-ui { background: #000 !important; }
     setLabel('holdBtn', holding ? (labels.unhold || 'Снять удержание') : (labels.hold || 'Удержание'));
     setLabel('pipBtn', pipActive ? (labels.restore || 'Развернуть') : (labels.pip || 'В окно'));
     setLabel('endBtn', labels.endShort || 'Завершить');
+    const e2eeBadge = $('e2eeBadge');
+    if (e2eeBadge) e2eeBadge.textContent = labels.e2ee || 'E2EE';
     if (holding) $('holdBanner').textContent = labels.onHold || 'На удержании';
     if (heldPeers.size > 0) $('remoteHoldBanner').textContent = labels.peerOnHold || 'Собеседник на удержании';
     if (waitingHint) $('waitingBanner').textContent = waitingHint;
@@ -1833,6 +1843,8 @@ body.native-ui { background: #000 !important; }
   }
 
   function updateConnectionStatus() {
+    const e2eeBadge = $('e2eeBadge');
+    if (e2eeBadge) e2eeBadge.style.display = sfuE2eeActive ? 'inline-block' : 'none';
     if (sfuMode) {
       const connected = !!sfuRoom && sfuRoom.state === 'connected';
       if (connected && (sfuQuality === 'poor' || sfuQuality === 'lost')) {
@@ -2134,9 +2146,26 @@ body.native-ui { background: #000 !important; }
   async function startSfu(msg) {
     const LK = window.LivekitClient;
     if (!LK) throw new Error('LiveKit SDK not loaded');
+    const roomOptions = { adaptiveStream: false, dynacast: false };
+    if (msg.e2eeKey) {
+      if (!LK.ExternalE2EEKeyProvider || !LK.isE2EESupported || !LK.isE2EESupported()) {
+        throw new Error('E2EE is not supported by this WebView');
+      }
+      const keyProvider = new LK.ExternalE2EEKeyProvider();
+      await keyProvider.setKey(String(msg.e2eeKey));
+      sfuWorker = new Worker('/e2ee-worker.js');
+      roomOptions.e2ee = { keyProvider: keyProvider, worker: sfuWorker };
+    } else if (msg.e2eeRequired !== false) {
+      throw new Error('E2EE key is missing');
+    }
     sfuMode = true;
-    const room = new LK.Room({ adaptiveStream: false, dynacast: false });
+    const room = new LK.Room(roomOptions);
     sfuRoom = room;
+    try {
+      room.on('encryptionError', (err) => {
+        sendToApp({ type: 'e2eeWarning', message: String(err && err.message || err) });
+      });
+    } catch (e) { }
     room.on('trackSubscribed', (track, pub, participant) => {
       const id = participant.identity;
       const peer = createSfuPeer(id, participant.name || participant.metadata || id);
@@ -2205,6 +2234,14 @@ body.native-ui { background: #000 !important; }
       }
     });
     await room.connect(msg.sfuUrl, msg.sfuToken);
+    if (msg.e2eeKey) {
+      await room.localParticipant.setE2EEEnabled(true);
+      if (room.localParticipant.isE2EEEnabled === false) {
+        throw new Error('E2EE is not enabled');
+      }
+      sfuE2eeActive = true;
+      updateConnectionStatus();
+    }
     for (const participant of room.remoteParticipants.values()) {
       const peer = createSfuPeer(participant.identity, participant.name || participant.metadata || participant.identity);
       for (const pub of participant.trackPublications.values()) {
@@ -2759,6 +2796,11 @@ body.native-ui { background: #000 !important; }
       try { sfuRoom.disconnect(); } catch (e) { }
       sfuRoom = null;
     }
+    if (sfuWorker) {
+      try { sfuWorker.terminate(); } catch (e) { }
+      sfuWorker = null;
+    }
+    sfuE2eeActive = false;
     sfuCameraPublication = null;
     sfuScreenPublication = null;
     sfuMode = false;
@@ -2788,6 +2830,7 @@ body.native-ui { background: #000 !important; }
       nativeUi = !!msg.nativeUi;
       nativeScreenShare = !!msg.nativeScreenShare;
       nativeScreenPending = false;
+      linkRoom = !!msg.linkRoom;
       document.body.classList.toggle('native-ui', nativeUi);
       videoCall = !!msg.video;
       labels = msg.labels || {};
@@ -2812,6 +2855,10 @@ body.native-ui { background: #000 !important; }
         attachLocalAnalyser();
         startSpeakingLoop();
         started = true;
+        if (msg.linkRoom && (!msg.sfuToken || !msg.sfuUrl || !window.LivekitClient)) {
+          sendToApp({ type: 'error', message: labels.e2eeFailed || 'E2EE call is unavailable' });
+          return;
+        }
         if (msg.sfuToken && msg.sfuUrl && window.LivekitClient) {
           try {
             await startSfu(msg);
@@ -2819,7 +2866,13 @@ body.native-ui { background: #000 !important; }
             try { if (sfuRoom) sfuRoom.disconnect(); } catch (e) { }
             sfuRoom = null;
             sfuMode = false;
+            sfuE2eeActive = false;
+            if (sfuWorker) { try { sfuWorker.terminate(); } catch (e) { } sfuWorker = null; }
             sendToApp({ type: 'sfuFallback', message: String(err && err.message || err) });
+            if (msg.linkRoom) {
+              sendToApp({ type: 'error', message: String(err && err.message || err) });
+              return;
+            }
             if (msg.members) {
               for (const member of msg.members) {
                 if (member.userId !== selfId) createPeer(member);

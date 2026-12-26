@@ -32,6 +32,19 @@ public static class InviteLinkHandler
                 return;
             }
 
+            if (link.CallLink is { } callLink)
+            {
+                var joined = await AppServices.Get<CallService>().JoinLinkCallAsync(callLink);
+                if (!joined)
+                {
+                    await host.DisplayAlert(
+                        Loc.T("call_link_title", "Звонок по ссылке"),
+                        Loc.T("call_link_join_failed", "Не удалось присоединиться к звонку. Возможно, уже идёт другой звонок или ссылка устарела."),
+                        "OK");
+                }
+                return;
+            }
+
             if (link.Target is { } target)
             {
                 await OpenTargetAsync(host, spaces, target);

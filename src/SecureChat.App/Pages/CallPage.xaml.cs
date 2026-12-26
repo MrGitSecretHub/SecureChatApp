@@ -167,6 +167,14 @@ public partial class CallPage : ContentPage
     private string _callConnectionState = "connecting";
     private int _callParticipantCount = 2;
     private bool _reactionPanelBuilt;
+    private bool _callE2ee;
+    private bool _linkCallStarting;
+    private readonly TaskCompletionSource<string> _groupKeyReady =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Dictionary<string, UserProfileDto> _profileCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, EncryptedEnvelope> _groupKeyEnvelopes =
+        new(StringComparer.Ordinal);
 
     internal WebView? CallWebViewControl => _callWebView;
 
@@ -266,7 +274,11 @@ public partial class CallPage : ContentPage
         _timeoutTimer.Tick += OnTimeoutTick;
         _timeoutTimer.Start();
 
-        if (_isIncoming)
+        if (_session.IsLinkRoom)
+        {
+            _ = StartLinkRoomAsync();
+        }
+        else if (_isIncoming)
         {
             StartRinging();
         }
@@ -278,6 +290,41 @@ public partial class CallPage : ContentPage
         if (_isIncoming && _session.AutoAccept)
         {
             _ = AutoAcceptAsync();
+        }
+    }
+
+    private async Task StartLinkRoomAsync()
+    {
+        if (_started || _closed || _ended || _accepted || _linkCallStarting)
+        {
+            return;
+        }
+
+        _linkCallStarting = true;
+        try
+        {
+            if (!await CallPermissions.EnsureAsync(_session.IsVideo))
+            {
+                await ShowEndedAsync(
+                    Loc.T("call_permission_denied", "Нужен доступ к микрофону и камере."),
+                    logOutcome: "failed");
+                return;
+            }
+
+            if (_closed || _ended)
+            {
+                return;
+            }
+
+            _accepted = true;
+            _timeoutTimer?.Stop();
+            CallStatusLabel.Text = Loc.T("call_connecting", "Соединение…");
+            await _callLogs.MarkStartedAsync(_session.CallId);
+            await StartGroupWebRtcAsync(isCaller: _session.IsCaller);
+        }
+        finally
+        {
+            _linkCallStarting = false;
         }
     }
 
@@ -431,7 +478,7 @@ public partial class CallPage : ContentPage
 
     private async Task SendGroupInvitesAsync(bool isRetry = false)
     {
-        if (_ended)
+        if (_ended || _session.IsLinkRoom)
         {
             return;
         }
@@ -440,6 +487,16 @@ public partial class CallPage : ContentPage
         var invited = 0;
         foreach (var participant in _session.Invitees)
         {
+            EncryptedEnvelope? keyEnvelope = null;
+            try
+            {
+                keyEnvelope = await GetOrCreateKeyEnvelopeAsync(participant);
+            }
+            catch (Exception ex)
+            {
+                CrashLog.Step("group key wrap failed: " + ex.GetType().Name);
+            }
+
             var sent = await _callService.SendSignalAsync(participant.UserId, new
             {
                 type = "groupInvite",
@@ -447,7 +504,8 @@ public partial class CallPage : ContentPage
                 video = _session.IsVideo,
                 groupTitle = _session.GroupTitle,
                 spaceId = _session.SpaceId,
-                topicId = _session.TopicId
+                topicId = _session.TopicId,
+                keyEnvelope
             });
             if (sent)
             {
@@ -467,7 +525,7 @@ public partial class CallPage : ContentPage
 
     private async Task ResendInvitesIfNeededAsync()
     {
-        if (_isIncoming || _ended || _accepted || _started)
+        if (_isIncoming || _ended || _accepted || _started || _session.IsLinkRoom)
         {
             _inviteSending = false;
             return;
@@ -500,7 +558,7 @@ public partial class CallPage : ContentPage
             return;
         }
 
-        if (_accepted || _started || _ended)
+        if (_accepted || _started || _ended || _session.IsLinkRoom)
         {
             _timeoutTimer?.Stop();
             return;
@@ -707,6 +765,11 @@ public partial class CallPage : ContentPage
 
     private async Task NotifyGroupLeftAsync()
     {
+        if (_session.IsLinkRoom)
+        {
+            return;
+        }
+
         if (_session.IsCaller && !_accepted && _groupAccepted.Count == 0)
         {
             await NotifyGroupEndedAsync();
@@ -748,6 +811,11 @@ public partial class CallPage : ContentPage
 
     private async Task NotifyGroupEndedAsync()
     {
+        if (_session.IsLinkRoom)
+        {
+            return;
+        }
+
         var selfId = _appSession.User?.Id ?? string.Empty;
         var targets = new HashSet<string>(StringComparer.Ordinal);
         if (!string.IsNullOrWhiteSpace(_session.PeerUserId))
@@ -896,6 +964,15 @@ public partial class CallPage : ContentPage
                     UserId = signal.FromUserId,
                     Username = signal.FromUsername
                 };
+                try
+                {
+                    await SendGroupKeyAsync(_groupRoster[signal.FromUserId]);
+                }
+                catch (Exception ex)
+                {
+                    CrashLog.Step("group key send failed: " + ex.GetType().Name);
+                }
+
                 if (!_started)
                 {
                     _accepted = true;
@@ -984,6 +1061,67 @@ public partial class CallPage : ContentPage
 
                 break;
 
+            case "groupKeyRequest":
+                if (!_session.IsCaller || string.IsNullOrWhiteSpace(signal.FromUserId))
+                {
+                    break;
+                }
+
+                var requesterAllowed = _groupAccepted.Contains(signal.FromUserId) ||
+                    _groupRoster.ContainsKey(signal.FromUserId) ||
+                    _session.Invitees.Any(item => string.Equals(item.UserId, signal.FromUserId, StringComparison.Ordinal));
+                if (!requesterAllowed)
+                {
+                    break;
+                }
+
+                CallParticipant? requester = null;
+                if (_groupRoster.TryGetValue(signal.FromUserId, out var rosterMember))
+                {
+                    requester = rosterMember;
+                }
+                else
+                {
+                    requester = _session.Invitees.FirstOrDefault(item =>
+                        string.Equals(item.UserId, signal.FromUserId, StringComparison.Ordinal));
+                }
+
+                requester ??= new CallParticipant
+                {
+                    UserId = signal.FromUserId,
+                    Username = signal.FromUsername
+                };
+                if (string.IsNullOrWhiteSpace(requester.Username))
+                {
+                    requester = new CallParticipant
+                    {
+                        UserId = requester.UserId,
+                        Username = signal.FromUsername
+                    };
+                }
+
+                lock (_groupKeyEnvelopes)
+                {
+                    _groupKeyEnvelopes.Remove(requester.UserId);
+                }
+
+                try
+                {
+                    await SendGroupKeyAsync(requester);
+                }
+                catch (Exception ex)
+                {
+                    CrashLog.Step("group key resend failed: " + ex.GetType().Name);
+                }
+                break;
+
+            case "groupKey":
+                if (signal.KeyEnvelope is not null)
+                {
+                    await TryApplyGroupKeyEnvelopeAsync(signal.KeyEnvelope, signal.FromUserId, signal.FromUsername);
+                }
+                break;
+
             case "groupLeave":
                 if (!string.IsNullOrWhiteSpace(signal.FromUserId))
                 {
@@ -1053,6 +1191,189 @@ public partial class CallPage : ContentPage
         }
 
         await SendWebCommandAsync(payload);
+    }
+
+    private async Task<UserProfileDto> GetProfileCachedAsync(string username)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            throw new ArgumentException("Пустое имя пользователя.", nameof(username));
+        }
+
+        lock (_profileCache)
+        {
+            if (_profileCache.TryGetValue(username, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var profile = await _apiClient.GetUserAsync(
+            _appSession.ServerUrl,
+            _appSession.Token ?? string.Empty,
+            username);
+        lock (_profileCache)
+        {
+            _profileCache[username] = profile;
+        }
+        return profile;
+    }
+
+    private async Task<EncryptedEnvelope?> GetOrCreateKeyEnvelopeAsync(CallParticipant participant)
+    {
+        if (!_session.IsGroup ||
+            string.IsNullOrWhiteSpace(_session.E2eeKey) ||
+            string.IsNullOrWhiteSpace(participant.UserId) ||
+            string.IsNullOrWhiteSpace(participant.Username))
+        {
+            return null;
+        }
+
+        lock (_groupKeyEnvelopes)
+        {
+            if (_groupKeyEnvelopes.TryGetValue(participant.UserId, out var cached))
+            {
+                return cached;
+            }
+        }
+
+        var self = _appSession.User;
+        var identity = _appSession.Identity;
+        if (self is null || identity is null)
+        {
+            return null;
+        }
+
+        var recipient = await GetProfileCachedAsync(participant.Username);
+        if (!string.Equals(recipient.Id, participant.UserId, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("Профиль участника не совпадает с идентификатором.");
+        }
+
+        var envelope = CallE2ee.Wrap(
+            identity,
+            self,
+            recipient,
+            _session.CallId,
+            _session.E2eeKey,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        lock (_groupKeyEnvelopes)
+        {
+            _groupKeyEnvelopes[participant.UserId] = envelope;
+        }
+        return envelope;
+    }
+
+    private async Task SendGroupKeyAsync(CallParticipant participant)
+    {
+        if (!_session.IsCaller ||
+            !_session.IsGroup ||
+            _session.IsLinkRoom ||
+            string.IsNullOrWhiteSpace(_session.E2eeKey) ||
+            string.IsNullOrWhiteSpace(participant.UserId))
+        {
+            return;
+        }
+
+        var envelope = await GetOrCreateKeyEnvelopeAsync(participant);
+        if (envelope is null)
+        {
+            return;
+        }
+
+        await _callService.SendSignalAsync(participant.UserId, new
+        {
+            type = "groupKey",
+            callId = _session.CallId,
+            keyEnvelope = envelope
+        });
+    }
+
+    private async Task<bool> TryApplyGroupKeyEnvelopeAsync(
+        EncryptedEnvelope envelope,
+        string senderId,
+        string senderUsername)
+    {
+        if (_session.IsLinkRoom ||
+            _session.IsCaller ||
+            string.IsNullOrWhiteSpace(_session.CallId) ||
+            string.IsNullOrWhiteSpace(senderId) ||
+            string.IsNullOrWhiteSpace(senderUsername) ||
+            !string.Equals(senderId, _session.PeerUserId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var self = _appSession.User;
+        var identity = _appSession.Identity;
+        if (self is null || identity is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var sender = await GetProfileCachedAsync(senderUsername);
+            if (!string.Equals(sender.Id, senderId, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var key = CallE2ee.Unwrap(envelope, identity, self.Id, senderId, sender, _session.CallId);
+            _session.E2eeKey = key;
+            _groupKeyReady.TrySetResult(key);
+            MainThread.BeginInvokeOnMainThread(UpdateNativeCallUi);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Step("group key decrypt failed: " + ex.GetType().Name);
+            return false;
+        }
+    }
+
+    private async Task<string> ResolveGroupKeyAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(_session.E2eeKey))
+        {
+            return _session.E2eeKey;
+        }
+
+        if (!_session.IsGroup || _session.IsLinkRoom || _session.IsCaller)
+        {
+            return string.Empty;
+        }
+
+        if (_session.KeyEnvelope is not null)
+        {
+            if (await TryApplyGroupKeyEnvelopeAsync(
+                    _session.KeyEnvelope,
+                    _session.PeerUserId,
+                    _session.CallerUsername))
+            {
+                return _session.E2eeKey;
+            }
+        }
+
+        for (var attempt = 0; attempt < 5 && !_closed && !_ended; attempt++)
+        {
+            if (!string.IsNullOrWhiteSpace(_session.PeerUserId))
+            {
+                await _callService.SendSignalAsync(_session.PeerUserId, new
+                {
+                    type = "groupKeyRequest",
+                    callId = _session.CallId
+                });
+            }
+
+            var completed = await Task.WhenAny(_groupKeyReady.Task, Task.Delay(1800));
+            if (completed == _groupKeyReady.Task)
+            {
+                return await _groupKeyReady.Task;
+            }
+        }
+
+        return string.Empty;
     }
 
     private async Task BroadcastGroupRosterAsync()
@@ -1132,6 +1453,8 @@ public partial class CallPage : ContentPage
         NativeTimerLabel.Text = "00:00";
         NativeParticipantsLabel.IsVisible = _callGroup;
         NativeParticipantsLabel.Text = string.Format(Loc.T("call_participants", "Участники: {0}"), _callParticipantCount);
+        NativeInviteButton.Text = Loc.T("call_link_share", "Ссылка");
+        NativeE2eeLabel.Text = Loc.T("call_e2ee_badge", "E2EE");
     }
 
     private void BuildNativeReactionPanel()
@@ -1220,6 +1543,47 @@ public partial class CallPage : ContentPage
         await SendWebCommandAsync(new { type = "command", name = command });
     }
 
+    private async void OnNativeShareLinkClicked(object? sender, EventArgs e)
+    {
+        if (!_session.IsGroup || string.IsNullOrWhiteSpace(_session.E2eeKey))
+        {
+            return;
+        }
+
+        var link = DeepLink.BuildCallLink(_session.CallId, _session.E2eeKey, _session.IsVideo);
+        try
+        {
+            await Share.Default.RequestAsync(new ShareTextRequest
+            {
+                Title = Loc.T("call_link_share_title", "Ссылка на звонок"),
+                Text = link
+            });
+        }
+        catch
+        {
+            try
+            {
+                await Clipboard.Default.SetTextAsync(link);
+            }
+            catch
+            {
+                // ignore
+            }
+
+            try
+            {
+                await DisplayAlert(
+                    Loc.T("call_link_title", "Звонок по ссылке"),
+                    Loc.T("call_link_copied", "Ссылка на звонок скопирована."),
+                    "OK");
+            }
+            catch
+            {
+                // ignore
+            }
+        }
+    }
+
     private static bool TryReadBool(JsonElement root, string name, bool fallback)
     {
         return root.TryGetProperty(name, out var element) &&
@@ -1265,6 +1629,7 @@ public partial class CallPage : ContentPage
         _callRemoteHold = TryReadBool(root, "remoteHold", _callRemoteHold);
         _callRecording = TryReadBool(root, "recording", _callRecording);
         _callPeerRecording = TryReadBool(root, "peerRecording", _callPeerRecording);
+        _callE2ee = TryReadBool(root, "e2ee", _callE2ee);
         _callConnectedAtMs = TryReadLong(root, "connectedAt", _callConnectedAtMs);
         _callParticipantCount = (int)TryReadLong(root, "participantCount", _callParticipantCount);
         if (root.TryGetProperty("connectionState", out var connection) &&
@@ -1297,6 +1662,8 @@ public partial class CallPage : ContentPage
         NativePlaceholder.IsVisible = !_callGroup && !_callRemoteHasVideo;
         NativeParticipantsLabel.IsVisible = _callGroup;
         NativeParticipantsLabel.Text = string.Format(Loc.T("call_participants", "Участники: {0}"), _callParticipantCount);
+        NativeE2eeLabel.IsVisible = _callE2ee;
+        NativeInviteButton.IsVisible = _callGroup && !string.IsNullOrWhiteSpace(_session.E2eeKey);
         NativeSpeakerButton.IsVisible = _callSpeakerAvailable;
         NativeCameraButton.IsVisible = !_callScreenActive;
         NativeFlipButton.IsVisible = _callVideo && !_callScreenActive;
@@ -1506,7 +1873,9 @@ public partial class CallPage : ContentPage
         recording = Loc.T("call_recording", "Идёт запись разговора"),
         peerRecording = Loc.T("call_peer_recording", "Собеседник записывает разговор"),
         connectionPoor = Loc.T("call_connection_poor", "Нестабильное соединение…"),
-        screenSharing = Loc.T("call_screen_sharing", "Демонстрирует экран")
+        screenSharing = Loc.T("call_screen_sharing", "Демонстрирует экран"),
+        e2ee = Loc.T("call_e2ee_badge", "E2EE"),
+        e2eeFailed = Loc.T("call_e2ee_failed", "Не удалось включить сквозное шифрование.")
     };
 
     private async Task StartGroupWebRtcAsync(bool isCaller)
@@ -1531,23 +1900,36 @@ public partial class CallPage : ContentPage
                 // TURN необязателен при наличии SFU.
             }
 
-            SfuTokenDto? sfu = null;
-            try
+            var e2eeKey = _session.IsGroup ? await ResolveGroupKeyAsync() : string.Empty;
+            if (_session.IsLinkRoom && string.IsNullOrWhiteSpace(e2eeKey))
             {
-                sfu = await _apiClient.GetSfuTokenAsync(
-                    _appSession.ServerUrl,
-                    _appSession.Token ?? string.Empty,
-                    _session.CallId,
-                    _appSession.User?.Username);
+                await ShowEndedAsync(
+                    Loc.T("call_e2ee_failed", "Не удалось включить сквозное шифрование."),
+                    logOutcome: "failed");
+                return;
             }
-            catch
+
+            SfuTokenDto? sfu = null;
+            if (!_session.IsGroup || !string.IsNullOrWhiteSpace(e2eeKey))
             {
-                // SFU необязателен: без него используется mesh-режим.
+                try
+                {
+                    sfu = await _apiClient.GetSfuTokenAsync(
+                        _appSession.ServerUrl,
+                        _appSession.Token ?? string.Empty,
+                        _session.CallId,
+                        _appSession.User?.Username);
+                }
+                catch
+                {
+                    // SFU необязателен: без него используется mesh-режим.
+                }
             }
 
             var hasSfu = sfu is not null &&
                          !string.IsNullOrWhiteSpace(sfu.Url) &&
-                         !string.IsNullOrWhiteSpace(sfu.Token);
+                         !string.IsNullOrWhiteSpace(sfu.Token) &&
+                         (!_session.IsGroup || !string.IsNullOrWhiteSpace(e2eeKey));
             if (!hasSfu && (credentials is null || credentials.Urls.Length == 0))
             {
                 await ShowEndedAsync(Loc.T("call_no_connection", "Нет подключения к серверу."), notifyPeer: true, logOutcome: "failed");
@@ -1582,7 +1964,20 @@ public partial class CallPage : ContentPage
                 // SDK не встроен — останется mesh-режим.
             }
 
-            var server = new CallPageServer(CallHtml.GroupPage, livekitScript);
+            byte[]? livekitWorker = null;
+            try
+            {
+                await using var workerStream = await FileSystem.OpenAppPackageFileAsync("livekit-client.e2ee.worker.js");
+                using var workerBuffer = new MemoryStream();
+                await workerStream.CopyToAsync(workerBuffer);
+                livekitWorker = workerBuffer.ToArray();
+            }
+            catch
+            {
+                // Без worker E2EE недоступно: звонок уйдёт в mesh-режим.
+            }
+
+            var server = new CallPageServer(CallHtml.GroupPage, livekitScript, livekitWorker);
             server.Start();
             _server = server;
 
@@ -1636,6 +2031,9 @@ public partial class CallPage : ContentPage
                 iceServers,
                 sfuUrl = hasSfu ? sfu!.Url : null,
                 sfuToken = hasSfu ? sfu!.Token : null,
+                e2eeKey = string.IsNullOrWhiteSpace(e2eeKey) ? null : e2eeKey,
+                e2eeRequired = _session.IsGroup,
+                linkRoom = _session.IsLinkRoom,
                 labels = BuildCallLabels(),
                 members = _groupRoster.Values.ToList()
             });

@@ -44,6 +44,7 @@ public sealed class UpdateService
     private bool _serverVersionChecked;
     private bool _serverCheckFailed;
     private DateTime _lastServerRefreshUtc = DateTime.MinValue;
+    private UpdateProgressPage? _progressPage;
 
     public UpdateService(ApiClient api, AppSession session)
     {
@@ -84,7 +85,21 @@ public sealed class UpdateService
         BytesTotal = total;
         try
         {
-            MainThread.BeginInvokeOnMainThread(() => ProgressChanged?.Invoke());
+            MainThread.BeginInvokeOnMainThread(() =>
+            {
+                if (IsBusy && _progressPage is { } progressPage)
+                {
+                    try
+                    {
+                        progressPage.Apply(BusyStage, Progress, BytesReceived, BytesTotal);
+                    }
+                    catch
+                    {
+                        // Страница уже могла закрываться.
+                    }
+                }
+                ProgressChanged?.Invoke();
+            });
         }
         catch
         {
@@ -98,6 +113,10 @@ public sealed class UpdateService
         using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         response.EnsureSuccessStatusCode();
         var total = response.Content.Headers.ContentLength ?? -1;
+        if (total > 0)
+        {
+            SetBusyState(true, stage, 0, 0, total);
+        }
         await using var source = await response.Content.ReadAsStreamAsync(cancellationToken);
         await using var file = File.Create(path);
         var buffer = new byte[64 * 1024];
@@ -120,8 +139,12 @@ public sealed class UpdateService
         SetBusyState(true, stage, 1, received, total > 0 ? total : received);
     }
 
-    private static async Task CloseProgressAsync(UpdateProgressPage? progressPage)
+    private async Task CloseProgressAsync(UpdateProgressPage? progressPage)
     {
+        if (ReferenceEquals(_progressPage, progressPage))
+        {
+            _progressPage = null;
+        }
         if (progressPage is null) return;
         try
         {
@@ -530,6 +553,13 @@ public sealed class UpdateService
         catch
         {
             progressPage = null;
+        }
+
+        if (progressPage is not null)
+        {
+            _progressPage = progressPage;
+            progressPage.Apply(
+                Loc.T("update_downloading", "Загрузка обновления..."), -1, 0, 0);
         }
 
 #if ANDROID

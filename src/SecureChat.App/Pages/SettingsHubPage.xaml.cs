@@ -164,6 +164,34 @@ public partial class SettingsHubPage : ContentPage
         }
     }
 
+    private async void OnLinkCallClicked(object? sender, EventArgs e)
+    {
+        var title = Loc.T("call_link_title", "Звонок по ссылке");
+        var audio = Loc.T("call_audio", "Аудиозвонок");
+        var video = Loc.T("call_video", "Видеозвонок");
+        var choice = await DisplayActionSheet(
+            title,
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            audio,
+            video);
+        if (string.IsNullOrWhiteSpace(choice) || choice == Loc.T("common_cancel", "Отмена"))
+        {
+            return;
+        }
+
+        var ok = await AppServices.Get<CallService>().StartLinkCallAsync(
+            title,
+            string.Equals(choice, video, StringComparison.Ordinal));
+        if (!ok)
+        {
+            await DisplayAlert(
+                title,
+                Loc.T("call_no_connection", "Нет соединения с сервером."),
+                Loc.T("common_ok", "ОК"));
+        }
+    }
+
     private async void OnUpdateClicked(object sender, EventArgs e)
     {
         await _updates.CheckManuallyAsync(this);

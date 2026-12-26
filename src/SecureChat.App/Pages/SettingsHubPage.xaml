@@ -129,6 +129,17 @@
                         <Label Grid.Column="1" Text="{DynamicResource s_settings_server}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
                         <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
                     </Grid>
+                    <BoxView HeightRequest="1" BackgroundColor="{DynamicResource BorderColor}" Margin="62,0,12,0" />
+                    <Grid ColumnDefinitions="52,*,Auto" Padding="10,9" ColumnSpacing="4">
+                        <Grid.GestureRecognizers>
+                            <TapGestureRecognizer Tapped="OnLinkCallClicked" />
+                        </Grid.GestureRecognizers>
+                        <Border Grid.Column="0" Style="{DynamicResource IconTile}">
+                            <Image Source="icon_link_accent.png" Aspect="AspectFit" />
+                        </Border>
+                        <Label Grid.Column="1" Text="{DynamicResource call_link_create}" Style="{DynamicResource SettingTitle}" VerticalOptions="Center" />
+                        <Image Grid.Column="2" Source="icon_chevron_right.png" WidthRequest="18" HeightRequest="18" VerticalOptions="Center" />
+                    </Grid>
                 </VerticalStackLayout>
             </Border>
 

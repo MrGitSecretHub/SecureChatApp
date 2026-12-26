@@ -1,6 +1,10 @@
 namespace SecureChat.App.Services;
 
 /// <summary>Цель глубокой ссылки securechat://</summary>
+/// <summary>Параметры звонка по ссылке. Ключ E2EE передаётся в fragment и не попадает на сервер.</summary>
+public sealed record CallLinkInfo(string CallId, string Key, bool Video);
+
+/// <summary>Цель глубокой ссылки securechat://</summary>
 public sealed class DeepLinkTarget
 {
     /// <summary>"11" — личный чат, "space" — пространство.</summary>
@@ -30,6 +34,84 @@ public static class DeepLink
     /// <summary>Публичная ссылка на личный чат с пользователем.</summary>
     public static string BuildUserLink(string serverUrl, string username) =>
         $"{serverUrl.TrimEnd('/')}/u/{Uri.EscapeDataString(username)}";
+
+    /// <summary>Ссылка на групповой E2EE-звонок. Ключ хранится во fragment (#k=...).</summary>
+    public static string BuildCallLink(string callId, string key, bool video)
+    {
+        if (string.IsNullOrWhiteSpace(callId) || !CallE2ee.IsValidKey(key))
+        {
+            throw new ArgumentException("Некорректные параметры ссылки на звонок.");
+        }
+
+        var fragment = "k=" + Uri.EscapeDataString(key) + (video ? "&v=1" : string.Empty);
+        return $"{Scheme}://call/{Uri.EscapeDataString(callId)}#{fragment}";
+    }
+
+    public static bool TryParseCallLink(string? raw, out CallLinkInfo? link)
+    {
+        link = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var text = raw.Trim();
+        var prefix = $"{Scheme}://call/";
+        if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var hash = text.IndexOf('#');
+        if (hash < 0)
+        {
+            return false;
+        }
+
+        var beforeHash = text[..hash];
+        var fragment = text[(hash + 1)..];
+        var callId = beforeHash[prefix.Length..].Trim('/');
+        var cut = callId.IndexOfAny(new[] { '?', '/' });
+        if (cut >= 0)
+        {
+            callId = callId[..cut];
+        }
+        callId = Uri.UnescapeDataString(callId);
+        if (callId.Length is < 16 or > 64 ||
+            !callId.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_'))
+        {
+            return false;
+        }
+
+        string? key = null;
+        var video = false;
+        foreach (var part in fragment.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var kv = part.Split('=', 2);
+            if (kv.Length != 2)
+            {
+                continue;
+            }
+            var name = Uri.UnescapeDataString(kv[0]);
+            var value = Uri.UnescapeDataString(kv[1]);
+            if (string.Equals(name, "k", StringComparison.Ordinal))
+            {
+                key = value;
+            }
+            else if (string.Equals(name, "v", StringComparison.Ordinal))
+            {
+                video = value is "1" or "true" or "True";
+            }
+        }
+
+        if (!CallE2ee.IsValidKey(key))
+        {
+            return false;
+        }
+
+        link = new CallLinkInfo(callId, key!, video);
+        return true;
+    }
 
     /// <summary>Ссылка для приглашения нового пользователя в приложение.</summary>
     public const string AppInviteLink =

@@ -33,18 +33,21 @@ public partial class App : Application
         string? InviteToken,
         string? Username,
         DeepLinkTarget? Target,
-        string? InvalidRaw);
+        string? InvalidRaw,
+        CallLinkInfo? CallLink = null);
 
     public static string? PendingInviteToken { get; private set; }
     public static string? PendingChatUsername { get; private set; }
     public static DeepLinkTarget? PendingTarget { get; private set; }
     public static string? PendingInvalidLink { get; private set; }
+    public static CallLinkInfo? PendingCallLink { get; private set; }
     public static event Action? PendingLinkChanged;
 
     public static bool HasPendingLink =>
         !string.IsNullOrWhiteSpace(PendingInviteToken) ||
         !string.IsNullOrWhiteSpace(PendingChatUsername) ||
         PendingTarget is not null ||
+        PendingCallLink is not null ||
         !string.IsNullOrWhiteSpace(PendingInvalidLink);
 
     /// <summary>Разбирает входящую ссылку securechat:// или https://.../invite|u/...</summary>
@@ -59,9 +62,14 @@ public partial class App : Application
         PendingInviteToken = null;
         PendingChatUsername = null;
         PendingTarget = null;
+        PendingCallLink = null;
         PendingInvalidLink = null;
 
-        if (DeepLink.TryParseInviteToken(text, out var token))
+        if (DeepLink.TryParseCallLink(text, out var callLink) && callLink is not null)
+        {
+            PendingCallLink = callLink;
+        }
+        else if (DeepLink.TryParseInviteToken(text, out var token))
         {
             PendingInviteToken = token;
         }
@@ -94,10 +102,12 @@ public partial class App : Application
             PendingInviteToken,
             PendingChatUsername,
             PendingTarget,
-            PendingInvalidLink);
+            PendingInvalidLink,
+            PendingCallLink);
         PendingInviteToken = null;
         PendingChatUsername = null;
         PendingTarget = null;
+        PendingCallLink = null;
         PendingInvalidLink = null;
         return data;
     }
