@@ -2,7 +2,7 @@ import * as SC from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.66';
+const APP_VERSION = 'web-3.20.67';
 
 const state = {
   token: null,
@@ -37,6 +37,8 @@ const state = {
   editing: null,
   mini: null,
   miniElement: null,
+  video: null,
+  videoElement: null,
   recorder: null,
   recordStream: null,
   recordChunks: [],
@@ -1266,11 +1268,21 @@ function renderMediaInto(container, msg, conv) {
     const play = document.createElement('button');
     play.type = 'button';
     play.className = 'media-btn';
-    const active = state.mini && state.mini.mediaId === media.id;
-    const playing = active && state.miniElement && !state.miniElement.paused && !state.miniElement.ended;
+    const activeVideo = isVideo && state.video && state.video.mediaId === media.id;
+    const playing = isVideo
+      ? !!(activeVideo && state.videoElement && !state.videoElement.paused && !state.videoElement.ended)
+      : !!(state.mini && state.mini.mediaId === media.id && state.miniElement && !state.miniElement.paused && !state.miniElement.ended);
     play.textContent = playing ? 'Пауза' : (loading ? 'Загрузка…' : (isAudio ? 'Прослушать' : 'Смотреть'));
     play.disabled = loading;
     play.addEventListener('click', () => {
+      if (isVideo) {
+        if (state.video && state.video.mediaId === media.id) {
+          toggleVideoPlayback();
+        } else {
+          openVideoPlayer(conv, msg);
+        }
+        return;
+      }
       if (state.mini && state.mini.mediaId === media.id) {
         toggleMiniPlayback();
         return;
@@ -1787,6 +1799,156 @@ async function openMiniPlayer(conv, msg) {
   updateMiniUi();
 }
 
+async function openVideoPlayer(conv, msg) {
+  const media = msg && msg.media;
+  if (!media || !media.id) return;
+  let url = state.mediaUrls.get(media.id);
+  if (!url) url = await ensureMediaLoaded(msg);
+  if (!url) return;
+  if (state.miniElement) { try { state.miniElement.pause(); } catch { /* ignore */ } }
+  const video = $('webVideoPlayer');
+  try { video.pause(); } catch { /* ignore */ }
+  video.removeAttribute('src');
+  state.video = {
+    mediaId: media.id,
+    messageId: msg.id,
+    conversationKey: conv ? conv.key : state.activeKey,
+    title: media.fileName || 'Видео',
+    url,
+  };
+  state.videoElement = video;
+  video.src = url;
+  $('videoOverlay').hidden = false;
+  video.load();
+  updateVideoUi();
+  renderMessages();
+  try { await video.play(); } catch { /* ignore */ }
+  updateVideoUi();
+}
+
+function closeVideoPlayer() {
+  const video = $('webVideoPlayer');
+  try { video.pause(); } catch { /* ignore */ }
+  video.removeAttribute('src');
+  try { video.load(); } catch { /* ignore */ }
+  state.video = null;
+  state.videoElement = null;
+  $('videoOverlay').hidden = true;
+  if ($('vcCur')) $('vcCur').textContent = '0:00';
+  if ($('vcDur')) $('vcDur').textContent = '-0:00';
+  if ($('vcPlay')) $('vcPlay').textContent = '▶';
+  if (state.activeKey) renderMessages();
+}
+
+function updateVideoUi() {
+  const video = state.videoElement;
+  if (!state.video || !video) return;
+  const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+  const current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+  $('vcCur').textContent = formatPlaybackTime(current);
+  $('vcDur').textContent = '-' + formatPlaybackTime(Math.max(0, duration - current));
+  const seek = $('vcSeek');
+  if (document.activeElement !== seek) {
+    seek.value = duration > 0 ? String(Math.round(current / duration * 1000)) : '0';
+  }
+  $('vcPlay').textContent = video.paused || video.ended ? '▶' : '❚❚';
+  $('vcPlay').setAttribute('aria-label', video.paused ? 'Воспроизвести' : 'Пауза');
+  $('vcMute').textContent = video.muted || video.volume === 0 ? '🔇' : '🔊';
+  $('vcVol').value = String(video.muted ? 0 : video.volume);
+  $('vcSpeed').textContent = String(video.playbackRate).replace('.', ',') + '×';
+}
+
+function toggleVideoPlayback() {
+  const video = state.videoElement;
+  if (!state.video || !video) return;
+  if (video.paused || video.ended) {
+    video.play().catch(() => {});
+  } else {
+    video.pause();
+  }
+}
+
+function initVideoPlayer() {
+  const video = $('webVideoPlayer');
+  const overlay = $('videoOverlay');
+  for (const name of ['loadedmetadata', 'durationchange', 'timeupdate', 'seeking', 'seeked']) {
+    video.addEventListener(name, updateVideoUi);
+  }
+  video.addEventListener('play', () => { updateVideoUi(); if (state.activeKey) renderMessages(); });
+  video.addEventListener('pause', () => { updateVideoUi(); if (state.activeKey) renderMessages(); });
+  video.addEventListener('ended', () => { updateVideoUi(); if (state.activeKey) renderMessages(); });
+  video.addEventListener('volumechange', updateVideoUi);
+  video.addEventListener('click', toggleVideoPlayback);
+  $('vcPlay').addEventListener('click', toggleVideoPlayback);
+  $('vcMute').addEventListener('click', () => {
+    video.muted = !video.muted;
+    if (!video.muted && video.volume === 0) video.volume = 0.6;
+    updateVideoUi();
+  });
+  $('vcVol').addEventListener('input', () => {
+    video.volume = Math.max(0, Math.min(1, Number($('vcVol').value)));
+    if (video.volume > 0) video.muted = false;
+    try { localStorage.setItem('scweb.video.volume', String(video.volume)); } catch { /* ignore */ }
+    updateVideoUi();
+  });
+  const rates = [0.5, 1, 1.25, 1.5, 2];
+  $('vcSpeed').addEventListener('click', () => {
+    const current = Number(video.playbackRate) || 1;
+    const index = rates.findIndex((r) => Math.abs(r - current) < 0.01);
+    video.playbackRate = rates[(index + 1) % rates.length];
+    updateVideoUi();
+  });
+  $('vcSeek').addEventListener('input', () => {
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    if (duration > 0) {
+      video.currentTime = Number($('vcSeek').value) / 1000 * duration;
+      updateVideoUi();
+    }
+  });
+  $('vcFs').addEventListener('click', () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else if (overlay.requestFullscreen) {
+      overlay.requestFullscreen().catch(() => {});
+    } else if (video.webkitEnterFullscreen) {
+      video.webkitEnterFullscreen();
+    }
+  });
+  if (!document.pictureInPictureEnabled || typeof video.requestPictureInPicture !== 'function') {
+    $('vcPip').hidden = true;
+  } else {
+    $('vcPip').addEventListener('click', () => {
+      if (document.pictureInPictureElement) {
+        document.exitPictureInPicture().catch(() => {});
+      } else {
+        video.requestPictureInPicture().catch(() => {});
+      }
+    });
+  }
+  $('videoClose').addEventListener('click', closeVideoPlayer);
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) closeVideoPlayer();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (!state.video || overlay.hidden) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeVideoPlayer();
+    } else if (event.code === 'Space') {
+      event.preventDefault();
+      toggleVideoPlayback();
+    } else if (event.code === 'ArrowLeft') {
+      video.currentTime = Math.max(0, video.currentTime - 5);
+    } else if (event.code === 'ArrowRight') {
+      video.currentTime = Math.min(Number.isFinite(video.duration) ? video.duration : video.currentTime + 5, video.currentTime + 5);
+    }
+  });
+  try {
+    const saved = Number(localStorage.getItem('scweb.video.volume'));
+    if (Number.isFinite(saved) && saved >= 0 && saved <= 1) video.volume = saved;
+  } catch { /* ignore */ }
+}
+
 function closeMiniPlayer() {
   const video = $('miniVideo');
   const audio = $('miniAudio');
@@ -2187,6 +2349,7 @@ async function resetForAuth() {
   state.syncAgain = false;
   state.syncingEvents = false;
   state.syncEventsAgain = false;
+  closeVideoPlayer();
   closeMiniPlayer();
   for (const url of state.mediaUrls.values()) {
     try { URL.revokeObjectURL(url); } catch { /* ignore */ }
@@ -2469,6 +2632,7 @@ async function registerServiceWorker() {
 async function init() {
   bindUi();
   initMiniPlayer();
+  initVideoPlayer();
   if (!window.crypto || !window.crypto.subtle) {
     showAuthError('Для работы нужен HTTPS (или localhost): браузер не предоставляет WebCrypto.');
     $('loginSubmit').disabled = true;

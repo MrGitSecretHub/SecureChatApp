@@ -17,7 +17,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SecureChat.Server</RootNamespace>
-    <Version>3.18.10</Version>
+    <Version>3.19.0</Version>
   </PropertyGroup>
 
 </Project>

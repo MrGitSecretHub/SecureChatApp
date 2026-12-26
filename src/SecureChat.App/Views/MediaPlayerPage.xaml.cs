@@ -289,6 +289,90 @@ public partial class MediaPlayerPage : ContentPage
         }
         #speedMenu button:hover { background: rgba(255, 255, 255, 0.08); }
         #speedMenu button.on { color: #0a84ff; font-weight: 700; }
+
+        /* Telegram-style floating video player */
+        html, body { background: #0b0d11; }
+        #stage {
+            background: radial-gradient(circle at 50% 36%, rgba(39, 45, 58, 0.94), rgba(7, 9, 14, 0.99));
+            padding: 18px 16px 104px;
+        }
+        body.video-mode #player {
+            width: min(92vw, 1180px);
+            height: min(78vh, 680px);
+            max-height: calc(100vh - 132px);
+            border-radius: 3px;
+            background: #000;
+            object-fit: contain;
+            box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72);
+        }
+        body.audio-mode #stage { padding-bottom: 104px; }
+        #bigPlay { display: none !important; }
+        #controls {
+            left: 50%;
+            right: auto;
+            bottom: calc(14px + env(safe-area-inset-bottom));
+            transform: translateX(-50%);
+            width: min(640px, calc(100vw - 24px));
+            padding: 9px 13px 11px;
+            border-radius: 18px;
+            gap: 7px;
+            background: rgba(25, 27, 32, 0.78);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            box-shadow: 0 16px 44px rgba(0, 0, 0, 0.5);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+        }
+        #controls .row { min-height: 0; }
+        #controls .row.main { justify-content: space-between; gap: 10px; }
+        #controls .row.seek-row { gap: 9px; }
+        #controls .group { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+        #controls .group.left { width: 126px; }
+        #controls .group.right { justify-content: flex-end; }
+        #controls button {
+            width: 30px; height: 30px;
+            background: transparent;
+            color: #f1f5f9;
+            font-size: 15px;
+            opacity: 0.92;
+            display: flex; align-items: center; justify-content: center;
+        }
+        #controls button:hover { background: rgba(255, 255, 255, 0.12); }
+        #controls #playBtn {
+            width: 42px; height: 42px;
+            font-size: 22px;
+            background: transparent !important;
+        }
+        #controls #speedBtn {
+            min-width: 38px; height: 28px;
+            padding: 0 6px;
+            font-size: 11px;
+            background: rgba(255, 255, 255, 0.08);
+        }
+        #controls #speedBtn.on { background: rgba(10, 132, 255, 0.55); }
+        #controls #vol { width: 74px; height: 3px; }
+        #controls #seek { flex: 1 1 auto; min-width: 40px; height: 3px; }
+        #controls .time {
+            min-width: 38px;
+            font-size: 11px;
+            color: #cbd5e1;
+            text-align: left;
+        }
+        #dur { text-align: right; }
+        #backBtn, #fwdBtn, #loopBtn { display: none !important; }
+        #speedMenu {
+            left: 50%;
+            right: auto;
+            bottom: calc(104px + env(safe-area-inset-bottom));
+            transform: translateX(262px);
+            background: rgba(24, 26, 31, 0.96);
+            backdrop-filter: blur(16px);
+        }
+        @media (max-width: 700px) {
+            body.video-mode #player { width: 100%; height: auto; max-height: calc(100vh - 130px); }
+            #controls .group.left { width: auto; }
+            #controls #vol { display: none; }
+            #speedMenu { transform: translateX(40px); }
+        }
     </style>
 </head>
 <body class="{{bodyClass}}">
@@ -300,21 +384,25 @@ public partial class MediaPlayerPage : ContentPage
         </div>
         <button id="bigPlay" type="button" aria-label=Loc.T("rs_024", "Воспроизвести")>▶</button>
         <div id="controls">
-            <div class="row">
+            <div class="row main">
+                <div class="group left">
+                    <button id="muteBtn" type="button" aria-label=Loc.T("rs_049", "Звук")>🔊</button>
+                    <input id="vol" type="range" min="0" max="1" step="0.02" value="1" aria-label=Loc.T("rs_039", "Громкость")>
+                </div>
                 <button id="playBtn" type="button" aria-label=Loc.T("rs_122", "Пауза")>▶</button>
-                <button id="backBtn" type="button" aria-label=Loc.T("rs_076", "Назад на 10 с")>⏪</button>
+                <div class="group right">
+                    <button id="backBtn" type="button" aria-label=Loc.T("rs_076", "Назад на 10 с")>⏪</button>
+                    <button id="fwdBtn" type="button" aria-label=Loc.T("rs_025", "Вперёд на 10 с")>⏩</button>
+                    <button id="loopBtn" type="button" class="{{loopClass}}" aria-label=Loc.T("rs_128", "Повтор")>🔁</button>
+                    <button id="fsBtn" type="button" class="{{fullscreenClass}}" aria-label=Loc.T("rs_075", "На весь экран")>⛶</button>
+                    <button id="pipBtn" type="button" class="{{pipClass}}" aria-label=Loc.T("rs_067", "Картинка в картинке")>🖼</button>
+                    <button id="speedBtn" type="button" aria-label=Loc.T("rs_147", "Скорость воспроизведения")>1×</button>
+                </div>
+            </div>
+            <div class="row seek-row">
                 <span id="cur" class="time">0:00</span>
                 <input id="seek" type="range" min="0" max="1000" value="0" step="1" aria-label=Loc.T("rs_124", "Перемотка")>
-                <span id="dur" class="time">0:00</span>
-                <button id="fwdBtn" type="button" aria-label=Loc.T("rs_025", "Вперёд на 10 с")>⏩</button>
-                <button id="muteBtn" type="button" aria-label=Loc.T("rs_049", "Звук")>🔊</button>
-                <input id="vol" type="range" min="0" max="1" step="0.02" value="1" aria-label=Loc.T("rs_039", "Громкость")>
-            </div>
-            <div class="row extra">
-                <button id="speedBtn" type="button" aria-label=Loc.T("rs_147", "Скорость воспроизведения")>1×</button>
-                <button id="loopBtn" type="button" class="{{loopClass}}" aria-label=Loc.T("rs_128", "Повтор")>🔁</button>
-                <button id="pipBtn" type="button" class="{{pipClass}}" aria-label=Loc.T("rs_067", "Картинка в картинке")>🖼</button>
-                <button id="fsBtn" type="button" class="{{fullscreenClass}}" aria-label=Loc.T("rs_075", "На весь экран")>⛶</button>
+                <span id="dur" class="time">-0:00</span>
             </div>
         </div>
         <div id="speedMenu" class="hidden">
@@ -374,7 +462,7 @@ public partial class MediaPlayerPage : ContentPage
                 var d = player.duration;
                 var p = player.currentTime;
                 cur.textContent = fmt(p);
-                dur.textContent = (isFinite(d) && d > 0) ? fmt(d) : '0:00';
+                dur.textContent = (isFinite(d) && d > 0) ? '-' + fmt(Math.max(0, d - p)) : '-0:00';
                 var percent = (isFinite(d) && d > 0) ? Math.max(0, Math.min(100, p / d * 100)) : 0;
                 if (!seeking) { seek.value = String(percent * 10); }
                 seek.style.background = 'linear-gradient(to right, #0a84ff 0%, #0a84ff ' + percent + '%, rgba(255,255,255,0.25) ' + percent + '%, rgba(255,255,255,0.25) 100%)';

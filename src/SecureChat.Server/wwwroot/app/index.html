@@ -163,6 +163,31 @@
         <span id="miniTime" class="mini-time">0:00 / 0:00</span>
       </div>
     </div>
+    <div id="videoOverlay" class="video-overlay" hidden>
+      <button id="videoClose" class="video-close" type="button" title="Закрыть" aria-label="Закрыть">✕</button>
+      <div class="video-stage">
+        <video id="webVideoPlayer" playsinline webkit-playsinline preload="metadata"></video>
+      </div>
+      <div class="video-controls">
+        <div class="vc-row main">
+          <div class="vc-group left">
+            <button id="vcMute" type="button" aria-label="Звук" title="Звук">🔊</button>
+            <input id="vcVol" type="range" min="0" max="1" step="0.02" value="1" aria-label="Громкость">
+          </div>
+          <button id="vcPlay" class="vc-play" type="button" aria-label="Воспроизвести">▶</button>
+          <div class="vc-group right">
+            <button id="vcFs" type="button" aria-label="Во весь экран" title="Во весь экран">⛶</button>
+            <button id="vcPip" type="button" aria-label="Картинка в картинке" title="Картинка в картинке">🖼</button>
+            <button id="vcSpeed" type="button" aria-label="Скорость" title="Скорость">1×</button>
+          </div>
+        </div>
+        <div class="vc-row seek-row">
+          <span id="vcCur" class="vc-time">0:00</span>
+          <input id="vcSeek" type="range" min="0" max="1000" value="0" aria-label="Перемотка">
+          <span id="vcDur" class="vc-time">-0:00</span>
+        </div>
+      </div>
+    </div>
   </div>
 
   <div id="modalBackdrop" class="modal-backdrop" hidden>
