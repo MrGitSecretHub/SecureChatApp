@@ -55,7 +55,21 @@ export function newId() {
   if (typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID().replace(/-/g, '');
   }
-  return b64(randomBytes(16)).replace(/[+/=]/g, '').slice(0, 32);
+  return Array.from(randomBytes(16), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function newGuid() {
+  if (typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID().replace(/-/g, '');
+  }
+  return Array.from(randomBytes(16), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function sha256Hex(bytes) {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  let out = '';
+  for (let i = 0; i < digest.length; i++) out += digest[i].toString(16).padStart(2, '0');
+  return out.toUpperCase();
 }
 
 export async function deriveAuthSecret(password, username) {
@@ -324,6 +338,44 @@ export async function decryptIdentityBackup(payload, password) {
     throw new Error('Бэкап ключей неполный.');
   }
   return wrapper;
+}
+
+// Вложения: AES-256-GCM, AAD = "SecureChat/v1/media|<mediaId>".
+export async function encryptMedia(bytes, mediaId) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const key = randomBytes(32);
+  const nonce = randomBytes(12);
+  const aesKey = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce, additionalData: utf8(`SecureChat/v1/media|${mediaId}`), tagLength: 128 },
+    aesKey,
+    data));
+  return {
+    ciphertext: encrypted.slice(0, encrypted.length - 16),
+    key: b64(key),
+    nonce: b64(nonce),
+    tag: b64(encrypted.slice(encrypted.length - 16)),
+  };
+}
+
+export async function decryptMedia(ciphertext, mediaId, keyBase64, nonceBase64, tagBase64) {
+  const data = ciphertext instanceof Uint8Array ? ciphertext : new Uint8Array(ciphertext);
+  const key = unb64(keyBase64);
+  const nonce = unb64(nonceBase64);
+  const tag = unb64(tagBase64);
+  if (key.length !== 32 || nonce.length !== 12 || tag.length !== 16) {
+    throw new Error('Некорректные параметры шифрования вложения.');
+  }
+  const aesKey = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  try {
+    const plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: nonce, additionalData: utf8(`SecureChat/v1/media|${mediaId}`), tagLength: 128 },
+      aesKey,
+      concat(data, tag));
+    return new Uint8Array(plaintext);
+  } catch {
+    throw new Error('Не удалось расшифровать вложение.');
+  }
 }
 
 // Ключ синхронизации устройств (совместим с SecureChat.Core.DeviceSyncCrypto).

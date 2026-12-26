@@ -321,9 +321,12 @@ public sealed class MediaController : ControllerBase
                     new ApiError { Error = "Неверный размер вложения." });
             }
 
-            await using var hashInput = System.IO.File.OpenRead(tempPath);
-            var hash = Convert.ToHexString(
-                await SHA256.HashDataAsync(hashInput, cancellationToken));
+            string hash;
+            await using (var hashInput = System.IO.File.OpenRead(tempPath))
+            {
+                hash = Convert.ToHexString(
+                    await SHA256.HashDataAsync(hashInput, cancellationToken));
+            }
             if (!string.Equals(hash, meta.Hash, StringComparison.OrdinalIgnoreCase))
             {
                 return StatusCode(StatusCodes.Status409Conflict,

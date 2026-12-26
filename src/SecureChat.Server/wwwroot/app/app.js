@@ -25,6 +25,8 @@ const state = {
   historySyncTimer: null,
   syncingHistory: false,
   syncAgain: false,
+  mediaUrls: new Map(),
+  mediaLoading: new Set(),
   busy: false,
 };
 
@@ -249,6 +251,58 @@ async function initCache(password) {
   }
 }
 
+function mediaForCache(media) {
+  if (!media || !media.id) return null;
+  return {
+    id: media.id,
+    fileName: media.fileName || '',
+    contentType: media.contentType || 'application/octet-stream',
+    size: Number(media.size) || 0,
+    key: media.key || '',
+    nonce: media.nonce || '',
+    tag: media.tag || '',
+    width: Number(media.width) || 0,
+    height: Number(media.height) || 0,
+    durationMs: Number(media.durationMs) || 0,
+  };
+}
+
+function mapPayloadMedia(media) {
+  if (!media || !media.id || !media.key || !media.nonce || !media.tag) return null;
+  return {
+    id: String(media.id),
+    fileName: String(media.fileName || 'Файл'),
+    contentType: String(media.contentType || 'application/octet-stream'),
+    size: Number(media.size) || 0,
+    key: String(media.key),
+    nonce: String(media.nonce),
+    tag: String(media.tag),
+    width: Number(media.width) || 0,
+    height: Number(media.height) || 0,
+    durationMs: Number(media.durationMs) || 0,
+    thumbnailBase64: typeof media.thumbnailBase64 === 'string' ? media.thumbnailBase64 : '',
+    thumbnailContentType: typeof media.thumbnailContentType === 'string' ? media.thumbnailContentType : '',
+  };
+}
+
+function mapArchiveMedia(raw) {
+  if (!raw || !raw.mediaId || !raw.mediaKey || !raw.mediaNonce || !raw.mediaTag) return null;
+  return {
+    id: String(raw.mediaId),
+    fileName: String(raw.fileName || 'Файл'),
+    contentType: String(raw.contentType || 'application/octet-stream'),
+    size: Number(raw.mediaSize) || 0,
+    key: String(raw.mediaKey),
+    nonce: String(raw.mediaNonce),
+    tag: String(raw.mediaTag),
+    width: Number(raw.mediaWidth) || 0,
+    height: Number(raw.mediaHeight) || 0,
+    durationMs: Number(raw.mediaDurationMs) || 0,
+    thumbnailBase64: typeof raw.thumbnailBase64 === 'string' ? raw.thumbnailBase64 : '',
+    thumbnailContentType: typeof raw.thumbnailContentType === 'string' ? raw.thumbnailContentType : '',
+  };
+}
+
 function isStoredMessage(msg) {
   return msg && typeof msg.id === 'string' && typeof msg.text === 'string' &&
     typeof msg.sentAt === 'number' && typeof msg.outgoing === 'boolean';
@@ -269,6 +323,8 @@ function cacheSnapshot() {
         sentAt: m.sentAt,
         outgoing: !!m.outgoing,
         status: m.status || '',
+        caption: m.caption || '',
+        media: m.media ? mediaForCache(m.media) : null,
         replyToText: m.replyToText || null,
         replyToSender: m.replyToSender || null,
       })),
@@ -499,6 +555,9 @@ function mergeArchive(archive) {
         outgoing,
         status: outgoing ? archiveStatusCode(raw) : '',
       };
+      const media = mapArchiveMedia(raw);
+      if (media) message.media = media;
+      if (raw.caption) message.caption = String(raw.caption);
       if (raw.replyToText) message.replyToText = String(raw.replyToText);
       if (raw.replyToSender) message.replyToSender = String(raw.replyToSender);
       incoming.push(message);
@@ -582,13 +641,18 @@ async function handleIncomingEnvelope(envelope) {
   }
 
   const sentAt = Number(envelope.sentAtUnixMs) || Number(payload.sentAtUnixMs) || Date.now();
+  const media = mapPayloadMedia(payload.media);
   const msg = {
     id: envelope.id,
     text: formatPayloadText(payload),
     kind: payload.kind || 'text',
     sentAt,
     outgoing: false,
+    caption: payload.caption ? String(payload.caption) : '',
+    media,
   };
+  if (payload.replyToText) msg.replyToText = String(payload.replyToText);
+  if (payload.replyToSender) msg.replyToSender = String(payload.replyToSender);
   conv.messages.push(msg);
   conv.lastAt = Math.max(conv.lastAt || 0, sentAt);
   if (state.activeKey === conv.key) {
@@ -739,6 +803,348 @@ function renderConversations() {
   }
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return n + ' Б';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' КБ';
+  return (n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0) + ' МБ';
+}
+
+function mediaThumbUrl(media) {
+  if (!media || !media.thumbnailBase64) return null;
+  const mime = media.thumbnailContentType || 'image/jpeg';
+  return `data:${mime};base64,${media.thumbnailBase64}`;
+}
+
+function setUploadStatus(label, percent, prefix = 'Загрузка') {
+  $('uploadLabel').textContent = `${prefix} · ${label}`;
+  $('uploadPercent').textContent = Math.round(percent) + '%';
+  $('uploadBar').style.width = Math.max(0, Math.min(100, percent)) + '%';
+  $('uploadStatus').hidden = false;
+}
+
+function hideUploadStatus() {
+  $('uploadStatus').hidden = true;
+  $('uploadBar').style.width = '0%';
+}
+
+async function uploadMediaChunks(mediaId, recipientId, ciphertext, hash, onProgress) {
+  const chunkSize = 1024 * 1024;
+  const totalChunks = Math.ceil(ciphertext.length / chunkSize);
+  const init = await api(`/api/media/${mediaId}/upload-init`, {
+    method: 'POST',
+    body: { size: ciphertext.length, totalChunks, hash, recipientId },
+  });
+  const received = new Set((init && init.received) || []);
+  let doneBytes = 0;
+  for (const index of received) {
+    const start = index * chunkSize;
+    doneBytes += Math.max(0, Math.min(chunkSize, ciphertext.length - start));
+  }
+  onProgress(Math.min(95, Math.floor(doneBytes * 95 / Math.max(1, ciphertext.length))));
+  for (let i = 0; i < totalChunks; i++) {
+    if (received.has(i)) continue;
+    const start = i * chunkSize;
+    const end = Math.min(ciphertext.length, start + chunkSize);
+    const chunk = ciphertext.subarray(start, end);
+    await api(`/api/media/${mediaId}/chunks/${i}`, {
+      method: 'PUT',
+      rawBody: chunk,
+      contentType: 'application/octet-stream',
+    });
+    doneBytes += chunk.length;
+    onProgress(Math.min(95, Math.floor(doneBytes * 95 / Math.max(1, ciphertext.length))));
+  }
+  await api(`/api/media/${mediaId}/upload-complete`, { method: 'POST' });
+  onProgress(100);
+}
+
+async function makeImageThumbnail(file) {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxSide = 320;
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return { width, height };
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    if (typeof bitmap.close === 'function') bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.72));
+    if (!blob || blob.size > 48 * 1024) return { width, height };
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return { width, height, thumbnailBase64: SC.b64(bytes), thumbnailContentType: 'image/jpeg' };
+  } catch {
+    return {};
+  }
+}
+
+async function downloadMediaAndDecrypt(media) {
+  const ciphertext = await api('/api/media/' + encodeURIComponent(media.id), { bytes: true });
+  if (!ciphertext || ciphertext.length === 0) throw new Error('Вложение недоступно.');
+  const plaintext = await SC.decryptMedia(ciphertext, media.id, media.key, media.nonce, media.tag);
+  if (media.size > 0 && plaintext.length !== media.size) {
+    throw new Error('Размер вложения не совпадает с заявленным.');
+  }
+  return plaintext;
+}
+
+async function ensureMediaLoaded(message, triggerDownload = false) {
+  const media = message.media;
+  if (!media) return;
+  let url = state.mediaUrls.get(media.id);
+  if (!url) {
+    if (state.mediaLoading.has(media.id)) return;
+    state.mediaLoading.add(media.id);
+    renderMessages();
+    try {
+      const plaintext = await downloadMediaAndDecrypt(media);
+      const blob = new Blob([plaintext], { type: media.contentType || 'application/octet-stream' });
+      url = URL.createObjectURL(blob);
+      state.mediaUrls.set(media.id, url);
+    } catch (err) {
+      showToast(err && err.message ? err.message : 'Не удалось загрузить вложение.', 'error');
+    } finally {
+      state.mediaLoading.delete(media.id);
+    }
+  }
+  if (url && triggerDownload) {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = media.fileName || 'file';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+  renderMessages();
+}
+
+function renderMediaInto(container, msg) {
+  const media = msg.media;
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-media';
+  const loading = state.mediaLoading.has(media.id);
+  const url = state.mediaUrls.get(media.id);
+  const contentType = String(media.contentType || '');
+  const kind = String(msg.kind || '');
+  const isImage = kind === 'image' || contentType.startsWith('image/');
+  const isAudio = contentType.startsWith('audio/') || kind === 'voice';
+  const isVideo = contentType.startsWith('video/') || kind === 'videocircle';
+
+  if (isImage && (url || mediaThumbUrl(media))) {
+    const img = document.createElement('img');
+    img.className = 'media-thumb';
+    img.alt = media.fileName || 'Фото';
+    img.loading = 'lazy';
+    img.src = url || mediaThumbUrl(media);
+    if (url) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.appendChild(img);
+      wrap.appendChild(link);
+    } else {
+      img.addEventListener('click', () => ensureMediaLoaded(msg));
+      wrap.appendChild(img);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'media-actions';
+    if (!url) {
+      const show = document.createElement('button');
+      show.type = 'button';
+      show.className = 'media-btn';
+      show.textContent = loading ? 'Загрузка…' : 'Открыть фото';
+      show.disabled = loading;
+      show.addEventListener('click', () => ensureMediaLoaded(msg));
+      actions.appendChild(show);
+    }
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'media-btn';
+    download.textContent = 'Скачать';
+    download.disabled = loading;
+    download.addEventListener('click', () => ensureMediaLoaded(msg, true));
+    actions.appendChild(download);
+    wrap.appendChild(actions);
+    container.appendChild(wrap);
+    return;
+  }
+
+  const box = document.createElement('div');
+  box.className = 'media-box';
+  const icon = document.createElement('div');
+  icon.className = 'media-icon';
+  icon.textContent = isImage ? '🖼' : isAudio ? '🎵' : isVideo ? '🎬' : '📎';
+  const meta = document.createElement('div');
+  meta.className = 'media-meta';
+  const name = document.createElement('div');
+  name.className = 'media-name';
+  name.textContent = media.fileName || 'Файл';
+  const sub = document.createElement('div');
+  sub.className = 'media-sub';
+  sub.textContent = [formatBytes(media.size), contentType.split('/')[0]].filter(Boolean).join(' · ');
+  meta.appendChild(name);
+  meta.appendChild(sub);
+  box.appendChild(icon);
+  box.appendChild(meta);
+  wrap.appendChild(box);
+
+  if (url && isAudio) {
+    const audio = document.createElement('audio');
+    audio.className = 'media-player';
+    audio.controls = true;
+    audio.src = url;
+    wrap.appendChild(audio);
+  }
+  if (url && isVideo) {
+    const video = document.createElement('video');
+    video.className = 'media-player';
+    video.controls = true;
+    video.playsInline = true;
+    video.src = url;
+    wrap.appendChild(video);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'media-actions';
+  if (!url) {
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'media-btn';
+    open.textContent = loading ? 'Загрузка…' : (isAudio ? 'Прослушать' : isVideo ? 'Открыть видео' : 'Скачать');
+    open.disabled = loading;
+    open.addEventListener('click', () => ensureMediaLoaded(msg, !isAudio && !isVideo));
+    actions.appendChild(open);
+  }
+  if (url) {
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'media-btn';
+    download.textContent = 'Скачать';
+    download.addEventListener('click', () => ensureMediaLoaded(msg, true));
+    actions.appendChild(download);
+  }
+  if (actions.children.length) wrap.appendChild(actions);
+  container.appendChild(wrap);
+}
+
+async function sendFile(file) {
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv) return;
+  if (state.busy) {
+    showToast('Дождитесь завершения текущей отправки.', 'error');
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  if (!file || file.size <= 0) {
+    showToast('Файл пуст или недоступен.', 'error');
+    return;
+  }
+  const maxBytes = 50 * 1024 * 1024;
+  if (file.size > maxBytes) {
+    showToast('В веб-версии максимальный размер файла — 50 МБ.', 'error', 5000);
+    return;
+  }
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  const caption = $('messageInput').value.trim().slice(0, 1024);
+  const contentType = file.type || 'application/octet-stream';
+  const fileName = String(file.name || (contentType.startsWith('image/') ? 'image' : 'file')).slice(0, 200);
+  try {
+    setUploadStatus(fileName, 0, 'Подготовка');
+    let profile = conv.profile;
+    if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
+      const fresh = await fetchProfile(profile.username);
+      conv.profile = mergeProfileFields(conv.profile, fresh);
+      profile = conv.profile;
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const mediaId = SC.newGuid();
+    const encrypted = await SC.encryptMedia(bytes, mediaId);
+    setUploadStatus(fileName, 5, 'Шифрование');
+    const hash = await SC.sha256Hex(encrypted.ciphertext);
+    await uploadMediaChunks(mediaId, profile.id, encrypted.ciphertext, hash,
+      (percent) => setUploadStatus(fileName, percent, 'Загрузка'));
+    const isImage = contentType.startsWith('image/');
+    const kind = isImage ? 'image' : 'file';
+    const thumb = isImage ? await makeImageThumbnail(file) : {};
+    const mediaPayload = {
+      id: mediaId,
+      fileName,
+      contentType,
+      size: bytes.length,
+      key: encrypted.key,
+      nonce: encrypted.nonce,
+      tag: encrypted.tag,
+      width: thumb.width || 0,
+      height: thumb.height || 0,
+      durationMs: 0,
+      thumbnailBase64: thumb.thumbnailBase64 || null,
+      thumbnailContentType: thumb.thumbnailContentType || null,
+    };
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const text = isImage ? 'Фото' : fileName;
+    const payload = { text, caption, kind, sentAtUnixMs, media: mediaPayload };
+    const envelope = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+      { id, sentAtUnixMs, text, payload });
+    const selfPayload = Object.assign({}, payload, {
+      syncPeerUsername: profile.username,
+      syncPeerUserId: profile.id,
+    });
+    const selfCopy = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+      { id, sentAtUnixMs, text, payload: selfPayload });
+    const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+    if (!result || !result.accepted) {
+      throw new Error((result && result.error) || 'Сервер отклонил сообщение.');
+    }
+    const localUrl = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+    state.mediaUrls.set(mediaId, localUrl);
+    const preview = (isImage ? '📷 Фото' : '📎 ' + fileName) + (caption ? '\n' + caption : '');
+    conv.messages.push({
+      id,
+      text: preview,
+      kind,
+      sentAt: sentAtUnixMs,
+      outgoing: true,
+      status: 'доставлено',
+      caption,
+      media: mapPayloadMedia(mediaPayload),
+    });
+    conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+    $('messageInput').value = '';
+    autoResizeInput();
+    saveCacheSoon();
+    renderConversations();
+    renderMessages();
+    showToast('Вложение отправлено', 'ok', 1800);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить вложение.', 'error', 5000);
+  } finally {
+    state.busy = false;
+    hideUploadStatus();
+    $('sendBtn').disabled = false;
+    $('attachBtn').disabled = false;
+    if (state.activeKey) {
+      try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
+  }
+}
+
 function renderMessages() {
   const container = $('messages');
   container.textContent = '';
@@ -770,13 +1176,23 @@ function renderMessages() {
       quote.textContent = who + msg.replyToText;
       bubble.appendChild(quote);
     }
-    const text = document.createElement('div');
-    text.className = 'msg-text';
-    text.textContent = msg.text;
+    if (msg.media && msg.media.id) {
+      renderMediaInto(bubble, msg);
+    } else {
+      const text = document.createElement('div');
+      text.className = 'msg-text';
+      text.textContent = msg.text;
+      bubble.appendChild(text);
+    }
+    if (msg.caption) {
+      const caption = document.createElement('div');
+      caption.className = 'msg-caption';
+      caption.textContent = msg.caption;
+      bubble.appendChild(caption);
+    }
     const time = document.createElement('div');
     time.className = 'msg-time';
     time.textContent = formatMsgTime(msg.sentAt) + (msg.outgoing ? ' · ' + (msg.status || 'доставлено') : '');
-    bubble.appendChild(text);
     bubble.appendChild(time);
     container.appendChild(bubble);
   }
@@ -838,6 +1254,7 @@ async function sendActiveMessage() {
   }
   state.busy = true;
   $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
   try {
     let profile = conv.profile;
     if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
@@ -893,6 +1310,7 @@ async function sendActiveMessage() {
   } finally {
     state.busy = false;
     $('sendBtn').disabled = false;
+    $('attachBtn').disabled = false;
     if (state.activeKey) $('messageInput').focus({ preventScroll: true });
   }
 }
@@ -906,6 +1324,13 @@ async function resetForAuth() {
   state.historySyncTimer = null;
   state.syncingHistory = false;
   state.syncAgain = false;
+  for (const url of state.mediaUrls.values()) {
+    try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+  }
+  state.mediaUrls.clear();
+  state.mediaLoading.clear();
+  hideUploadStatus();
+  $('fileInput').value = '';
   if (state.hub) {
     try { await state.hub.stop(); } catch { /* ignore */ }
   }
@@ -1108,6 +1533,16 @@ function bindUi() {
   $('composer').addEventListener('submit', (event) => {
     event.preventDefault();
     sendActiveMessage();
+  });
+  $('attachBtn').addEventListener('click', () => {
+    if (!state.activeKey || state.busy) return;
+    $('fileInput').click();
+  });
+  $('fileInput').addEventListener('change', async (event) => {
+    const input = event.target;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (file) await sendFile(file);
   });
   $('messageInput').addEventListener('input', () => {
     autoResizeInput();
