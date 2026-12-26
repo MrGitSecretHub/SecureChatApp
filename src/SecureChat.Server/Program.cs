@@ -245,7 +245,7 @@ if (!app.Environment.IsDevelopment())
 
 // PWA-клиент /app: строгий CSP только для веб-клиента.
 const string WebCsp =
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; " +
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
     "connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 app.Use(async (context, next) =>

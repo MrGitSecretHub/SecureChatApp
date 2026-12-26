@@ -35,6 +35,8 @@ const state = {
   autoLoadTimer: null,
   replyTo: null,
   editing: null,
+  mini: null,
+  miniElement: null,
   recorder: null,
   recordStream: null,
   recordChunks: [],
@@ -1152,9 +1154,10 @@ async function ensureMediaLoaded(message, triggerDownload = false) {
     anchor.remove();
   }
   renderMessages();
+  return url;
 }
 
-function renderMediaInto(container, msg) {
+function renderMediaInto(container, msg, conv) {
   const media = msg.media;
   const wrap = document.createElement('div');
   wrap.className = 'msg-media';
@@ -1225,31 +1228,32 @@ function renderMediaInto(container, msg) {
   box.appendChild(meta);
   wrap.appendChild(box);
 
-  if (url && isAudio) {
-    const audio = document.createElement('audio');
-    audio.className = 'media-player';
-    audio.controls = true;
-    audio.src = url;
-    wrap.appendChild(audio);
-  }
-  if (url && isVideo) {
-    const video = document.createElement('video');
-    video.className = 'media-player';
-    video.controls = true;
-    video.playsInline = true;
-    video.src = url;
-    wrap.appendChild(video);
-  }
-
   const actions = document.createElement('div');
   actions.className = 'media-actions';
-  if (!url) {
+  const playable = isAudio || isVideo;
+  if (playable) {
+    const play = document.createElement('button');
+    play.type = 'button';
+    play.className = 'media-btn';
+    const active = state.mini && state.mini.mediaId === media.id;
+    const playing = active && state.miniElement && !state.miniElement.paused && !state.miniElement.ended;
+    play.textContent = playing ? 'Пауза' : (loading ? 'Загрузка…' : (isAudio ? 'Прослушать' : 'Смотреть'));
+    play.disabled = loading;
+    play.addEventListener('click', () => {
+      if (state.mini && state.mini.mediaId === media.id) {
+        toggleMiniPlayback();
+        return;
+      }
+      openMiniPlayer(conv, msg);
+    });
+    actions.appendChild(play);
+  } else if (!url) {
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'media-btn';
-    open.textContent = loading ? 'Загрузка…' : (isAudio ? 'Прослушать' : isVideo ? 'Открыть видео' : 'Скачать');
+    open.textContent = loading ? 'Загрузка…' : 'Скачать';
     open.disabled = loading;
-    open.addEventListener('click', () => ensureMediaLoaded(msg, !isAudio && !isVideo));
+    open.addEventListener('click', () => ensureMediaLoaded(msg, true));
     actions.appendChild(open);
   }
   if (url) {
@@ -1680,6 +1684,130 @@ function cancelVoiceRecording() {
   resetRecorderUi();
 }
 
+function formatPlaybackTime(seconds) {
+  const value = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  return `${Math.floor(value / 60)}:${String(value % 60).padStart(2, '0')}`;
+}
+
+function updateMiniUi() {
+  const element = state.miniElement;
+  if (!state.mini || !element) return;
+  const duration = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : 0;
+  const current = Number.isFinite(element.currentTime) ? element.currentTime : 0;
+  $('miniTime').textContent = `${formatPlaybackTime(current)} / ${formatPlaybackTime(duration)}`;
+  const seek = $('miniSeek');
+  if (document.activeElement !== seek) {
+    seek.value = duration > 0 ? String(Math.round(current / duration * 1000)) : '0';
+  }
+  $('miniPlayPause').textContent = element.paused || element.ended ? '▶' : '❚❚';
+  $('miniPlayPause').setAttribute('aria-label', element.paused ? 'Воспроизвести' : 'Пауза');
+}
+
+function toggleMiniPlayback() {
+  const element = state.miniElement;
+  if (!state.mini || !element) return;
+  if (element.paused || element.ended) {
+    element.play().catch(() => {});
+  } else {
+    element.pause();
+  }
+}
+
+async function openMiniPlayer(conv, msg) {
+  const media = msg && msg.media;
+  if (!media || !media.id) return;
+  if (state.mini && state.mini.mediaId === media.id) {
+    toggleMiniPlayback();
+    return;
+  }
+  let url = state.mediaUrls.get(media.id);
+  if (!url) {
+    url = await ensureMediaLoaded(msg);
+  }
+  if (!url) return;
+  const contentType = String(media.contentType || '');
+  const kind = String(msg.kind || '');
+  const isVideo = contentType.startsWith('video/') || kind === 'video' || kind === 'videocircle';
+  const video = $('miniVideo');
+  const audio = $('miniAudio');
+  try { video.pause(); audio.pause(); } catch { /* ignore */ }
+  video.removeAttribute('src'); audio.removeAttribute('src');
+  const element = isVideo ? video : audio;
+  state.mini = {
+    mediaId: media.id,
+    messageId: msg.id,
+    conversationKey: conv ? conv.key : state.activeKey,
+    title: media.fileName || (isVideo ? 'Видео' : (kind === 'voice' ? 'Голосовое сообщение' : 'Аудио')),
+    isVideo,
+    url,
+  };
+  state.miniElement = element;
+  $('miniTitle').textContent = state.mini.title;
+  $('miniAudioIcon').textContent = isVideo ? '🎬' : (kind === 'voice' ? '🎤' : '🎵');
+  video.hidden = !isVideo;
+  $('miniFull').hidden = !isVideo;
+  element.src = url;
+  $('miniPlayer').hidden = false;
+  element.load();
+  $('miniSeek').value = '0';
+  updateMiniUi();
+  renderMessages();
+  try { await element.play(); } catch { /* автозапуск может требовать повторного клика */ }
+  updateMiniUi();
+}
+
+function closeMiniPlayer() {
+  const video = $('miniVideo');
+  const audio = $('miniAudio');
+  try { video.pause(); audio.pause(); } catch { /* ignore */ }
+  video.removeAttribute('src'); audio.removeAttribute('src');
+  try { video.load(); audio.load(); } catch { /* ignore */ }
+  state.mini = null;
+  state.miniElement = null;
+  $('miniPlayer').hidden = true;
+  $('miniTime').textContent = '0:00 / 0:00';
+  $('miniSeek').value = '0';
+  $('miniPlayPause').textContent = '▶';
+  if (state.activeKey) renderMessages();
+}
+
+function initMiniPlayer() {
+  const video = $('miniVideo');
+  const audio = $('miniAudio');
+  for (const element of [video, audio]) {
+    element.addEventListener('loadedmetadata', updateMiniUi);
+    element.addEventListener('durationchange', updateMiniUi);
+    element.addEventListener('timeupdate', updateMiniUi);
+    element.addEventListener('play', () => { updateMiniUi(); if (state.activeKey) renderMessages(); });
+    element.addEventListener('pause', () => { updateMiniUi(); if (state.activeKey) renderMessages(); });
+    element.addEventListener('ended', () => { updateMiniUi(); if (state.activeKey) renderMessages(); });
+    element.addEventListener('error', () => {
+      if (state.mini && state.miniElement === element) {
+        showToast('Не удалось воспроизвести файл.', 'error');
+      }
+    });
+  }
+  $('miniPlayPause').addEventListener('click', toggleMiniPlayback);
+  $('miniVideo').addEventListener('click', toggleMiniPlayback);
+  $('miniClose').addEventListener('click', closeMiniPlayer);
+  $('miniFull').addEventListener('click', () => {
+    if (!state.mini || !state.mini.isVideo) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else if ($('miniVideo').requestFullscreen) {
+      $('miniVideo').requestFullscreen().catch(() => {});
+    }
+  });
+  $('miniSeek').addEventListener('input', () => {
+    const element = state.miniElement;
+    if (!element) return;
+    const duration = Number.isFinite(element.duration) && element.duration > 0 ? element.duration : 0;
+    if (duration > 0) {
+      element.currentTime = Number($('miniSeek').value) / 1000 * duration;
+    }
+  });
+}
+
 async function sendFile(file, options = {}) {
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv) return;
@@ -1846,7 +1974,7 @@ function renderMessages() {
       bubble.appendChild(quote);
     }
     if (msg.media && msg.media.id) {
-      renderMediaInto(bubble, msg);
+      renderMediaInto(bubble, msg, conv);
     } else {
       const text = document.createElement('div');
       text.className = 'msg-text';
@@ -2026,6 +2154,7 @@ async function resetForAuth() {
   state.syncAgain = false;
   state.syncingEvents = false;
   state.syncEventsAgain = false;
+  closeMiniPlayer();
   for (const url of state.mediaUrls.values()) {
     try { URL.revokeObjectURL(url); } catch { /* ignore */ }
   }
@@ -2306,6 +2435,7 @@ async function registerServiceWorker() {
 
 async function init() {
   bindUi();
+  initMiniPlayer();
   if (!window.crypto || !window.crypto.subtle) {
     showAuthError('Для работы нужен HTTPS (или localhost): браузер не предоставляет WebCrypto.');
     $('loginSubmit').disabled = true;
