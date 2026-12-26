@@ -77,11 +77,23 @@
 
     <div class="layout" id="layout">
       <aside class="sidebar">
+        <div id="storiesBar" class="stories-bar"></div>
         <form id="newChatForm" class="new-chat">
           <input id="newChatInput" type="text" placeholder="Найти @username"
                  autocapitalize="none" spellcheck="false" maxlength="32" aria-label="Имя пользователя">
           <button type="submit" class="small-btn">Найти</button>
         </form>
+        <div id="spacesSection" class="spaces-section" hidden>
+          <div class="sidebar-section-head">
+            <span>Пространства</span>
+            <span class="sidebar-head-actions">
+              <button id="refreshSpacesBtn" class="mini-icon-btn" type="button" title="Обновить пространства" aria-label="Обновить пространства">↻</button>
+              <button id="createSpaceBtn" class="mini-icon-btn" type="button" title="Создать пространство" aria-label="Создать пространство">＋</button>
+            </span>
+          </div>
+          <div id="spaceList" class="space-list"></div>
+        </div>
+        <div id="folderTabs" class="folder-tabs"></div>
         <div id="conversationList" class="conv-list"></div>
         <div id="sidebarEmpty" class="sidebar-empty">
           <p>Пока нет чатов.</p>
@@ -105,7 +117,7 @@
               <div id="chatName" class="chat-name"></div>
               <div id="chatSub" class="chat-sub"></div>
             </div>
-            <div class="e2ee-pill" title="Сквозное шифрование">🔒 E2EE</div>
+            <div id="e2eePill" class="e2ee-pill" title="Сквозное шифрование">🔒 E2EE</div>
             <button id="chatSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск в чате" aria-label="Поиск в чате">🔍</button>
           </div>
           <div id="chatSearchBar" class="chat-search-bar" hidden>
@@ -226,6 +238,113 @@
           <button type="button" class="settings-tab" data-settings-tab="about" role="tab">О приложении</button>
         </div>
         <div id="settingsBody" class="settings-body"></div>
+      </div>
+    </div>
+
+    <div id="spaceCreateOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="spaceCreateTitle">
+        <div class="picker-head">
+          <h2 id="spaceCreateTitle">Новое пространство</h2>
+          <button id="spaceCreateClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <input id="spaceNameInput" type="text" maxlength="80" placeholder="Название" autocomplete="off">
+        <select id="spaceTypeInput" aria-label="Тип пространства">
+          <option value="group">Группа</option>
+          <option value="channel">Канал</option>
+          <option value="community">Сообщество</option>
+          <option value="forum">Форум</option>
+        </select>
+        <textarea id="spaceDescInput" rows="2" maxlength="300" placeholder="Описание (необязательно)"></textarea>
+        <input id="spaceMembersInput" type="text" placeholder="Участники: @username1, @username2" autocomplete="off">
+        <label class="switch"><input id="spacePublicInput" type="checkbox"> Открытое — можно вступить из списка</label>
+        <div class="settings-actions">
+          <button id="spaceCreateSubmit" class="primary-btn" type="button">Создать</button>
+          <span id="spaceCreateStatus" class="settings-status" role="status"></span>
+        </div>
+      </div>
+    </div>
+
+    <div id="folderOverlay" class="picker-overlay" hidden>
+      <div class="picker-card folder-card" role="dialog" aria-modal="true" aria-labelledby="folderTitle">
+        <div class="picker-head">
+          <h2 id="folderTitle">Папки чатов</h2>
+          <button id="folderClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="folderList" class="folder-manager-list"></div>
+        <div class="folder-form">
+          <div class="picker-head">
+            <h3 id="folderFormTitle">Новая папка</h3>
+            <button id="folderNewBtn" class="ghost-btn" type="button">＋ Новая</button>
+          </div>
+          <div class="folder-form-row">
+            <input id="folderIconInput" type="text" maxlength="4" value="📁" aria-label="Иконка папки">
+            <input id="folderNameInput" type="text" maxlength="32" placeholder="Название папки" aria-label="Название папки" autocomplete="off">
+          </div>
+          <div id="folderChatList" class="folder-chat-list"></div>
+          <div class="settings-actions">
+            <button id="folderSaveBtn" class="primary-btn" type="button">Сохранить папку</button>
+            <button id="folderDeleteBtn" class="ghost-btn danger-btn" type="button" hidden>Удалить папку</button>
+            <span id="folderStatus" class="settings-status" role="status"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="storyViewer" class="story-viewer" hidden>
+      <div class="story-card" role="dialog" aria-modal="true" aria-label="Просмотр истории">
+        <div id="storyProgress" class="story-progress"></div>
+        <div class="story-top">
+          <div id="storyAvatar" class="avatar"></div>
+          <div class="story-who">
+            <div id="storyOwner" class="story-owner"></div>
+            <div id="storyMeta" class="story-meta"></div>
+          </div>
+          <button id="storyDelete" class="story-icon-btn" type="button" title="Удалить историю" hidden>🗑</button>
+          <button id="storyClose" class="story-icon-btn" type="button" title="Закрыть">✕</button>
+        </div>
+        <div id="storyContent" class="story-content"></div>
+        <div id="storyCaption" class="story-caption"></div>
+        <a id="storyLink" class="story-link" target="_blank" rel="noopener noreferrer" hidden></a>
+        <div id="storySticker" class="story-sticker" hidden></div>
+        <div class="story-bottom">
+          <input id="storyReplyInput" type="text" maxlength="500" placeholder="Ответить на историю…" autocomplete="off">
+          <button id="storyReplySend" class="story-icon-btn" type="button" title="Отправить ответ">➤</button>
+        </div>
+        <button id="storyPrev" class="story-nav prev" type="button" aria-label="Предыдущая история">‹</button>
+        <button id="storyNext" class="story-nav next" type="button" aria-label="Следующая история">›</button>
+      </div>
+    </div>
+
+    <div id="storyCompose" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="storyComposeTitle">
+        <div class="picker-head">
+          <h2 id="storyComposeTitle">Новая история</h2>
+          <button id="storyComposeClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <textarea id="storyComposeText" rows="3" maxlength="512" placeholder="Текст истории…"></textarea>
+        <div class="settings-actions">
+          <input id="storyImageInput" type="file" accept="image/*" hidden>
+          <button id="storyPickImageBtn" class="ghost-btn" type="button">🖼 Фото</button>
+          <span id="storyImageName" class="settings-hint">Без фото</span>
+        </div>
+        <div class="story-compose-row">
+          <label class="settings-field">Фон
+            <input id="storyBgInput" type="color" value="#3B6FE8">
+          </label>
+          <label class="settings-field">Срок
+            <select id="storyLifetimeInput">
+              <option value="24">24 часа</option>
+              <option value="12">12 часов</option>
+              <option value="6">6 часов</option>
+              <option value="1">1 час</option>
+            </select>
+          </label>
+        </div>
+        <label class="switch"><input id="storyContactsOnly" type="checkbox" checked> Только контакты</label>
+        <div class="settings-actions">
+          <button id="storyPublishBtn" class="primary-btn" type="button">Опубликовать</button>
+          <span id="storyPublishStatus" class="settings-status" role="status"></span>
+        </div>
       </div>
     </div>
   </div>

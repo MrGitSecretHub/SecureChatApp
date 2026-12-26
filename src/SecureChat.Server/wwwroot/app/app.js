@@ -2,8 +2,15 @@ import * as SC from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.67';
+const APP_VERSION = 'web-3.20.69';
 const SETTINGS_KEY = 'scweb.settings';
+const SELF_CHAT_USERNAME = 'Избранное';
+const FIXED_FOLDERS = [
+  { id: 'all', label: 'Все' },
+  { id: 'unread', label: 'Непрочитанные' },
+  { id: 'muted', label: 'Без звука' },
+  { id: 'archive', label: 'Архив' },
+];
 const DEFAULT_SETTINGS = {
   theme: 'dark',
   fontSize: 14,
@@ -67,6 +74,26 @@ const state = {
   searchIndex: 0,
   forwarding: null,
   audioCtx: null,
+  folderFilter: 'all',
+  folders: [],
+  folderEditing: null,
+  archiveVersion: 0,
+  archivePending: false,
+  archiveUploadTimer: null,
+  archiveUploading: false,
+  archiveUploadAgain: false,
+  spaces: new Map(),
+  spaceKeys: new Map(),
+  spaceMessages: new Map(),
+  spaceUnread: new Map(),
+  spaceMessagesLoading: new Set(),
+  activeSpaceId: null,
+  activeTopicId: null,
+  stories: [],
+  storyViewer: null,
+  storyTimer: null,
+  storyComposeImage: null,
+  storyPollTimer: null,
 };
 
 function loadSettings() {
@@ -334,8 +361,13 @@ async function initCache(password) {
         messages: item.messages.filter(isStoredMessage).slice(-400),
         unread: 0,
         lastAt: Number(item.lastAt) || 0,
+        archived: !!item.archived,
+        pinned: !!item.pinned,
+        muted: !!item.muted,
+        favorite: !!item.favorite,
       });
     }
+    if (Array.isArray(data.folders)) state.folders = sanitizeFolders(data.folders);
     if (data.drafts && typeof data.drafts === 'object' && !Array.isArray(data.drafts)) {
       for (const [key, value] of Object.entries(data.drafts)) {
         if (typeof value === 'string' && value.trim()) state.drafts[key] = value.slice(0, 4096);
@@ -359,6 +391,7 @@ function mediaForCache(media) {
     width: Number(media.width) || 0,
     height: Number(media.height) || 0,
     durationMs: Number(media.durationMs) || 0,
+    local: !!media.local,
   };
 }
 
@@ -377,6 +410,7 @@ function mapPayloadMedia(media) {
     durationMs: Number(media.durationMs) || 0,
     thumbnailBase64: typeof media.thumbnailBase64 === 'string' ? media.thumbnailBase64 : '',
     thumbnailContentType: typeof media.thumbnailContentType === 'string' ? media.thumbnailContentType : '',
+    local: !!media.local,
   };
 }
 
@@ -478,13 +512,17 @@ function cacheSnapshot() {
         replyToText: m.replyToText || null,
         replyToSender: m.replyToSender || null,
       })),
+      archived: !!conv.archived,
+      pinned: !!conv.pinned,
+      muted: !!conv.muted,
+      favorite: !!conv.favorite,
     });
   }
   const drafts = {};
   for (const [key, value] of Object.entries(state.drafts || {})) {
     if (typeof value === 'string' && value.trim()) drafts[key] = value.slice(0, 4096);
   }
-  return { v: 3, conversations, drafts };
+  return { v: 4, conversations, drafts, folders: sanitizeFolders(state.folders) };
 }
 
 function saveCacheSoon() {
@@ -531,6 +569,10 @@ function ensureConversation(profile, updateProfile = true) {
       messages: [],
       unread: 0,
       lastAt: 0,
+      archived: false,
+      pinned: false,
+      muted: false,
+      favorite: false,
     };
     state.conversations.set(key, conv);
   } else if (updateProfile) {
@@ -617,6 +659,25 @@ async function connectHub() {
       }
     }
   });
+  connection.on('SpaceMessage', (message) => { enqueueSpaceMessage(message).catch(() => {}); });
+  connection.on('SpaceMessageUpdated', (message) => { enqueueSpaceMessage(message, true).catch(() => {}); });
+  connection.on('SpaceMessageDeleted', (spaceId, messageId) => handleSpaceMessageDeleted(spaceId, messageId));
+  connection.on('SpaceUpdated', (space) => { if (space && space.id) { upsertSpace(space); renderSpaces(); } });
+  connection.on('SpaceAdded', (space) => {
+    if (!space || !space.id) return;
+    upsertSpace(space);
+    state.spaceKeys.delete(space.id);
+    renderSpaces();
+    if (state.activeSpaceId === space.id) loadSpaceMessages(space.id).catch(() => {});
+  });
+  connection.on('SpaceKeyRotated', (spaceId) => {
+    if (!spaceId) return;
+    state.spaceKeys.delete(spaceId);
+    if (state.activeSpaceId === spaceId) loadSpaceMessages(spaceId).catch(() => {});
+  });
+  connection.on('SpaceMemberNeedKey', (spaceId, userId, username) => {
+    provideSpaceKey(spaceId, userId, username).catch(() => {});
+  });
   connection.on('MessagesRead', (ids) => updateMessageStatus(ids, 'прочитано'));
   connection.on('MessagesDelivered', (ids) => updateMessageStatus(ids, 'доставлено'));
 
@@ -624,6 +685,7 @@ async function connectHub() {
   connection.onreconnected(async () => {
     setConnectionBadge('Онлайн', 'online');
     try { await loadContacts(); renderConversations(); } catch { /* ignore */ }
+    try { await connection.invoke('SyncSpaceGroups'); await loadSpaces(); } catch { /* ignore */ }
     applyPresenceSetting();
     scheduleHistorySync(300);
     scheduleSyncEvents(200);
@@ -633,6 +695,7 @@ async function connectHub() {
   try {
     await connection.start();
     setConnectionBadge('Онлайн', 'online');
+    try { await connection.invoke('SyncSpaceGroups'); } catch { /* ignore */ }
   } catch {
     setConnectionBadge('Нет связи', 'offline');
     throw new Error('Не удалось подключиться к серверу сообщений.');
@@ -699,14 +762,23 @@ function updateMessageStatus(ids, status) {
   }
 }
 
-function mergeArchive(archive) {
+function mergeArchive(archive, applyMeta = true) {
   if (!archive || !Array.isArray(archive.conversations) || !state.user) return false;
   if (archive.username && keyOf(archive.username) !== keyOf(state.user.username)) return false;
   let changed = false;
+  if (applyMeta && (Array.isArray(archive.chatFolders) || Array.isArray(archive.folders))) {
+    const folders = sanitizeFolders(archive.chatFolders || archive.folders || []);
+    if (JSON.stringify(folders) !== JSON.stringify(state.folders)) {
+      state.folders = folders;
+      changed = true;
+      renderFolderTabs();
+    }
+  }
   for (const item of archive.conversations) {
     if (!item || !item.username) continue;
     const username = String(item.username).trim();
-    if (!username || keyOf(username) === keyOf(state.user.username)) continue;
+    if (!username || keyOf(username) === keyOf(state.user.username) ||
+        keyOf(username) === keyOf(SELF_CHAT_USERNAME)) continue;
     const incomingProfile = sanitizeProfile({
       id: item.userId,
       username,
@@ -718,10 +790,25 @@ function mergeArchive(archive) {
       avatarBase64: item.avatarBase64,
     });
     const conv = ensureConversation(incomingProfile, true);
+    if (applyMeta) {
+      const nextMeta = {
+        archived: item.isArchived === undefined ? !!conv.archived : !!item.isArchived,
+        pinned: item.isPinned === undefined ? !!conv.pinned : !!item.isPinned,
+        muted: item.isMuted === undefined ? !!conv.muted : !!item.isMuted,
+        favorite: item.isFavorite === undefined ? !!conv.favorite : !!item.isFavorite,
+      };
+      for (const [field, value] of Object.entries(nextMeta)) {
+        if (!!conv[field] !== value) {
+          conv[field] = value;
+          changed = true;
+        }
+      }
+    }
     const existingIds = new Set(conv.messages.map((m) => m.id));
     const incoming = [];
     for (const raw of (item.messages || [])) {
       if (!raw || !raw.id || raw.isDraft) continue;
+      if (isStoryProtocolText(raw.text)) continue;
       const existingMsg = conv.messages.find((m) => m.id === raw.id);
       if (existingMsg) {
         let touched = false;
@@ -803,13 +890,14 @@ async function syncHistoryFromServer() {
     return;
   }
   state.syncingHistory = true;
+  const archiveVersionAtStart = state.archiveVersion;
   try {
     const bytes = await api('/api/users/me/history/sync', { bytes: true });
     if (!bytes || bytes.length === 0 || bytes.length > 32 * 1024 * 1024) return;
     const payload = new TextDecoder().decode(bytes);
     const json = await SC.decryptSyncText(state.identity, state.user.username, payload);
     const archive = JSON.parse(json);
-    mergeArchive(archive);
+    mergeArchive(archive, !state.archivePending && state.archiveVersion === archiveVersionAtStart);
   } catch {
     // История — не критичный для входа ресурс; повторим по событию SyncAvailable.
   } finally {
@@ -849,6 +937,7 @@ async function processOutgoingSyncEvent(evt) {
   if (!selfCopy || typeof selfCopy !== 'object') return;
   if (selfCopy.senderId !== state.user.id || selfCopy.recipientId !== state.user.id) return;
   const payload = await SC.decryptEnvelope(selfCopy, state.identity, state.identity.signingPublicKey);
+  if (isStoryProtocolText(payload && payload.text)) return;
   const peerUsername = String(payload.syncPeerUsername || '').trim();
   const peerUserId = String(payload.syncPeerUserId || '').trim();
   if (!peerUsername || !peerUserId ||
@@ -989,6 +1078,10 @@ async function handleIncomingEnvelope(envelope) {
     showToast('Не удалось проверить или расшифровать входящее сообщение.', 'error');
     return;
   }
+  if (isStoryProtocolText(payload && payload.text)) {
+    ackMessages([envelope.id]);
+    return;
+  }
 
   const conv = ensureConversation(profile, false);
   const existing = conv.messages.find((m) => m.id === envelope.id);
@@ -1083,6 +1176,11 @@ function avatarDataUrl(base64) {
 
 function fillAvatar(element, name, profile) {
   element.textContent = '';
+  if (profile && keyOf(profile.username) === keyOf(SELF_CHAT_USERNAME)) {
+    element.textContent = '⭐';
+    element.style.background = 'linear-gradient(135deg, #f59e0b, #7c3aed)';
+    return;
+  }
   const letter = (name || '?').trim().slice(0, 1).toUpperCase() || '?';
   element.textContent = letter;
   element.style.background = avatarColor(profile && profile.username ? profile.username : (name || '?'));
@@ -1126,65 +1224,498 @@ function formatDay(ts) {
   return d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
+function sanitizeFolders(list) {
+  if (!Array.isArray(list)) return [];
+  const reserved = new Set(FIXED_FOLDERS.map((f) => f.label.toLowerCase()));
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (!item || typeof item.name !== 'string') continue;
+    const name = item.name.trim().slice(0, 32);
+    if (!name) continue;
+    const lower = name.toLowerCase();
+    if (reserved.has(lower) || seen.has(lower)) continue;
+    const usernames = Array.isArray(item.usernames)
+      ? item.usernames.filter((u) => typeof u === 'string' && u.trim()).map((u) => u.trim())
+      : [];
+    out.push({
+      name,
+      icon: (typeof item.icon === 'string' && item.icon.trim() ? item.icon.trim() : '📁').slice(0, 4),
+      color: typeof item.color === 'string' ? item.color : '',
+      usernames,
+    });
+    seen.add(lower);
+  }
+  return out;
+}
+
+function isSelfConversation(conv) {
+  return !!conv && !!conv.profile && keyOf(conv.profile.username) === keyOf(SELF_CHAT_USERNAME);
+}
+
+function ensureSelfConversation() {
+  if (!state.user) return null;
+  const profile = sanitizeProfile({
+    id: state.user.id,
+    username: SELF_CHAT_USERNAME,
+    nickname: SELF_CHAT_USERNAME,
+    tag: null,
+    encryptionPublicKey: state.user.encryptionPublicKey || (state.identity && state.identity.encryptionPublicKey) || '',
+    signingPublicKey: state.user.signingPublicKey || (state.identity && state.identity.signingPublicKey) || '',
+    fingerprint: state.user.fingerprint || '',
+    avatarBase64: '',
+  });
+  let conv = state.conversations.get(keyOf(SELF_CHAT_USERNAME));
+  if (!conv) {
+    conv = ensureConversation(profile, true);
+  } else {
+    conv.profile = mergeProfileFields(conv.profile, profile);
+    state.profiles.set(conv.key, conv.profile);
+  }
+  conv.selfChat = true;
+  conv.archived = false;
+  return conv;
+}
+
+function getVisibleConversations() {
+  const all = Array.from(state.conversations.values());
+  const tab = state.folderFilter || 'all';
+  let items;
+  if (tab === 'archive') {
+    items = all.filter((conv) => !!conv.archived);
+  } else {
+    const regular = all.filter((conv) => !conv.archived);
+    if (tab === 'unread') items = regular.filter((conv) => (conv.unread || 0) > 0);
+    else if (tab === 'muted') items = regular.filter((conv) => !!conv.muted);
+    else if (tab === 'all') items = regular;
+    else {
+      const folder = state.folders.find((f) => f.name.toLowerCase() === String(tab).toLowerCase());
+      if (folder) {
+        const members = new Set(folder.usernames.map((u) => keyOf(u)));
+        items = regular.filter((conv) => members.has(conv.key));
+      } else {
+        items = regular;
+      }
+    }
+  }
+  return items.sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    const timeDiff = (b.lastAt || 0) - (a.lastAt || 0);
+    if (timeDiff !== 0) return timeDiff;
+    return (a.profile.username || '').localeCompare(b.profile.username || '');
+  });
+}
+
+function updateDocumentBadge() {
+  let total = 0;
+  for (const conv of state.conversations.values()) {
+    if (!conv.archived) total += Math.max(0, Number(conv.unread) || 0);
+  }
+  for (const count of state.spaceUnread.values()) total += Math.max(0, Number(count) || 0);
+  document.title = (total > 0 ? `(${Math.min(total, 99)}${total > 99 ? '+' : ''}) ` : '') + 'SecureChat Web';
+}
+
+function renderFolderTabs() {
+  const tabs = $('folderTabs');
+  if (!tabs) return;
+  tabs.textContent = '';
+  const all = Array.from(state.conversations.values());
+  const regular = all.filter((conv) => !conv.archived);
+  const folders = state.folders;
+  if (state.folderFilter !== 'all' &&
+      !FIXED_FOLDERS.some((f) => f.id === state.folderFilter) &&
+      !folders.some((f) => f.name.toLowerCase() === String(state.folderFilter).toLowerCase())) {
+    state.folderFilter = 'all';
+  }
+  const addTab = (id, label, badge) => {
+    const button = makeElement('button', 'folder-tab' + (state.folderFilter === id ? ' active' : ''), label + (badge > 0 ? ' · ' + badge : ''));
+    button.type = 'button';
+    button.dataset.folderId = id;
+    button.addEventListener('click', () => selectFolder(id));
+    tabs.appendChild(button);
+  };
+  addTab('all', 'Все', 0);
+  addTab('unread', 'Непрочитанные', regular.filter((conv) => (conv.unread || 0) > 0).length);
+  addTab('muted', 'Без звука', regular.filter((conv) => !!conv.muted).length);
+  addTab('archive', 'Архив', all.filter((conv) => !!conv.archived).length);
+  for (const folder of folders) {
+    const members = new Set(folder.usernames.map((u) => keyOf(u)));
+    const badge = regular.filter((conv) => members.has(conv.key) && (conv.unread || 0) > 0).length;
+    addTab(folder.name, (folder.icon || '📁') + ' ' + folder.name, badge);
+  }
+  const manage = makeElement('button', 'folder-tab folder-tab-add', '＋');
+  manage.type = 'button';
+  manage.title = 'Настроить папки чатов';
+  manage.setAttribute('aria-label', 'Настроить папки чатов');
+  manage.addEventListener('click', () => openFolderManager());
+  tabs.appendChild(manage);
+}
+
 function renderConversations() {
   const list = $('conversationList');
   const empty = $('sidebarEmpty');
+  if (!list) return;
   list.textContent = '';
-  const items = Array.from(state.conversations.values())
-    .filter((conv) => conv.messages.length > 0 || conv.unread > 0 || conv.key === state.activeKey)
-    .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || a.profile.username.localeCompare(b.profile.username));
-  empty.hidden = items.length > 0;
+  const items = getVisibleConversations();
+  if (empty) {
+    empty.hidden = items.length > 0;
+    if (!items.length) {
+      empty.textContent = '';
+      const tab = state.folderFilter || 'all';
+      let message = 'Пока нет чатов.';
+      if (tab === 'archive') message = 'Архив пуст.';
+      else if (tab === 'unread') message = 'Нет непрочитанных чатов.';
+      else if (tab === 'muted') message = 'Нет чатов без звука.';
+      else if (tab !== 'all') message = 'В этой папке пока нет чатов.';
+      empty.appendChild(makeElement('p', null, message));
+      if (tab === 'all') {
+        empty.appendChild(makeElement('p', null, 'Найдите пользователя по имени или откройте «Избранное», чтобы сохранить заметки и файлы.'));
+      }
+    }
+  }
   for (const conv of items) {
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'conv-item' + (conv.key === state.activeKey ? ' active' : '');
+    const item = makeElement('div', 'conv-item' + (conv.key === state.activeKey && !state.activeSpaceId ? ' active' : ''));
+    item.setAttribute('role', 'button');
+    item.tabIndex = 0;
     const name = displayName(conv.profile);
     item.appendChild(makeAvatar(name, conv.profile));
-    const main = document.createElement('div');
-    main.className = 'conv-main';
-    const nameEl = document.createElement('div');
-    nameEl.className = 'conv-name';
-    nameEl.textContent = name;
-    const preview = document.createElement('div');
-    preview.className = 'conv-preview';
+    const main = makeElement('div', 'conv-main');
+    const nameEl = makeElement('div', 'conv-name');
+    let prefix = '';
+    if (isSelfConversation(conv)) prefix += '⭐ ';
+    if (conv.pinned) prefix += '📌 ';
+    if (conv.favorite) prefix += '★ ';
+    if (conv.archived) prefix += '🗄 ';
+    nameEl.textContent = prefix + name;
+    const preview = makeElement('div', 'conv-preview');
     const draft = state.drafts[conv.key];
     const last = conv.messages.length ? conv.messages[conv.messages.length - 1] : null;
     if (draft && draft.trim()) {
       preview.textContent = 'Черновик: ' + draft.replace(/\s+/g, ' ');
       preview.classList.add('draft-preview');
+    } else if (last) {
+      preview.textContent = (conv.muted ? '🔇 ' : '') + (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ');
     } else {
-      preview.textContent = last ? (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ') : 'Нет сообщений';
+      preview.textContent = isSelfConversation(conv) ? 'Заметки и сохранённые сообщения' : 'Нет сообщений';
     }
     main.appendChild(nameEl);
     main.appendChild(preview);
     item.appendChild(main);
-    const meta = document.createElement('div');
-    meta.className = 'conv-meta';
-    const time = document.createElement('span');
-    time.className = 'conv-time';
-    time.textContent = formatConvTime(conv.lastAt);
+    const meta = makeElement('div', 'conv-meta');
+    const time = makeElement('span', 'conv-time', formatConvTime(conv.lastAt));
     meta.appendChild(time);
     if (conv.unread > 0) {
-      const unread = document.createElement('span');
-      unread.className = 'unread';
-      unread.textContent = String(Math.min(conv.unread, 99));
-      meta.appendChild(unread);
+      meta.appendChild(makeElement('span', 'unread', String(Math.min(conv.unread, 99))));
     }
+    const menuBtn = makeElement('button', 'conv-menu-btn', '⋯');
+    menuBtn.type = 'button';
+    menuBtn.title = 'Действия с чатом';
+    menuBtn.setAttribute('aria-label', 'Действия с чатом');
+    menuBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      openConversationMenu(conv, menuBtn);
+    });
+    meta.appendChild(menuBtn);
     item.appendChild(meta);
     item.addEventListener('click', () => openConversation(conv.key));
+    item.addEventListener('keydown', (event) => {
+      if (event.target !== item) return;
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        openConversation(conv.key);
+      }
+    });
     list.appendChild(item);
   }
+  renderFolderTabs();
   updateDocumentBadge();
 }
 
-function updateDocumentBadge() {
-  let total = 0;
-  for (const conv of state.conversations.values()) total += Math.max(0, Number(conv.unread) || 0);
-  document.title = (total > 0 ? `(${Math.min(total, 99)}${total > 99 ? '+' : ''}) ` : '') + 'SecureChat Web';
+function selectFolder(id) {
+  state.folderFilter = id || 'all';
+  try { localStorage.setItem('scweb.folder.filter', state.folderFilter); } catch { /* ignore */ }
+  renderFolderTabs();
+  renderConversations();
+}
+
+function scheduleArchiveUpload() {
+  state.archiveVersion = (Number(state.archiveVersion) || 0) + 1;
+  state.archivePending = true;
+  clearTimeout(state.archiveUploadTimer);
+  state.archiveUploadTimer = setTimeout(() => { uploadArchiveMetadata().catch(() => {}); }, 800);
+}
+
+async function uploadArchiveMetadata() {
+  if (!state.token || !state.identity || !state.user) return;
+  if (state.archiveUploading) {
+    state.archiveUploadAgain = true;
+    return;
+  }
+  state.archiveUploading = true;
+  const version = state.archiveVersion;
+  let failed = false;
+  try {
+    let archive = null;
+    try {
+      const bytes = await api('/api/users/me/history/sync', { bytes: true });
+      if (bytes && bytes.length > 0 && bytes.length <= 32 * 1024 * 1024) {
+        const text = new TextDecoder().decode(bytes);
+        if (text) {
+          archive = JSON.parse(await SC.decryptSyncText(state.identity, state.user.username, text));
+        }
+      }
+    } catch { /* создадим новый архив */ }
+    if (!archive || typeof archive !== 'object') archive = {};
+    if (!Array.isArray(archive.conversations)) archive.conversations = [];
+    archive.schemaVersion = archive.schemaVersion || 1;
+    archive.username = state.user.username;
+    archive.createdAtUnixMs = Date.now();
+    archive.appVersion = APP_VERSION;
+    if (!Array.isArray(archive.spaceMessages)) archive.spaceMessages = [];
+    if (!archive.spaceTopicLastRead || typeof archive.spaceTopicLastRead !== 'object') archive.spaceTopicLastRead = {};
+    if (!Array.isArray(archive.spaceMutedIds)) archive.spaceMutedIds = [];
+    if (!Array.isArray(archive.spacePinnedIds)) archive.spacePinnedIds = [];
+    for (const conv of state.conversations.values()) {
+      if (isSelfConversation(conv)) continue;
+      let item = archive.conversations.find((entry) => entry && keyOf(entry.username) === conv.key);
+      if (!item) {
+        item = {
+          userId: conv.profile.id || '',
+          username: conv.profile.username,
+          nickname: conv.profile.nickname || '',
+          tag: conv.profile.tag || conv.profile.username || '',
+          encryptionPublicKey: conv.profile.encryptionPublicKey || '',
+          signingPublicKey: conv.profile.signingPublicKey || '',
+          fingerprint: conv.profile.fingerprint || '',
+          avatarBase64: conv.profile.avatarBase64 || '',
+          messages: [],
+        };
+        archive.conversations.push(item);
+      }
+      item.userId = item.userId || conv.profile.id || '';
+      item.username = item.username || conv.profile.username;
+      if (conv.profile.nickname) item.nickname = conv.profile.nickname;
+      if (conv.profile.tag) item.tag = conv.profile.tag;
+      if (conv.profile.encryptionPublicKey) item.encryptionPublicKey = conv.profile.encryptionPublicKey;
+      if (conv.profile.signingPublicKey) item.signingPublicKey = conv.profile.signingPublicKey;
+      if (conv.profile.fingerprint) item.fingerprint = conv.profile.fingerprint;
+      if (!Array.isArray(item.messages)) item.messages = [];
+      item.isArchived = !!conv.archived;
+      item.isPinned = !!conv.pinned;
+      item.isMuted = !!conv.muted;
+      item.isFavorite = !!conv.favorite;
+    }
+    archive.chatFolders = sanitizeFolders(state.folders).map((folder) => ({
+      name: folder.name,
+      icon: folder.icon || '📁',
+      color: folder.color || '',
+      usernames: folder.usernames.slice(),
+    }));
+    const encrypted = await SC.encryptSyncText(state.identity, state.user.username, JSON.stringify(archive));
+    const payload = new TextEncoder().encode(encrypted);
+    if (payload.length > 32 * 1024 * 1024) throw new Error('Архив слишком большой для синхронизации.');
+    const fingerprint = state.user.fingerprint || await SC.fingerprintFromPublicKey(state.identity.signingPublicKey);
+    await api('/api/users/me/history/sync', {
+      method: 'PUT',
+      rawBody: payload,
+      contentType: 'application/octet-stream',
+      headers: { 'X-Identity-Fingerprint': fingerprint },
+    });
+  } catch (err) {
+    failed = true;
+    showToast(err && err.message ? err.message : 'Не удалось сохранить папки и архив на сервере.', 'error', 4500);
+  } finally {
+    state.archiveUploading = false;
+    if (!failed && (state.archiveUploadAgain || version !== state.archiveVersion)) {
+      state.archiveUploadAgain = false;
+      clearTimeout(state.archiveUploadTimer);
+      state.archiveUploadTimer = setTimeout(() => { uploadArchiveMetadata().catch(() => {}); }, 900);
+    } else if (!failed && version === state.archiveVersion) {
+      state.archivePending = false;
+    }
+  }
+}
+
+function setConversationFlag(conv, field, value) {
+  if (!conv) return;
+  if (field === 'archived' && isSelfConversation(conv)) {
+    showToast('«Избранное» нельзя архивировать.', 'error', 2000);
+    return;
+  }
+  if (field === 'muted' && isSelfConversation(conv)) return;
+  conv[field] = !!value;
+  saveCacheSoon();
+  scheduleArchiveUpload();
+  renderConversations();
+  if (state.activeKey === conv.key && !state.activeSpaceId) renderMessages();
+  const labels = {
+    archived: value ? 'Чат архивирован' : 'Чат разархивирован',
+    pinned: value ? 'Чат закреплён' : 'Чат откреплён',
+    muted: value ? 'Уведомления отключены' : 'Уведомления включены',
+    favorite: value ? 'Контакт добавлен в избранное' : 'Контакт убран из избранного',
+  };
+  if (labels[field]) showToast(labels[field], 'ok', 1500);
+}
+
+function closeConversationMenu() {
+  document.querySelectorAll('.conv-menu').forEach((menu) => menu.remove());
+}
+
+function openConversationMenu(conv, anchor) {
+  closeConversationMenu();
+  const menu = makeElement('div', 'conv-menu');
+  menu.setAttribute('role', 'menu');
+  const add = (label, handler, disabled = false) => {
+    const button = makeElement('button', null, label);
+    button.type = 'button';
+    button.disabled = disabled;
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      closeConversationMenu();
+      handler();
+    });
+    menu.appendChild(button);
+  };
+  const self = isSelfConversation(conv);
+  add(conv.pinned ? '📌 Открепить' : '📌 Закрепить', () => setConversationFlag(conv, 'pinned', !conv.pinned));
+  if (!self) {
+    add(conv.favorite ? '★ Убрать из избранного' : '☆ В избранное', () => setConversationFlag(conv, 'favorite', !conv.favorite));
+    add(conv.muted ? '🔔 Включить звук' : '🔕 Без звука', () => setConversationFlag(conv, 'muted', !conv.muted));
+    add(conv.archived ? '📤 Разархивировать' : '📦 В архив', () => setConversationFlag(conv, 'archived', !conv.archived));
+  }
+  add('📁 Папки чатов…', () => openFolderManager());
+  document.body.appendChild(menu);
+  const rect = anchor.getBoundingClientRect();
+  const width = menu.offsetWidth || 220;
+  const height = menu.offsetHeight || 200;
+  menu.style.left = Math.max(8, Math.min(window.innerWidth - width - 8, rect.right - width)) + 'px';
+  menu.style.top = Math.max(8, Math.min(window.innerHeight - height - 8, rect.bottom + 4)) + 'px';
+}
+
+// ---------- Папки чатов ----------
+function openFolderManager(editName = null) {
+  if (!state.user) return;
+  state.folderEditing = editName ? state.folders.find((f) => f.name.toLowerCase() === String(editName).toLowerCase())?.name || null : null;
+  $('folderOverlay').hidden = false;
+  renderFolderManager();
+}
+
+function closeFolderManager() {
+  $('folderOverlay').hidden = true;
+  state.folderEditing = null;
+}
+
+function renderFolderManager() {
+  const list = $('folderList');
+  list.textContent = '';
+  if (state.folders.length === 0) {
+    list.appendChild(makeElement('p', 'settings-hint', 'Пользовательских папок пока нет. Создайте первую ниже.'));
+  }
+  for (const folder of state.folders) {
+    const item = makeElement('div', 'folder-manager-item');
+    const title = makeElement('span', null, `${folder.icon || '📁'} ${folder.name} · чатов: ${folder.usernames.length}`);
+    const actions = makeElement('span');
+    const edit = makeElement('button', null, 'Изменить');
+    edit.type = 'button';
+    edit.addEventListener('click', () => { state.folderEditing = folder.name; renderFolderManager(); });
+    const remove = makeElement('button', 'danger', 'Удалить');
+    remove.type = 'button';
+    remove.addEventListener('click', () => deleteFolderByName(folder.name));
+    actions.appendChild(edit);
+    actions.appendChild(remove);
+    item.appendChild(title);
+    item.appendChild(actions);
+    list.appendChild(item);
+  }
+  const editing = state.folderEditing ? state.folders.find((f) => f.name === state.folderEditing) : null;
+  $('folderFormTitle').textContent = editing ? 'Изменить папку' : 'Новая папка';
+  $('folderIconInput').value = editing ? (editing.icon || '📁') : '📁';
+  $('folderNameInput').value = editing ? editing.name : '';
+  $('folderDeleteBtn').hidden = !editing;
+  $('folderStatus').textContent = '';
+  $('folderStatus').className = 'settings-status';
+  const chatList = $('folderChatList');
+  chatList.textContent = '';
+  const selected = new Set((editing ? editing.usernames : []).map((u) => keyOf(u)));
+  const chats = Array.from(state.conversations.values())
+    .filter((conv) => !isSelfConversation(conv))
+    .sort((a, b) => displayName(a.profile).localeCompare(displayName(b.profile)));
+  if (chats.length === 0) {
+    chatList.appendChild(makeElement('p', 'settings-hint', 'Нет доступных чатов для добавления.'));
+  }
+  for (const conv of chats) {
+    const label = makeElement('label', 'folder-chat-option');
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.value = conv.profile.username;
+    checkbox.checked = selected.has(conv.key);
+    const text = makeElement('span', null, displayName(conv.profile) + ' · @' + conv.profile.username);
+    label.appendChild(checkbox);
+    label.appendChild(text);
+    chatList.appendChild(label);
+  }
+}
+
+function saveFolderFromForm() {
+  const name = $('folderNameInput').value.trim();
+  const icon = ($('folderIconInput').value.trim() || '📁').slice(0, 4);
+  const status = $('folderStatus');
+  if (name.length < 1 || name.length > 32) {
+    status.className = 'settings-status error';
+    status.textContent = 'Название папки: от 1 до 32 символов.';
+    return;
+  }
+  if (FIXED_FOLDERS.some((f) => f.label.toLowerCase() === name.toLowerCase())) {
+    status.className = 'settings-status error';
+    status.textContent = 'Это имя занято встроенной вкладкой.';
+    return;
+  }
+  const clash = state.folders.find((f) => f.name.toLowerCase() === name.toLowerCase() && f.name !== state.folderEditing);
+  if (clash) {
+    status.className = 'settings-status error';
+    status.textContent = 'Папка с таким названием уже есть.';
+    return;
+  }
+  const usernames = Array.from($('folderChatList').querySelectorAll('input[type="checkbox"]:checked')).map((input) => input.value);
+  const original = state.folderEditing;
+  const folder = { name, icon, color: '', usernames };
+  if (original) {
+    const index = state.folders.findIndex((f) => f.name === original);
+    if (index >= 0) state.folders[index] = folder;
+    else state.folders.push(folder);
+    if (String(state.folderFilter).toLowerCase() === original.toLowerCase()) state.folderFilter = name;
+  } else {
+    state.folders.push(folder);
+  }
+  state.folderEditing = name;
+  saveCacheSoon();
+  scheduleArchiveUpload();
+  renderFolderTabs();
+  renderConversations();
+  renderFolderManager();
+  $('folderStatus').className = 'settings-status ok';
+  $('folderStatus').textContent = 'Папка сохранена.';
+  showToast(original ? 'Папка обновлена' : 'Папка создана', 'ok', 1500);
+}
+
+function deleteFolderByName(name) {
+  const index = state.folders.findIndex((f) => f.name === name);
+  if (index < 0) return;
+  if (!window.confirm(`Удалить папку «${name}»?`)) return;
+  state.folders.splice(index, 1);
+  if (state.folderEditing === name) state.folderEditing = null;
+  if (String(state.folderFilter).toLowerCase() === String(name).toLowerCase()) state.folderFilter = 'all';
+  saveCacheSoon();
+  scheduleArchiveUpload();
+  renderFolderTabs();
+  renderConversations();
+  if (!$('folderOverlay').hidden) renderFolderManager();
+  showToast('Папка удалена', 'ok', 1500);
 }
 
 function notifyIncoming(conv, msg) {
-  if (!state.settings.notify) return;
+  if (!state.settings.notify || (conv && conv.muted)) return;
   if (state.activeKey === conv.key && !document.hidden) return;
   if (state.settings.sound) playNotificationSound();
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
@@ -1251,12 +1782,18 @@ function hideUploadStatus() {
   $('uploadBar').style.width = '0%';
 }
 
-async function uploadMediaChunks(mediaId, recipientId, ciphertext, hash, onProgress) {
+async function uploadMediaChunks(mediaId, recipientId, ciphertext, hash, onProgress, spaceId = null) {
   const chunkSize = 1024 * 1024;
   const totalChunks = Math.ceil(ciphertext.length / chunkSize);
   const init = await api(`/api/media/${mediaId}/upload-init`, {
     method: 'POST',
-    body: { size: ciphertext.length, totalChunks, hash, recipientId },
+    body: {
+      size: ciphertext.length,
+      totalChunks,
+      hash,
+      recipientId: spaceId ? null : recipientId,
+      spaceId: spaceId || null,
+    },
   });
   const received = new Set((init && init.received) || []);
   let doneBytes = 0;
@@ -1305,7 +1842,56 @@ async function makeImageThumbnail(file) {
   }
 }
 
+function openSelfMediaDb() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) {
+      reject(new Error('IndexedDB недоступен.'));
+      return;
+    }
+    const request = indexedDB.open('securechat-web-media', 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains('selfMedia')) db.createObjectStore('selfMedia');
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Не удалось открыть хранилище.'));
+  });
+}
+
+async function saveSelfMediaCiphertext(mediaId, ciphertext) {
+  const db = await openSelfMediaDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('selfMedia', 'readwrite');
+    tx.objectStore('selfMedia').put(ciphertext, mediaId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Не удалось сохранить вложение.'));
+    tx.onabort = () => reject(tx.error || new Error('Не удалось сохранить вложение.'));
+  });
+  db.close();
+}
+
+async function loadSelfMediaCiphertext(mediaId) {
+  const db = await openSelfMediaDb();
+  const value = await new Promise((resolve, reject) => {
+    const tx = db.transaction('selfMedia', 'readonly');
+    const request = tx.objectStore('selfMedia').get(mediaId);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Не удалось прочитать вложение.'));
+  });
+  db.close();
+  if (!value) throw new Error('Вложение не найдено в локальном хранилище.');
+  return value instanceof Uint8Array ? value : new Uint8Array(value);
+}
+
 async function downloadMediaAndDecrypt(media) {
+  if (media.local) {
+    const ciphertext = await loadSelfMediaCiphertext(media.id);
+    const plaintext = await SC.decryptMedia(ciphertext, media.id, media.key, media.nonce, media.tag);
+    if (media.size > 0 && plaintext.length !== media.size) {
+      throw new Error('Размер локального вложения не совпадает с заявленным.');
+    }
+    return plaintext;
+  }
   const ciphertext = await api('/api/media/' + encodeURIComponent(media.id), { bytes: true });
   if (!ciphertext || ciphertext.length === 0) throw new Error('Вложение недоступно.');
   const plaintext = await SC.decryptMedia(ciphertext, media.id, media.key, media.nonce, media.tag);
@@ -1473,13 +2059,20 @@ function scheduleAutoLoadImages() {
   clearTimeout(state.autoLoadTimer);
   if (!state.settings.autoLoadMedia) return;
   state.autoLoadTimer = setTimeout(() => {
-    const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
-    if (!conv) return;
     if (state.mediaLoading.size >= 2) {
       scheduleAutoLoadImages();
       return;
     }
-    for (const msg of conv.messages) {
+    const messageLists = [];
+    if (state.activeSpaceId) {
+      const messages = state.spaceMessages.get(state.activeSpaceId) || [];
+      messageLists.push(...messages.filter((m) => !m.decryptError));
+    } else {
+      const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+      if (!conv) return;
+      messageLists.push(...conv.messages);
+    }
+    for (const msg of messageLists) {
       const media = msg.media;
       if (!media || !media.id) continue;
       const isImage = msg.kind === 'image' || String(media.contentType || '').startsWith('image/');
@@ -1539,14 +2132,16 @@ async function copyMessageText(msg) {
 }
 
 async function deleteMessageForAll(conv, msg) {
-  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+  if (!isSelfConversation(conv) && (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected)) {
     showToast('Нет подключения к серверу сообщений.', 'error');
     return;
   }
-  if (!window.confirm('Удалить сообщение для всех участников чата?')) return;
+  if (!window.confirm(isSelfConversation(conv) ? 'Удалить сообщение из «Избранного»?' : 'Удалить сообщение для всех участников чата?')) return;
   try {
-    const ok = await state.hub.invoke('DeletePrivateMessage', msg.id);
-    if (!ok) throw new Error('Сервер не разрешил удалить сообщение.');
+    if (!isSelfConversation(conv)) {
+      const ok = await state.hub.invoke('DeletePrivateMessage', msg.id);
+      if (!ok) throw new Error('Сервер не разрешил удалить сообщение.');
+    }
     const index = conv.messages.findIndex((item) => item.id === msg.id);
     if (index >= 0) conv.messages.splice(index, 1);
     conv.lastAt = conv.messages.reduce((max, item) => Math.max(max, item.sentAt || 0), 0);
@@ -1647,6 +2242,10 @@ async function toggleReaction(conv, msg, emoji) {
   msg.reactions = next;
   renderMessages();
   saveCacheSoon();
+  if (isSelfConversation(conv)) {
+    state.busy = false;
+    return;
+  }
   try {
     await sendMessageStateUpdate(conv, msg, buildMessageStatePayload(msg));
   } catch (err) {
@@ -1727,6 +2326,16 @@ async function submitEdit(conv, newText) {
   try {
     message.text = newText;
     message.rawText = newText;
+    if (isSelfConversation(conv)) {
+      message.edited = true;
+      cancelEdit(true);
+      cancelReply();
+      saveCacheSoon();
+      renderConversations();
+      renderMessages();
+      showToast('Сообщение изменено', 'ok', 1600);
+      return;
+    }
     message.edited = false; // будет выставлено после успешной отправки
     const payload = buildMessageStatePayload(message);
     await sendMessageStateUpdate(conv, message, payload);
@@ -1828,7 +2437,8 @@ async function handleRecorderStopped() {
 
 async function startVoiceRecording() {
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
-  if (!conv || state.busy || state.recorder) return;
+  const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+  if ((!conv && !(space && space.canPost)) || state.busy || state.recorder) return;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
     showToast('Запись голоса не поддерживается этим браузером.', 'error');
     return;
@@ -2161,15 +2771,112 @@ function initMiniPlayer() {
   });
 }
 
+async function sendSelfFile(file, options = {}) {
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || !isSelfConversation(conv) || state.busy) return;
+  if (!file || file.size <= 0) {
+    showToast('Файл пуст или недоступен.', 'error');
+    return;
+  }
+  if (file.size > 150 * 1024 * 1024) {
+    showToast('Максимальный размер файла — 150 МБ.', 'error', 5000);
+    return;
+  }
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  const isVoice = options.kind === 'voice';
+  const caption = isVoice ? '' : $('messageInput').value.trim().slice(0, 1024);
+  const contentType = file.type || 'application/octet-stream';
+  const fileName = String(file.name || (contentType.startsWith('image/') ? 'image' : isVoice ? 'voice.webm' : 'file')).slice(0, 200);
+  const replySnapshot = state.replyTo ? {
+    replyToText: state.replyTo.text,
+    replyToSender: state.replyTo.sender,
+  } : null;
+  try {
+    setUploadStatus(fileName, 10, 'Шифрование');
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    const plainSize = bytes.length;
+    const mediaId = SC.newGuid();
+    const encrypted = await SC.encryptMedia(bytes, mediaId);
+    bytes = null;
+    setUploadStatus(fileName, 65, 'Сохранение');
+    await saveSelfMediaCiphertext(mediaId, encrypted.ciphertext);
+    const isImage = !isVoice && contentType.startsWith('image/');
+    const kind = options.kind || (isImage ? 'image' : 'file');
+    const thumb = isImage ? await makeImageThumbnail(file) : {};
+    const mediaPayload = {
+      id: mediaId,
+      fileName,
+      contentType,
+      size: plainSize,
+      key: encrypted.key,
+      nonce: encrypted.nonce,
+      tag: encrypted.tag,
+      width: thumb.width || 0,
+      height: thumb.height || 0,
+      durationMs: isVoice ? (Number(options.durationMs) || 0) : 0,
+      thumbnailBase64: thumb.thumbnailBase64 || null,
+      thumbnailContentType: thumb.thumbnailContentType || null,
+      local: true,
+    };
+    const sentAtUnixMs = Date.now();
+    const text = isVoice ? 'Голосовое сообщение' : isImage ? 'Фото' : fileName;
+    const localUrl = URL.createObjectURL(file);
+    state.mediaUrls.set(mediaId, localUrl);
+    const localMessage = {
+      id: SC.newId(),
+      text: formatPayloadText({ kind, text, caption, media: mediaPayload }),
+      rawText: text,
+      kind,
+      sentAt: sentAtUnixMs,
+      outgoing: true,
+      status: 'сохранено',
+      caption,
+      reactions: [],
+      edited: false,
+      media: mapPayloadMedia(mediaPayload),
+    };
+    if (replySnapshot) {
+      localMessage.replyToText = replySnapshot.replyToText;
+      localMessage.replyToSender = replySnapshot.replyToSender;
+    }
+    conv.messages.push(localMessage);
+    conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+    $('messageInput').value = '';
+    delete state.drafts[conv.key];
+    autoResizeInput();
+    cancelReply();
+    setUploadStatus(fileName, 100, 'Сохранение');
+    saveCacheSoon();
+    renderConversations();
+    renderMessages();
+    showToast('Сохранено в «Избранном»', 'ok', 1800);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось сохранить вложение.', 'error', 4500);
+  } finally {
+    state.busy = false;
+    hideUploadStatus();
+    $('sendBtn').disabled = false;
+    $('attachBtn').disabled = false;
+    $('voiceBtn').disabled = false;
+    $('messageInput').disabled = false;
+    if (state.activeKey) {
+      try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
+  }
+}
+
 async function sendFile(file, options = {}) {
+  if (state.activeSpaceId) {
+    await sendSpaceFile(file, options);
+    return;
+  }
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv) return;
   if (state.busy) {
     showToast('Дождитесь завершения текущей отправки.', 'error');
-    return;
-  }
-  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
-    showToast('Нет подключения к серверу сообщений.', 'error');
     return;
   }
   if (!file || file.size <= 0) {
@@ -2179,6 +2886,14 @@ async function sendFile(file, options = {}) {
   const maxBytes = 150 * 1024 * 1024;
   if (file.size > maxBytes) {
     showToast('Максимальный размер файла — 150 МБ (как в приложениях для ПК и Android).', 'error', 5500);
+    return;
+  }
+  if (isSelfConversation(conv)) {
+    await sendSelfFile(file, options);
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
     return;
   }
   state.busy = true;
@@ -2414,7 +3129,8 @@ async function forwardToConversation(target) {
     showToast('Исходное сообщение не найдено.', 'error');
     return;
   }
-  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+  const targetSelf = isSelfConversation(target);
+  if (!targetSelf && (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected)) {
     showToast('Нет подключения к серверу сообщений.', 'error');
     return;
   }
@@ -2425,7 +3141,7 @@ async function forwardToConversation(target) {
   renderForwardList($('forwardSearch').value);
   try {
     let profile = target.profile;
-    if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
+    if (!targetSelf && (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey)) {
       const fresh = await fetchProfile(profile.username);
       target.profile = mergeProfileFields(target.profile, fresh);
       profile = target.profile;
@@ -2442,9 +3158,14 @@ async function forwardToConversation(target) {
       const plaintext = await downloadMediaAndDecrypt(sourceMedia);
       const newMediaId = SC.newGuid();
       const encrypted = await SC.encryptMedia(plaintext, newMediaId);
-      const hash = await SC.sha256Hex(encrypted.ciphertext);
-      await uploadMediaChunks(newMediaId, profile.id, encrypted.ciphertext, hash,
-        (percent) => setUploadStatus(fileName, percent, 'Пересылка'));
+      if (targetSelf) {
+        setUploadStatus(fileName, 70, 'Сохранение');
+        await saveSelfMediaCiphertext(newMediaId, encrypted.ciphertext);
+      } else {
+        const hash = await SC.sha256Hex(encrypted.ciphertext);
+        await uploadMediaChunks(newMediaId, profile.id, encrypted.ciphertext, hash,
+          (percent) => setUploadStatus(fileName, percent, 'Пересылка'));
+      }
       const mediaPayload = {
         id: newMediaId,
         fileName,
@@ -2458,6 +3179,7 @@ async function forwardToConversation(target) {
         durationMs: Number(sourceMedia.durationMs) || 0,
         thumbnailBase64: sourceMedia.thumbnailBase64 || null,
         thumbnailContentType: sourceMedia.thumbnailContentType || null,
+        local: targetSelf,
       };
       const contentType = mediaPayload.contentType;
       const kind = ['image', 'video', 'videocircle', 'voice', 'file'].includes(sourceKind)
@@ -2477,7 +3199,7 @@ async function forwardToConversation(target) {
         kind,
         sentAt: sentAtUnixMs,
         outgoing: true,
-        status: 'доставлено',
+        status: targetSelf ? 'сохранено' : 'доставлено',
         caption,
         reactions: [],
         edited: false,
@@ -2495,10 +3217,21 @@ async function forwardToConversation(target) {
         kind,
         sentAt: sentAtUnixMs,
         outgoing: true,
-        status: 'доставлено',
+        status: targetSelf ? 'сохранено' : 'доставлено',
         reactions: [],
         edited: false,
       };
+    }
+    if (targetSelf) {
+      target.messages.push(localMessage);
+      target.messages.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+      target.lastAt = Math.max(target.lastAt || 0, sentAtUnixMs);
+      saveCacheSoon();
+      renderConversations();
+      if (state.activeKey === target.key) renderMessages();
+      closeForwardPicker();
+      showToast('Сохранено в «Избранном»', 'ok', 1800);
+      return;
     }
     const envelope = await SC.encryptMessage(
       state.identity,
@@ -2540,6 +3273,10 @@ async function forwardToConversation(target) {
 }
 
 function renderMessages() {
+  if (state.activeSpaceId) {
+    renderSpaceMessages();
+    return;
+  }
   const container = $('messages');
   container.textContent = '';
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
@@ -2642,18 +3379,32 @@ function openConversation(key) {
   closeChatSearch(true);
   cancelReply();
   cancelEdit(true);
+  state.activeSpaceId = null;
+  state.activeTopicId = null;
   state.activeKey = key;
+  renderSpaces();
   conv.unread = 0;
   $('emptyState').hidden = true;
   $('chatView').hidden = false;
   $('typingIndicator').hidden = true;
-  fillAvatar($('chatAvatar'), displayName(conv.profile), conv.profile);
+  const avatarEl = $('chatAvatar');
+  avatarEl.className = 'avatar';
+  fillAvatar(avatarEl, displayName(conv.profile), conv.profile);
   $('chatName').textContent = displayName(conv.profile);
-  const publicTag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
-  $('chatSub').textContent = `${publicTag} · ключ ${conv.profile.fingerprint || '—'}`;
+  if (isSelfConversation(conv)) {
+    $('chatSub').textContent = 'Сохранённые сообщения · локально в этом браузере';
+    $('e2eePill').textContent = '🔒 Локально';
+  } else {
+    const publicTag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
+    $('chatSub').textContent = `${publicTag} · ключ ${conv.profile.fingerprint || '—'}`;
+    $('e2eePill').textContent = '🔒 E2EE';
+  }
   $('messageInput').value = state.drafts[key] || '';
+  $('messageInput').placeholder = 'Сообщение…';
   $('messageInput').disabled = false;
   $('sendBtn').disabled = false;
+  $('attachBtn').disabled = false;
+  $('voiceBtn').disabled = false;
   autoResizeInput();
   document.body.classList.add('chat-open');
   renderConversations();
@@ -2676,10 +3427,14 @@ function closeConversationOnMobile() {
     saveCacheSoon();
   }
   closeChatSearch(true);
+  const hadSpace = !!state.activeSpaceId;
+  state.activeSpaceId = null;
+  state.activeTopicId = null;
   state.activeKey = null;
   document.body.classList.remove('chat-open');
   $('chatView').hidden = true;
   $('emptyState').hidden = false;
+  if (hadSpace) renderSpaces();
   renderConversations();
 }
 
@@ -2690,6 +3445,10 @@ function autoResizeInput() {
 }
 
 async function sendActiveMessage() {
+  if (state.activeSpaceId) {
+    await sendActiveSpaceMessage();
+    return;
+  }
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv || state.busy) return;
   const input = $('messageInput');
@@ -2697,6 +3456,39 @@ async function sendActiveMessage() {
   if (!text) return;
   if (state.editing) {
     await submitEdit(conv, text);
+    return;
+  }
+  if (isSelfConversation(conv)) {
+    const replyFields = replyPayloadFields();
+    const replySnapshot = state.replyTo ? {
+      replyToText: state.replyTo.text,
+      replyToSender: state.replyTo.sender,
+    } : null;
+    const sentAtUnixMs = Date.now();
+    const localMessage = {
+      id: SC.newId(),
+      text,
+      rawText: text,
+      kind: 'text',
+      sentAt: sentAtUnixMs,
+      outgoing: true,
+      status: 'сохранено',
+      reactions: [],
+      edited: false,
+    };
+    if (replySnapshot) {
+      localMessage.replyToText = replySnapshot.replyToText;
+      localMessage.replyToSender = replySnapshot.replyToSender;
+    }
+    conv.messages.push(localMessage);
+    conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+    input.value = '';
+    delete state.drafts[conv.key];
+    autoResizeInput();
+    cancelReply();
+    saveCacheSoon();
+    renderConversations();
+    renderMessages();
     return;
   }
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
@@ -2799,6 +3591,18 @@ async function resetForAuth() {
   closeForwardPicker();
   closeSettings();
   closeChatSearch(true);
+  closeStoryViewer();
+  closeStoryCompose();
+  closeSpaceCreate();
+  closeFolderManager();
+  closeConversationMenu();
+  clearTimeout(state.archiveUploadTimer);
+  state.archiveUploadTimer = null;
+  state.archiveUploading = false;
+  state.archiveUploadAgain = false;
+  state.archivePending = false;
+  clearInterval(state.storyPollTimer);
+  state.storyPollTimer = null;
   for (const url of state.mediaUrls.values()) {
     try { URL.revokeObjectURL(url); } catch { /* ignore */ }
   }
@@ -2840,9 +3644,27 @@ async function resetForAuth() {
   state.searchQuery = '';
   state.searchMatches = [];
   state.searchIndex = 0;
+  state.folderFilter = 'all';
+  state.folders = [];
+  state.folderEditing = null;
+  state.archiveVersion = 0;
+  state.spaces.clear();
+  state.spaceKeys.clear();
+  state.spaceMessages.clear();
+  state.spaceUnread.clear();
+  state.spaceMessagesLoading.clear();
+  state.activeSpaceId = null;
+  state.activeTopicId = null;
+  state.stories = [];
+  state.storyViewer = null;
+  state.storyComposeImage = null;
   document.title = 'SecureChat Web';
   $('forwardOverlay').hidden = true;
   $('settingsOverlay').hidden = true;
+  $('folderOverlay').hidden = true;
+  $('spaceCreateOverlay').hidden = true;
+  $('storyCompose').hidden = true;
+  $('storyViewer').hidden = true;
   $('chatSearchBar').hidden = true;
   document.body.classList.remove('chat-open');
   $('conversationList').textContent = '';
@@ -2866,13 +3688,17 @@ async function startSession(auth, identity, password) {
   try {
     await loadContacts();
   } catch { /* ignore; чаты можно добавить вручную */ }
+  ensureSelfConversation();
 
   $('authView').hidden = true;
   $('appView').hidden = false;
   showAuthError('');
   $('modalBackdrop').hidden = true;
   renderSelf();
+  renderFolderTabs();
   renderConversations();
+  renderStoriesBar();
+  renderSpaces();
   await syncHistoryFromServer();
   setConnectionBadge('Подключение…', 'reconnecting');
   try {
@@ -2881,6 +3707,12 @@ async function startSession(auth, identity, password) {
   } catch (err) {
     showToast(err.message || 'Нет связи с сервером сообщений.', 'error', 6000);
   }
+  await loadSpaces();
+  await loadStories();
+  clearInterval(state.storyPollTimer);
+  state.storyPollTimer = setInterval(() => {
+    if (state.token) loadStories().catch(() => {});
+  }, 60000);
   await syncEventsFromServer();
   clearInterval(state.syncPollTimer);
   state.syncPollTimer = setInterval(() => {
@@ -3009,6 +3841,1385 @@ async function handleNewChat(event) {
     openConversation(conv.key);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Пользователь не найден.', 'error');
+  }
+}
+
+// ---------- Пространства ----------
+const SPACE_TYPE_LABELS = { group: 'Группа', channel: 'Канал', community: 'Сообщество', forum: 'Форум' };
+const SPACE_TYPE_ICONS = { group: '👥', channel: '📢', community: '🌐', forum: '💬' };
+
+function normalizeSpace(space) {
+  if (!space || !space.id) return null;
+  return {
+    id: String(space.id),
+    name: String(space.name || 'Пространство'),
+    type: String(space.type || 'group'),
+    description: String(space.description || ''),
+    avatarBase64: typeof space.avatarBase64 === 'string' ? space.avatarBase64 : '',
+    isPublic: !!space.isPublic,
+    isHidden: !!space.isHidden,
+    ownerId: String(space.ownerId || ''),
+    ownerUsername: String(space.ownerUsername || ''),
+    myRole: String(space.myRole || ''),
+    canPost: !!space.canPost,
+    memberCount: Number(space.memberCount) || 0,
+    topicCount: Number(space.topicCount) || 0,
+    signMessages: !!space.signMessages,
+    lastMessageAtUnixMs: Number(space.lastMessageAtUnixMs) || 0,
+    lastMessageText: String(space.lastMessageText || ''),
+    callsEnabled: space.callsEnabled !== false,
+  };
+}
+
+function isSpaceMember(space) {
+  return !!(space && space.myRole);
+}
+
+function upsertSpace(space) {
+  const clean = normalizeSpace(space);
+  if (!clean) return null;
+  const existing = state.spaces.get(clean.id) || {};
+  const merged = Object.assign({}, existing, clean);
+  state.spaces.set(clean.id, merged);
+  return merged;
+}
+
+function fillSpaceAvatar(element, space) {
+  element.textContent = '';
+  element.style.background = '';
+  const url = space && space.avatarBase64 ? avatarDataUrl(space.avatarBase64) : null;
+  if (url) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = url;
+    img.addEventListener('error', () => {
+      img.remove();
+      element.textContent = SPACE_TYPE_ICONS[space.type] || '👥';
+    });
+    element.appendChild(img);
+    return;
+  }
+  element.textContent = SPACE_TYPE_ICONS[space.type] || '👥';
+}
+
+async function loadSpaces() {
+  if (!state.token || !state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    renderSpaces();
+    return;
+  }
+  try {
+    const spaces = await state.hub.invoke('ListSpaces');
+    state.spaces = new Map();
+    for (const space of (spaces || [])) upsertSpace(space);
+  } catch { /* ignore */ }
+  renderSpaces();
+}
+
+function renderSpaces() {
+  const section = $('spacesSection');
+  const list = $('spaceList');
+  if (!section || !list) return;
+  section.hidden = false;
+  list.textContent = '';
+  const items = Array.from(state.spaces.values()).sort((a, b) => {
+    const memberDiff = (isSpaceMember(b) ? 1 : 0) - (isSpaceMember(a) ? 1 : 0);
+    if (memberDiff !== 0) return memberDiff;
+    const timeDiff = (b.lastMessageAtUnixMs || 0) - (a.lastMessageAtUnixMs || 0);
+    if (timeDiff !== 0) return timeDiff;
+    return a.name.localeCompare(b.name);
+  });
+  if (items.length === 0) {
+    list.appendChild(makeElement('p', 'settings-hint', 'Пространств пока нет. Создайте группу, канал, сообщество или форум.'));
+    return;
+  }
+  for (const space of items) {
+    const member = isSpaceMember(space);
+    const item = makeElement('button', 'space-item' + (state.activeSpaceId === space.id ? ' active' : ''));
+    item.type = 'button';
+    const icon = makeElement('div', 'space-icon');
+    fillSpaceAvatar(icon, space);
+    item.appendChild(icon);
+    const main = makeElement('div', 'space-main');
+    const typeLabel = SPACE_TYPE_LABELS[space.type] || 'Пространство';
+    main.appendChild(makeElement('div', 'space-name', space.name));
+    const sub = [typeLabel, space.memberCount + ' участн.'].join(' · ');
+    main.appendChild(makeElement('div', 'space-sub', member ? sub : 'Открытое · ' + sub));
+    item.appendChild(main);
+    if (member) {
+      const unread = state.spaceUnread.get(space.id) || 0;
+      if (unread > 0) item.appendChild(makeElement('span', 'space-badge', String(Math.min(unread, 99))));
+    } else {
+      item.appendChild(makeElement('span', 'space-join', 'Вступить'));
+    }
+    item.addEventListener('click', () => {
+      if (member) openSpace(space.id).catch(() => {});
+      else joinSpace(space.id).catch(() => {});
+    });
+    list.appendChild(item);
+  }
+}
+
+async function ensureSpaceKey(spaceId) {
+  const cached = state.spaceKeys.get(spaceId);
+  if (cached) return cached;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return null;
+  try {
+    const envelope = await state.hub.invoke('GetSpaceKey', spaceId);
+    if (envelope) {
+      const key = await SC.decryptSpaceKeyEnvelope(envelope, spaceId, state.user.id, state.identity);
+      state.spaceKeys.set(spaceId, key);
+      return key;
+    }
+  } catch { /* ключ ещё не выдан */ }
+  try { await state.hub.invoke('RequestSpaceKey', spaceId); } catch { /* ignore */ }
+  return null;
+}
+
+async function provideSpaceKey(spaceId, userId, username) {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
+  if (!state.user || userId === state.user.id) return;
+  const key = state.spaceKeys.get(spaceId);
+  if (!key) return;
+  try {
+    let profile = null;
+    if (username) {
+      try {
+        profile = await ensureProfile(username);
+        if (!profile || profile.id !== userId) profile = await fetchProfile(username);
+      } catch { profile = null; }
+    }
+    if (!profile || profile.id !== userId || !profile.encryptionPublicKey) return;
+    const envelope = await SC.encryptSpaceKeyEnvelope(key, spaceId, userId, profile.encryptionPublicKey);
+    await state.hub.invoke('SaveSpaceMemberKey', spaceId, userId, JSON.stringify(envelope));
+  } catch { /* ignore */ }
+}
+
+async function distributeSpaceKeys(spaceId) {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
+  const key = state.spaceKeys.get(spaceId);
+  if (!key) return;
+  try {
+    const missing = await state.hub.invoke('GetSpaceMembersWithoutKey', spaceId);
+    if (!Array.isArray(missing) || missing.length === 0) return;
+    const users = await api('/api/users');
+    const byId = new Map((users || []).map((user) => [user.id, user]));
+    const envelopes = {};
+    for (const userId of missing.slice(0, 200)) {
+      const user = byId.get(userId);
+      if (!user || !user.encryptionPublicKey) continue;
+      const envelope = await SC.encryptSpaceKeyEnvelope(key, spaceId, userId, user.encryptionPublicKey);
+      envelopes[userId] = JSON.stringify(envelope);
+    }
+    if (Object.keys(envelopes).length > 0) {
+      await state.hub.invoke('SaveSpaceMemberKeys', spaceId, envelopes);
+    }
+  } catch { /* ignore */ }
+}
+
+function spaceProp(object, ...names) {
+  for (const name of names) {
+    if (object && object[name] !== undefined && object[name] !== null) return object[name];
+  }
+  return undefined;
+}
+
+function encodeSpacePayload(payload) {
+  const out = { Kind: payload.kind || 'text', Text: payload.text || '' };
+  if (payload.media) {
+    out.Media = {
+      Id: payload.media.id,
+      FileName: payload.media.fileName || 'Файл',
+      ContentType: payload.media.contentType || 'application/octet-stream',
+      Size: Number(payload.media.size) || 0,
+      Key: payload.media.key,
+      Nonce: payload.media.nonce,
+      Tag: payload.media.tag,
+      DurationMs: Number(payload.media.durationMs) || 0,
+    };
+  }
+  return '\u0001sp1:' + JSON.stringify(out);
+}
+
+function decodeSpacePayload(plaintext) {
+  let raw = String(plaintext || '');
+  if (raw.startsWith('\u0001sp1:')) raw = raw.slice(5);
+  try {
+    const obj = JSON.parse(raw);
+    if (obj && typeof obj === 'object') {
+      const mediaRaw = spaceProp(obj, 'Media', 'media');
+      let media = null;
+      if (mediaRaw && typeof mediaRaw === 'object') {
+        media = {
+          id: String(spaceProp(mediaRaw, 'Id', 'id') || ''),
+          fileName: String(spaceProp(mediaRaw, 'FileName', 'fileName') || 'Файл'),
+          contentType: String(spaceProp(mediaRaw, 'ContentType', 'contentType') || 'application/octet-stream'),
+          size: Number(spaceProp(mediaRaw, 'Size', 'size')) || 0,
+          key: String(spaceProp(mediaRaw, 'Key', 'key') || ''),
+          nonce: String(spaceProp(mediaRaw, 'Nonce', 'nonce') || ''),
+          tag: String(spaceProp(mediaRaw, 'Tag', 'tag') || ''),
+          durationMs: Number(spaceProp(mediaRaw, 'DurationMs', 'durationMs')) || 0,
+        };
+      }
+      return {
+        kind: String(spaceProp(obj, 'Kind', 'kind') || 'text'),
+        text: String(spaceProp(obj, 'Text', 'text') || ''),
+        replyToText: spaceProp(obj, 'ReplyToText', 'replyToText') || null,
+        replyToSender: spaceProp(obj, 'ReplyToSender', 'replyToSender') || null,
+        media,
+      };
+    }
+  } catch { /* старый текстовый формат */ }
+  return { kind: 'text', text: raw, replyToText: null, replyToSender: null, media: null };
+}
+
+function formatSpaceMessageText(msg) {
+  if (msg.media && msg.media.id) {
+    const kind = msg.kind || 'file';
+    let text = kind === 'image' ? '📷 Фото'
+      : kind === 'voice' ? '🎤 Голосовое сообщение'
+      : kind === 'video' ? '🎬 Видео'
+      : '📎 ' + (msg.media.fileName || 'Файл');
+    if (msg.text) text += '\n' + msg.text;
+    return text;
+  }
+  return msg.text || '';
+}
+
+async function decodeSpaceMessage(dto, key) {
+  const base = {
+    id: String(dto.id || ''),
+    spaceId: String(dto.spaceId || ''),
+    topicId: dto.topicId || null,
+    senderId: String(dto.senderId || ''),
+    senderUsername: String(dto.senderUsername || ''),
+    sentAt: Number(dto.sentAtUnixMs) || 0,
+    editedAt: Number(dto.editedAtUnixMs) || 0,
+    isPinned: !!dto.isPinned,
+    viewCount: Number(dto.viewCount) || 0,
+    reactions: Array.isArray(dto.reactions) ? dto.reactions : [],
+    isMine: !!state.user && dto.senderId === state.user.id,
+  };
+  base.outgoing = base.isMine;
+  try {
+    const cipher = {
+      nonce: dto.nonce, tag: dto.tag, ciphertext: dto.ciphertext, signature: dto.signature,
+    };
+    let signingKey = dto.signingPublicKey || '';
+    if (!signingKey && dto.senderUsername) {
+      try {
+        const profile = await ensureProfile(dto.senderUsername);
+        if (profile && profile.id === dto.senderId) signingKey = profile.signingPublicKey || '';
+      } catch { /* ignore */ }
+    }
+    if (!signingKey) throw new Error('Нет ключа подписи.');
+    const valid = await SC.verifySpaceMessage(dto.spaceId, dto.id, dto.senderId, cipher, signingKey);
+    if (!valid) throw new Error('Подпись недействительна.');
+    const plaintext = await SC.decryptSpaceMessage(key, dto.spaceId, dto.id, dto.senderId, cipher);
+    const payload = decodeSpacePayload(plaintext);
+    return Object.assign(base, {
+      kind: payload.kind || 'text',
+      text: payload.text || '',
+      replyToText: payload.replyToText || null,
+      replyToSender: payload.replyToSender || null,
+      media: payload.media || null,
+      decryptError: false,
+    });
+  } catch {
+    return Object.assign(base, { kind: 'text', text: '', replyToText: null, replyToSender: null, media: null, decryptError: true });
+  }
+}
+
+function fillSpaceHeader(space) {
+  if (!space) return;
+  const avatar = $('chatAvatar');
+  avatar.className = 'avatar space-avatar';
+  fillSpaceAvatar(avatar, space);
+  $('chatName').textContent = space.name;
+  const typeLabel = SPACE_TYPE_LABELS[space.type] || 'Пространство';
+  const parts = [typeLabel, space.memberCount + ' участн.'];
+  if (space.ownerUsername) parts.push('@' + space.ownerUsername);
+  if (space.description) parts.push(space.description.slice(0, 80));
+  $('chatSub').textContent = parts.join(' · ');
+}
+
+async function openSpace(spaceId) {
+  let space = state.spaces.get(spaceId);
+  if (!space) return;
+  if (!isSpaceMember(space)) {
+    await joinSpace(spaceId);
+    return;
+  }
+  if (state.recorder) cancelVoiceRecording();
+  if (state.activeKey && state.activeKey !== null && !state.editing) {
+    const value = $('messageInput').value;
+    if (value.trim()) state.drafts[state.activeKey] = value.slice(0, 4096);
+    else delete state.drafts[state.activeKey];
+  }
+  state.activeKey = null;
+  state.activeSpaceId = spaceId;
+  state.activeTopicId = null;
+  state.spaceUnread.set(spaceId, 0);
+  closeChatSearch(true);
+  cancelReply();
+  cancelEdit(true);
+  $('emptyState').hidden = true;
+  $('chatView').hidden = false;
+  $('typingIndicator').hidden = true;
+  fillSpaceHeader(space);
+  $('e2eePill').textContent = '🔒 E2EE';
+  $('messageInput').value = '';
+  $('messageInput').placeholder = space.canPost ? 'Сообщение в пространство…' : 'Только чтение';
+  $('messageInput').disabled = !space.canPost;
+  $('sendBtn').disabled = !space.canPost;
+  $('attachBtn').disabled = !space.canPost;
+  $('voiceBtn').disabled = !space.canPost;
+  autoResizeInput();
+  document.body.classList.add('chat-open');
+  renderSpaces();
+  renderConversations();
+  renderMessages();
+  updateDocumentBadge();
+  await loadSpaceMessages(spaceId, null);
+  if (space.myRole === 'owner' || space.myRole === 'admin') distributeSpaceKeys(spaceId).catch(() => {});
+  setTimeout(() => { if (state.activeSpaceId === spaceId && space.canPost) { try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ } } }, 50);
+}
+
+async function joinSpace(spaceId) {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  try {
+    const ok = await state.hub.invoke('JoinSpace', spaceId);
+    if (!ok) throw new Error('Не удалось вступить в пространство.');
+    await loadSpaces();
+    const space = state.spaces.get(spaceId);
+    if (space) {
+      if (!space.myRole) upsertSpace(Object.assign({}, space, { myRole: 'member', canPost: space.type === 'group' }));
+      showToast('Вы вступили в пространство', 'ok', 1600);
+      await openSpace(spaceId);
+    }
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось вступить в пространство.', 'error');
+  }
+}
+
+async function loadSpaceMessages(spaceId, topicId = null) {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
+  if (state.spaceMessagesLoading.has(spaceId)) return;
+  state.spaceMessagesLoading.add(spaceId);
+  if (state.activeSpaceId === spaceId) renderMessages();
+  try {
+    const key = await ensureSpaceKey(spaceId);
+    if (!key) return;
+    const dtos = await state.hub.invoke('GetSpaceMessages', spaceId, topicId || null);
+    const list = Array.isArray(dtos) ? dtos : [];
+    const decoded = [];
+    for (const dto of list) {
+      const message = await decodeSpaceMessage(dto, key);
+      if (message && message.id) decoded.push(message);
+    }
+    decoded.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+    state.spaceMessages.set(spaceId, decoded);
+    const space = state.spaces.get(spaceId);
+    if (space && decoded.length > 0) {
+      const last = decoded[decoded.length - 1];
+      space.lastMessageAtUnixMs = last.sentAt || space.lastMessageAtUnixMs;
+      space.lastMessageText = formatSpaceMessageText(last).slice(0, 160);
+      renderSpaces();
+    }
+  } catch {
+    if (state.activeSpaceId === spaceId) showToast('Не удалось загрузить сообщения пространства.', 'error');
+  } finally {
+    state.spaceMessagesLoading.delete(spaceId);
+    if (state.activeSpaceId === spaceId) renderMessages();
+  }
+}
+
+async function enqueueSpaceMessage(dto, isUpdate = false) {
+  if (!dto || !dto.spaceId || !dto.id || !state.user) return;
+  const spaceId = String(dto.spaceId);
+  const key = await ensureSpaceKey(spaceId);
+  if (!key) return;
+  const message = await decodeSpaceMessage(dto, key);
+  if (!message || !message.id) return;
+  const list = (state.spaceMessages.get(spaceId) || []).slice();
+  const index = list.findIndex((item) => item.id === message.id);
+  let isNew = false;
+  if (index >= 0) {
+    list[index] = Object.assign({}, list[index], message);
+  } else {
+    isNew = true;
+    list.push(message);
+    list.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+  }
+  state.spaceMessages.set(spaceId, list);
+  const space = state.spaces.get(spaceId);
+  if (space && message.sentAt >= (space.lastMessageAtUnixMs || 0)) {
+    space.lastMessageAtUnixMs = message.sentAt;
+    space.lastMessageText = formatSpaceMessageText(message).slice(0, 160);
+  }
+  if (state.activeSpaceId === spaceId) {
+    state.spaceUnread.set(spaceId, 0);
+    if (!isUpdate) renderMessages();
+  } else if (isNew && !message.isMine) {
+    state.spaceUnread.set(spaceId, (state.spaceUnread.get(spaceId) || 0) + 1);
+    if (state.settings.notify) {
+      if (state.settings.sound) playNotificationSound();
+      if (!document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          const notification = new Notification(space ? space.name : 'Пространство', {
+            body: (message.senderUsername ? '@' + message.senderUsername + ': ' : '') + formatSpaceMessageText(message).slice(0, 160),
+            tag: 'scweb-space-' + message.id,
+            icon: '/app/icons/icon-192.png',
+            silent: true,
+          });
+          notification.onclick = () => {
+            try { window.focus(); } catch { /* ignore */ }
+            notification.close();
+            openSpace(spaceId).catch(() => {});
+          };
+        } catch { /* ignore */ }
+      }
+    }
+  }
+  renderSpaces();
+  updateDocumentBadge();
+  if (state.activeSpaceId === spaceId && isUpdate) renderMessages();
+}
+
+function handleSpaceMessageDeleted(spaceId, messageId) {
+  if (!spaceId || !messageId) return;
+  const list = state.spaceMessages.get(spaceId);
+  if (!list) return;
+  const next = list.filter((item) => item.id !== messageId);
+  if (next.length === list.length) return;
+  state.spaceMessages.set(spaceId, next);
+  if (state.activeSpaceId === spaceId) renderMessages();
+}
+
+function renderSpaceMediaInto(container, msg) {
+  const media = msg.media;
+  const wrap = makeElement('div', 'msg-media');
+  const loading = state.mediaLoading.has(media.id);
+  const url = state.mediaUrls.get(media.id);
+  const contentType = String(media.contentType || '');
+  const isImage = msg.kind === 'image' || contentType.startsWith('image/');
+  const isAudio = msg.kind === 'voice' || contentType.startsWith('audio/');
+  const isVideo = contentType.startsWith('video/');
+  if (isImage && url) {
+    const link = document.createElement('a');
+    link.href = url; link.target = '_blank'; link.rel = 'noopener';
+    const img = document.createElement('img');
+    img.className = 'media-thumb';
+    img.alt = media.fileName || 'Фото';
+    img.src = url;
+    link.appendChild(img);
+    wrap.appendChild(link);
+    const actions = makeElement('div', 'media-actions');
+    const dl = makeElement('button', 'media-btn', 'Скачать');
+    dl.type = 'button';
+    dl.addEventListener('click', () => ensureMediaLoaded(msg, true));
+    actions.appendChild(dl);
+    wrap.appendChild(actions);
+    container.appendChild(wrap);
+    return;
+  }
+  const box = makeElement('div', 'media-box');
+  const icon = makeElement('div', 'media-icon', isImage ? '🖼' : isAudio ? '🎵' : isVideo ? '🎬' : '📎');
+  const meta = makeElement('div', 'media-meta');
+  meta.appendChild(makeElement('div', 'media-name', media.fileName || 'Файл'));
+  meta.appendChild(makeElement('div', 'media-sub', [formatBytes(media.size), contentType.split('/')[0]].filter(Boolean).join(' · ')));
+  box.appendChild(icon);
+  box.appendChild(meta);
+  wrap.appendChild(box);
+  const actions = makeElement('div', 'media-actions');
+  if (isImage) {
+    const open = makeElement('button', 'media-btn', loading ? 'Загрузка…' : 'Открыть фото');
+    open.type = 'button';
+    open.disabled = loading;
+    open.addEventListener('click', () => ensureMediaLoaded(msg));
+    actions.appendChild(open);
+  } else if (isAudio || isVideo) {
+    const activeMini = !isVideo && state.mini && state.mini.mediaId === media.id;
+    const activeVideo = isVideo && state.video && state.video.mediaId === media.id;
+    const playing = isVideo
+      ? !!(activeVideo && state.videoElement && !state.videoElement.paused && !state.videoElement.ended)
+      : !!(activeMini && state.miniElement && !state.miniElement.paused && !state.miniElement.ended);
+    const play = makeElement('button', 'media-btn', playing ? 'Пауза' : loading ? 'Загрузка…' : isVideo ? 'Смотреть' : 'Прослушать');
+    play.type = 'button';
+    play.disabled = loading;
+    play.addEventListener('click', () => {
+      const spaceConv = { key: 'space:' + msg.spaceId, profile: null };
+      if (isVideo) {
+        if (state.video && state.video.mediaId === media.id) toggleVideoPlayback();
+        else openVideoPlayer(spaceConv, msg).catch(() => {});
+      } else {
+        if (state.mini && state.mini.mediaId === media.id) toggleMiniPlayback();
+        else openMiniPlayer(spaceConv, msg).catch(() => {});
+      }
+    });
+    actions.appendChild(play);
+  }
+  if (url) {
+    const dl = makeElement('button', 'media-btn', 'Скачать');
+    dl.type = 'button';
+    dl.addEventListener('click', () => ensureMediaLoaded(msg, true));
+    actions.appendChild(dl);
+  } else if (!isImage) {
+    const dl = makeElement('button', 'media-btn', loading ? 'Загрузка…' : 'Скачать');
+    dl.type = 'button';
+    dl.disabled = loading;
+    dl.addEventListener('click', () => ensureMediaLoaded(msg, true));
+    actions.appendChild(dl);
+  }
+  wrap.appendChild(actions);
+  container.appendChild(wrap);
+}
+
+function renderSpaceMessages() {
+  const container = $('messages');
+  const space = state.spaces.get(state.activeSpaceId);
+  container.textContent = '';
+  if (!space) return;
+  if (!state.spaceKeys.has(space.id)) {
+    const loading = state.spaceMessagesLoading.has(space.id);
+    const empty = makeElement('div', 'messages-empty');
+    empty.appendChild(makeElement('div', 'empty-mark', '🔐'));
+    empty.appendChild(makeElement('p', null, loading ? 'Получение ключа шифрования пространства…' : 'Ключ шифрования пространства ещё не получен. Его выдаёт любой участник, находящийся онлайн.'));
+    const retry = makeElement('button', 'ghost-btn', 'Запросить ключ');
+    retry.type = 'button';
+    retry.addEventListener('click', async () => {
+      try { await state.hub.invoke('RequestSpaceKey', space.id); } catch { /* ignore */ }
+      await loadSpaceMessages(space.id);
+    });
+    empty.appendChild(retry);
+    container.appendChild(empty);
+    return;
+  }
+  const list = state.spaceMessages.get(space.id) || [];
+  if (state.spaceMessagesLoading.has(space.id) && list.length === 0) {
+    container.appendChild(makeElement('div', 'messages-empty', 'Загрузка сообщений пространства…'));
+    return;
+  }
+  if (list.length === 0) {
+    const empty = makeElement('div', 'messages-empty', 'Сообщений пока нет. Напишите первое сообщение — оно будет зашифровано общим ключом пространства.');
+    container.appendChild(empty);
+    return;
+  }
+  let currentDay = null;
+  for (const msg of list) {
+    const day = formatDay(msg.sentAt);
+    if (day !== currentDay) {
+      currentDay = day;
+      container.appendChild(makeElement('div', 'day-sep', day));
+    }
+    const bubble = makeElement('div', 'msg ' + (msg.isMine ? 'out' : 'in'));
+    bubble.dataset.messageId = msg.id;
+    if (!msg.isMine && msg.senderUsername) {
+      bubble.appendChild(makeElement('div', 'space-sender', '@' + msg.senderUsername));
+    }
+    if (msg.replyToText) {
+      const quote = makeElement('div', 'msg-reply');
+      quote.textContent = (msg.replyToSender ? msg.replyToSender + ': ' : '') + msg.replyToText;
+      bubble.appendChild(quote);
+    }
+    if (msg.decryptError) {
+      bubble.appendChild(makeElement('div', 'msg-text', '🔒 Не удалось проверить подпись или расшифровать сообщение.'));
+    } else if (msg.media && msg.media.id) {
+      renderSpaceMediaInto(bubble, msg);
+      if (msg.text) bubble.appendChild(makeElement('div', 'msg-caption', msg.text));
+    } else {
+      bubble.appendChild(makeElement('div', 'msg-text', msg.text || ''));
+    }
+    const foot = makeElement('div', 'msg-foot');
+    const time = makeElement('div', 'msg-time', formatMsgTime(msg.sentAt) + (msg.editedAt ? ' · изм.' : '') + (msg.viewCount > 0 ? ' · 👁 ' + msg.viewCount : ''));
+    foot.appendChild(time);
+    const tools = makeElement('div', 'msg-tools');
+    if (!msg.decryptError && msg.text && !msg.media) {
+      const copy = makeElement('button', 'msg-tool-btn', '⧉');
+      copy.type = 'button';
+      copy.title = 'Копировать';
+      copy.addEventListener('click', () => copyMessageText(msg));
+      tools.appendChild(copy);
+    }
+    foot.appendChild(tools);
+    bubble.appendChild(foot);
+    container.appendChild(bubble);
+  }
+  requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+  scheduleAutoLoadImages();
+}
+
+async function sendActiveSpaceMessage() {
+  const spaceId = state.activeSpaceId;
+  const space = state.spaces.get(spaceId);
+  const input = $('messageInput');
+  const text = input.value.trim();
+  if (!space || !text || state.busy) return;
+  if (!space.canPost) {
+    showToast('В этом пространстве нельзя отправлять сообщения.', 'error');
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  try {
+    const key = await ensureSpaceKey(spaceId);
+    if (!key) throw new Error('Нет ключа шифрования пространства. Запросите ключ у участников.');
+    const messageId = SC.newGuid();
+    const cipher = await SC.encryptSpaceMessage(
+      key, spaceId, messageId, state.user.id, encodeSpacePayload({ kind: 'text', text }), state.identity);
+    const sent = await state.hub.invoke('SendSpaceMessage', {
+      spaceId,
+      topicId: state.activeTopicId || null,
+      cipher,
+    });
+    if (!sent) throw new Error('Сервер отклонил сообщение.');
+    input.value = '';
+    autoResizeInput();
+    await enqueueSpaceMessage(sent);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить сообщение в пространство.', 'error');
+  } finally {
+    state.busy = false;
+    const active = state.spaces.get(state.activeSpaceId);
+    const canPost = !!(active && active.canPost);
+    $('sendBtn').disabled = !canPost;
+    $('attachBtn').disabled = !canPost;
+    $('voiceBtn').disabled = !canPost;
+    $('messageInput').disabled = !canPost;
+    if (state.activeSpaceId) $('messageInput').focus({ preventScroll: true });
+  }
+}
+
+async function sendSpaceFile(file, options = {}) {
+  const spaceId = state.activeSpaceId;
+  const space = state.spaces.get(spaceId);
+  if (!space) return;
+  if (state.busy) {
+    showToast('Дождитесь завершения текущей отправки.', 'error');
+    return;
+  }
+  if (!space.canPost) {
+    showToast('В этом пространстве нельзя отправлять сообщения.', 'error');
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  if (!file || file.size <= 0) {
+    showToast('Файл пуст или недоступен.', 'error');
+    return;
+  }
+  if (file.size > 150 * 1024 * 1024) {
+    showToast('Максимальный размер файла — 150 МБ.', 'error', 5000);
+    return;
+  }
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  const isVoice = options.kind === 'voice';
+  const caption = isVoice ? '' : $('messageInput').value.trim().slice(0, 1024);
+  const contentType = file.type || 'application/octet-stream';
+  const fileName = String(file.name || (contentType.startsWith('image/') ? 'image' : isVoice ? 'voice.webm' : 'file')).slice(0, 200);
+  try {
+    setUploadStatus(fileName, 5, 'Шифрование');
+    const key = await ensureSpaceKey(spaceId);
+    if (!key) throw new Error('Нет ключа шифрования пространства.');
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    const plainSize = bytes.length;
+    const mediaId = SC.newGuid();
+    const encrypted = await SC.encryptMedia(bytes, mediaId);
+    bytes = null;
+    const hash = await SC.sha256Hex(encrypted.ciphertext);
+    await uploadMediaChunks(mediaId, '', encrypted.ciphertext, hash,
+      (percent) => setUploadStatus(fileName, percent, 'Загрузка'), spaceId);
+    const kind = options.kind || (contentType.startsWith('image/') ? 'image' : 'file');
+    const media = {
+      id: mediaId,
+      fileName,
+      contentType,
+      size: plainSize,
+      key: encrypted.key,
+      nonce: encrypted.nonce,
+      tag: encrypted.tag,
+      durationMs: isVoice ? (Number(options.durationMs) || 0) : 0,
+    };
+    const messageId = SC.newGuid();
+    const cipher = await SC.encryptSpaceMessage(
+      key, spaceId, messageId, state.user.id,
+      encodeSpacePayload({ kind, text: caption, media }), state.identity);
+    const sent = await state.hub.invoke('SendSpaceMessage', {
+      spaceId,
+      topicId: state.activeTopicId || null,
+      cipher,
+    });
+    if (!sent) throw new Error('Сервер отклонил сообщение.');
+    state.mediaUrls.set(mediaId, URL.createObjectURL(file));
+    $('messageInput').value = '';
+    autoResizeInput();
+    await enqueueSpaceMessage(sent);
+    showToast('Вложение опубликовано', 'ok', 1800);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить вложение в пространство.', 'error', 5000);
+  } finally {
+    state.busy = false;
+    hideUploadStatus();
+    const active = state.spaces.get(state.activeSpaceId);
+    const canPost = !!(active && active.canPost);
+    $('sendBtn').disabled = !canPost;
+    $('attachBtn').disabled = !canPost;
+    $('voiceBtn').disabled = !canPost;
+    $('messageInput').disabled = !canPost;
+  }
+}
+
+function openSpaceCreate() {
+  if (!state.user) return;
+  $('spaceNameInput').value = '';
+  $('spaceTypeInput').value = 'group';
+  $('spaceDescInput').value = '';
+  $('spaceMembersInput').value = '';
+  $('spacePublicInput').checked = false;
+  $('spaceCreateStatus').textContent = '';
+  $('spaceCreateStatus').className = 'settings-status';
+  $('spaceCreateOverlay').hidden = false;
+  setTimeout(() => { try { $('spaceNameInput').focus(); } catch { /* ignore */ } }, 30);
+}
+
+function closeSpaceCreate() {
+  $('spaceCreateOverlay').hidden = true;
+}
+
+async function submitCreateSpace() {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  const name = $('spaceNameInput').value.trim();
+  const type = $('spaceTypeInput').value || 'group';
+  const description = $('spaceDescInput').value.trim();
+  const isPublic = !!$('spacePublicInput').checked;
+  const memberNames = Array.from(new Set($('spaceMembersInput').value
+    .split(/[\s,;]+/)
+    .map((item) => item.trim().replace(/^@/, ''))
+    .filter((item) => item && item.toLowerCase() !== state.user.username.toLowerCase())));
+  const status = $('spaceCreateStatus');
+  if (!name || name.length > 80) {
+    status.className = 'settings-status error';
+    status.textContent = 'Введите название (до 80 символов).';
+    return;
+  }
+  const button = $('spaceCreateSubmit');
+  button.disabled = true;
+  status.className = 'settings-status';
+  status.textContent = 'Создание пространства…';
+  try {
+    const profiles = [];
+    if (memberNames.length > 0) {
+      let users = [];
+      try { users = await api('/api/users') || []; } catch { users = []; }
+      const byName = new Map();
+      for (const user of users) {
+        if (user.username) byName.set(user.username.toLowerCase(), user);
+        if (user.tag) byName.set(String(user.tag).toLowerCase(), user);
+      }
+      for (const memberName of memberNames) {
+        let profile = byName.get(memberName.toLowerCase());
+        if (!profile) {
+          try { profile = await fetchProfile(memberName); } catch { profile = null; }
+        }
+        if (profile && profile.id && profile.id !== state.user.id) {
+          profiles.push(profile);
+        }
+      }
+    }
+    const spaceId = SC.newGuid();
+    const key = SC.createSpaceKey();
+    const keyEnvelopes = {};
+    const selfEnvelope = await SC.encryptSpaceKeyEnvelope(
+      key, spaceId, state.user.id, state.identity.encryptionPublicKey);
+    keyEnvelopes[state.user.id] = JSON.stringify(selfEnvelope);
+    for (const profile of profiles) {
+      if (!profile.encryptionPublicKey) continue;
+      const envelope = await SC.encryptSpaceKeyEnvelope(key, spaceId, profile.id, profile.encryptionPublicKey);
+      keyEnvelopes[profile.id] = JSON.stringify(envelope);
+    }
+    const created = await state.hub.invoke('CreateSpace', {
+      name,
+      type,
+      description,
+      isPublic,
+      isHidden: false,
+      members: profiles.map((profile) => profile.username),
+      spaceId,
+      keyEnvelopes,
+    });
+    if (!created) throw new Error('Сервер не создал пространство.');
+    state.spaceKeys.set(spaceId, key);
+    const localSpace = upsertSpace(created);
+    if (localSpace) {
+      if (!localSpace.myRole) localSpace.myRole = 'owner';
+      localSpace.canPost = true;
+      localSpace.ownerId = localSpace.ownerId || state.user.id;
+      localSpace.ownerUsername = localSpace.ownerUsername || state.user.username;
+    }
+    closeSpaceCreate();
+    renderSpaces();
+    showToast('Пространство создано', 'ok', 1800);
+    await openSpace(spaceId);
+  } catch (err) {
+    status.className = 'settings-status error';
+    status.textContent = err && err.message ? err.message : 'Не удалось создать пространство.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// ---------- Истории ----------
+const STORY_PROTOCOL_PREFIXES = [
+  'securechat:story-reply:',
+  'securechat:story-react:',
+  'securechat:story-poll:',
+  'securechat:story-answer:',
+  'securechat:story-slider:',
+];
+
+function isStoryProtocolText(text) {
+  const value = String(text || '');
+  return STORY_PROTOCOL_PREFIXES.some((prefix) => value.startsWith(prefix));
+}
+
+function storyProp(object, ...names) {
+  for (const name of names) {
+    if (object && object[name] !== undefined && object[name] !== null) return object[name];
+  }
+  return undefined;
+}
+
+function normalizeStoryEnvelope(object) {
+  if (!object || typeof object !== 'object') return null;
+  const pick = (...names) => {
+    for (const name of names) {
+      if (object[name] !== undefined && object[name] !== null) return object[name];
+    }
+    return undefined;
+  };
+  const envelope = {
+    id: pick('id', 'Id'),
+    senderId: pick('senderId', 'SenderId'),
+    senderUsername: pick('senderUsername', 'SenderUsername'),
+    recipientId: pick('recipientId', 'RecipientId'),
+    recipientUsername: pick('recipientUsername', 'RecipientUsername'),
+    sentAtUnixMs: pick('sentAtUnixMs', 'SentAtUnixMs'),
+    senderEphemeralPublicKey: pick('senderEphemeralPublicKey', 'SenderEphemeralPublicKey'),
+    nonce: pick('nonce', 'Nonce'),
+    ciphertext: pick('ciphertext', 'Ciphertext'),
+    tag: pick('tag', 'Tag'),
+    signature: pick('signature', 'Signature'),
+  };
+  const expire = pick('expireAtUnixMs', 'ExpireAtUnixMs');
+  if (expire !== undefined) envelope.expireAtUnixMs = expire;
+  return envelope;
+}
+
+function serializeEnvelopePascal(envelope) {
+  const out = {
+    Id: envelope.id,
+    SenderId: envelope.senderId,
+    SenderUsername: envelope.senderUsername,
+    RecipientId: envelope.recipientId,
+    RecipientUsername: envelope.recipientUsername,
+    SentAtUnixMs: envelope.sentAtUnixMs,
+    SenderEphemeralPublicKey: envelope.senderEphemeralPublicKey,
+    Nonce: envelope.nonce,
+    Ciphertext: envelope.ciphertext,
+    Tag: envelope.tag,
+    Signature: envelope.signature,
+  };
+  if (envelope.expireAtUnixMs !== undefined && envelope.expireAtUnixMs !== null) {
+    out.ExpireAtUnixMs = envelope.expireAtUnixMs;
+  }
+  return JSON.stringify(out);
+}
+
+function parseStoryContent(text) {
+  let raw = String(text || '');
+  let object = null;
+  try { object = JSON.parse(raw); } catch { object = null; }
+  if (!object || typeof object !== 'object') {
+    return {
+      text: raw, imageBase64: '', backgroundHex: '#3B6FE8', textHex: null,
+      fontSize: 18, linkUrl: '', videoBase64: '', videoContentType: '', sticker: null,
+    };
+  }
+  let sticker = null;
+  const rawSticker = storyProp(object, 'Sticker', 'sticker');
+  if (rawSticker && typeof rawSticker === 'object') {
+    sticker = {
+      type: String(storyProp(rawSticker, 'Type', 'type') || ''),
+      question: String(storyProp(rawSticker, 'Question', 'question') || ''),
+      options: Array.isArray(storyProp(rawSticker, 'Options', 'options'))
+        ? storyProp(rawSticker, 'Options', 'options').map((x) => String(x))
+        : [],
+    };
+  }
+  return {
+    text: String(storyProp(object, 'Text', 'text') || ''),
+    imageBase64: String(storyProp(object, 'ImageBase64', 'imageBase64') || ''),
+    backgroundHex: String(storyProp(object, 'BackgroundHex', 'backgroundHex') || '#3B6FE8'),
+    textHex: storyProp(object, 'TextHex', 'textHex') || null,
+    fontSize: Number(storyProp(object, 'FontSize', 'fontSize')) || 18,
+    linkUrl: String(storyProp(object, 'LinkUrl', 'linkUrl') || ''),
+    videoBase64: String(storyProp(object, 'VideoBase64', 'videoBase64') || ''),
+    videoContentType: String(storyProp(object, 'VideoContentType', 'videoContentType') || ''),
+    sticker,
+  };
+}
+
+function groupStories() {
+  const groups = new Map();
+  for (const story of state.stories) {
+    const key = keyOf(story.ownerUsername);
+    if (!groups.has(key)) {
+      groups.set(key, {
+        ownerUsername: story.ownerUsername,
+        ownerProfile: story.ownerProfile,
+        isMine: story.isMine,
+        items: [],
+      });
+    }
+    groups.get(key).items.push(story);
+  }
+  for (const group of groups.values()) {
+    group.items.sort((a, b) => (a.createdAtUnixMs - b.createdAtUnixMs) || String(a.id).localeCompare(String(b.id)));
+  }
+  return Array.from(groups.values()).sort((a, b) => {
+    const mineDiff = (b.isMine ? 1 : 0) - (a.isMine ? 1 : 0);
+    if (mineDiff !== 0) return mineDiff;
+    const bAt = Math.max(...b.items.map((item) => item.createdAtUnixMs || 0));
+    const aAt = Math.max(...a.items.map((item) => item.createdAtUnixMs || 0));
+    return bAt - aAt;
+  });
+}
+
+async function loadStories() {
+  if (!state.token || !state.identity || !state.user) return;
+  try {
+    const dtos = await api('/api/stories');
+    const list = [];
+    for (const dto of (Array.isArray(dtos) ? dtos : [])) {
+      try {
+        const rawEnvelope = typeof dto.envelopeJson === 'string' ? JSON.parse(dto.envelopeJson) : dto.envelopeJson;
+        const envelope = normalizeStoryEnvelope(rawEnvelope);
+        if (!envelope || !envelope.ciphertext) continue;
+        const mine = dto.ownerId === state.user.id;
+        let ownerProfile = null;
+        if (mine) ownerProfile = state.user;
+        else {
+          try { ownerProfile = await ensureProfile(dto.ownerUsername); } catch { ownerProfile = null; }
+          if (!ownerProfile || !ownerProfile.signingPublicKey) {
+            try { ownerProfile = await fetchProfile(dto.ownerUsername); } catch { ownerProfile = null; }
+          }
+        }
+        const signingKey = mine ? state.identity.signingPublicKey : (ownerProfile && ownerProfile.signingPublicKey);
+        if (!signingKey) continue;
+        const payload = await SC.decryptEnvelope(envelope, state.identity, signingKey);
+        const content = parseStoryContent(payload && payload.text);
+        list.push(Object.assign({
+          id: String(dto.id || ''),
+          ownerId: String(dto.ownerId || ''),
+          ownerUsername: mine ? state.user.username : String(dto.ownerUsername || ''),
+          ownerProfile: ownerProfile || { username: dto.ownerUsername || '' },
+          spaceId: dto.spaceId || null,
+          createdAtUnixMs: Number(dto.createdAtUnixMs) || 0,
+          expiresAtUnixMs: Number(dto.expiresAtUnixMs) || 0,
+          viewCount: Number(dto.viewCount) || 0,
+          viewedByMe: mine ? true : !!dto.viewedByMe,
+          isMine: mine,
+        }, content));
+      } catch { /* пропускаем битую историю */ }
+    }
+    state.stories = list.filter((story) => story.id);
+  } catch { /* оставляем ранее загруженные */ }
+  renderStoriesBar();
+}
+
+function renderStoriesBar() {
+  const bar = $('storiesBar');
+  if (!bar) return;
+  bar.textContent = '';
+  const add = makeElement('button', 'story-bubble');
+  add.type = 'button';
+  add.title = 'Опубликовать историю';
+  const addRing = makeElement('div', 'story-ring add');
+  addRing.appendChild(makeElement('div', 'story-add-mark', '＋'));
+  add.appendChild(addRing);
+  add.appendChild(makeElement('span', 'story-name', 'История'));
+  add.addEventListener('click', openStoryCompose);
+  bar.appendChild(add);
+  for (const group of groupStories()) {
+    const bubble = makeElement('button', 'story-bubble');
+    bubble.type = 'button';
+    const viewed = group.items.every((story) => story.isMine || story.viewedByMe);
+    const ring = makeElement('div', 'story-ring' + (viewed ? ' viewed' : ''));
+    const profile = group.isMine ? state.user : group.ownerProfile;
+    const avatar = makeElement('div', 'avatar');
+    fillAvatar(avatar, group.isMine ? 'Вы' : displayName(profile), profile);
+    ring.appendChild(avatar);
+    bubble.appendChild(ring);
+    bubble.appendChild(makeElement('span', 'story-name', group.isMine ? 'Вы' : displayName(profile)));
+    bubble.title = group.items.length + ' истор.';
+    bubble.addEventListener('click', () => openStoryGroup(group.ownerUsername));
+    bar.appendChild(bubble);
+  }
+}
+
+function openStoryGroup(ownerUsername) {
+  const group = groupStories().find((item) => keyOf(item.ownerUsername) === keyOf(ownerUsername));
+  if (!group || group.items.length === 0) return;
+  let start = group.items.findIndex((story) => !story.isMine && !story.viewedByMe);
+  if (start < 0) start = 0;
+  state.storyViewer = {
+    ownerUsername: group.ownerUsername,
+    items: group.items,
+    index: start,
+  };
+  $('storyViewer').hidden = false;
+  renderStoryViewer();
+}
+
+function closeStoryViewer() {
+  clearTimeout(state.storyTimer);
+  state.storyTimer = null;
+  const video = $('storyContent').querySelector('video');
+  if (video) { try { video.pause(); } catch { /* ignore */ } }
+  $('storyViewer').hidden = true;
+  $('storyContent').textContent = '';
+  state.storyViewer = null;
+  renderStoriesBar();
+}
+
+function stopStoryAutoAdvance() {
+  clearTimeout(state.storyTimer);
+  state.storyTimer = null;
+}
+
+function nextStory() {
+  const viewer = state.storyViewer;
+  if (!viewer) return;
+  if (viewer.index + 1 < viewer.items.length) {
+    viewer.index += 1;
+    renderStoryViewer();
+  } else {
+    closeStoryViewer();
+  }
+}
+
+function prevStory() {
+  const viewer = state.storyViewer;
+  if (!viewer) return;
+  if (viewer.index > 0) {
+    viewer.index -= 1;
+    renderStoryViewer();
+  } else {
+    renderStoryViewer();
+  }
+}
+
+function renderStoryViewer() {
+  const viewer = state.storyViewer;
+  if (!viewer) { closeStoryViewer(); return; }
+  const story = viewer.items[viewer.index];
+  if (!story) { closeStoryViewer(); return; }
+  stopStoryAutoAdvance();
+  const isVideoStory = !!story.videoBase64;
+  const durationMs = isVideoStory ? 15000 : 6500;
+  const progress = $('storyProgress');
+  progress.textContent = '';
+  viewer.items.forEach((item, index) => {
+    const segment = makeElement('div', 'story-progress-seg');
+    const fill = makeElement('div', 'story-progress-fill' + (index < viewer.index ? ' done' : index === viewer.index ? ' active' : ''));
+    if (index === viewer.index) fill.style.animationDuration = durationMs + 'ms';
+    segment.appendChild(fill);
+    progress.appendChild(segment);
+  });
+  const profile = story.isMine ? state.user : story.ownerProfile;
+  fillAvatar($('storyAvatar'), story.isMine ? 'Вы' : displayName(profile), profile);
+  $('storyOwner').textContent = story.isMine ? 'Вы' : displayName(profile);
+  const metaParts = [formatDateTime(story.createdAtUnixMs)];
+  if (story.spaceId) {
+    const space = state.spaces.get(story.spaceId);
+    if (space) metaParts.push(space.name);
+  }
+  if (story.isMine) metaParts.push('👁 ' + (story.viewCount || 0));
+  else if (story.viewedByMe) metaParts.push('просмотрено');
+  $('storyMeta').textContent = metaParts.join(' · ');
+  $('storyDelete').hidden = !story.isMine;
+
+  const content = $('storyContent');
+  content.textContent = '';
+  content.className = 'story-content';
+  content.style.background = '';
+  let hasVisual = false;
+  if (story.videoBase64) {
+    hasVisual = true;
+    content.classList.add('image');
+    const video = document.createElement('video');
+    video.src = `data:${story.videoContentType || 'video/mp4'};base64,${story.videoBase64}`;
+    video.playsInline = true;
+    video.autoplay = true;
+    video.muted = true;
+    video.controls = true;
+    video.addEventListener('ended', nextStory);
+    content.appendChild(video);
+    try { video.play().catch(() => {}); } catch { /* ignore */ }
+  } else if (story.imageBase64) {
+    hasVisual = true;
+    content.classList.add('image');
+    const img = document.createElement('img');
+    img.alt = 'История';
+    img.src = avatarDataUrl(story.imageBase64) || ('data:image/jpeg;base64,' + story.imageBase64);
+    content.appendChild(img);
+  } else {
+    content.style.background = story.backgroundHex || '#3B6FE8';
+    const textEl = makeElement('div', 'story-text', story.text || '');
+    if (story.textHex) textEl.style.color = story.textHex;
+    const fontSize = Math.min(38, Math.max(14, Number(story.fontSize) || 24));
+    textEl.style.setProperty('--story-font', fontSize + 'px');
+    content.appendChild(textEl);
+  }
+  const caption = $('storyCaption');
+  caption.textContent = hasVisual && story.text ? story.text : '';
+  caption.hidden = !(hasVisual && story.text);
+
+  const link = $('storyLink');
+  if (story.linkUrl && /^https?:\/\//i.test(story.linkUrl)) {
+    link.href = story.linkUrl;
+    link.textContent = '🔗 ' + story.linkUrl.replace(/^https?:\/\//i, '').slice(0, 48);
+    link.hidden = false;
+  } else {
+    link.hidden = true;
+    link.removeAttribute('href');
+  }
+
+  const stickerBox = $('storySticker');
+  stickerBox.textContent = '';
+  if (story.sticker && (story.sticker.question || story.sticker.options.length > 0)) {
+    stickerBox.hidden = false;
+    stickerBox.appendChild(makeElement('div', null, '💬 ' + (story.sticker.question || 'Наклейка истории')));
+    if (story.sticker.options.length > 0) {
+      const options = makeElement('div', 'story-sticker-options');
+      for (const option of story.sticker.options.slice(0, 6)) {
+        options.appendChild(makeElement('span', 'story-sticker-option', option));
+      }
+      stickerBox.appendChild(options);
+    }
+  } else {
+    stickerBox.hidden = true;
+  }
+
+  const replyInput = $('storyReplyInput');
+  replyInput.value = '';
+  replyInput.hidden = story.isMine;
+  $('storyReplySend').hidden = story.isMine;
+  replyInput.placeholder = story.isMine ? '' : 'Ответить ' + displayName(profile) + '…';
+
+  if (!story.isMine && !story.viewedByMe) {
+    story.viewedByMe = true;
+    story.viewCount = (story.viewCount || 0) + 1;
+    api('/api/stories/' + encodeURIComponent(story.id) + '/view', { method: 'POST' }).catch(() => {});
+  }
+
+  state.storyTimer = setTimeout(() => { nextStory(); }, durationMs);
+}
+
+async function deleteCurrentStory() {
+  const viewer = state.storyViewer;
+  if (!viewer) return;
+  const story = viewer.items[viewer.index];
+  if (!story || !story.isMine) return;
+  if (!window.confirm('Удалить эту историю?')) return;
+  try {
+    await api('/api/stories/' + encodeURIComponent(story.id), { method: 'DELETE' });
+    state.stories = state.stories.filter((item) => item.id !== story.id);
+    viewer.items = viewer.items.filter((item) => item.id !== story.id);
+    if (viewer.items.length === 0) closeStoryViewer();
+    else {
+      viewer.index = Math.min(viewer.index, viewer.items.length - 1);
+      renderStoryViewer();
+    }
+    renderStoriesBar();
+    showToast('История удалена', 'ok', 1600);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось удалить историю.', 'error');
+  }
+}
+
+async function sendStoryReply() {
+  const viewer = state.storyViewer;
+  if (!viewer) return;
+  const story = viewer.items[viewer.index];
+  const input = $('storyReplyInput');
+  const text = input.value.trim();
+  if (!story || story.isMine || !text) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  let profile = story.ownerProfile;
+  if (!profile || !profile.id || !profile.encryptionPublicKey) {
+    try {
+      profile = await fetchProfile(story.ownerUsername);
+      story.ownerProfile = profile;
+    } catch {
+      showToast('Не удалось найти профиль автора истории.', 'error');
+      return;
+    }
+  }
+  const protocolText = 'securechat:story-reply:' + story.id + ':' + text;
+  try {
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const payload = { text: protocolText, kind: 'text', sentAtUnixMs };
+    const envelope = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+      { id, sentAtUnixMs, text: protocolText, payload });
+    const selfPayload = Object.assign({}, payload, {
+      syncPeerUsername: profile.username,
+      syncPeerUserId: profile.id,
+    });
+    const selfCopy = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+      { id, sentAtUnixMs, text: protocolText, payload: selfPayload });
+    const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+    if (!result || !result.accepted) throw new Error((result && result.error) || 'Сервер отклонил ответ.');
+    input.value = '';
+    showToast('Ответ на историю отправлен', 'ok', 1800);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить ответ.', 'error');
+  }
+}
+
+function openStoryCompose() {
+  if (!state.user) return;
+  state.storyComposeImage = null;
+  $('storyComposeText').value = '';
+  $('storyImageName').textContent = 'Без фото';
+  $('storyBgInput').value = '#3B6FE8';
+  $('storyLifetimeInput').value = '24';
+  $('storyContactsOnly').checked = true;
+  $('storyPublishStatus').textContent = '';
+  $('storyPublishStatus').className = 'settings-status';
+  $('storyCompose').hidden = false;
+  setTimeout(() => { try { $('storyComposeText').focus(); } catch { /* ignore */ } }, 30);
+}
+
+function closeStoryCompose() {
+  $('storyCompose').hidden = true;
+  state.storyComposeImage = null;
+  $('storyImageInput').value = '';
+}
+
+async function publishStory() {
+  if (!state.token || !state.identity || !state.user) return;
+  const button = $('storyPublishBtn');
+  if (button.disabled) return;
+  const text = $('storyComposeText').value.trim().slice(0, 512);
+  const imageBase64 = state.storyComposeImage || '';
+  const status = $('storyPublishStatus');
+  if (!text && !imageBase64) {
+    status.className = 'settings-status error';
+    status.textContent = 'Добавьте текст или фото.';
+    return;
+  }
+  const contactsOnly = !!$('storyContactsOnly').checked;
+  const lifetimeHours = Math.max(1, Math.min(24, Number($('storyLifetimeInput').value) || 24));
+  const backgroundHex = $('storyBgInput').value || '#3B6FE8';
+  button.disabled = true;
+  status.className = 'settings-status';
+  status.textContent = 'Публикация…';
+  try {
+    let recipients = [];
+    if (contactsOnly) {
+      const contacts = await api('/api/users/contacts');
+      recipients = Array.isArray(contacts) ? contacts.slice() : [];
+    } else {
+      const users = await api('/api/users');
+      recipients = Array.isArray(users) ? users.slice() : [];
+    }
+    const selfProfile = {
+      id: state.user.id,
+      username: state.user.username,
+      encryptionPublicKey: state.identity.encryptionPublicKey,
+    };
+    recipients = recipients.filter((user) => user && user.id && user.encryptionPublicKey && user.id !== state.user.id);
+    recipients.unshift(selfProfile);
+    const seen = new Set();
+    recipients = recipients.filter((user) => {
+      if (seen.has(user.id)) return false;
+      seen.add(user.id);
+      return true;
+    });
+    if (recipients.length > 300) recipients = recipients.slice(0, 300);
+    const contentJson = JSON.stringify({
+      Text: text,
+      ImageBase64: imageBase64,
+      BackgroundHex: backgroundHex,
+      TextHex: null,
+      FontSize: 18,
+      LinkUrl: '',
+      VideoBase64: '',
+      VideoContentType: '',
+      Sticker: null,
+    });
+    const created = Date.now();
+    const envelopes = [];
+    for (const recipient of recipients) {
+      const envelope = await SC.encryptMessage(
+        state.identity,
+        { id: state.user.id, username: state.user.username },
+        { id: recipient.id, username: recipient.username, encryptionPublicKey: recipient.encryptionPublicKey },
+        { id: SC.newGuid(), sentAtUnixMs: created, text: contentJson, payload: { kind: 'text', text: contentJson } });
+      envelopes.push({
+        recipientUserId: recipient.id,
+        envelopeJson: serializeEnvelopePascal(envelope),
+      });
+    }
+    if (JSON.stringify(envelopes).length > 30 * 1024 * 1024) {
+      throw new Error('История слишком большая для публикации. Попробуйте фото меньшего размера.');
+    }
+    await api('/api/stories', {
+      method: 'POST',
+      body: {
+        visibility: contactsOnly ? 'contacts' : 'all',
+        spaceId: null,
+        createdAtUnixMs: created,
+        lifetimeHours,
+        envelopes,
+      },
+    });
+    closeStoryCompose();
+    showToast('История опубликована', 'ok', 1800);
+    await loadStories();
+    openStoryGroup(state.user.username);
+  } catch (err) {
+    status.className = 'settings-status error';
+    status.textContent = err && err.message ? err.message : 'Не удалось опубликовать историю.';
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -3759,6 +5970,61 @@ function bindUi() {
     if (event.target === $('forwardOverlay')) closeForwardPicker();
   });
   $('forwardSearch').addEventListener('input', () => renderForwardList($('forwardSearch').value));
+  $('createSpaceBtn').addEventListener('click', openSpaceCreate);
+  $('refreshSpacesBtn').addEventListener('click', () => { loadSpaces().catch(() => {}); });
+  $('spaceCreateClose').addEventListener('click', closeSpaceCreate);
+  $('spaceCreateOverlay').addEventListener('click', (event) => {
+    if (event.target === $('spaceCreateOverlay')) closeSpaceCreate();
+  });
+  $('spaceCreateSubmit').addEventListener('click', () => { submitCreateSpace().catch(() => {}); });
+  $('folderClose').addEventListener('click', closeFolderManager);
+  $('folderOverlay').addEventListener('click', (event) => {
+    if (event.target === $('folderOverlay')) closeFolderManager();
+  });
+  $('folderNewBtn').addEventListener('click', () => {
+    state.folderEditing = null;
+    renderFolderManager();
+    try { $('folderNameInput').focus(); } catch { /* ignore */ }
+  });
+  $('folderSaveBtn').addEventListener('click', saveFolderFromForm);
+  $('folderDeleteBtn').addEventListener('click', () => {
+    if (state.folderEditing) deleteFolderByName(state.folderEditing);
+  });
+  $('storyClose').addEventListener('click', closeStoryViewer);
+  $('storyDelete').addEventListener('click', () => { deleteCurrentStory().catch(() => {}); });
+  $('storyPrev').addEventListener('click', prevStory);
+  $('storyNext').addEventListener('click', nextStory);
+  $('storyReplySend').addEventListener('click', () => { sendStoryReply().catch(() => {}); });
+  $('storyReplyInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      sendStoryReply().catch(() => {});
+    }
+  });
+  $('storyViewer').addEventListener('click', (event) => {
+    if (event.target === $('storyViewer')) closeStoryViewer();
+  });
+  $('storyComposeClose').addEventListener('click', closeStoryCompose);
+  $('storyCompose').addEventListener('click', (event) => {
+    if (event.target === $('storyCompose')) closeStoryCompose();
+  });
+  $('storyPickImageBtn').addEventListener('click', () => $('storyImageInput').click());
+  $('storyImageInput').addEventListener('change', async () => {
+    const input = $('storyImageInput');
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const base64 = await readImageFileAsBase64(file, 1080);
+      state.storyComposeImage = base64;
+      $('storyImageName').textContent = file.name || 'Фото';
+    } catch (err) {
+      state.storyComposeImage = null;
+      $('storyImageName').textContent = 'Без фото';
+      showToast(err && err.message ? err.message : 'Не удалось прочитать изображение.', 'error');
+    }
+  });
+  $('storyPublishBtn').addEventListener('click', () => { publishStory().catch(() => {}); });
   $('chatSearchBtn').addEventListener('click', () => {
     if ($('chatSearchBar').hidden) openChatSearch();
     else closeChatSearch();
@@ -3781,10 +6047,22 @@ function bindUi() {
   $('chatSearchNext').addEventListener('click', () => navigateSearch(1));
   $('chatSearchClose').addEventListener('click', () => closeChatSearch());
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    if (!$('forwardOverlay').hidden) { closeForwardPicker(); return; }
-    if (!$('settingsOverlay').hidden) { closeSettings(); return; }
+    if (event.key === 'Escape') {
+      if (document.querySelector('.conv-menu')) { closeConversationMenu(); return; }
+      if (!$('storyViewer').hidden) { closeStoryViewer(); return; }
+      if (!$('storyCompose').hidden) { closeStoryCompose(); return; }
+      if (!$('folderOverlay').hidden) { closeFolderManager(); return; }
+      if (!$('spaceCreateOverlay').hidden) { closeSpaceCreate(); return; }
+      if (!$('forwardOverlay').hidden) { closeForwardPicker(); return; }
+      if (!$('settingsOverlay').hidden) { closeSettings(); return; }
+    } else if (!$('storyViewer').hidden && state.storyViewer) {
+      const tag = (event.target && event.target.tagName) || '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); prevStory(); }
+      else if (event.key === 'ArrowRight') { event.preventDefault(); nextStory(); }
+    }
   });
+  document.addEventListener('click', () => closeConversationMenu());
   document.addEventListener('pointerdown', () => {
     if (state.audioCtx && state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(() => {});
   });
@@ -3793,11 +6071,11 @@ function bindUi() {
     sendActiveMessage();
   });
   $('attachBtn').addEventListener('click', () => {
-    if (!state.activeKey || state.busy) return;
+    if ((!state.activeKey && !state.activeSpaceId) || state.busy) return;
     $('fileInput').click();
   });
   $('voiceBtn').addEventListener('click', () => {
-    if (!state.activeKey || state.busy || state.recorder) return;
+    if ((!state.activeKey && !state.activeSpaceId) || state.busy || state.recorder) return;
     startVoiceRecording();
   });
   $('recordCancel').addEventListener('click', cancelVoiceRecording);
@@ -3870,6 +6148,10 @@ async function registerServiceWorker() {
 
 async function init() {
   applySettings();
+  try {
+    const savedFilter = localStorage.getItem('scweb.folder.filter');
+    if (savedFilter) state.folderFilter = savedFilter;
+  } catch { /* ignore */ }
   try {
     window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
       if (state.settings.theme === 'system') applySettings();
