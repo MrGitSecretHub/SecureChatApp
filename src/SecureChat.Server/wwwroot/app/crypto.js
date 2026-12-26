@@ -461,3 +461,130 @@ export async function decryptCacheObject(key, payload) {
     data.slice(12));
   return JSON.parse(fromUtf8(new Uint8Array(plaintext)));
 }
+
+// ===== Пространства (совместимо с SecureChat.Core.SpaceCrypto) =====
+function spaceInfo(spaceId, recipientId) {
+  return utf8(`SecureChat/space-key/v1|${spaceId}|${recipientId}`);
+}
+
+async function deriveSpaceWrapKey(sharedSecret, ephemeralPublicBytes, recipientPublicBytes, spaceId, recipientId) {
+  const salt = new Uint8Array(await crypto.subtle.digest(
+    'SHA-256', concat(ephemeralPublicBytes, recipientPublicBytes)));
+  const baseKey = await crypto.subtle.importKey('raw', sharedSecret, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({
+    name: 'HKDF',
+    hash: 'SHA-256',
+    salt,
+    info: spaceInfo(spaceId, recipientId),
+  }, baseKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+export function createSpaceKey() {
+  return randomBytes(32);
+}
+
+export async function encryptSpaceKeyEnvelope(spaceKeyBytes, spaceId, recipientUserId, recipientEncryptionPublicKey) {
+  const keyBytes = spaceKeyBytes instanceof Uint8Array ? spaceKeyBytes : new Uint8Array(spaceKeyBytes);
+  const ephemeral = await crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const ephemeralPublicBytes = new Uint8Array(await crypto.subtle.exportKey('spki', ephemeral.publicKey));
+  const recipientPublicKey = await importEcdhPublic(recipientEncryptionPublicKey);
+  const recipientPublicBytes = unb64(recipientEncryptionPublicKey);
+  const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: recipientPublicKey }, ephemeral.privateKey, 256));
+  const aesKey = await deriveSpaceWrapKey(
+    sharedSecret, ephemeralPublicBytes, recipientPublicBytes, spaceId, recipientUserId);
+  const nonce = randomBytes(12);
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce, additionalData: utf8(`${spaceId}|${recipientUserId}`), tagLength: 128 },
+    aesKey, keyBytes));
+  return {
+    ephemeralPublicKey: b64(ephemeralPublicBytes),
+    nonce: b64(nonce),
+    tag: b64(encrypted.slice(encrypted.length - 16)),
+    ciphertext: b64(encrypted.slice(0, encrypted.length - 16)),
+  };
+}
+
+export async function decryptSpaceKeyEnvelope(envelope, spaceId, userId, identity) {
+  const nonce = unb64(envelope.nonce);
+  const tag = unb64(envelope.tag);
+  const ciphertext = unb64(envelope.ciphertext);
+  if (nonce.length !== 12 || tag.length !== 16) {
+    throw new Error('Некорректный конверт ключа пространства.');
+  }
+  const ephemeralPublicBytes = unb64(envelope.ephemeralPublicKey);
+  const ephemeralPublicKey = await importEcdhPublic(envelope.ephemeralPublicKey);
+  const ownPrivateKey = await importEcdhPrivate(identity.encryptionPrivateKey);
+  const ownPublicBytes = unb64(identity.encryptionPublicKey);
+  const sharedSecret = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: ephemeralPublicKey }, ownPrivateKey, 256));
+  const aesKey = await deriveSpaceWrapKey(
+    sharedSecret, ephemeralPublicBytes, ownPublicBytes, spaceId, userId);
+  let plaintext;
+  try {
+    plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: nonce, additionalData: utf8(`${spaceId}|${userId}`), tagLength: 128 },
+      aesKey, concat(ciphertext, tag));
+  } catch {
+    throw new Error('Не удалось расшифровать ключ пространства.');
+  }
+  const key = new Uint8Array(plaintext);
+  if (key.length !== 32) throw new Error('Некорректная длина ключа пространства.');
+  return key;
+}
+
+export async function encryptSpaceMessage(spaceKeyBytes, spaceId, messageId, senderId, plaintext, identity) {
+  const key = await crypto.subtle.importKey(
+    'raw', spaceKeyBytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const nonce = randomBytes(12);
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce, additionalData: utf8(`${spaceId}|${messageId}|${senderId}`), tagLength: 128 },
+    key, utf8(plaintext)));
+  const ciphertext = encrypted.slice(0, encrypted.length - 16);
+  const tag = encrypted.slice(encrypted.length - 16);
+  const signingKey = await importEcdsaPrivate(identity.signingPrivateKey);
+  const signatureData = concat(utf8(`${spaceId}|${messageId}|${senderId}|`), nonce, ciphertext, tag);
+  const signature = new Uint8Array(await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' }, signingKey, signatureData));
+  return {
+    messageId,
+    nonce: b64(nonce),
+    tag: b64(tag),
+    ciphertext: b64(ciphertext),
+    signature: b64(signature),
+  };
+}
+
+export async function verifySpaceMessage(spaceId, messageId, senderId, cipher, senderSigningPublicKey) {
+  try {
+    const signingKey = await importEcdsaPublic(senderSigningPublicKey);
+    const data = concat(
+      utf8(`${spaceId}|${messageId}|${senderId}|`),
+      unb64(cipher.nonce), unb64(cipher.ciphertext), unb64(cipher.tag));
+    return await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' }, signingKey, unb64(cipher.signature), data);
+  } catch {
+    return false;
+  }
+}
+
+export async function decryptSpaceMessage(spaceKeyBytes, spaceId, messageId, senderId, cipher) {
+  const key = await crypto.subtle.importKey(
+    'raw', spaceKeyBytes, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  const nonce = unb64(cipher.nonce);
+  const tag = unb64(cipher.tag);
+  const ciphertext = unb64(cipher.ciphertext);
+  if (nonce.length !== 12 || tag.length !== 16) {
+    throw new Error('Некорректные параметры сообщения пространства.');
+  }
+  let plaintext;
+  try {
+    plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: nonce, additionalData: utf8(`${spaceId}|${messageId}|${senderId}`), tagLength: 128 },
+      key, concat(ciphertext, tag));
+  } catch {
+    throw new Error('Не удалось расшифровать сообщение пространства.');
+  }
+  return fromUtf8(new Uint8Array(plaintext));
+}
