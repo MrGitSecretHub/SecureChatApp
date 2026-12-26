@@ -25,6 +25,10 @@ const state = {
   historySyncTimer: null,
   syncingHistory: false,
   syncAgain: false,
+  syncEventsTimer: null,
+  syncPollTimer: null,
+  syncingEvents: false,
+  syncEventsAgain: false,
   mediaUrls: new Map(),
   mediaLoading: new Set(),
   mediaFailed: new Set(),
@@ -450,7 +454,10 @@ async function connectHub() {
     }
   });
 
-  connection.on('SyncAvailable', () => scheduleHistorySync(900));
+  connection.on('SyncAvailable', () => {
+    scheduleHistorySync(900);
+    scheduleSyncEvents(350);
+  });
   connection.on('MessagesRead', (ids) => updateMessageStatus(ids, 'прочитано'));
   connection.on('MessagesDelivered', (ids) => updateMessageStatus(ids, 'доставлено'));
 
@@ -459,6 +466,7 @@ async function connectHub() {
     setConnectionBadge('Онлайн', 'online');
     try { await loadContacts(); renderConversations(); } catch { /* ignore */ }
     scheduleHistorySync(300);
+    scheduleSyncEvents(200);
   });
   connection.onclose(() => setConnectionBadge('Нет связи', 'offline'));
 
@@ -622,6 +630,139 @@ async function syncHistoryFromServer() {
 function scheduleHistorySync(delay = 900) {
   clearTimeout(state.historySyncTimer);
   state.historySyncTimer = setTimeout(() => { syncHistoryFromServer(); }, delay);
+}
+
+function syncCursorKey() {
+  return 'scweb.sync.cursor.' + keyOf(state.user ? state.user.username : '');
+}
+
+function readSyncCursor() {
+  try {
+    const raw = localStorage.getItem(syncCursorKey());
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSyncCursor(cursor) {
+  try { localStorage.setItem(syncCursorKey(), String(cursor)); } catch { /* ignore */ }
+}
+
+async function processOutgoingSyncEvent(evt) {
+  const selfCopy = JSON.parse(evt.payload);
+  if (!selfCopy || typeof selfCopy !== 'object') return;
+  if (selfCopy.senderId !== state.user.id || selfCopy.recipientId !== state.user.id) return;
+  const payload = await SC.decryptEnvelope(selfCopy, state.identity, state.identity.signingPublicKey);
+  const peerUsername = String(payload.syncPeerUsername || '').trim();
+  const peerUserId = String(payload.syncPeerUserId || '').trim();
+  if (!peerUsername || !peerUserId ||
+      peerUserId === state.user.id || keyOf(peerUsername) === keyOf(state.user.username) ||
+      peerUsername === 'Избранное') {
+    return;
+  }
+  let profile = state.profiles.get(keyOf(peerUsername));
+  if (!profile || profile.id !== peerUserId) {
+    profile = await fetchProfile(peerUsername);
+  }
+  if (profile.id !== peerUserId) return;
+  const conv = ensureConversation(profile, true);
+  if (conv.messages.some((item) => item.id === selfCopy.id)) return;
+  const sentAt = Number(selfCopy.sentAtUnixMs) || Number(payload.sentAtUnixMs) || Number(evt.createdAtUnixMs) || Date.now();
+  const media = mapPayloadMedia(payload.media);
+  const message = {
+    id: selfCopy.id,
+    text: formatPayloadText(payload),
+    kind: payload.kind || 'text',
+    sentAt,
+    outgoing: true,
+    status: 'доставлено',
+    caption: payload.caption ? String(payload.caption) : '',
+    media,
+  };
+  if (payload.replyToText) message.replyToText = String(payload.replyToText);
+  if (payload.replyToSender) message.replyToSender = String(payload.replyToSender);
+  conv.messages.push(message);
+  conv.messages.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+  conv.lastAt = Math.max(conv.lastAt || 0, sentAt);
+  state.profiles.set(conv.key, conv.profile);
+  saveCacheSoon();
+  renderConversations();
+  if (state.activeKey === conv.key) renderMessages();
+}
+
+async function processSyncEvent(evt) {
+  if (!evt || typeof evt !== 'object') return;
+  if (evt.kind === 'incoming') {
+    const envelope = JSON.parse(evt.payload);
+    if (envelope && envelope.recipientId === state.user.id) {
+      await handleIncomingEnvelope(envelope);
+    }
+    return;
+  }
+  if (evt.kind === 'outgoing') {
+    await processOutgoingSyncEvent(evt);
+  }
+}
+
+async function syncEventsFromServer() {
+  if (!state.token || !state.identity || !state.user) return;
+  if (state.syncingEvents) {
+    state.syncEventsAgain = true;
+    return;
+  }
+  state.syncingEvents = true;
+  let cursor = readSyncCursor();
+  try {
+    for (let page = 0; page < 1000; page++) {
+      if (!state.token) break;
+      const response = await api(`/api/sync/events?afterSeq=${cursor}&limit=200`);
+      if (!response) break;
+      const events = Array.isArray(response.events) ? response.events.slice().sort((a, b) => a.seq - b.seq) : [];
+      if (events.length === 0) {
+        const latest = Number(response.latestSeq) || 0;
+        if (latest > cursor) {
+          cursor = latest;
+          writeSyncCursor(cursor);
+        }
+        break;
+      }
+      let processedSeq = cursor;
+      for (const evt of events) {
+        try {
+          await processSyncEvent(evt);
+          if (evt.seq > processedSeq) processedSeq = evt.seq;
+        } catch {
+          if (processedSeq > cursor) {
+            cursor = processedSeq;
+            writeSyncCursor(cursor);
+          }
+          state.syncEventsAgain = true;
+          return;
+        }
+      }
+      if (processedSeq > cursor) {
+        cursor = processedSeq;
+        writeSyncCursor(cursor);
+      }
+      if (!response.hasMore || processedSeq <= cursor - 1) break;
+      if (processedSeq === cursor && events.length < 200) break;
+    }
+  } catch {
+    // Сеть недоступна — повторим при следующем SyncAvailable или по таймеру.
+  } finally {
+    state.syncingEvents = false;
+    if (state.syncEventsAgain) {
+      state.syncEventsAgain = false;
+      scheduleSyncEvents(800);
+    }
+  }
+}
+
+function scheduleSyncEvents(delay = 500) {
+  clearTimeout(state.syncEventsTimer);
+  state.syncEventsTimer = setTimeout(() => { syncEventsFromServer(); }, delay);
 }
 
 async function handleIncomingEnvelope(envelope) {
@@ -1586,8 +1727,14 @@ async function resetForAuth() {
   clearTimeout(state.typingHideTimer);
   clearTimeout(state.historySyncTimer);
   state.historySyncTimer = null;
+  clearTimeout(state.syncEventsTimer);
+  state.syncEventsTimer = null;
+  clearInterval(state.syncPollTimer);
+  state.syncPollTimer = null;
   state.syncingHistory = false;
   state.syncAgain = false;
+  state.syncingEvents = false;
+  state.syncEventsAgain = false;
   for (const url of state.mediaUrls.values()) {
     try { URL.revokeObjectURL(url); } catch { /* ignore */ }
   }
@@ -1658,6 +1805,11 @@ async function startSession(auth, identity, password) {
   } catch (err) {
     showToast(err.message || 'Нет связи с сервером сообщений.', 'error', 6000);
   }
+  await syncEventsFromServer();
+  clearInterval(state.syncPollTimer);
+  state.syncPollTimer = setInterval(() => {
+    if (state.token) syncEventsFromServer().catch(() => {});
+  }, 20000);
   requestAnimationFrame(() => { $('messageInput').focus({ preventScroll: true }); });
 }
 
