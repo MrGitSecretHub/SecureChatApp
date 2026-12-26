@@ -1,4 +1,4 @@
-const CACHE = 'securechat-web-v6';
+const CACHE = 'securechat-web-v7';
 const ASSETS = [
   '/app/',
   '/app/index.html',

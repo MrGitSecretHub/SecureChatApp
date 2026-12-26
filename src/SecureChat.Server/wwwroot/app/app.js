@@ -34,6 +34,7 @@ const state = {
   mediaFailed: new Set(),
   autoLoadTimer: null,
   replyTo: null,
+  editing: null,
   recorder: null,
   recordStream: null,
   recordChunks: [],
@@ -317,6 +318,58 @@ function mapArchiveMedia(raw) {
   };
 }
 
+function normalizeReactions(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (!item || !item.emoji || !item.userId) continue;
+    const emoji = String(item.emoji);
+    const userId = String(item.userId);
+    if (!out.some((r) => r.emoji === emoji && r.userId === userId)) {
+      out.push({ emoji, userId });
+    }
+  }
+  return out;
+}
+
+function parseReactions(json) {
+  if (!json) return [];
+  try { return normalizeReactions(JSON.parse(json)); } catch { return []; }
+}
+
+function applyPayloadUpdate(msg, payload) {
+  let changed = false;
+  const newKind = payload.kind || msg.kind || 'text';
+  const newRaw = payload.text !== undefined ? String(payload.text || '') : (msg.rawText || '');
+  const newText = formatPayloadText(payload);
+  const media = mapPayloadMedia(payload.media);
+  const textChanged = newRaw !== (msg.rawText || '') || newText !== (msg.text || '');
+  if (newKind !== msg.kind) { msg.kind = newKind; changed = true; }
+  if (newRaw !== (msg.rawText || '')) { msg.rawText = newRaw; changed = true; }
+  if (newText !== (msg.text || '')) { msg.text = newText; changed = true; }
+  if (textChanged && newKind === 'text') { msg.edited = true; changed = true; }
+  if (payload.caption !== undefined) {
+    const caption = payload.caption ? String(payload.caption) : '';
+    if ((msg.caption || '') !== caption) { msg.caption = caption; changed = true; }
+  }
+  if (media) { msg.media = media; changed = true; }
+  if (Array.isArray(payload.reactions)) {
+    const next = normalizeReactions(payload.reactions);
+    const keepExisting = textChanged && next.length === 0 && (msg.reactions || []).length > 0;
+    if (!keepExisting && JSON.stringify(normalizeReactions(msg.reactions || [])) !== JSON.stringify(next)) {
+      msg.reactions = next;
+      changed = true;
+    }
+  }
+  if (payload.replyToText !== undefined) {
+    const replyText = payload.replyToText ? String(payload.replyToText) : '';
+    if ((msg.replyToText || '') !== replyText) { msg.replyToText = replyText; changed = true; }
+    const replySender = payload.replyToSender ? String(payload.replyToSender) : '';
+    if ((msg.replyToSender || '') !== replySender) { msg.replyToSender = replySender; changed = true; }
+  }
+  return changed;
+}
+
 function isStoredMessage(msg) {
   return msg && typeof msg.id === 'string' && typeof msg.text === 'string' &&
     typeof msg.sentAt === 'number' && typeof msg.outgoing === 'boolean';
@@ -338,6 +391,9 @@ function cacheSnapshot() {
         outgoing: !!m.outgoing,
         status: m.status || '',
         caption: m.caption || '',
+        rawText: m.rawText || '',
+        reactions: Array.isArray(m.reactions) ? m.reactions.map((r) => ({ emoji: r.emoji, userId: r.userId })) : [],
+        edited: !!m.edited,
         media: m.media ? mediaForCache(m.media) : null,
         replyToText: m.replyToText || null,
         replyToSender: m.replyToSender || null,
@@ -568,10 +624,13 @@ function mergeArchive(archive) {
       const message = {
         id: raw.id,
         text: formatStoredMessageText(raw),
+        rawText: String(raw.text || ''),
         kind: raw.kind || 'text',
         sentAt,
         outgoing,
         status: outgoing ? archiveStatusCode(raw) : '',
+        reactions: parseReactions(raw.reactionsJson),
+        edited: !!raw.isEdited,
       };
       const media = mapArchiveMedia(raw);
       if (media) message.media = media;
@@ -668,17 +727,28 @@ async function processOutgoingSyncEvent(evt) {
   }
   if (profile.id !== peerUserId) return;
   const conv = ensureConversation(profile, true);
-  if (conv.messages.some((item) => item.id === selfCopy.id)) return;
+  const existing = conv.messages.find((item) => item.id === selfCopy.id);
+  if (existing) {
+    if (applyPayloadUpdate(existing, payload)) {
+      saveCacheSoon();
+      renderConversations();
+      if (state.activeKey === conv.key) renderMessages();
+    }
+    return;
+  }
   const sentAt = Number(selfCopy.sentAtUnixMs) || Number(payload.sentAtUnixMs) || Number(evt.createdAtUnixMs) || Date.now();
   const media = mapPayloadMedia(payload.media);
   const message = {
     id: selfCopy.id,
     text: formatPayloadText(payload),
+    rawText: String(payload.text || ''),
     kind: payload.kind || 'text',
     sentAt,
     outgoing: true,
     status: 'доставлено',
     caption: payload.caption ? String(payload.caption) : '',
+    reactions: normalizeReactions(payload.reactions),
+    edited: !!payload.isEdited,
     media,
   };
   if (payload.replyToText) message.replyToText = String(payload.replyToText);
@@ -786,7 +856,13 @@ async function handleIncomingEnvelope(envelope) {
   }
 
   const conv = ensureConversation(profile, false);
-  if (conv.messages.some((m) => m.id === envelope.id)) {
+  const existing = conv.messages.find((m) => m.id === envelope.id);
+  if (existing) {
+    if (applyPayloadUpdate(existing, payload)) {
+      saveCacheSoon();
+      renderConversations();
+      if (state.activeKey === conv.key) renderMessages();
+    }
     ackMessages([envelope.id]);
     return;
   }
@@ -796,10 +872,13 @@ async function handleIncomingEnvelope(envelope) {
   const msg = {
     id: envelope.id,
     text: formatPayloadText(payload),
+    rawText: String(payload.text || ''),
     kind: payload.kind || 'text',
     sentAt,
     outgoing: false,
     caption: payload.caption ? String(payload.caption) : '',
+    reactions: normalizeReactions(payload.reactions),
+    edited: false,
     media,
   };
   if (payload.replyToText) msg.replyToText = String(payload.replyToText);
@@ -1209,6 +1288,7 @@ function scheduleAutoLoadImages() {
 
 function startReply(conv, msg) {
   if (!conv || !msg) return;
+  if (state.editing) cancelEdit(true);
   let preview = msg.text || '';
   if (msg.media) preview = msg.caption || msg.media.fileName || preview || 'Вложение';
   preview = String(preview).replace(/\s+/g, ' ').trim().slice(0, 240);
@@ -1274,7 +1354,200 @@ async function deleteMessageForAll(conv, msg) {
   }
 }
 
-function renderMessageTools(conv, msg) {
+async function sendMessageStateUpdate(conv, msg, payload) {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    throw new Error('Нет подключения к серверу сообщений.');
+  }
+  let profile = conv.profile;
+  if (!profile.id || !profile.encryptionPublicKey) {
+    const fresh = await fetchProfile(profile.username);
+    conv.profile = mergeProfileFields(conv.profile, fresh);
+    profile = conv.profile;
+  }
+  const sentAtUnixMs = Date.now();
+  const envelope = await SC.encryptMessage(
+    state.identity,
+    { id: state.user.id, username: state.user.username },
+    { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+    { id: msg.id, sentAtUnixMs, text: payload.text || '', payload });
+  const selfPayload = Object.assign({}, payload, {
+    syncPeerUsername: profile.username,
+    syncPeerUserId: profile.id,
+  });
+  const selfCopy = await SC.encryptMessage(
+    state.identity,
+    { id: state.user.id, username: state.user.username },
+    { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+    { id: msg.id, sentAtUnixMs, text: payload.text || '', payload: selfPayload });
+  const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+  if (!result || !result.accepted) {
+    throw new Error((result && result.error) || 'Сервер отклонил обновление сообщения.');
+  }
+  msg.sentAt = msg.sentAt || sentAtUnixMs;
+}
+
+function buildMessageStatePayload(msg) {
+  const payload = {
+    text: msg.rawText || msg.text || '',
+    caption: msg.caption || '',
+    kind: msg.kind || 'text',
+    sentAtUnixMs: Date.now(),
+    reactions: normalizeReactions(msg.reactions || []),
+  };
+  if (msg.media) {
+    const media = mapPayloadMedia(msg.media);
+    if (media) payload.media = media;
+  }
+  if (msg.replyToText) {
+    payload.replyToMessageId = msg.replyToMessageId || '';
+    payload.replyToText = msg.replyToText;
+    payload.replyToSender = msg.replyToSender || '';
+  }
+  return payload;
+}
+
+function openReactionPicker(bubble, conv, msg) {
+  document.querySelectorAll('.reaction-picker').forEach((el) => el.remove());
+  const picker = document.createElement('div');
+  picker.className = 'reaction-picker';
+  for (const emoji of ['❤️', '👍', '😂', '🔥', '😮', '🙏']) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'reaction-choice';
+    button.textContent = emoji;
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      picker.remove();
+      toggleReaction(conv, msg, emoji);
+    });
+    picker.appendChild(button);
+  }
+  bubble.appendChild(picker);
+}
+
+async function toggleReaction(conv, msg, emoji) {
+  if (state.busy) return;
+  state.busy = true;
+  const previous = normalizeReactions(msg.reactions || []);
+  const mine = keyOf(state.user.username);
+  const hasMine = previous.some((r) => r.emoji === emoji && keyOf(r.userId) === mine);
+  let next;
+  if (hasMine) {
+    next = previous.filter((r) => !(r.emoji === emoji && keyOf(r.userId) === mine));
+  } else {
+    next = previous.filter((r) => keyOf(r.userId) !== mine);
+    next.push({ emoji, userId: state.user.username });
+  }
+  msg.reactions = next;
+  renderMessages();
+  saveCacheSoon();
+  try {
+    await sendMessageStateUpdate(conv, msg, buildMessageStatePayload(msg));
+  } catch (err) {
+    msg.reactions = previous;
+    renderMessages();
+    showToast(err && err.message ? err.message : 'Не удалось отправить реакцию.', 'error');
+  } finally {
+    state.busy = false;
+  }
+}
+
+function renderReactionsInto(bubble, conv, msg) {
+  const list = normalizeReactions(msg.reactions || []);
+  if (list.length === 0) return;
+  const byEmoji = new Map();
+  const mine = keyOf(state.user.username);
+  for (const item of list) {
+    const entry = byEmoji.get(item.emoji) || { count: 0, active: false };
+    entry.count += 1;
+    if (keyOf(item.userId) === mine) entry.active = true;
+    byEmoji.set(item.emoji, entry);
+  }
+  const wrap = document.createElement('div');
+  wrap.className = 'msg-reactions';
+  for (const [emoji, info] of byEmoji.entries()) {
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'reaction-pill' + (info.active ? ' active' : '');
+    pill.textContent = `${emoji} ${info.count}`;
+    pill.title = info.active ? 'Убрать реакцию' : 'Поставить реакцию';
+    pill.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleReaction(conv, msg, emoji);
+    });
+    wrap.appendChild(pill);
+  }
+  bubble.appendChild(wrap);
+}
+
+function startEdit(conv, msg) {
+  if (!conv || !msg || !msg.outgoing || msg.kind !== 'text' || msg.media) return;
+  cancelReply();
+  const original = msg.rawText || msg.text || '';
+  state.editing = { messageId: msg.id, conversationKey: conv.key, original };
+  $('editPreview').textContent = original.slice(0, 240);
+  $('editBar').hidden = false;
+  $('messageInput').value = original;
+  autoResizeInput();
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+function cancelEdit(clearInput = true) {
+  state.editing = null;
+  $('editBar').hidden = true;
+  $('editPreview').textContent = '';
+  $('attachBtn').disabled = false;
+  $('voiceBtn').disabled = false;
+  if (clearInput) {
+    $('messageInput').value = '';
+    autoResizeInput();
+  }
+}
+
+async function submitEdit(conv, newText) {
+  const editing = state.editing;
+  const message = editing ? conv.messages.find((item) => item.id === editing.messageId) : null;
+  if (!editing || !message) { cancelEdit(true); return; }
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  const oldText = message.text;
+  const oldRaw = message.rawText;
+  const oldEdited = message.edited;
+  const oldAt = message.sentAt;
+  try {
+    message.text = newText;
+    message.rawText = newText;
+    message.edited = false; // будет выставлено после успешной отправки
+    const payload = buildMessageStatePayload(message);
+    await sendMessageStateUpdate(conv, message, payload);
+    message.edited = true;
+    message.sentAt = oldAt;
+    cancelEdit(true);
+    cancelReply();
+    saveCacheSoon();
+    renderConversations();
+    renderMessages();
+    showToast('Сообщение изменено', 'ok', 1600);
+  } catch (err) {
+    message.text = oldText;
+    message.rawText = oldRaw;
+    message.edited = oldEdited;
+    showToast(err && err.message ? err.message : 'Не удалось изменить сообщение.', 'error');
+  } finally {
+    state.busy = false;
+    $('sendBtn').disabled = false;
+    $('attachBtn').disabled = !!state.editing;
+    $('voiceBtn').disabled = !!state.editing;
+    $('messageInput').disabled = false;
+    if (state.activeKey) $('messageInput').focus({ preventScroll: true });
+  }
+}
+
+function renderMessageTools(conv, msg, bubble) {
   const tools = document.createElement('div');
   tools.className = 'msg-tools';
   const addTool = (label, title, handler) => {
@@ -1291,6 +1564,10 @@ function renderMessageTools(conv, msg) {
     tools.appendChild(button);
   };
   addTool('↩', 'Ответить', () => startReply(conv, msg));
+  addTool('☺', 'Реакция', () => openReactionPicker(bubble, conv, msg));
+  if (msg.outgoing && msg.kind === 'text' && !msg.media) {
+    addTool('✎', 'Редактировать', () => startEdit(conv, msg));
+  }
   if (!msg.media && msg.text) addTool('⧉', 'Копировать', () => copyMessageText(msg));
   if (msg.outgoing) addTool('🗑', 'Удалить для всех', () => deleteMessageForAll(conv, msg));
   return tools;
@@ -1499,11 +1776,14 @@ async function sendFile(file, options = {}) {
     const localMessage = {
       id,
       text: preview,
+      rawText: text,
       kind,
       sentAt: sentAtUnixMs,
       outgoing: true,
       status: 'доставлено',
       caption,
+      reactions: [],
+      edited: false,
       media: mapPayloadMedia(mediaPayload),
     };
     if (replySnapshot) {
@@ -1579,13 +1859,16 @@ function renderMessages() {
       caption.textContent = msg.caption;
       bubble.appendChild(caption);
     }
+    renderReactionsInto(bubble, conv, msg);
     const foot = document.createElement('div');
     foot.className = 'msg-foot';
     const time = document.createElement('div');
     time.className = 'msg-time';
-    time.textContent = formatMsgTime(msg.sentAt) + (msg.outgoing ? ' · ' + (msg.status || 'доставлено') : '');
+    time.textContent = formatMsgTime(msg.sentAt) +
+      (msg.edited ? ' · изм.' : '') +
+      (msg.outgoing ? ' · ' + (msg.status || 'доставлено') : '');
     foot.appendChild(time);
-    foot.appendChild(renderMessageTools(conv, msg));
+    foot.appendChild(renderMessageTools(conv, msg, bubble));
     bubble.appendChild(foot);
     container.appendChild(bubble);
   }
@@ -1598,6 +1881,7 @@ function openConversation(key) {
   if (!conv) return;
   if (state.recorder) cancelVoiceRecording();
   cancelReply();
+  cancelEdit(true);
   state.activeKey = key;
   conv.unread = 0;
   $('emptyState').hidden = true;
@@ -1644,6 +1928,10 @@ async function sendActiveMessage() {
   const input = $('messageInput');
   const text = input.value.trim();
   if (!text) return;
+  if (state.editing) {
+    await submitEdit(conv, text);
+    return;
+  }
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
     showToast('Нет подключения к серверу сообщений.', 'error');
     return;
@@ -1691,10 +1979,13 @@ async function sendActiveMessage() {
     const localMessage = {
       id,
       text,
+      rawText: text,
       kind: 'text',
       sentAt: sentAtUnixMs,
       outgoing: true,
       status: 'доставлено',
+      reactions: [],
+      edited: false,
     };
     if (replySnapshot) {
       localMessage.replyToText = replySnapshot.replyToText;
@@ -1745,6 +2036,7 @@ async function resetForAuth() {
   state.autoLoadTimer = null;
   cancelReply();
   state.recordSendAfterStop = false;
+  cancelEdit(true);
   if (state.recorder) {
     try { state.recorder.stop(); } catch { /* ignore */ }
   }
@@ -1970,6 +2262,7 @@ function bindUi() {
   $('recordCancel').addEventListener('click', cancelVoiceRecording);
   $('recordSend').addEventListener('click', () => finishVoiceRecording(true));
   $('replyCancel').addEventListener('click', cancelReply);
+  $('editCancel').addEventListener('click', () => cancelEdit(true));
   $('fileInput').addEventListener('change', async (event) => {
     const input = event.target;
     const file = input.files && input.files[0];
