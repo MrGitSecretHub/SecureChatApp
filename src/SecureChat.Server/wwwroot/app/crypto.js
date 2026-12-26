@@ -326,6 +326,58 @@ export async function decryptIdentityBackup(payload, password) {
   return wrapper;
 }
 
+// Ключ синхронизации устройств (совместим с SecureChat.Core.DeviceSyncCrypto).
+async function deriveSyncKey(identity, username) {
+  const ikm = utf8(identity.encryptionPrivateKey);
+  const salt = new Uint8Array(await crypto.subtle.digest(
+    'SHA-256', utf8('SecureChat/device-sync-salt/v1')));
+  const info = utf8(`SecureChat/device-sync/v1|${String(username || '').trim().toLowerCase()}`);
+  const baseKey = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveKey']);
+  return {
+    info,
+    key: await crypto.subtle.deriveKey(
+      { name: 'HKDF', hash: 'SHA-256', salt, info },
+      baseKey,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']),
+  };
+}
+
+export async function encryptSyncText(identity, username, plaintext) {
+  const { info, key } = await deriveSyncKey(identity, username);
+  const nonce = randomBytes(12);
+  const encrypted = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: nonce, additionalData: info, tagLength: 128 },
+    key,
+    utf8(plaintext)));
+  const tag = encrypted.slice(encrypted.length - 16);
+  const ciphertext = encrypted.slice(0, encrypted.length - 16);
+  return 'SCSYNC1:' + b64(concat(nonce, tag, ciphertext));
+}
+
+export async function decryptSyncText(identity, username, payload) {
+  if (typeof payload !== 'string' || !payload.startsWith('SCSYNC1:')) {
+    throw new Error('Неизвестный формат данных синхронизации.');
+  }
+  const data = unb64(payload.slice('SCSYNC1:'.length));
+  if (data.length < 12 + 16) throw new Error('Данные синхронизации повреждены.');
+  const nonce = data.slice(0, 12);
+  const tag = data.slice(12, 28);
+  const ciphertext = data.slice(28);
+  const { info, key } = await deriveSyncKey(identity, username);
+  let plaintext;
+  try {
+    plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: nonce, additionalData: info, tagLength: 128 },
+      key,
+      concat(ciphertext, tag));
+  } catch {
+    throw new Error('Не удалось расшифровать данные синхронизации.');
+  }
+  return fromUtf8(new Uint8Array(plaintext));
+}
+
 // Локальный кэш сообщений: шифруется ключом, производным от пароля.
 export async function deriveCacheKey(password, saltBytes) {
   const material = await crypto.subtle.importKey(

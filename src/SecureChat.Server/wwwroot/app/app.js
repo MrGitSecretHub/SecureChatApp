@@ -22,6 +22,9 @@ const state = {
   saveTimer: null,
   typingTimer: null,
   typingHideTimer: null,
+  historySyncTimer: null,
+  syncingHistory: false,
+  syncAgain: false,
   busy: false,
 };
 
@@ -35,6 +38,8 @@ function displayName(profile) {
 }
 
 function sanitizeProfile(profile) {
+  let avatar = typeof profile.avatarBase64 === 'string' ? profile.avatarBase64.trim() : '';
+  if (avatar.length > 700000) avatar = '';
   return {
     id: profile.id || '',
     username: profile.username || '',
@@ -43,7 +48,18 @@ function sanitizeProfile(profile) {
     encryptionPublicKey: profile.encryptionPublicKey || '',
     signingPublicKey: profile.signingPublicKey || '',
     fingerprint: profile.fingerprint || '',
+    avatarBase64: avatar,
   };
+}
+
+function mergeProfileFields(base, incoming) {
+  const out = Object.assign({}, base || {});
+  for (const [name, value] of Object.entries(incoming || {})) {
+    if (value !== null && value !== undefined && value !== '') {
+      out[name] = value;
+    }
+  }
+  return out;
 }
 
 function deviceInfo() {
@@ -241,8 +257,10 @@ function isStoredMessage(msg) {
 function cacheSnapshot() {
   const conversations = [];
   for (const conv of state.conversations.values()) {
+    const profile = sanitizeProfile(conv.profile);
+    profile.avatarBase64 = '';
     conversations.push({
-      profile: sanitizeProfile(conv.profile),
+      profile,
       lastAt: conv.lastAt,
       messages: conv.messages.slice(-300).map((m) => ({
         id: m.id,
@@ -250,10 +268,13 @@ function cacheSnapshot() {
         kind: m.kind || 'text',
         sentAt: m.sentAt,
         outgoing: !!m.outgoing,
+        status: m.status || '',
+        replyToText: m.replyToText || null,
+        replyToSender: m.replyToSender || null,
       })),
     });
   }
-  return { v: 1, conversations };
+  return { v: 2, conversations };
 }
 
 function saveCacheSoon() {
@@ -283,8 +304,10 @@ function setConnectionBadge(text, cls) {
 function ensureProfileCache(profile) {
   const clean = sanitizeProfile(profile);
   const key = keyOf(clean.username);
-  if (key) state.profiles.set(key, clean);
-  return clean;
+  if (!key) return clean;
+  const merged = mergeProfileFields(state.profiles.get(key) || {}, clean);
+  state.profiles.set(key, merged);
+  return merged;
 }
 
 function ensureConversation(profile, updateProfile = true) {
@@ -301,7 +324,8 @@ function ensureConversation(profile, updateProfile = true) {
     };
     state.conversations.set(key, conv);
   } else if (updateProfile) {
-    conv.profile = Object.assign({}, conv.profile, clean);
+    conv.profile = mergeProfileFields(conv.profile, clean);
+    state.profiles.set(key, conv.profile);
   }
   return conv;
 }
@@ -360,10 +384,15 @@ async function connectHub() {
     }
   });
 
+  connection.on('SyncAvailable', () => scheduleHistorySync(900));
+  connection.on('MessagesRead', (ids) => updateMessageStatus(ids, 'прочитано'));
+  connection.on('MessagesDelivered', (ids) => updateMessageStatus(ids, 'доставлено'));
+
   connection.onreconnecting(() => setConnectionBadge('Переподключение…', 'reconnecting'));
   connection.onreconnected(async () => {
     setConnectionBadge('Онлайн', 'online');
     try { await loadContacts(); renderConversations(); } catch { /* ignore */ }
+    scheduleHistorySync(300);
   });
   connection.onclose(() => setConnectionBadge('Нет связи', 'offline'));
 
@@ -395,6 +424,135 @@ function formatPayloadText(payload) {
     return '📎 ' + name + (caption ? '\n' + caption : '');
   }
   return String(payload.text || '[Сообщение]');
+}
+
+function formatStoredMessageText(msg) {
+  const kind = String(msg.kind || 'text');
+  const caption = String(msg.caption || '').trim();
+  const fileName = String(msg.fileName || '').trim();
+  if (kind === 'image') return '📷 Фото' + (caption ? '\n' + caption : '');
+  if (kind === 'voice') return '🎤 Голосовое сообщение';
+  if (kind === 'video' || kind === 'videocircle') return '🎬 Видео' + (caption ? '\n' + caption : '');
+  if (kind === 'file') return '📎 ' + (fileName || 'Файл') + (caption ? '\n' + caption : '');
+  if (kind === 'poll') return '📊 Опрос';
+  if (kind === 'pollvote') return 'Голос в опросе';
+  if (kind === 'call') return '📞 Звонок';
+  return String(msg.text || msg.editedText || '');
+}
+
+function archiveStatusCode(msg) {
+  const raw = String(msg.deliveryStatus || msg.status || '').toLowerCase();
+  if (raw.includes('проч') || raw.includes('read')) return 'прочитано';
+  if (raw.includes('отправ') || raw.includes('sent')) return 'отправлено';
+  return 'доставлено';
+}
+
+function updateMessageStatus(ids, status) {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  const wanted = new Set(ids);
+  let changed = false;
+  for (const conv of state.conversations.values()) {
+    for (const msg of conv.messages) {
+      if (msg.outgoing && wanted.has(msg.id) && msg.status !== status) {
+        msg.status = status;
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    saveCacheSoon();
+    if (state.activeKey) renderMessages();
+  }
+}
+
+function mergeArchive(archive) {
+  if (!archive || !Array.isArray(archive.conversations) || !state.user) return false;
+  if (archive.username && keyOf(archive.username) !== keyOf(state.user.username)) return false;
+  let changed = false;
+  for (const item of archive.conversations) {
+    if (!item || !item.username) continue;
+    const username = String(item.username).trim();
+    if (!username || keyOf(username) === keyOf(state.user.username) || username === 'Избранное') continue;
+    const incomingProfile = sanitizeProfile({
+      id: item.userId,
+      username,
+      nickname: item.nickname,
+      tag: item.tag,
+      encryptionPublicKey: item.encryptionPublicKey,
+      signingPublicKey: item.signingPublicKey,
+      fingerprint: item.fingerprint,
+      avatarBase64: item.avatarBase64,
+    });
+    const conv = ensureConversation(incomingProfile, true);
+    const existingIds = new Set(conv.messages.map((m) => m.id));
+    const incoming = [];
+    for (const raw of (item.messages || [])) {
+      if (!raw || !raw.id || raw.isDraft || existingIds.has(raw.id)) continue;
+      const sentAt = Number(raw.sentAtUnixMs) || 0;
+      if (!sentAt) continue;
+      const outgoing = !!raw.isMine;
+      const message = {
+        id: raw.id,
+        text: formatStoredMessageText(raw),
+        kind: raw.kind || 'text',
+        sentAt,
+        outgoing,
+        status: outgoing ? archiveStatusCode(raw) : '',
+      };
+      if (raw.replyToText) message.replyToText = String(raw.replyToText);
+      if (raw.replyToSender) message.replyToSender = String(raw.replyToSender);
+      incoming.push(message);
+      existingIds.add(raw.id);
+    }
+    if (incoming.length > 0) {
+      conv.messages.push(...incoming);
+      conv.messages.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+      changed = true;
+    }
+    const maxAt = conv.messages.reduce((max, m) => Math.max(max, m.sentAt || 0), conv.lastAt || 0);
+    if (maxAt > (conv.lastAt || 0)) {
+      conv.lastAt = maxAt;
+      changed = true;
+    }
+    state.profiles.set(conv.key, conv.profile);
+    changed = true;
+  }
+  if (changed) {
+    saveCacheSoon();
+    renderConversations();
+    if (state.activeKey) renderMessages();
+  }
+  return changed;
+}
+
+async function syncHistoryFromServer() {
+  if (!state.token || !state.identity || !state.user) return;
+  if (state.syncingHistory) {
+    state.syncAgain = true;
+    return;
+  }
+  state.syncingHistory = true;
+  try {
+    const bytes = await api('/api/users/me/history/sync', { bytes: true });
+    if (!bytes || bytes.length === 0 || bytes.length > 32 * 1024 * 1024) return;
+    const payload = new TextDecoder().decode(bytes);
+    const json = await SC.decryptSyncText(state.identity, state.user.username, payload);
+    const archive = JSON.parse(json);
+    mergeArchive(archive);
+  } catch {
+    // История — не критичный для входа ресурс; повторим по событию SyncAvailable.
+  } finally {
+    state.syncingHistory = false;
+    if (state.syncAgain) {
+      state.syncAgain = false;
+      setTimeout(() => { syncHistoryFromServer(); }, 700);
+    }
+  }
+}
+
+function scheduleHistorySync(delay = 900) {
+  clearTimeout(state.historySyncTimer);
+  state.historySyncTimer = setTimeout(() => { syncHistoryFromServer(); }, delay);
 }
 
 async function handleIncomingEnvelope(envelope) {
@@ -482,12 +640,35 @@ function avatarColor(key) {
   return colors[Math.abs(hash) % colors.length];
 }
 
-function makeAvatar(name, sizeClass = '') {
-  const el = document.createElement('div');
-  el.className = 'avatar' + (sizeClass ? ' ' + sizeClass : '');
+function avatarDataUrl(base64) {
+  if (!base64) return null;
+  const data = String(base64).trim();
+  if (!data) return null;
+  if (data.startsWith('data:image/')) return data;
+  if (!/^[A-Za-z0-9+/=\s]+$/.test(data.slice(0, 200))) return null;
+  const mime = data.startsWith('/9j/') ? 'image/jpeg' : data.startsWith('UklGR') ? 'image/webp' : 'image/png';
+  return `data:${mime};base64,${data}`;
+}
+
+function fillAvatar(element, name, profile) {
+  element.textContent = '';
   const letter = (name || '?').trim().slice(0, 1).toUpperCase() || '?';
-  el.textContent = letter;
-  el.style.background = avatarColor(name || '?');
+  element.textContent = letter;
+  element.style.background = avatarColor(profile && profile.username ? profile.username : (name || '?'));
+  const url = profile ? avatarDataUrl(profile.avatarBase64) : null;
+  if (url) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.src = url;
+    img.addEventListener('error', () => { img.remove(); });
+    element.appendChild(img);
+  }
+}
+
+function makeAvatar(name, profile = null) {
+  const el = document.createElement('div');
+  el.className = 'avatar';
+  fillAvatar(el, name, profile);
   return el;
 }
 
@@ -519,6 +700,7 @@ function renderConversations() {
   const empty = $('sidebarEmpty');
   list.textContent = '';
   const items = Array.from(state.conversations.values())
+    .filter((conv) => conv.messages.length > 0 || conv.unread > 0 || conv.key === state.activeKey)
     .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0) || a.profile.username.localeCompare(b.profile.username));
   empty.hidden = items.length > 0;
   for (const conv of items) {
@@ -526,7 +708,7 @@ function renderConversations() {
     item.type = 'button';
     item.className = 'conv-item' + (conv.key === state.activeKey ? ' active' : '');
     const name = displayName(conv.profile);
-    item.appendChild(makeAvatar(name));
+    item.appendChild(makeAvatar(name, conv.profile));
     const main = document.createElement('div');
     main.className = 'conv-main';
     const nameEl = document.createElement('div');
@@ -581,12 +763,19 @@ function renderMessages() {
     }
     const bubble = document.createElement('div');
     bubble.className = 'msg ' + (msg.outgoing ? 'out' : 'in');
+    if (msg.replyToText) {
+      const quote = document.createElement('div');
+      quote.className = 'msg-reply';
+      const who = msg.replyToSender ? msg.replyToSender + ': ' : '';
+      quote.textContent = who + msg.replyToText;
+      bubble.appendChild(quote);
+    }
     const text = document.createElement('div');
     text.className = 'msg-text';
     text.textContent = msg.text;
     const time = document.createElement('div');
     time.className = 'msg-time';
-    time.textContent = formatMsgTime(msg.sentAt) + (msg.outgoing ? ' · доставлено' : '');
+    time.textContent = formatMsgTime(msg.sentAt) + (msg.outgoing ? ' · ' + (msg.status || 'доставлено') : '');
     bubble.appendChild(text);
     bubble.appendChild(time);
     container.appendChild(bubble);
@@ -602,10 +791,10 @@ function openConversation(key) {
   $('emptyState').hidden = true;
   $('chatView').hidden = false;
   $('typingIndicator').hidden = true;
-  $('chatAvatar').textContent = (displayName(conv.profile) || '?').slice(0, 1).toUpperCase();
-  $('chatAvatar').style.background = avatarColor(conv.profile.username);
+  fillAvatar($('chatAvatar'), displayName(conv.profile), conv.profile);
   $('chatName').textContent = displayName(conv.profile);
-  $('chatSub').textContent = `@${conv.profile.username} · ключ ${conv.profile.fingerprint || '—'}`;
+  const publicTag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
+  $('chatSub').textContent = `${publicTag} · ключ ${conv.profile.fingerprint || '—'}`;
   $('messageInput').value = '';
   $('messageInput').disabled = false;
   $('sendBtn').disabled = false;
@@ -633,8 +822,8 @@ function closeConversationOnMobile() {
 
 function autoResizeInput() {
   const input = $('messageInput');
-  input.style.height = 'auto';
-  input.style.height = Math.min(input.scrollHeight, 132) + 'px';
+  input.style.height = '0px';
+  input.style.height = Math.min(Math.max(input.scrollHeight, 42), 132) + 'px';
 }
 
 async function sendActiveMessage() {
@@ -650,14 +839,38 @@ async function sendActiveMessage() {
   state.busy = true;
   $('sendBtn').disabled = true;
   try {
+    let profile = conv.profile;
+    if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
+      const fresh = await fetchProfile(profile.username);
+      conv.profile = mergeProfileFields(conv.profile, fresh);
+      profile = conv.profile;
+      renderConversations();
+      fillAvatar($('chatAvatar'), displayName(conv.profile), conv.profile);
+      $('chatName').textContent = displayName(conv.profile);
+    }
     const sentAtUnixMs = Date.now();
     const id = SC.newId();
     const envelope = await SC.encryptMessage(
       state.identity,
       { id: state.user.id, username: state.user.username },
-      { id: conv.profile.id, username: conv.profile.username, encryptionPublicKey: conv.profile.encryptionPublicKey },
+      { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
       { id, sentAtUnixMs, text, payload: { text, kind: 'text', sentAtUnixMs } });
-    const result = await state.hub.invoke('SendEnvelope', envelope);
+    const selfCopy = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+      {
+        id,
+        sentAtUnixMs,
+        payload: {
+          text,
+          kind: 'text',
+          sentAtUnixMs,
+          syncPeerUsername: profile.username,
+          syncPeerUserId: profile.id,
+        },
+      });
+    const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
     if (!result || !result.accepted) {
       throw new Error((result && result.error) || 'Сервер отклонил сообщение.');
     }
@@ -667,6 +880,7 @@ async function sendActiveMessage() {
       kind: 'text',
       sentAt: sentAtUnixMs,
       outgoing: true,
+      status: 'доставлено',
     });
     conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
     input.value = '';
@@ -688,6 +902,10 @@ async function resetForAuth() {
   clearTimeout(state.saveTimer);
   clearTimeout(state.typingTimer);
   clearTimeout(state.typingHideTimer);
+  clearTimeout(state.historySyncTimer);
+  state.historySyncTimer = null;
+  state.syncingHistory = false;
+  state.syncAgain = false;
   if (state.hub) {
     try { await state.hub.stop(); } catch { /* ignore */ }
   }
@@ -725,7 +943,9 @@ async function startSession(auth, identity, password) {
   state.password = password;
 
   await initCache(password);
-  try { await loadContacts(); } catch { /* ignore; чаты можно добавить вручную */ }
+  try {
+    await loadContacts();
+  } catch { /* ignore; чаты можно добавить вручную */ }
 
   $('authView').hidden = true;
   $('appView').hidden = false;
@@ -733,6 +953,7 @@ async function startSession(auth, identity, password) {
   $('modalBackdrop').hidden = true;
   renderSelf();
   renderConversations();
+  await syncHistoryFromServer();
   setConnectionBadge('Подключение…', 'reconnecting');
   try {
     await connectHub();
