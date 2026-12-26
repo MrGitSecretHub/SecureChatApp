@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
     <ProjectReference Include="..\SecureChat.Core\SecureChat.Core.csproj" />
@@ -17,7 +17,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SecureChat.Server</RootNamespace>
-    <Version>3.18.8</Version>
+    <Version>3.18.9</Version>
   </PropertyGroup>
 
 </Project>

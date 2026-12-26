@@ -1,4 +1,4 @@
-import * as SC from './crypto.js';
+﻿import * as SC from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
@@ -604,7 +604,7 @@ function mergeArchive(archive) {
   for (const item of archive.conversations) {
     if (!item || !item.username) continue;
     const username = String(item.username).trim();
-    if (!username || keyOf(username) === keyOf(state.user.username) || username === 'Избранное') continue;
+    if (!username || keyOf(username) === keyOf(state.user.username)) continue;
     const incomingProfile = sanitizeProfile({
       id: item.userId,
       username,
@@ -619,7 +619,38 @@ function mergeArchive(archive) {
     const existingIds = new Set(conv.messages.map((m) => m.id));
     const incoming = [];
     for (const raw of (item.messages || [])) {
-      if (!raw || !raw.id || raw.isDraft || existingIds.has(raw.id)) continue;
+      if (!raw || !raw.id || raw.isDraft) continue;
+      const existingMsg = conv.messages.find((m) => m.id === raw.id);
+      if (existingMsg) {
+        let touched = false;
+        const storedMedia = mapArchiveMedia(raw);
+        if (storedMedia && !existingMsg.media) {
+          existingMsg.media = storedMedia;
+          existingMsg.kind = raw.kind || existingMsg.kind;
+          existingMsg.text = formatStoredMessageText(raw);
+          if (raw.caption) existingMsg.caption = String(raw.caption);
+          touched = true;
+        }
+        if (!existingMsg.rawText && raw.text) { existingMsg.rawText = String(raw.text); touched = true; }
+        if (raw.caption && !existingMsg.caption) { existingMsg.caption = String(raw.caption); touched = true; }
+        if (raw.isEdited) {
+          const editedText = String(raw.editedText || raw.text || '').trim();
+          if (editedText && (existingMsg.rawText !== editedText || !existingMsg.edited)) {
+            existingMsg.rawText = editedText;
+            existingMsg.text = editedText;
+            existingMsg.edited = true;
+            touched = true;
+          }
+        }
+        const storedReactions = parseReactions(raw.reactionsJson);
+        if (storedReactions.length && !(existingMsg.reactions || []).length) {
+          existingMsg.reactions = storedReactions;
+          touched = true;
+        }
+        if (touched) changed = true;
+        continue;
+      }
+      if (existingIds.has(raw.id)) continue;
       const sentAt = Number(raw.sentAtUnixMs) || 0;
       if (!sentAt) continue;
       const outgoing = !!raw.isMine;
@@ -1281,9 +1312,9 @@ function scheduleAutoLoadImages() {
       const media = msg.media;
       if (!media || !media.id) continue;
       const isImage = msg.kind === 'image' || String(media.contentType || '').startsWith('image/');
-      if (!isImage) continue;
+      const limit = isImage ? 15 * 1024 * 1024 : 20 * 1024 * 1024;
       if (state.mediaUrls.has(media.id) || state.mediaLoading.has(media.id) || state.mediaFailed.has(media.id)) continue;
-      if (media.size > 15 * 1024 * 1024) continue;
+      if (media.size > limit) continue;
       ensureMediaLoaded(msg).catch(() => {});
       break;
     }

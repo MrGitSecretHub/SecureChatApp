@@ -1,4 +1,4 @@
-using SecureChat.Server.Services;
+﻿using SecureChat.Server.Services;
 
 namespace SecureChat.Server.Tests;
 
@@ -8,7 +8,7 @@ public sealed class ServerVersionTests
     public void ReportsSemanticVersionFromAssembly()
     {
         Assert.Matches(@"^\d+\.\d+\.\d+$", ServerVersion.Current);
-        Assert.Equal("3.18.8", ServerVersion.Current);
+        Assert.Equal("3.18.9", ServerVersion.Current);
         Assert.Matches(@"^\d+\.\d+\.\d+$", ServerVersion.MinClientVersion);
     }
 
