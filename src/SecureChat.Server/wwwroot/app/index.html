@@ -147,6 +147,22 @@
         </div>
       </main>
     </div>
+
+    <div id="miniPlayer" class="mini-player" hidden>
+      <div class="mini-head">
+        <div id="miniAudioIcon" class="mini-icon">🎵</div>
+        <div id="miniTitle" class="mini-title"></div>
+        <button id="miniFull" class="mini-btn" type="button" title="Во весь экран" aria-label="Во весь экран" hidden>⛶</button>
+        <button id="miniClose" class="mini-btn" type="button" title="Закрыть плеер" aria-label="Закрыть плеер">✕</button>
+      </div>
+      <video id="miniVideo" class="mini-video" playsinline hidden></video>
+      <audio id="miniAudio" hidden></audio>
+      <div class="mini-controls">
+        <button id="miniPlayPause" class="mini-play" type="button" aria-label="Воспроизвести">▶</button>
+        <input id="miniSeek" class="mini-seek" type="range" min="0" max="1000" value="0" aria-label="Позиция воспроизведения">
+        <span id="miniTime" class="mini-time">0:00 / 0:00</span>
+      </div>
+    </div>
   </div>
 
   <div id="modalBackdrop" class="modal-backdrop" hidden>
