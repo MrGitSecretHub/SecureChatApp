@@ -93,7 +93,7 @@
           <div class="empty-mark">🔒</div>
           <h2>Выберите чат</h2>
           <p>Личные сообщения шифруются на устройстве. Сервер видит только конверты.</p>
-          <p class="small-note">Веб-версия не показывает вложения и звонки; для них используйте приложение РТЧ.</p>
+          <p class="small-note">Веб-версия не показывает звонки; для них используйте приложение РТЧ.</p>
         </div>
 
         <div id="chatView" class="chat-view" hidden>
@@ -108,7 +108,16 @@
           </div>
           <div id="messages" class="messages"></div>
           <div id="typingIndicator" class="typing" hidden></div>
+          <div id="uploadStatus" class="upload-status" hidden>
+            <div class="upload-info">
+              <span id="uploadLabel"></span>
+              <span id="uploadPercent"></span>
+            </div>
+            <div class="upload-track"><div id="uploadBar" class="upload-bar"></div></div>
+          </div>
           <form id="composer" class="composer">
+            <button id="attachBtn" class="attach-btn" type="button" aria-label="Прикрепить файл" title="Прикрепить файл">📎</button>
+            <input id="fileInput" type="file" hidden>
             <textarea id="messageInput" rows="1" maxlength="4096"
                       placeholder="Сообщение…" autocomplete="off"></textarea>
             <button id="sendBtn" class="send-btn" type="submit" aria-label="Отправить">➤</button>

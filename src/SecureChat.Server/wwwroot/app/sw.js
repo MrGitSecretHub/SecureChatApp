@@ -1,4 +1,4 @@
-const CACHE = 'rtch-web-v2';
+const CACHE = 'rtch-web-v3';
 const ASSETS = [
   '/app/',
   '/app/index.html',
