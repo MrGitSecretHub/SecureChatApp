@@ -29,6 +29,14 @@ const state = {
   mediaLoading: new Set(),
   mediaFailed: new Set(),
   autoLoadTimer: null,
+  replyTo: null,
+  recorder: null,
+  recordStream: null,
+  recordChunks: [],
+  recordStartedAt: 0,
+  recordTimer: null,
+  recordMime: '',
+  recordSendAfterStop: false,
   busy: false,
 };
 
@@ -1058,7 +1066,203 @@ function scheduleAutoLoadImages() {
   }, 80);
 }
 
-async function sendFile(file) {
+function startReply(conv, msg) {
+  if (!conv || !msg) return;
+  let preview = msg.text || '';
+  if (msg.media) preview = msg.caption || msg.media.fileName || preview || 'Вложение';
+  preview = String(preview).replace(/\s+/g, ' ').trim().slice(0, 240);
+  const sender = msg.outgoing ? state.user.username : conv.profile.username;
+  state.replyTo = {
+    messageId: msg.id,
+    text: preview,
+    sender,
+    fileName: msg.media ? (msg.media.fileName || '') : '',
+  };
+  $('replyPreview').textContent = `${sender}: ${preview}`;
+  $('replyBar').hidden = false;
+  try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+function cancelReply() {
+  state.replyTo = null;
+  $('replyBar').hidden = true;
+  $('replyPreview').textContent = '';
+}
+
+function replyPayloadFields() {
+  if (!state.replyTo) return {};
+  const fields = {
+    replyToMessageId: state.replyTo.messageId,
+    replyToText: state.replyTo.text,
+    replyToSender: state.replyTo.sender,
+  };
+  if (state.replyTo.fileName) fields.replyToFileName = state.replyTo.fileName;
+  return fields;
+}
+
+async function copyMessageText(msg) {
+  const text = String(msg.text || '');
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Текст скопирован', 'ok', 1600);
+  } catch {
+    showToast('Не удалось скопировать.', 'error');
+  }
+}
+
+async function deleteMessageForAll(conv, msg) {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  if (!window.confirm('Удалить сообщение для всех участников чата?')) return;
+  try {
+    const ok = await state.hub.invoke('DeletePrivateMessage', msg.id);
+    if (!ok) throw new Error('Сервер не разрешил удалить сообщение.');
+    const index = conv.messages.findIndex((item) => item.id === msg.id);
+    if (index >= 0) conv.messages.splice(index, 1);
+    conv.lastAt = conv.messages.reduce((max, item) => Math.max(max, item.sentAt || 0), 0);
+    if (state.replyTo && state.replyTo.messageId === msg.id) cancelReply();
+    saveCacheSoon();
+    renderConversations();
+    renderMessages();
+    showToast('Сообщение удалено', 'ok', 1600);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось удалить сообщение.', 'error');
+  }
+}
+
+function renderMessageTools(conv, msg) {
+  const tools = document.createElement('div');
+  tools.className = 'msg-tools';
+  const addTool = (label, title, handler) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'msg-tool-btn';
+    button.textContent = label;
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      handler();
+    });
+    tools.appendChild(button);
+  };
+  addTool('↩', 'Ответить', () => startReply(conv, msg));
+  if (!msg.media && msg.text) addTool('⧉', 'Копировать', () => copyMessageText(msg));
+  if (msg.outgoing) addTool('🗑', 'Удалить для всех', () => deleteMessageForAll(conv, msg));
+  return tools;
+}
+
+function formatRecordTime(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function stopRecordTracks() {
+  if (state.recordStream) {
+    try { state.recordStream.getTracks().forEach((track) => track.stop()); } catch { /* ignore */ }
+    state.recordStream = null;
+  }
+}
+
+function resetRecorderUi() {
+  clearInterval(state.recordTimer);
+  state.recordTimer = null;
+  state.recorder = null;
+  state.recordChunks = [];
+  state.recordMime = '';
+  stopRecordTracks();
+  $('recordBar').hidden = true;
+  $('messageInput').disabled = false;
+  $('sendBtn').disabled = false;
+  $('attachBtn').disabled = false;
+  $('voiceBtn').disabled = false;
+}
+
+async function handleRecorderStopped() {
+  const sendAfterStop = state.recordSendAfterStop;
+  const durationMs = Math.max(1, Date.now() - state.recordStartedAt);
+  const mime = state.recordMime || 'audio/webm';
+  const chunks = state.recordChunks.slice();
+  resetRecorderUi();
+  state.recordSendAfterStop = false;
+  if (!sendAfterStop || chunks.length === 0) return;
+  const blob = new Blob(chunks, { type: mime.split(';')[0] || 'audio/webm' });
+  if (blob.size === 0) return;
+  if (durationMs < 500) {
+    showToast('Слишком короткая запись.', 'error');
+    return;
+  }
+  const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+  const fileName = `voice-${Date.now()}.${ext}`;
+  const file = new File([blob], fileName, { type: mime.split(';')[0] || 'audio/webm' });
+  await sendFile(file, { kind: 'voice', durationMs });
+}
+
+async function startVoiceRecording() {
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || state.busy || state.recorder) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    showToast('Запись голоса не поддерживается этим браузером.', 'error');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const candidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+    const mime = candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+    const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    state.recordStream = stream;
+    state.recorder = recorder;
+    state.recordChunks = [];
+    state.recordMime = recorder.mimeType || mime || 'audio/webm';
+    state.recordStartedAt = Date.now();
+    state.recordSendAfterStop = false;
+    recorder.addEventListener('dataavailable', (event) => {
+      if (event.data && event.data.size > 0) state.recordChunks.push(event.data);
+    });
+    recorder.addEventListener('stop', () => { handleRecorderStopped().catch(() => {}); });
+    recorder.start(250);
+    $('recordBar').hidden = false;
+    $('recordTimer').textContent = '0:00';
+    $('messageInput').disabled = true;
+    $('sendBtn').disabled = true;
+    $('attachBtn').disabled = true;
+    $('voiceBtn').disabled = true;
+    clearInterval(state.recordTimer);
+    state.recordTimer = setInterval(() => {
+      if (!state.recorder) return;
+      const elapsed = Date.now() - state.recordStartedAt;
+      $('recordTimer').textContent = formatRecordTime(elapsed);
+      if (elapsed >= 120000) finishVoiceRecording(true);
+    }, 250);
+  } catch {
+    stopRecordTracks();
+    showToast('Нет доступа к микрофону.', 'error');
+  }
+}
+
+function finishVoiceRecording(send) {
+  const recorder = state.recorder;
+  if (!recorder) return;
+  state.recordSendAfterStop = !!send;
+  if (recorder.state !== 'inactive') {
+    try { recorder.stop(); return; } catch { /* fallthrough */ }
+  }
+  handleRecorderStopped().catch(() => {});
+}
+
+function cancelVoiceRecording() {
+  const recorder = state.recorder;
+  state.recordSendAfterStop = false;
+  if (recorder && recorder.state !== 'inactive') {
+    try { recorder.stop(); return; } catch { /* fallthrough */ }
+  }
+  resetRecorderUi();
+}
+
+async function sendFile(file, options = {}) {
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv) return;
   if (state.busy) {
@@ -1081,9 +1285,15 @@ async function sendFile(file) {
   state.busy = true;
   $('sendBtn').disabled = true;
   $('attachBtn').disabled = true;
-  const caption = $('messageInput').value.trim().slice(0, 1024);
+  $('voiceBtn').disabled = true;
+  const isVoice = options.kind === 'voice';
+  const caption = isVoice ? '' : $('messageInput').value.trim().slice(0, 1024);
   const contentType = file.type || 'application/octet-stream';
-  const fileName = String(file.name || (contentType.startsWith('image/') ? 'image' : 'file')).slice(0, 200);
+  const fileName = String(file.name || (contentType.startsWith('image/') ? 'image' : isVoice ? 'voice.webm' : 'file')).slice(0, 200);
+  const replySnapshot = state.replyTo ? {
+    replyToText: state.replyTo.text,
+    replyToSender: state.replyTo.sender,
+  } : null;
   try {
     setUploadStatus(fileName, 0, 'Подготовка');
     let profile = conv.profile;
@@ -1099,8 +1309,8 @@ async function sendFile(file) {
     const hash = await SC.sha256Hex(encrypted.ciphertext);
     await uploadMediaChunks(mediaId, profile.id, encrypted.ciphertext, hash,
       (percent) => setUploadStatus(fileName, percent, 'Загрузка'));
-    const isImage = contentType.startsWith('image/');
-    const kind = isImage ? 'image' : 'file';
+    const isImage = !isVoice && contentType.startsWith('image/');
+    const kind = options.kind || (isImage ? 'image' : 'file');
     const thumb = isImage ? await makeImageThumbnail(file) : {};
     const mediaPayload = {
       id: mediaId,
@@ -1112,14 +1322,16 @@ async function sendFile(file) {
       tag: encrypted.tag,
       width: thumb.width || 0,
       height: thumb.height || 0,
-      durationMs: 0,
+      durationMs: isVoice ? (Number(options.durationMs) || 0) : 0,
       thumbnailBase64: thumb.thumbnailBase64 || null,
       thumbnailContentType: thumb.thumbnailContentType || null,
     };
     const sentAtUnixMs = Date.now();
     const id = SC.newId();
-    const text = isImage ? 'Фото' : fileName;
-    const payload = { text, caption, kind, sentAtUnixMs, media: mediaPayload };
+    const text = isVoice ? 'Голосовое сообщение' : isImage ? 'Фото' : fileName;
+    const payload = Object.assign(
+      { text, caption, kind, sentAtUnixMs, media: mediaPayload },
+      replyPayloadFields());
     const envelope = await SC.encryptMessage(
       state.identity,
       { id: state.user.id, username: state.user.username },
@@ -1140,8 +1352,10 @@ async function sendFile(file) {
     }
     const localUrl = URL.createObjectURL(new Blob([bytes], { type: contentType }));
     state.mediaUrls.set(mediaId, localUrl);
-    const preview = (isImage ? '📷 Фото' : '📎 ' + fileName) + (caption ? '\n' + caption : '');
-    conv.messages.push({
+    const preview = isVoice
+      ? '🎤 Голосовое сообщение' + (replySnapshot ? '' : '')
+      : (isImage ? '📷 Фото' : '📎 ' + fileName) + (caption ? '\n' + caption : '');
+    const localMessage = {
       id,
       text: preview,
       kind,
@@ -1150,14 +1364,20 @@ async function sendFile(file) {
       status: 'доставлено',
       caption,
       media: mapPayloadMedia(mediaPayload),
-    });
+    };
+    if (replySnapshot) {
+      localMessage.replyToText = replySnapshot.replyToText;
+      localMessage.replyToSender = replySnapshot.replyToSender;
+    }
+    conv.messages.push(localMessage);
     conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
     $('messageInput').value = '';
     autoResizeInput();
+    cancelReply();
     saveCacheSoon();
     renderConversations();
     renderMessages();
-    showToast('Вложение отправлено', 'ok', 1800);
+    showToast(isVoice ? 'Голосовое отправлено' : 'Вложение отправлено', 'ok', 1800);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось отправить вложение.', 'error', 5000);
   } finally {
@@ -1165,6 +1385,8 @@ async function sendFile(file) {
     hideUploadStatus();
     $('sendBtn').disabled = false;
     $('attachBtn').disabled = false;
+    $('voiceBtn').disabled = false;
+    $('messageInput').disabled = false;
     if (state.activeKey) {
       try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
     }
@@ -1216,10 +1438,14 @@ function renderMessages() {
       caption.textContent = msg.caption;
       bubble.appendChild(caption);
     }
+    const foot = document.createElement('div');
+    foot.className = 'msg-foot';
     const time = document.createElement('div');
     time.className = 'msg-time';
     time.textContent = formatMsgTime(msg.sentAt) + (msg.outgoing ? ' · ' + (msg.status || 'доставлено') : '');
-    bubble.appendChild(time);
+    foot.appendChild(time);
+    foot.appendChild(renderMessageTools(conv, msg));
+    bubble.appendChild(foot);
     container.appendChild(bubble);
   }
   requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
@@ -1229,6 +1455,8 @@ function renderMessages() {
 function openConversation(key) {
   const conv = state.conversations.get(key);
   if (!conv) return;
+  if (state.recorder) cancelVoiceRecording();
+  cancelReply();
   state.activeKey = key;
   conv.unread = 0;
   $('emptyState').hidden = true;
@@ -1282,6 +1510,7 @@ async function sendActiveMessage() {
   state.busy = true;
   $('sendBtn').disabled = true;
   $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
   try {
     let profile = conv.profile;
     if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
@@ -1294,41 +1523,47 @@ async function sendActiveMessage() {
     }
     const sentAtUnixMs = Date.now();
     const id = SC.newId();
+    const replyFields = replyPayloadFields();
+    const replySnapshot = state.replyTo ? {
+      replyToText: state.replyTo.text,
+      replyToSender: state.replyTo.sender,
+    } : null;
+    const messagePayload = Object.assign({ text, kind: 'text', sentAtUnixMs }, replyFields);
     const envelope = await SC.encryptMessage(
       state.identity,
       { id: state.user.id, username: state.user.username },
       { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
-      { id, sentAtUnixMs, text, payload: { text, kind: 'text', sentAtUnixMs } });
+      { id, sentAtUnixMs, text, payload: messagePayload });
+    const selfPayload = Object.assign({}, messagePayload, {
+      syncPeerUsername: profile.username,
+      syncPeerUserId: profile.id,
+    });
     const selfCopy = await SC.encryptMessage(
       state.identity,
       { id: state.user.id, username: state.user.username },
       { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
-      {
-        id,
-        sentAtUnixMs,
-        payload: {
-          text,
-          kind: 'text',
-          sentAtUnixMs,
-          syncPeerUsername: profile.username,
-          syncPeerUserId: profile.id,
-        },
-      });
+      { id, sentAtUnixMs, payload: selfPayload });
     const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
     if (!result || !result.accepted) {
       throw new Error((result && result.error) || 'Сервер отклонил сообщение.');
     }
-    conv.messages.push({
+    const localMessage = {
       id,
       text,
       kind: 'text',
       sentAt: sentAtUnixMs,
       outgoing: true,
       status: 'доставлено',
-    });
+    };
+    if (replySnapshot) {
+      localMessage.replyToText = replySnapshot.replyToText;
+      localMessage.replyToSender = replySnapshot.replyToSender;
+    }
+    conv.messages.push(localMessage);
     conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
     input.value = '';
     autoResizeInput();
+    cancelReply();
     saveCacheSoon();
     renderConversations();
     renderMessages();
@@ -1338,6 +1573,8 @@ async function sendActiveMessage() {
     state.busy = false;
     $('sendBtn').disabled = false;
     $('attachBtn').disabled = false;
+    $('voiceBtn').disabled = false;
+    $('messageInput').disabled = false;
     if (state.activeKey) $('messageInput').focus({ preventScroll: true });
   }
 }
@@ -1359,6 +1596,12 @@ async function resetForAuth() {
   state.mediaFailed.clear();
   clearTimeout(state.autoLoadTimer);
   state.autoLoadTimer = null;
+  cancelReply();
+  state.recordSendAfterStop = false;
+  if (state.recorder) {
+    try { state.recorder.stop(); } catch { /* ignore */ }
+  }
+  resetRecorderUi();
   hideUploadStatus();
   $('fileInput').value = '';
   if (state.hub) {
@@ -1568,6 +1811,13 @@ function bindUi() {
     if (!state.activeKey || state.busy) return;
     $('fileInput').click();
   });
+  $('voiceBtn').addEventListener('click', () => {
+    if (!state.activeKey || state.busy || state.recorder) return;
+    startVoiceRecording();
+  });
+  $('recordCancel').addEventListener('click', cancelVoiceRecording);
+  $('recordSend').addEventListener('click', () => finishVoiceRecording(true));
+  $('replyCancel').addEventListener('click', cancelReply);
   $('fileInput').addEventListener('change', async (event) => {
     const input = event.target;
     const file = input.files && input.files[0];

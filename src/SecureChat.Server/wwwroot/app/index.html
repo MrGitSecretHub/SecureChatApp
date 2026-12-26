@@ -108,6 +108,20 @@
           </div>
           <div id="messages" class="messages"></div>
           <div id="typingIndicator" class="typing" hidden></div>
+          <div id="recordBar" class="record-bar" hidden>
+            <span class="rec-dot"></span>
+            <span id="recordTimer">0:00</span>
+            <span id="recordLabel" class="record-label">Запись голосового…</span>
+            <button id="recordCancel" class="ghost-btn" type="button">Отмена</button>
+            <button id="recordSend" class="primary-btn record-send" type="button">Отправить</button>
+          </div>
+          <div id="replyBar" class="reply-bar" hidden>
+            <div class="reply-info">
+              <span class="reply-label">Ответ</span>
+              <span id="replyPreview"></span>
+            </div>
+            <button id="replyCancel" class="ghost-btn reply-cancel" type="button" aria-label="Отменить ответ">✕</button>
+          </div>
           <div id="uploadStatus" class="upload-status" hidden>
             <div class="upload-info">
               <span id="uploadLabel"></span>
@@ -117,6 +131,7 @@
           </div>
           <form id="composer" class="composer">
             <button id="attachBtn" class="attach-btn" type="button" aria-label="Прикрепить файл" title="Прикрепить файл">📎</button>
+            <button id="voiceBtn" class="attach-btn" type="button" aria-label="Голосовое сообщение" title="Голосовое сообщение">🎤</button>
             <input id="fileInput" type="file" hidden>
             <textarea id="messageInput" rows="1" maxlength="4096"
                       placeholder="Сообщение…" autocomplete="off"></textarea>
