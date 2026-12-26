@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SecureChat.App.Pages;
+using SecureChat.Core.Contracts;
 
 namespace SecureChat.App.Services;
 
@@ -23,6 +24,18 @@ public sealed class CallSession
     public string SpaceId { get; init; } = string.Empty;
     public string? TopicId { get; init; }
     public List<CallParticipant> Invitees { get; init; } = new();
+
+    /// <summary>Групповой звонок по ссылке (комната LiveKit без списка приглашённых).</summary>
+    public bool IsLinkRoom { get; init; }
+
+    /// <summary>Ключ E2EE группового звонка (SFrame). Сервер его не видит.</summary>
+    public string E2eeKey { get; set; } = string.Empty;
+
+    /// <summary>Имя пригласившего участника (для расшифровки конверта ключа).</summary>
+    public string CallerUsername { get; init; } = string.Empty;
+
+    /// <summary>Зашифрованный для этого устройства ключ из приглашения.</summary>
+    public EncryptedEnvelope? KeyEnvelope { get; init; }
 
     /// <summary>Автоматически принять входящий вызов (переключение с удержанного).</summary>
     public bool AutoAccept { get; init; }
@@ -46,6 +59,7 @@ public sealed class CallSignalMessage
     [JsonPropertyName("on")]
     public bool HoldOn { get; set; }
     public bool Camera { get; set; }
+    public EncryptedEnvelope? KeyEnvelope { get; set; }
 }
 
 /// <summary>Ожидающий входящий вызов, поступивший во время другого активного звонка.</summary>
@@ -200,7 +214,8 @@ public sealed class CallService
             GroupTitle = groupTitle,
             SpaceId = spaceId,
             TopicId = topicId,
-            Invitees = targets
+            Invitees = targets,
+            E2eeKey = CallE2ee.CreateKey()
         };
         _active = session;
         try
@@ -213,6 +228,107 @@ public sealed class CallService
                 groupTitle: groupTitle,
                 spaceId: spaceId,
                 topicId: topicId);
+            await MainThread.InvokeOnMainThreadAsync(() => PushCallPageAsync(new CallPage(session, isIncoming: false)));
+            return true;
+        }
+        catch
+        {
+            _active = null;
+            _activePage = null;
+            _pageShownCallId = string.Empty;
+            await _callLogs.EndAsync(session.CallId, "failed");
+            return false;
+        }
+    }
+
+    /// <summary>Создаёт групповой E2EE-звонок по ссылке (комната без приглашений).</summary>
+    public async Task<bool> StartLinkCallAsync(
+        string title,
+        bool video,
+        string spaceId = "",
+        string? topicId = null)
+    {
+        if (_active is not null || !_session.IsAuthenticated)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = Loc.T("call_link_title", "Звонок по ссылке");
+        }
+
+        var session = new CallSession
+        {
+            CallId = Guid.NewGuid().ToString("N"),
+            PeerUserId = string.Empty,
+            PeerUsername = title,
+            IsVideo = video,
+            IsCaller = true,
+            IsGroup = true,
+            IsLinkRoom = true,
+            GroupTitle = title,
+            SpaceId = spaceId,
+            TopicId = topicId,
+            E2eeKey = CallE2ee.CreateKey()
+        };
+        _active = session;
+        try
+        {
+            await _callLogs.BeginOutgoingAsync(
+                session.CallId,
+                null,
+                video,
+                group: true,
+                groupTitle: title,
+                spaceId: spaceId,
+                topicId: topicId);
+            await MainThread.InvokeOnMainThreadAsync(() => PushCallPageAsync(new CallPage(session, isIncoming: false)));
+            return true;
+        }
+        catch
+        {
+            _active = null;
+            _activePage = null;
+            _pageShownCallId = string.Empty;
+            await _callLogs.EndAsync(session.CallId, "failed");
+            return false;
+        }
+    }
+
+    /// <summary>Присоединение к групповому E2EE-звонку по ссылке (ключ берётся из fragment).</summary>
+    public async Task<bool> JoinLinkCallAsync(CallLinkInfo? link)
+    {
+        if (link is null ||
+            _active is not null ||
+            !_session.IsAuthenticated ||
+            !CallE2ee.IsValidKey(link.Key))
+        {
+            return false;
+        }
+
+        var title = Loc.T("call_link_title", "Звонок по ссылке");
+        var session = new CallSession
+        {
+            CallId = link.CallId,
+            PeerUserId = string.Empty,
+            PeerUsername = title,
+            IsVideo = link.Video,
+            IsCaller = false,
+            IsGroup = true,
+            IsLinkRoom = true,
+            GroupTitle = title,
+            E2eeKey = link.Key
+        };
+        _active = session;
+        try
+        {
+            await _callLogs.BeginOutgoingAsync(
+                session.CallId,
+                null,
+                link.Video,
+                group: true,
+                groupTitle: title);
             await MainThread.InvokeOnMainThreadAsync(() => PushCallPageAsync(new CallPage(session, isIncoming: false)));
             return true;
         }
@@ -741,6 +857,8 @@ public sealed class CallService
             GroupTitle = isGroupInvite ? signal.GroupTitle : string.Empty,
             SpaceId = isGroupInvite ? signal.SpaceId : string.Empty,
             TopicId = isGroupInvite ? signal.TopicId : null,
+            CallerUsername = isGroupInvite ? fromUsername : string.Empty,
+            KeyEnvelope = isGroupInvite ? signal.KeyEnvelope : null,
             AutoAccept = autoAccept
         };
         _active = session;

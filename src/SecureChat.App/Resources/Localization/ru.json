@@ -1782,5 +1782,13 @@
   "update_progress_note": "Не закрывайте приложение — установка начнётся автоматически.",
   "update_unit_b": "Б",
   "update_unit_kb": "КБ",
-  "update_unit_mb": "МБ"
+  "update_unit_mb": "МБ",
+  "call_link_create": "Создать звонок по ссылке",
+  "call_link_title": "Звонок по ссылке",
+  "call_link_share": "Ссылка",
+  "call_link_share_title": "Ссылка на звонок",
+  "call_link_copied": "Ссылка на звонок скопирована.",
+  "call_link_join_failed": "Не удалось присоединиться к звонку. Возможно, уже идёт другой звонок или ссылка устарела.",
+  "call_e2ee_badge": "E2EE",
+  "call_e2ee_failed": "Не удалось включить сквозное шифрование."
 }

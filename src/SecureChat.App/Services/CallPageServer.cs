@@ -14,12 +14,14 @@ public sealed class CallPageServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly byte[] _htmlBytes;
     private readonly byte[]? _scriptBytes;
+    private readonly byte[]? _workerBytes;
     private bool _started;
 
-    public CallPageServer(string html, byte[]? livekitScript = null)
+    public CallPageServer(string html, byte[]? livekitScript = null, byte[]? e2eeWorker = null)
     {
         _htmlBytes = Encoding.UTF8.GetBytes(html);
         _scriptBytes = livekitScript is { Length: > 0 } ? livekitScript : null;
+        _workerBytes = e2eeWorker is { Length: > 0 } ? e2eeWorker : null;
         _listener = new TcpListener(IPAddress.Loopback, 0);
     }
 
@@ -85,18 +87,20 @@ public sealed class CallPageServer : IDisposable
                 var isPage = firstLine.StartsWith("GET / ", StringComparison.Ordinal) ||
                              firstLine.StartsWith("GET /index.html ", StringComparison.Ordinal);
                 var isScript = firstLine.StartsWith("GET /livekit.js ", StringComparison.Ordinal);
+                var isWorker = firstLine.StartsWith("GET /e2ee-worker.js ", StringComparison.Ordinal);
                 byte[] response;
-                if (isScript && _scriptBytes is not null)
+                if ((isScript && _scriptBytes is not null) || (isWorker && _workerBytes is not null))
                 {
+                    var bytes = isWorker ? _workerBytes! : _scriptBytes!;
                     var header = Encoding.ASCII.GetBytes(
                         "HTTP/1.1 200 OK\r\n" +
                         "Content-Type: application/javascript; charset=utf-8\r\n" +
-                        $"Content-Length: {_scriptBytes.Length}\r\n" +
+                        $"Content-Length: {bytes.Length}\r\n" +
                         "Cache-Control: no-store\r\n" +
                         "Connection: close\r\n\r\n");
-                    response = new byte[header.Length + _scriptBytes.Length];
+                    response = new byte[header.Length + bytes.Length];
                     header.CopyTo(response, 0);
-                    _scriptBytes.CopyTo(response, header.Length);
+                    bytes.CopyTo(response, header.Length);
                 }
                 else if (isPage)
                 {

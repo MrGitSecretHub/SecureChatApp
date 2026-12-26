@@ -1782,5 +1782,13 @@
   "update_progress_note": "Keep the app open — installation will start automatically.",
   "update_unit_b": "B",
   "update_unit_kb": "KB",
-  "update_unit_mb": "MB"
+  "update_unit_mb": "MB",
+  "call_link_create": "Create link call",
+  "call_link_title": "Call by link",
+  "call_link_share": "Link",
+  "call_link_share_title": "Call link",
+  "call_link_copied": "Call link copied.",
+  "call_link_join_failed": "Could not join the call. Another call may be active or the link is invalid.",
+  "call_e2ee_badge": "E2EE",
+  "call_e2ee_failed": "Could not enable end-to-end encryption."
 }

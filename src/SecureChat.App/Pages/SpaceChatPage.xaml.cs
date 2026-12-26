@@ -1862,6 +1862,45 @@ KeyWaitBanner.IsVisible = false;
         }
     }
 
+    private async void OnCreateLinkCallClicked()
+    {
+        if (_community is { CallsEnabled: false })
+        {
+            await DisplayAlert(
+                Loc.T("call_group", "Групповой звонок"),
+                Loc.T("space_calls_disabled", "Звонки в этом пространстве отключены администратором."),
+                Loc.T("common_ok", "ОК"));
+            return;
+        }
+
+        var title = Loc.T("call_link_title", "Звонок по ссылке");
+        var audio = Loc.T("call_audio", "Аудиозвонок");
+        var video = Loc.T("call_video", "Видеозвонок");
+        var choice = await DisplayActionSheet(
+            title,
+            Loc.T("common_cancel", "Отмена"),
+            null,
+            audio,
+            video);
+        if (string.IsNullOrWhiteSpace(choice) || choice == Loc.T("common_cancel", "Отмена"))
+        {
+            return;
+        }
+
+        var ok = await _calls.StartLinkCallAsync(
+            title,
+            string.Equals(choice, video, StringComparison.Ordinal),
+            _spaceId,
+            _topicId);
+        if (!ok)
+        {
+            await DisplayAlert(
+                title,
+                Loc.T("call_no_connection", "Нет соединения с сервером."),
+                Loc.T("common_ok", "ОК"));
+        }
+    }
+
     private async void OnMoreSpaceClicked(object? sender, EventArgs e)
     {
         var items = new List<(string Label, Action Run)>();
@@ -1876,6 +1915,7 @@ KeyWaitBanner.IsVisible = false;
         }
 
         items.Add((Loc.T("ui_064", "Медиа"), () => OnMediaClicked(this, EventArgs.Empty)));
+        items.Add((Loc.T("call_link_create", "Создать звонок по ссылке"), () => OnCreateLinkCallClicked()));
         items.Add((Loc.T("ui_046", "Уведомления"), () => OnToggleMuteClicked(this, EventArgs.Empty)));
         items.Add((Loc.T("forum_switch", "Сменить пространство"), () => OnSwitchSpaceClicked(this, EventArgs.Empty)));
         var labels = items.Select(item => item.Label).ToArray();
