@@ -2,7 +2,7 @@ import * as SC from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.69';
+const APP_VERSION = 'web-3.20.73';
 const SETTINGS_KEY = 'scweb.settings';
 const SELF_CHAT_USERNAME = 'Избранное';
 const FIXED_FOLDERS = [
@@ -74,6 +74,11 @@ const state = {
   searchMatches: [],
   searchIndex: 0,
   forwarding: null,
+  pollPicks: new Map(),
+  emojiPanelOpen: false,
+  emojiTab: 'emoji',
+  emojiCategory: 0,
+  pollOptionRows: [],
   audioCtx: null,
   folderFilter: 'all',
   folders: [],
@@ -482,6 +487,16 @@ function applyPayloadUpdate(msg, payload) {
     const replySender = payload.replyToSender ? String(payload.replyToSender) : '';
     if ((msg.replyToSender || '') !== replySender) { msg.replyToSender = replySender; changed = true; }
   }
+  if (Object.prototype.hasOwnProperty.call(payload, 'albumId') ||
+      Object.prototype.hasOwnProperty.call(payload, 'albumIndex') ||
+      Object.prototype.hasOwnProperty.call(payload, 'albumCount')) {
+    const albumId = payload.albumId ? String(payload.albumId) : null;
+    const albumIndex = Number(payload.albumIndex) || 0;
+    const albumCount = Number(payload.albumCount) || 0;
+    if ((msg.albumId || null) !== albumId) { msg.albumId = albumId; changed = true; }
+    if ((Number(msg.albumIndex) || 0) !== albumIndex) { msg.albumIndex = albumIndex; changed = true; }
+    if ((Number(msg.albumCount) || 0) !== albumCount) { msg.albumCount = albumCount; changed = true; }
+  }
   return changed;
 }
 
@@ -512,6 +527,9 @@ function cacheSnapshot() {
         media: m.media ? mediaForCache(m.media) : null,
         replyToText: m.replyToText || null,
         replyToSender: m.replyToSender || null,
+        albumId: m.albumId || null,
+        albumIndex: Number(m.albumIndex) || 0,
+        albumCount: Number(m.albumCount) || 0,
       })),
       archived: !!conv.archived,
       pinned: !!conv.pinned,
@@ -711,9 +729,14 @@ async function connectHub() {
 function formatPayloadText(payload) {
   const kind = String(payload.kind || 'text');
   const caption = (payload.caption || '').trim();
-  if (kind === 'text' || kind === 'sticker' || kind === 'poll' || kind === 'pollvote') {
-    return String(payload.text || '');
+  if (kind === 'sticker') return String(payload.text || '');
+  if (kind === 'poll') {
+    const poll = parsePollData(payload.text);
+    if (poll) return (poll.isQuiz ? '🧠 Викторина: ' : '📊 Опрос: ') + poll.question;
+    return '📊 Опрос';
   }
+  if (kind === 'pollvote') return 'Голос в опросе';
+  if (kind === 'text') return String(payload.text || '');
   if (kind === 'image') return '📷 Фото' + (caption ? '\n' + caption : '');
   if (kind === 'voice') return '🎤 Голосовое сообщение';
   if (kind === 'video' || kind === 'videocircle') return '🎬 Видео' + (caption ? '\n' + caption : '');
@@ -728,11 +751,15 @@ function formatStoredMessageText(msg) {
   const kind = String(msg.kind || 'text');
   const caption = String(msg.caption || '').trim();
   const fileName = String(msg.fileName || '').trim();
+  if (kind === 'sticker') return String(msg.text || msg.editedText || '');
   if (kind === 'image') return '📷 Фото' + (caption ? '\n' + caption : '');
   if (kind === 'voice') return '🎤 Голосовое сообщение';
   if (kind === 'video' || kind === 'videocircle') return '🎬 Видео' + (caption ? '\n' + caption : '');
   if (kind === 'file') return '📎 ' + (fileName || 'Файл') + (caption ? '\n' + caption : '');
-  if (kind === 'poll') return '📊 Опрос';
+  if (kind === 'poll') {
+    const poll = parsePollData(msg.text || msg.editedText || '');
+    return poll ? (poll.isQuiz ? '🧠 Викторина: ' : '📊 Опрос: ') + poll.question : '📊 Опрос';
+  }
   if (kind === 'pollvote') return 'Голос в опросе';
   if (kind === 'call') return '📞 Звонок';
   return String(msg.text || msg.editedText || '');
@@ -823,6 +850,12 @@ function mergeArchive(archive, applyMeta = true) {
         }
         if (!existingMsg.rawText && raw.text) { existingMsg.rawText = String(raw.text); touched = true; }
         if (raw.caption && !existingMsg.caption) { existingMsg.caption = String(raw.caption); touched = true; }
+        if (raw.albumId && !existingMsg.albumId) {
+          existingMsg.albumId = String(raw.albumId);
+          existingMsg.albumIndex = Number(raw.albumIndex) || 0;
+          existingMsg.albumCount = Number(raw.albumCount) || 0;
+          touched = true;
+        }
         if (raw.isEdited) {
           const editedText = String(raw.editedText || raw.text || '').trim();
           if (editedText && (existingMsg.rawText !== editedText || !existingMsg.edited)) {
@@ -860,6 +893,11 @@ function mergeArchive(archive, applyMeta = true) {
       if (raw.caption) message.caption = String(raw.caption);
       if (raw.replyToText) message.replyToText = String(raw.replyToText);
       if (raw.replyToSender) message.replyToSender = String(raw.replyToSender);
+      if (raw.albumId) {
+        message.albumId = String(raw.albumId);
+        message.albumIndex = Number(raw.albumIndex) || 0;
+        message.albumCount = Number(raw.albumCount) || 0;
+      }
       incoming.push(message);
       existingIds.add(raw.id);
     }
@@ -978,6 +1016,11 @@ async function processOutgoingSyncEvent(evt) {
   };
   if (payload.replyToText) message.replyToText = String(payload.replyToText);
   if (payload.replyToSender) message.replyToSender = String(payload.replyToSender);
+  if (payload.albumId) {
+    message.albumId = String(payload.albumId);
+    message.albumIndex = Number(payload.albumIndex) || 0;
+    message.albumCount = Number(payload.albumCount) || 0;
+  }
   conv.messages.push(message);
   conv.messages.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
   conv.lastAt = Math.max(conv.lastAt || 0, sentAt);
@@ -1112,11 +1155,17 @@ async function handleIncomingEnvelope(envelope) {
   };
   if (payload.replyToText) msg.replyToText = String(payload.replyToText);
   if (payload.replyToSender) msg.replyToSender = String(payload.replyToSender);
+  if (payload.albumId) {
+    msg.albumId = String(payload.albumId);
+    msg.albumIndex = Number(payload.albumIndex) || 0;
+    msg.albumCount = Number(payload.albumCount) || 0;
+  }
   conv.messages.push(msg);
   conv.lastAt = Math.max(conv.lastAt || 0, sentAt);
+  const silent = msg.kind === 'pollvote';
   if (state.activeKey === conv.key) {
     conv.unread = 0;
-  } else {
+  } else if (!silent) {
     conv.unread = (conv.unread || 0) + 1;
   }
   if (state.hub && state.hub.state === signalR.HubConnectionState.Connected) {
@@ -1125,7 +1174,7 @@ async function handleIncomingEnvelope(envelope) {
   saveCacheSoon();
   renderConversations();
   if (state.activeKey === conv.key) renderMessages();
-  notifyIncoming(conv, msg);
+  if (!silent) notifyIncoming(conv, msg);
 }
 
 function ackMessages(ids) {
@@ -1391,7 +1440,10 @@ function renderConversations() {
     nameEl.textContent = prefix + name;
     const preview = makeElement('div', 'conv-preview');
     const draft = state.drafts[conv.key];
-    const last = conv.messages.length ? conv.messages[conv.messages.length - 1] : null;
+    let last = null;
+    for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+      if (conv.messages[i].kind !== 'pollvote') { last = conv.messages[i]; break; }
+    }
     if (draft && draft.trim()) {
       preview.textContent = 'Черновик: ' + draft.replace(/\s+/g, ' ');
       preview.classList.add('draft-preview');
@@ -2137,20 +2189,27 @@ async function deleteMessageForAll(conv, msg) {
     showToast('Нет подключения к серверу сообщений.', 'error');
     return;
   }
-  if (!window.confirm(isSelfConversation(conv) ? 'Удалить сообщение из «Избранного»?' : 'Удалить сообщение для всех участников чата?')) return;
+  const ids = msg.albumId
+    ? Array.from(new Set(conv.messages.filter((item) => item.albumId === msg.albumId).map((item) => item.id)))
+    : [msg.id];
+  const isAlbum = ids.length > 1;
+  if (!window.confirm(isSelfConversation(conv)
+    ? (isAlbum ? 'Удалить альбом из «Избранного»?' : 'Удалить сообщение из «Избранного»?')
+    : (isAlbum ? 'Удалить альбом для всех участников чата?' : 'Удалить сообщение для всех участников чата?'))) return;
   try {
     if (!isSelfConversation(conv)) {
-      const ok = await state.hub.invoke('DeletePrivateMessage', msg.id);
-      if (!ok) throw new Error('Сервер не разрешил удалить сообщение.');
+      for (const messageId of ids) {
+        const ok = await state.hub.invoke('DeletePrivateMessage', messageId);
+        if (!ok) throw new Error('Сервер не разрешил удалить сообщение.');
+      }
     }
-    const index = conv.messages.findIndex((item) => item.id === msg.id);
-    if (index >= 0) conv.messages.splice(index, 1);
+    conv.messages = conv.messages.filter((item) => !ids.includes(item.id));
     conv.lastAt = conv.messages.reduce((max, item) => Math.max(max, item.sentAt || 0), 0);
-    if (state.replyTo && state.replyTo.messageId === msg.id) cancelReply();
+    if (state.replyTo && ids.includes(state.replyTo.messageId)) cancelReply();
     saveCacheSoon();
     renderConversations();
     renderMessages();
-    showToast('Сообщение удалено', 'ok', 1600);
+    showToast(isAlbum ? 'Альбом удалён' : 'Сообщение удалено', 'ok', 1600);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось удалить сообщение.', 'error');
   }
@@ -2199,6 +2258,11 @@ function buildMessageStatePayload(msg) {
   if (msg.media) {
     const media = mapPayloadMedia(msg.media);
     if (media) payload.media = media;
+  }
+  if (msg.albumId) {
+    payload.albumId = msg.albumId;
+    payload.albumIndex = Number(msg.albumIndex) || 0;
+    payload.albumCount = Number(msg.albumCount) || 0;
   }
   if (msg.replyToText) {
     payload.replyToMessageId = msg.replyToMessageId || '';
@@ -2893,13 +2957,19 @@ async function sendSelfFile(file, options = {}) {
   $('attachBtn').disabled = true;
   $('voiceBtn').disabled = true;
   const isVoice = options.kind === 'voice';
-  const caption = isVoice ? '' : $('messageInput').value.trim().slice(0, 1024);
+  const caption = isVoice ? ''
+    : (Object.prototype.hasOwnProperty.call(options, 'captionOverride')
+      ? String(options.captionOverride || '').slice(0, 1024)
+      : $('messageInput').value.trim().slice(0, 1024));
   const contentType = file.type || 'application/octet-stream';
   const fileName = String(file.name || (contentType.startsWith('image/') ? 'image' : isVoice ? 'voice.webm' : 'file')).slice(0, 200);
-  const replySnapshot = state.replyTo ? {
+  const replySnapshot = options.suppressReply || !state.replyTo ? null : {
     replyToText: state.replyTo.text,
     replyToSender: state.replyTo.sender,
-  } : null;
+  };
+  const albumId = Number(options.albumCount) > 1 ? String(options.albumId || '') : '';
+  const albumIndex = albumId ? (Number(options.albumIndex) || 0) : 0;
+  const albumCount = albumId ? Number(options.albumCount) : 0;
   try {
     setUploadStatus(fileName, 10, 'Шифрование');
     let bytes = new Uint8Array(await file.arrayBuffer());
@@ -2944,6 +3014,11 @@ async function sendSelfFile(file, options = {}) {
       edited: false,
       media: mapPayloadMedia(mediaPayload),
     };
+    if (albumId) {
+      localMessage.albumId = albumId;
+      localMessage.albumIndex = albumIndex;
+      localMessage.albumCount = albumCount;
+    }
     if (replySnapshot) {
       localMessage.replyToText = replySnapshot.replyToText;
       localMessage.replyToSender = replySnapshot.replyToSender;
@@ -2958,7 +3033,7 @@ async function sendSelfFile(file, options = {}) {
     saveCacheSoon();
     renderConversations();
     renderMessages();
-    showToast('Сохранено в «Избранном»', 'ok', 1800);
+    if (!options.suppressToast) showToast('Сохранено в «Избранном»', 'ok', 1800);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось сохранить вложение.', 'error', 4500);
   } finally {
@@ -3007,13 +3082,19 @@ async function sendFile(file, options = {}) {
   $('attachBtn').disabled = true;
   $('voiceBtn').disabled = true;
   const isVoice = options.kind === 'voice';
-  const caption = isVoice ? '' : $('messageInput').value.trim().slice(0, 1024);
+  const caption = isVoice ? ''
+    : (Object.prototype.hasOwnProperty.call(options, 'captionOverride')
+      ? String(options.captionOverride || '').slice(0, 1024)
+      : $('messageInput').value.trim().slice(0, 1024));
   const contentType = file.type || 'application/octet-stream';
   const fileName = String(file.name || (contentType.startsWith('image/') ? 'image' : isVoice ? 'voice.webm' : 'file')).slice(0, 200);
-  const replySnapshot = state.replyTo ? {
+  const replySnapshot = options.suppressReply || !state.replyTo ? null : {
     replyToText: state.replyTo.text,
     replyToSender: state.replyTo.sender,
-  } : null;
+  };
+  const albumId = Number(options.albumCount) > 1 ? String(options.albumId || '') : '';
+  const albumIndex = albumId ? (Number(options.albumIndex) || 0) : 0;
+  const albumCount = albumId ? Number(options.albumCount) : 0;
   try {
     setUploadStatus(fileName, 0, 'Подготовка');
     let profile = conv.profile;
@@ -3053,7 +3134,12 @@ async function sendFile(file, options = {}) {
     const text = isVoice ? 'Голосовое сообщение' : isImage ? 'Фото' : fileName;
     const payload = Object.assign(
       { text, caption, kind, sentAtUnixMs, media: mediaPayload },
-      replyPayloadFields());
+      options.suppressReply ? {} : replyPayloadFields());
+    if (albumId) {
+      payload.albumId = albumId;
+      payload.albumIndex = albumIndex;
+      payload.albumCount = albumCount;
+    }
     const envelope = await SC.encryptMessage(
       state.identity,
       { id: state.user.id, username: state.user.username },
@@ -3090,6 +3176,11 @@ async function sendFile(file, options = {}) {
       edited: false,
       media: mapPayloadMedia(mediaPayload),
     };
+    if (albumId) {
+      localMessage.albumId = albumId;
+      localMessage.albumIndex = albumIndex;
+      localMessage.albumCount = albumCount;
+    }
     if (replySnapshot) {
       localMessage.replyToText = replySnapshot.replyToText;
       localMessage.replyToSender = replySnapshot.replyToSender;
@@ -3103,7 +3194,7 @@ async function sendFile(file, options = {}) {
     saveCacheSoon();
     renderConversations();
     renderMessages();
-    showToast(isVoice ? 'Голосовое отправлено' : 'Вложение отправлено', 'ok', 1800);
+    if (!options.suppressToast) showToast(isVoice ? 'Голосовое отправлено' : 'Вложение отправлено', 'ok', 1800);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось отправить вложение.', 'error', 5000);
   } finally {
@@ -3117,6 +3208,43 @@ async function sendFile(file, options = {}) {
       try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
     }
   }
+}
+
+async function sendFiles(fileList) {
+  const files = Array.from(fileList || []).filter((file) => file && file.size > 0);
+  if (files.length === 0) return;
+  if (files.length > 10) {
+    showToast('В одном альбоме можно отправить не более 10 вложений.', 'error', 4500);
+    return;
+  }
+  if (files.length === 1) {
+    await sendFile(files[0]);
+    return;
+  }
+  if (state.busy) {
+    showToast('Дождитесь завершения текущей отправки.', 'error');
+    return;
+  }
+  const albumId = SC.newId();
+  const caption = $('messageInput').value.trim().slice(0, 1024);
+  let sent = 0;
+  for (let index = 0; index < files.length; index += 1) {
+    while (state.busy) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    const before = state.activeKey ? (state.conversations.get(state.activeKey)?.messages.length || 0) : 0;
+    await sendFile(files[index], {
+      albumId,
+      albumIndex: index,
+      albumCount: files.length,
+      captionOverride: index === 0 ? caption : '',
+      suppressReply: index > 0,
+      suppressToast: true,
+    });
+    const after = state.activeKey ? (state.conversations.get(state.activeKey)?.messages.length || 0) : before;
+    if (after > before) sent += 1;
+  }
+  if (sent > 0) showToast('Альбом отправлен', 'ok', 1800);
 }
 
 // ---------- Поиск по чату ----------
@@ -3314,11 +3442,11 @@ async function forwardToConversation(target) {
     } else {
       const text = String(sourceMsg.rawText || sourceMsg.text || '').trim();
       if (!text) throw new Error('Это сообщение нельзя переслать.');
-      const kind = sourceKind === 'sticker' ? 'sticker' : 'text';
+      const kind = (sourceKind === 'sticker' || sourceKind === 'poll') ? sourceKind : 'text';
       payload = { text, kind, sentAtUnixMs };
       localMessage = {
         id,
-        text,
+        text: formatPayloadText(payload),
         rawText: text,
         kind,
         sentAt: sentAtUnixMs,
@@ -3378,6 +3506,265 @@ async function forwardToConversation(target) {
   }
 }
 
+function pollField(object, ...names) {
+  for (const name of names) {
+    if (object && object[name] !== undefined && object[name] !== null) return object[name];
+  }
+  return undefined;
+}
+
+function parseJsonFlexible(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    let parsed = JSON.parse(value);
+    if (typeof parsed === 'string') {
+      try { parsed = JSON.parse(parsed); } catch { /* ignore */ }
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function normalizePollIndexes(indexes, count = Number.MAX_SAFE_INTEGER) {
+  if (!Array.isArray(indexes)) return [];
+  const out = [];
+  for (const raw of indexes) {
+    const index = Number(raw);
+    if (!Number.isInteger(index) || index < 0 || index >= count) continue;
+    if (!out.includes(index)) out.push(index);
+  }
+  out.sort((a, b) => a - b);
+  return out;
+}
+
+function stablePollId(question, options) {
+  const text = question + '\n' + options.join('\n');
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return 'poll-' + (hash >>> 0).toString(16);
+}
+
+function parsePollData(value) {
+  let object = parseJsonFlexible(value);
+  if (!object || typeof object !== 'object') return null;
+  let guard = 0;
+  while (guard < 4 && object && typeof object === 'object' &&
+         !pollField(object, 'Options', 'options') &&
+         (pollField(object, 'poll') || pollField(object, 'data'))) {
+    object = pollField(object, 'poll') || pollField(object, 'data');
+    if (typeof object === 'string') object = parseJsonFlexible(object);
+    guard += 1;
+  }
+  if (!object || typeof object !== 'object') return null;
+  const question = String(pollField(object, 'Question', 'question') || '').trim();
+  if (!question) return null;
+  const rawOptions = pollField(object, 'Options', 'options');
+  const options = [];
+  if (Array.isArray(rawOptions)) {
+    for (const item of rawOptions) {
+      const text = typeof item === 'string'
+        ? item
+        : String(pollField(item, 'Text', 'text', 'Option', 'option') || '');
+      if (text.trim()) options.push(text.trim());
+    }
+  } else if (rawOptions && typeof rawOptions === 'object') {
+    for (const item of Object.values(rawOptions)) {
+      const text = typeof item === 'string' ? item : String(pollField(item, 'Text', 'text') || '');
+      if (text.trim()) options.push(text.trim());
+    }
+  }
+  if (options.length === 0) return null;
+  let id = String(pollField(object, 'Id', 'id', 'PollId', 'pollId') || '').trim();
+  if (!id) id = stablePollId(question, options);
+  const isQuiz = !!pollField(object, 'IsQuiz', 'isQuiz');
+  const allowMultiple = !!pollField(object, 'AllowMultiple', 'allowMultiple', 'Multiple', 'multiple');
+  const revealRaw = pollField(object, 'RevealAfterVote', 'revealAfterVote');
+  const revealAfterVote = revealRaw === undefined ? true : !!revealRaw;
+  const rawCorrect = pollField(object, 'CorrectOptionIndexes', 'correctOptionIndexes', 'CorrectIndexes', 'correctIndexes', 'Correct', 'correct');
+  const correctIndexes = normalizePollIndexes(Array.isArray(rawCorrect) ? rawCorrect : (rawCorrect !== undefined ? [rawCorrect] : []), options.length);
+  return { id, question, options, isQuiz, allowMultiple, revealAfterVote, correctIndexes };
+}
+
+function parsePollVote(value) {
+  const object = parseJsonFlexible(value);
+  if (!object || typeof object !== 'object') return null;
+  const pollId = String(pollField(object, 'PollId', 'pollId') || '').trim();
+  if (!pollId) return null;
+  const rawIndexes = pollField(object, 'OptionIndexes', 'optionIndexes');
+  let indexes;
+  if (Array.isArray(rawIndexes)) {
+    indexes = normalizePollIndexes(rawIndexes);
+  } else {
+    const index = Number(pollField(object, 'OptionIndex', 'optionIndex'));
+    indexes = Number.isInteger(index) && index >= 0 ? [index] : [];
+  }
+  return { pollId, indexes };
+}
+
+function computePollTally(conv, poll) {
+  const votes = new Map();
+  const pollVoteMessages = conv.messages
+    .filter((m) => m.kind === 'pollvote')
+    .slice()
+    .sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+  for (const message of pollVoteMessages) {
+    const vote = parsePollVote(message.rawText || message.text);
+    if (!vote || keyOf(vote.pollId) !== keyOf(poll.id)) continue;
+    const voter = message.outgoing ? state.user.username : conv.profile.username;
+    const voterKey = keyOf(voter);
+    const indexes = normalizePollIndexes(vote.indexes, poll.options.length);
+    if (indexes.length === 0) votes.delete(voterKey);
+    else votes.set(voterKey, indexes);
+  }
+  const counts = new Array(poll.options.length).fill(0);
+  let voterCount = 0;
+  for (const indexes of votes.values()) {
+    if (indexes.length === 0) continue;
+    voterCount += 1;
+    for (const index of indexes) {
+      if (index >= 0 && index < counts.length) counts[index] += 1;
+    }
+  }
+  const percents = counts.map((count) => voterCount > 0 ? Math.round(count * 1000 / voterCount) / 10 : 0);
+  const mySelection = votes.get(keyOf(state.user.username)) || [];
+  return { votes, counts, percents, voterCount, mySelection, hasVoted: mySelection.length > 0 };
+}
+
+function gradeQuiz(poll, selectedIndexes) {
+  if (!poll.isQuiz) return '';
+  const selected = normalizePollIndexes(selectedIndexes, poll.options.length);
+  if (selected.length === 0) return 'unanswered';
+  const correct = normalizePollIndexes(poll.correctIndexes, poll.options.length);
+  if (correct.length === 0) return 'incorrect';
+  if (!poll.allowMultiple) {
+    return selected.length === 1 && correct.length === 1 && selected[0] === correct[0] ? 'correct' : 'incorrect';
+  }
+  return selected.length === correct.length && selected.every((value, index) => value === correct[index])
+    ? 'correct' : 'incorrect';
+}
+
+function renderPollInto(bubble, conv, pollMessage, poll) {
+  bubble.classList.add('poll-msg');
+  const card = makeElement('div', 'poll-card-inner');
+  const isCreator = !!pollMessage.outgoing;
+  const tally = computePollTally(conv, poll);
+  const revealed = isCreator || (tally.hasVoted && poll.revealAfterVote !== false);
+  if (poll.isQuiz || poll.allowMultiple) {
+    const badge = poll.isQuiz
+      ? (poll.allowMultiple ? 'Викторина · несколько ответов' : 'Викторина')
+      : 'Несколько ответов';
+    card.appendChild(makeElement('div', 'poll-badge', badge));
+  }
+  card.appendChild(makeElement('div', 'poll-question', poll.question));
+  let picks = state.pollPicks.get(pollMessage.id);
+  if (!(picks instanceof Set)) {
+    picks = new Set(tally.mySelection);
+    state.pollPicks.set(pollMessage.id, picks);
+  }
+  const optionsWrap = makeElement('div', 'poll-options');
+  for (let index = 0; index < poll.options.length; index += 1) {
+    const selected = poll.allowMultiple ? picks.has(index) : tally.mySelection.includes(index);
+    const isCorrect = poll.isQuiz && poll.correctIndexes.includes(index);
+    const wrongSelected = poll.isQuiz && revealed && !isCorrect && tally.mySelection.includes(index);
+    const option = makeElement('button', 'poll-option');
+    option.type = 'button';
+    if (selected) option.classList.add('selected');
+    if (revealed && isCorrect) option.classList.add('correct');
+    if (wrongSelected) option.classList.add('wrong');
+    if (revealed) {
+      const bar = makeElement('div', 'poll-option-bar');
+      bar.style.width = Math.max(0, Math.min(100, tally.percents[index] || 0)) + '%';
+      option.appendChild(bar);
+    }
+    const top = makeElement('div', 'poll-option-top');
+    const text = makeElement('span', 'poll-option-text', poll.options[index]);
+    if (poll.isQuiz && revealed && isCorrect) text.appendChild(makeElement('span', 'poll-option-mark', ' ✓'));
+    else if (poll.isQuiz && revealed && wrongSelected) text.appendChild(makeElement('span', 'poll-option-mark', ' ✗'));
+    top.appendChild(text);
+    if (revealed) {
+      top.appendChild(makeElement('span', 'poll-option-percent', `${tally.counts[index]} · ${String(tally.percents[index]).replace('.', ',')}%`));
+    }
+    option.appendChild(top);
+    option.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (poll.allowMultiple) {
+        if (picks.has(index)) picks.delete(index);
+        else picks.add(index);
+        state.pollPicks.set(pollMessage.id, picks);
+        renderMessages();
+      } else {
+        sendPollVote(conv, pollMessage, poll, [index]).catch(() => {});
+      }
+    });
+    optionsWrap.appendChild(option);
+  }
+  card.appendChild(optionsWrap);
+  const footer = makeElement('div', 'poll-footer');
+  const total = makeElement('span', null, 'Всего голосов: ' + tally.voterCount);
+  footer.appendChild(total);
+  if (poll.isQuiz && revealed && tally.hasVoted) {
+    const grade = gradeQuiz(poll, tally.mySelection);
+    if (grade === 'correct' || grade === 'incorrect') {
+      footer.appendChild(makeElement('span', 'poll-quiz-result ' + (grade === 'correct' ? 'correct' : 'wrong'), grade === 'correct' ? 'Верно!' : 'Неверно'));
+    }
+  }
+  if (poll.allowMultiple) {
+    const submit = makeElement('button', 'poll-vote-btn', tally.hasVoted ? 'Изменить голос' : 'Голосовать');
+    submit.type = 'button';
+    submit.disabled = picks.size === 0;
+    submit.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (picks.size === 0) return;
+      const values = Array.from(picks).sort((a, b) => a - b);
+      sendPollVote(conv, pollMessage, poll, values).catch(() => {});
+    });
+    footer.appendChild(submit);
+  }
+  card.appendChild(footer);
+  bubble.appendChild(card);
+}
+
+function groupMessagesForRender(messages, query) {
+  if (query) return messages.map((message) => ({ albumId: null, messages: [message] }));
+  const groups = [];
+  for (const message of messages) {
+    const albumId = message.albumId && message.media ? String(message.albumId) : null;
+    if (albumId) {
+      const last = groups[groups.length - 1];
+      if (last && last.albumId === albumId) {
+        last.messages.push(message);
+      } else {
+        groups.push({ albumId, messages: [message] });
+      }
+    } else {
+      groups.push({ albumId: null, messages: [message] });
+    }
+  }
+  for (const group of groups) {
+    if (!group.albumId) continue;
+    group.messages.sort((a, b) => (Number(a.albumIndex) || 0) - (Number(b.albumIndex) || 0) || (a.sentAt - b.sentAt));
+  }
+  return groups;
+}
+
+function renderAlbumInto(bubble, conv, messages) {
+  bubble.classList.add('album-msg');
+  const grid = makeElement('div', 'album-grid count-' + Math.min(messages.length, 4));
+  for (const message of messages) {
+    const tile = makeElement('div', 'album-tile');
+    if (message.media && message.media.id) renderMediaInto(tile, message, conv);
+    else tile.appendChild(makeElement('div', 'album-caption', message.text || ''));
+    grid.appendChild(tile);
+  }
+  bubble.appendChild(grid);
+  const caption = messages.map((m) => m.caption || '').find((value) => value.trim());
+  if (caption) bubble.appendChild(makeElement('div', 'album-caption', caption));
+}
+
 function renderMessages() {
   if (state.activeSpaceId) {
     renderSpaceMessages();
@@ -3387,7 +3774,8 @@ function renderMessages() {
   container.textContent = '';
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv) return;
-  if (conv.messages.length === 0) {
+  const baseMessages = conv.messages.filter((m) => m.kind !== 'pollvote');
+  if (baseMessages.length === 0) {
     state.searchMatches = [];
     updateSearchCount(0);
     const empty = document.createElement('div');
@@ -3398,8 +3786,8 @@ function renderMessages() {
   }
   const query = state.searchQuery.trim().toLowerCase();
   const visibleMessages = query
-    ? conv.messages.filter((m) => messageSearchHaystack(m).includes(query))
-    : conv.messages;
+    ? baseMessages.filter((m) => messageSearchHaystack(m).includes(query))
+    : baseMessages;
   state.searchMatches = query ? visibleMessages.map((m) => m.id) : [];
   if (state.searchIndex >= visibleMessages.length) state.searchIndex = 0;
   updateSearchCount(visibleMessages.length);
@@ -3411,8 +3799,12 @@ function renderMessages() {
     return;
   }
   const currentSearchId = query ? state.searchMatches[state.searchIndex] : null;
+  const groups = groupMessagesForRender(visibleMessages, query);
   let currentDay = null;
-  for (const msg of visibleMessages) {
+  for (const group of groups) {
+    const msg = group.messages[0];
+    const isAlbum = group.messages.length > 1;
+    const isCurrent = currentSearchId && group.messages.some((item) => item.id === currentSearchId);
     const day = formatDay(msg.sentAt);
     if (day !== currentDay) {
       currentDay = day;
@@ -3422,7 +3814,10 @@ function renderMessages() {
       container.appendChild(sep);
     }
     const bubble = document.createElement('div');
-    bubble.className = 'msg ' + (msg.outgoing ? 'out' : 'in') + (msg.id === currentSearchId ? ' search-current' : '');
+    bubble.className = 'msg ' + (msg.outgoing ? 'out' : 'in') +
+      (isAlbum ? ' album-msg' : '') +
+      (!isAlbum && msg.kind === 'sticker' && !msg.media ? ' sticker-msg' : '') +
+      (isCurrent ? ' search-current' : '');
     bubble.dataset.messageId = msg.id;
     if (msg.replyToText) {
       const quote = document.createElement('div');
@@ -3431,7 +3826,15 @@ function renderMessages() {
       quote.textContent = who + msg.replyToText;
       bubble.appendChild(quote);
     }
-    if (msg.media && msg.media.id) {
+    if (isAlbum) {
+      renderAlbumInto(bubble, conv, group.messages);
+    } else if (msg.kind === 'sticker' && !msg.media) {
+      bubble.appendChild(makeElement('div', 'sticker-glyph', msg.text || msg.rawText || ''));
+    } else if (msg.kind === 'poll') {
+      const poll = parsePollData(msg.rawText || msg.text);
+      if (poll) renderPollInto(bubble, conv, msg, poll);
+      else bubble.appendChild(makeElement('div', 'msg-text', '📊 Опрос'));
+    } else if (msg.media && msg.media.id) {
       renderMediaInto(bubble, msg, conv);
     } else {
       const text = document.createElement('div');
@@ -3439,7 +3842,7 @@ function renderMessages() {
       text.textContent = msg.text;
       bubble.appendChild(text);
     }
-    if (msg.caption) {
+    if (!isAlbum && msg.caption) {
       const caption = document.createElement('div');
       caption.className = 'msg-caption';
       caption.textContent = msg.caption;
@@ -3483,6 +3886,7 @@ function openConversation(key) {
   }
   if (state.recorder) cancelVoiceRecording();
   closeChatSearch(true);
+  closeEmojiPanel();
   cancelReply();
   cancelEdit(true);
   state.activeSpaceId = null;
@@ -3511,6 +3915,7 @@ function openConversation(key) {
   $('sendBtn').disabled = false;
   $('attachBtn').disabled = false;
   $('voiceBtn').disabled = false;
+  if ($('pollBtn')) $('pollBtn').disabled = false;
   autoResizeInput();
   document.body.classList.add('chat-open');
   renderConversations();
@@ -3701,6 +4106,8 @@ async function resetForAuth() {
   closeForwardPicker();
   closeSettings();
   closeChatSearch(true);
+  closePollCreate();
+  closeEmojiPanel();
   closeStoryViewer();
   closeStoryCompose();
   closeSpaceCreate();
@@ -3755,6 +4162,11 @@ async function resetForAuth() {
   state.searchMatches = [];
   state.searchIndex = 0;
   state.folderFilter = 'all';
+  state.pollPicks.clear();
+  state.emojiPanelOpen = false;
+  state.emojiTab = 'emoji';
+  state.emojiCategory = 0;
+  state.pollOptionRows = [];
   state.folders = [];
   state.folderEditing = null;
   state.archiveVersion = 0;
@@ -3771,6 +4183,8 @@ async function resetForAuth() {
   document.title = 'SecureChat Web';
   $('forwardOverlay').hidden = true;
   $('settingsOverlay').hidden = true;
+  $('pollOverlay').hidden = true;
+  $('emojiPanel').hidden = true;
   $('folderOverlay').hidden = true;
   $('spaceCreateOverlay').hidden = true;
   $('storyCompose').hidden = true;
@@ -4270,6 +4684,7 @@ async function openSpace(spaceId) {
   state.activeTopicId = null;
   state.spaceUnread.set(spaceId, 0);
   closeChatSearch(true);
+  closeEmojiPanel();
   cancelReply();
   cancelEdit(true);
   $('emptyState').hidden = true;
@@ -4283,6 +4698,7 @@ async function openSpace(spaceId) {
   $('sendBtn').disabled = !space.canPost;
   $('attachBtn').disabled = !space.canPost;
   $('voiceBtn').disabled = !space.canPost;
+  if ($('pollBtn')) $('pollBtn').disabled = true;
   autoResizeInput();
   document.body.classList.add('chat-open');
   renderSpaces();
@@ -6043,6 +6459,421 @@ function buildAboutSettings(body) {
   body.appendChild(service);
 }
 
+// ---------- Опросы, стикеры и эмодзи ----------
+function resetComposerActionButtons() {
+  const canPost = !!state.activeSpaceId
+    ? !!(state.spaces.get(state.activeSpaceId) || {}).canPost
+    : !!state.activeKey;
+  $('sendBtn').disabled = !canPost;
+  $('attachBtn').disabled = !canPost;
+  $('voiceBtn').disabled = !canPost;
+  if ($('pollBtn')) $('pollBtn').disabled = !state.activeKey;
+  if ($('messageInput')) $('messageInput').disabled = state.activeSpaceId ? !canPost : false;
+}
+
+async function deliverEncryptedMessage(conv, payload, localMessage) {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    throw new Error('Нет подключения к серверу сообщений.');
+  }
+  let profile = conv.profile;
+  if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
+    const fresh = await fetchProfile(profile.username);
+    conv.profile = mergeProfileFields(conv.profile, fresh);
+    state.profiles.set(conv.key, conv.profile);
+    profile = conv.profile;
+  }
+  const sentAtUnixMs = localMessage.sentAt || Date.now();
+  const text = String(payload.text || '');
+  const envelope = await SC.encryptMessage(
+    state.identity,
+    { id: state.user.id, username: state.user.username },
+    { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+    { id: localMessage.id, sentAtUnixMs, text, payload });
+  const selfPayload = Object.assign({}, payload, {
+    syncPeerUsername: profile.username,
+    syncPeerUserId: profile.id,
+  });
+  const selfCopy = await SC.encryptMessage(
+    state.identity,
+    { id: state.user.id, username: state.user.username },
+    { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+    { id: localMessage.id, sentAtUnixMs, text, payload: selfPayload });
+  const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+  if (!result || !result.accepted) {
+    throw new Error((result && result.error) || 'Сервер отклонил сообщение.');
+  }
+  conv.messages.push(localMessage);
+  conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+  saveCacheSoon();
+  renderConversations();
+  if (state.activeKey === conv.key) renderMessages();
+}
+
+async function sendStickerMessage(glyph) {
+  const text = String(glyph || '').trim();
+  if (!text) return;
+  if (state.activeSpaceId) {
+    insertEmoji(text);
+    return;
+  }
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || state.busy) return;
+  const replyFields = replyPayloadFields();
+  const replySnapshot = state.replyTo ? {
+    replyToText: state.replyTo.text,
+    replyToSender: state.replyTo.sender,
+  } : null;
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  if ($('pollBtn')) $('pollBtn').disabled = true;
+  try {
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const payload = Object.assign({ kind: 'sticker', text, sentAtUnixMs }, replyFields);
+    const localMessage = {
+      id,
+      text,
+      rawText: text,
+      kind: 'sticker',
+      sentAt: sentAtUnixMs,
+      outgoing: true,
+      status: isSelfConversation(conv) ? 'сохранено' : 'доставлено',
+      reactions: [],
+      edited: false,
+    };
+    if (replySnapshot) {
+      localMessage.replyToText = replySnapshot.replyToText;
+      localMessage.replyToSender = replySnapshot.replyToSender;
+    }
+    if (isSelfConversation(conv)) {
+      conv.messages.push(localMessage);
+      conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+      saveCacheSoon();
+      renderConversations();
+      renderMessages();
+    } else {
+      await deliverEncryptedMessage(conv, payload, localMessage);
+    }
+    cancelReply();
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить стикер.', 'error');
+  } finally {
+    state.busy = false;
+    resetComposerActionButtons();
+  }
+}
+
+async function sendPollMessage(conv, pollData) {
+  if (!conv || state.busy) return;
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  try {
+    const json = JSON.stringify(pollData);
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const payload = { kind: 'poll', text: json, sentAtUnixMs };
+    const localMessage = {
+      id,
+      text: formatPayloadText(payload),
+      rawText: json,
+      kind: 'poll',
+      sentAt: sentAtUnixMs,
+      outgoing: true,
+      status: isSelfConversation(conv) ? 'сохранено' : 'доставлено',
+      reactions: [],
+      edited: false,
+    };
+    if (isSelfConversation(conv)) {
+      conv.messages.push(localMessage);
+      conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+      saveCacheSoon();
+      renderConversations();
+      renderMessages();
+    } else {
+      await deliverEncryptedMessage(conv, payload, localMessage);
+    }
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить опрос.', 'error');
+    throw err;
+  } finally {
+    state.busy = false;
+    resetComposerActionButtons();
+  }
+}
+
+async function sendPollVote(conv, pollMessage, poll, indexes) {
+  if (!conv || !poll || state.busy) return;
+  const normalized = normalizePollIndexes(indexes, poll.options.length);
+  if (normalized.length === 0) return;
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  try {
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const json = JSON.stringify({
+      PollId: poll.id,
+      OptionIndex: normalized[0],
+      OptionIndexes: normalized,
+    });
+    const payload = { kind: 'pollvote', text: json, sentAtUnixMs };
+    const localMessage = {
+      id,
+      text: 'Голос в опросе',
+      rawText: json,
+      kind: 'pollvote',
+      sentAt: sentAtUnixMs,
+      outgoing: true,
+      status: isSelfConversation(conv) ? 'сохранено' : 'доставлено',
+      reactions: [],
+      edited: false,
+    };
+    if (isSelfConversation(conv)) {
+      conv.messages.push(localMessage);
+      saveCacheSoon();
+      renderMessages();
+    } else {
+      await deliverEncryptedMessage(conv, payload, localMessage);
+    }
+    if (pollMessage) state.pollPicks.delete(pollMessage.id);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить голос.', 'error');
+    throw err;
+  } finally {
+    state.busy = false;
+    resetComposerActionButtons();
+  }
+}
+
+const EMOJI_CATEGORIES = [
+  { label: 'Смайлы', items: ['😀','😃','😄','😁','😆','😅','🤣','😂','🙂','🙃','😉','😊','😇','🥰','😍','🤩','😘','😗','😚','😙','🥲','😋','😛','😜','🤪','😝','🤑','🤗','🤭','🤫','🤔','🤐','🤨','😐','😑','😶','😏','😒','🙄','😬','🤥','😌','😔','😪','🤤','😴','😷','🤒','🤕','🤢','🤮','🤧','🥵','🥶','🥴','😵','🤯','🤠','🥳','🥸','😎','🤓','🧐','😕','😟','🙁','😮','😯','😲','😳','🥺','😦','😧','😨','😰','😥','😢','😭','😱','😖','😣','😞','😓','😩','😫','🥱','😤','😡','😠','🤬','😈','👿','💀','💩','🤡','👻','👽','🤖'] },
+  { label: 'Жесты', items: ['👍','👎','👌','✌️','🤞','🤟','🤘','🤙','👈','👉','👆','👇','☝️','👋','🤚','🖐️','✋','🖖','👏','🙌','🤲','🙏','✍️','💅','🤳','💪','🦾','🫶','🤝','🫡'] },
+  { label: 'Сердца', items: ['❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔','❣️','💕','💞','💓','💗','💖','💘','💝','💟','♥️','💋','💌','🔥','✨','💥','💫','💦','💤'] },
+  { label: 'Животные', items: ['🐶','🐱','🐭','🐹','🐰','🦊','🐻','🐼','🐨','🐯','🦁','🐮','🐷','🐸','🐵','🙈','🙉','🙊','🐔','🐧','🐦','🐤','🦆','🦅','🦉','🦄','🐝','🦋','🐌','🐞','🐢','🐍','🐙','🦑','🦀','🐬','🐳','🐋','🐟','🐠','🐡','🦈','🐊','🐘','🦒','🐕','🐈','🐓','🦃'] },
+  { label: 'Еда', items: ['🍏','🍎','🍐','🍊','🍋','🍌','🍉','🍇','🍓','🫐','🍈','🍒','🍑','🥭','🍍','🥥','🥝','🍅','🥑','🍆','🥔','🥕','🌽','🌶️','🥒','🥬','🥦','🧄','🧅','🍄','🥜','🌰','🍞','🥐','🥖','🫓','🥨','🧀','🥚','🍳','🧈','🥞','🧇','🥓','🍔','🍟','🍕','🌭','🥪','🌮','🌯','🥙','🍗','🍖','🍝','🍜','🍲','🍛','🍣','🍱','🍤','🍙','🍚','🍘','🍥','🥟','🍦','🍰','🎂','🧁','🍫','🍬','🍭','🍮','🍯','☕','🍵','🧋','🥤','🍺','🍻'] },
+  { label: 'Разное', items: ['⚽','🏀','🏈','⚾','🎾','🏐','🏉','🎱','🏓','🏸','🥊','🎯','🎮','🕹️','🎲','🎰','🧩','🎨','🎭','🎬','🎤','🎧','🎼','🎹','🥁','🎷','🎺','🎸','🪕','🚗','🚕','🚙','🚌','🏎️','🚓','🚑','🚒','🚚','🚀','✈️','🚁','🚲','🛵','🏍️','⛵','🚢','⌚','📱','💻','⌨️','🖥️','🖨️','📷','📹','🎥','📺','📻','🎙️','⏰','⌛','💡','🔦','🔌','🔋','💎','🔒','🔑','🗝️','🔨','🛠️','⚙️','🧲','🧪','🔬','🔭','📡','💉','💊','🩹','🩺','🌍','🌎','🌏','🗺️','🧭','⛰️','🌋','🏕️','🏖️','🏠','🏢','🏰','⛪','🕌','🗼','🌉','🎡','🎢','🎪','🎁','🎈','🎉','🎊','🎃','🎄','🎆','🎇','🧨','✨','🎓','📚','📖','📝','✏️','🖊️','🖋️','📌','📎','📁','📂','📅','📆','📊','📈','📉','🧾','💰','💳','✉️','📦','📮','🏷️','🚩','🏁','🏆','🥇','🥈','🥉','⚡','❄️','💧','🌊','🌈','☀️','🌙','⭐','🌟','💫','☄️','🌑','🌕','🔴','🟠','🟡','🟢','🔵','🟣','⚫','⚪'] },
+];
+
+const STICKER_CATEGORIES = [
+  { label: 'Лица', items: ['😂','😍','🥳','😎','🤯','😱','🤔','😅','🥹','😭','😡','🤗','😴','🤡','🫠','🙃','😏','🥺'] },
+  { label: 'Жесты', items: ['👍','👎','🙏','👏','💪','🤝','🖖','✌️','🤞','🫶','👌','🤌','☝️','🫡'] },
+  { label: 'Праздник и дела', items: ['🔥','💥','✨','🎉','🎁','🏆','🚀','💎','🍕','🍺','☕','⚽','🎮','🎧','🍀','🌸'] },
+  { label: 'Животные', items: ['🐶','🐱','🦊','🐻','🐼','🐸','🐵','🦄','🐙','🦋','🐢','🐝','🐷','🐮','🐹','🦉'] },
+  { label: 'Знаки', items: ['❤️','💚','💜','💯','⭐','⚡','❓','❗','✅','❌','🚩','🎯','🔒','🔑','💀','👻'] },
+];
+
+function renderEmojiPanel() {
+  const panel = $('emojiPanel');
+  if (!panel) return;
+  if (!state.emojiPanelOpen) {
+    panel.hidden = true;
+    panel.textContent = '';
+    return;
+  }
+  panel.hidden = false;
+  panel.textContent = '';
+  const tabs = makeElement('div', 'emoji-tabs');
+  for (const mode of [{ id: 'emoji', label: '😀 Эмодзи' }, { id: 'stickers', label: '✨ Стикеры' }]) {
+    const button = makeElement('button', 'emoji-tab' + (state.emojiTab === mode.id ? ' active' : ''), mode.label);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      state.emojiTab = mode.id;
+      state.emojiCategory = 0;
+      renderEmojiPanel();
+    });
+    tabs.appendChild(button);
+  }
+  panel.appendChild(tabs);
+  const categories = state.emojiTab === 'stickers' ? STICKER_CATEGORIES : EMOJI_CATEGORIES;
+  if (state.emojiCategory >= categories.length) state.emojiCategory = 0;
+  const catRow = makeElement('div', 'emoji-cats');
+  categories.forEach((category, index) => {
+    const button = makeElement('button', 'emoji-cat' + (state.emojiCategory === index ? ' active' : ''), category.label);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      state.emojiCategory = index;
+      renderEmojiPanel();
+    });
+    catRow.appendChild(button);
+  });
+  panel.appendChild(catRow);
+  const grid = makeElement('div', 'emoji-grid' + (state.emojiTab === 'stickers' ? ' emoji-sticker-grid' : ''));
+  const items = (categories[state.emojiCategory] && categories[state.emojiCategory].items) || [];
+  for (const glyph of items) {
+    const cell = makeElement('button', 'emoji-cell', glyph);
+    cell.type = 'button';
+    cell.title = state.emojiTab === 'stickers' ? 'Отправить стикер' : 'Вставить эмодзи';
+    cell.addEventListener('click', () => {
+      if (state.emojiTab === 'stickers') sendStickerMessage(glyph);
+      else insertEmoji(glyph);
+    });
+    grid.appendChild(cell);
+  }
+  panel.appendChild(grid);
+}
+
+function toggleEmojiPanel(force) {
+  state.emojiPanelOpen = typeof force === 'boolean' ? force : !state.emojiPanelOpen;
+  renderEmojiPanel();
+}
+
+function closeEmojiPanel() {
+  if (!state.emojiPanelOpen) return;
+  state.emojiPanelOpen = false;
+  renderEmojiPanel();
+}
+
+function insertEmoji(glyph) {
+  const input = $('messageInput');
+  if (!input || input.disabled) return;
+  const start = Number.isInteger(input.selectionStart) ? input.selectionStart : input.value.length;
+  const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd : input.value.length;
+  input.value = input.value.slice(0, start) + glyph + input.value.slice(end);
+  const position = start + glyph.length;
+  try { input.setSelectionRange(position, position); } catch { /* ignore */ }
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  try { input.focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+function refreshPollOptionUi() {
+  const quiz = !!$('pollQuizInput').checked;
+  const multiple = !!$('pollMultipleInput').checked;
+  if (quiz && !multiple) {
+    let found = false;
+    for (const entry of state.pollOptionRows) {
+      if (entry.check.checked) {
+        if (found) entry.check.checked = false;
+        else found = true;
+      }
+    }
+  }
+  for (const entry of state.pollOptionRows) entry.label.hidden = !quiz;
+  $('pollAddOptionBtn').disabled = state.pollOptionRows.length >= 10;
+}
+
+function addPollOptionRow(value = '') {
+  if (state.pollOptionRows.length >= 10) return;
+  const list = $('pollOptionList');
+  const row = makeElement('div', 'poll-option-row');
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.maxLength = 120;
+  input.placeholder = 'Вариант ' + (state.pollOptionRows.length + 1);
+  input.value = value;
+  const label = makeElement('label', 'poll-correct-label');
+  const check = document.createElement('input');
+  check.type = 'checkbox';
+  label.appendChild(check);
+  label.appendChild(document.createTextNode(' верный'));
+  const remove = makeElement('button', 'icon-btn', '✕');
+  remove.type = 'button';
+  remove.title = 'Удалить вариант';
+  const entry = { row, input, label, check };
+  remove.addEventListener('click', () => {
+    if (state.pollOptionRows.length <= 2) {
+      input.value = '';
+      showToast('Нужно минимум два варианта.', 'error', 1600);
+      return;
+    }
+    const index = state.pollOptionRows.indexOf(entry);
+    if (index >= 0) state.pollOptionRows.splice(index, 1);
+    row.remove();
+    refreshPollOptionUi();
+  });
+  check.addEventListener('change', () => {
+    if (check.checked && !$('pollMultipleInput').checked) {
+      for (const other of state.pollOptionRows) {
+        if (other !== entry) other.check.checked = false;
+      }
+    }
+    refreshPollOptionUi();
+  });
+  row.appendChild(input);
+  row.appendChild(label);
+  row.appendChild(remove);
+  list.appendChild(row);
+  state.pollOptionRows.push(entry);
+  refreshPollOptionUi();
+}
+
+function openPollCreate() {
+  if (state.activeSpaceId || !state.activeKey) {
+    showToast('Опросы доступны в личных чатах и «Избранном».', 'error', 2500);
+    return;
+  }
+  $('pollQuestionInput').value = '';
+  $('pollQuizInput').checked = false;
+  $('pollMultipleInput').checked = false;
+  $('pollRevealInput').checked = true;
+  $('pollCreateStatus').textContent = '';
+  $('pollCreateStatus').className = 'settings-status';
+  $('pollOptionList').textContent = '';
+  state.pollOptionRows = [];
+  addPollOptionRow();
+  addPollOptionRow();
+  $('pollOverlay').hidden = false;
+  refreshPollOptionUi();
+  setTimeout(() => { try { $('pollQuestionInput').focus(); } catch { /* ignore */ } }, 30);
+}
+
+function closePollCreate() {
+  $('pollOverlay').hidden = true;
+  state.pollOptionRows = [];
+  $('pollOptionList').textContent = '';
+}
+
+async function submitPollCreate() {
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || state.busy) return;
+  const question = $('pollQuestionInput').value.trim();
+  const options = state.pollOptionRows.map((entry) => entry.input.value.trim());
+  const quiz = !!$('pollQuizInput').checked;
+  const multiple = !!$('pollMultipleInput').checked;
+  const reveal = !!$('pollRevealInput').checked;
+  const correct = quiz
+    ? state.pollOptionRows.map((entry, index) => entry.check.checked ? index : -1).filter((index) => index >= 0)
+    : [];
+  const status = $('pollCreateStatus');
+  const fail = (message) => {
+    status.className = 'settings-status error';
+    status.textContent = message;
+  };
+  if (!question) return fail('Введите вопрос.');
+  if (question.length > 300) return fail('Вопрос не длиннее 300 символов.');
+  if (options.length < 2 || options.length > 10) return fail('Нужно от 2 до 10 вариантов.');
+  if (options.some((option) => !option)) return fail('Заполните все варианты.');
+  if (options.some((option) => option.length > 120)) return fail('Вариант не длиннее 120 символов.');
+  if (quiz && correct.length === 0) return fail('Отметьте хотя бы один правильный ответ.');
+  if (quiz && !multiple && correct.length !== 1) return fail('В одиночной викторине должен быть один правильный ответ.');
+  const poll = {
+    Id: SC.newGuid(),
+    Question: question,
+    Options: options,
+    IsQuiz: quiz,
+    AllowMultiple: multiple,
+    CorrectOptionIndexes: correct,
+    RevealAfterVote: reveal,
+  };
+  const button = $('pollCreateBtn');
+  button.disabled = true;
+  status.className = 'settings-status';
+  status.textContent = 'Публикация опроса…';
+  try {
+    await sendPollMessage(conv, poll);
+    closePollCreate();
+    showToast('Опрос опубликован', 'ok', 1700);
+  } catch (err) {
+    fail(err && err.message ? err.message : 'Не удалось создать опрос.');
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function bindUi() {
   $('tabLogin').addEventListener('click', () => {
     $('tabLogin').classList.add('active');
@@ -6135,6 +6966,16 @@ function bindUi() {
     }
   });
   $('storyPublishBtn').addEventListener('click', () => { publishStory().catch(() => {}); });
+  $('pollBtn').addEventListener('click', openPollCreate);
+  $('pollClose').addEventListener('click', closePollCreate);
+  $('pollOverlay').addEventListener('click', (event) => {
+    if (event.target === $('pollOverlay')) closePollCreate();
+  });
+  $('pollAddOptionBtn').addEventListener('click', () => addPollOptionRow());
+  $('pollQuizInput').addEventListener('change', refreshPollOptionUi);
+  $('pollMultipleInput').addEventListener('change', refreshPollOptionUi);
+  $('pollCreateBtn').addEventListener('click', () => { submitPollCreate().catch(() => {}); });
+  $('emojiBtn').addEventListener('click', () => toggleEmojiPanel());
   $('chatSearchBtn').addEventListener('click', () => {
     if ($('chatSearchBar').hidden) openChatSearch();
     else closeChatSearch();
@@ -6159,6 +7000,8 @@ function bindUi() {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if (document.querySelector('.conv-menu')) { closeConversationMenu(); return; }
+      if (!$('pollOverlay').hidden) { closePollCreate(); return; }
+      if (state.emojiPanelOpen) { closeEmojiPanel(); return; }
       if (!$('storyViewer').hidden) { closeStoryViewer(); return; }
       if (!$('storyCompose').hidden) { closeStoryCompose(); return; }
       if (!$('folderOverlay').hidden) { closeFolderManager(); return; }
@@ -6194,9 +7037,34 @@ function bindUi() {
   $('editCancel').addEventListener('click', () => cancelEdit(true));
   $('fileInput').addEventListener('change', async (event) => {
     const input = event.target;
-    const file = input.files && input.files[0];
+    const files = input.files ? Array.from(input.files) : [];
     input.value = '';
-    if (file) await sendFile(file);
+    if (files.length === 1) await sendFile(files[0]);
+    else if (files.length > 1) await sendFiles(files);
+  });
+  const chatViewEl = $('chatView');
+  chatViewEl.addEventListener('dragover', (event) => {
+    if (event.dataTransfer && Array.from(event.dataTransfer.types || []).includes('Files')) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+      chatViewEl.classList.add('drag-over');
+    }
+  });
+  chatViewEl.addEventListener('dragleave', (event) => {
+    if (event.target === chatViewEl) chatViewEl.classList.remove('drag-over');
+  });
+  chatViewEl.addEventListener('drop', (event) => {
+    event.preventDefault();
+    chatViewEl.classList.remove('drag-over');
+    const files = event.dataTransfer && event.dataTransfer.files;
+    if (files && files.length) sendFiles(files).catch(() => {});
+  });
+  $('messageInput').addEventListener('paste', (event) => {
+    const files = event.clipboardData && event.clipboardData.files;
+    if (files && files.length) {
+      event.preventDefault();
+      sendFiles(files).catch(() => {});
+    }
   });
   $('messageInput').addEventListener('input', () => {
     autoResizeInput();
@@ -6213,7 +7081,10 @@ function bindUi() {
             item.textContent = 'Черновик: ' + value.replace(/\s+/g, ' ');
             item.classList.add('draft-preview');
           } else {
-            const last = conv.messages.length ? conv.messages[conv.messages.length - 1] : null;
+            let last = null;
+            for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+              if (conv.messages[i].kind !== 'pollvote') { last = conv.messages[i]; break; }
+            }
             item.textContent = last ? (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ') : 'Нет сообщений';
             item.classList.remove('draft-preview');
           }

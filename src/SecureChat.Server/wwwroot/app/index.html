@@ -158,10 +158,13 @@
             </div>
             <div class="upload-track"><div id="uploadBar" class="upload-bar"></div></div>
           </div>
+          <div id="emojiPanel" class="emoji-panel" hidden></div>
           <form id="composer" class="composer">
-            <button id="attachBtn" class="attach-btn" type="button" aria-label="Прикрепить файл" title="Прикрепить файл">📎</button>
+            <button id="attachBtn" class="attach-btn" type="button" aria-label="Прикрепить файлы" title="Прикрепить файлы">📎</button>
+            <button id="pollBtn" class="attach-btn" type="button" aria-label="Создать опрос" title="Создать опрос">📊</button>
+            <button id="emojiBtn" class="attach-btn" type="button" aria-label="Эмодзи и стикеры" title="Эмодзи и стикеры">😊</button>
             <button id="voiceBtn" class="attach-btn" type="button" aria-label="Голосовое сообщение" title="Голосовое сообщение">🎤</button>
-            <input id="fileInput" type="file" hidden>
+            <input id="fileInput" type="file" multiple hidden>
             <textarea id="messageInput" rows="1" maxlength="4096"
                       placeholder="Сообщение…" autocomplete="off"></textarea>
             <button id="sendBtn" class="send-btn" type="submit" aria-label="Отправить">➤</button>
@@ -345,6 +348,26 @@
         <div class="settings-actions">
           <button id="storyPublishBtn" class="primary-btn" type="button">Опубликовать</button>
           <span id="storyPublishStatus" class="settings-status" role="status"></span>
+        </div>
+      </div>
+    </div>
+    <div id="pollOverlay" class="picker-overlay" hidden>
+      <div class="picker-card poll-card" role="dialog" aria-modal="true" aria-labelledby="pollCreateTitle">
+        <div class="picker-head">
+          <h2 id="pollCreateTitle">Новый опрос</h2>
+          <button id="pollClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <input id="pollQuestionInput" type="text" maxlength="300" placeholder="Вопрос" autocomplete="off">
+        <div class="poll-modes">
+          <label class="switch"><input id="pollQuizInput" type="checkbox"> Викторина</label>
+          <label class="switch"><input id="pollMultipleInput" type="checkbox"> Несколько ответов</label>
+          <label class="switch"><input id="pollRevealInput" type="checkbox" checked> Результаты после голосования</label>
+        </div>
+        <div id="pollOptionList" class="poll-option-list"></div>
+        <button id="pollAddOptionBtn" class="ghost-btn" type="button">＋ Добавить вариант</button>
+        <div class="settings-actions">
+          <button id="pollCreateBtn" class="primary-btn" type="button">Создать опрос</button>
+          <span id="pollCreateStatus" class="settings-status" role="status"></span>
         </div>
       </div>
     </div>
