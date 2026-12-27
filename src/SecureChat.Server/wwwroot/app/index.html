@@ -278,6 +278,9 @@
             <button id="spaceScheduledBtn" class="ghost-btn space-tool-btn" type="button">⏰ Отложенные</button>
           </div>
           <div id="spaceTopicsPanel" class="space-topics-panel" hidden></div>
+          <div id="scheduledPrivateBar" class="scheduled-private-bar" hidden>
+            <button id="scheduledPrivateOpen" class="ghost-btn scheduled-private-btn" type="button">⏰ Отложенные сообщения: <span id="scheduledPrivateCount">0</span></button>
+          </div>
           <div id="messages" class="messages"></div>
           <div id="typingIndicator" class="typing" hidden></div>
           <div id="recordBar" class="record-bar" hidden>
@@ -320,8 +323,11 @@
           <form id="composer" class="composer">
             <button id="attachBtn" class="attach-btn" type="button" aria-label="Прикрепить файлы" title="Прикрепить файлы">📎</button>
             <button id="pollBtn" class="attach-btn" type="button" aria-label="Создать опрос" title="Создать опрос">📊</button>
+            <button id="videoCircleBtn" class="attach-btn" type="button" aria-label="Записать видеокружок" title="Видеокружок">🎥</button>
+            <button id="viewOnceBtn" class="attach-btn toggle-attach-btn" type="button" aria-label="Отправить один раз" title="Одноразовое сообщение" aria-pressed="false">1×</button>
+            <button id="scheduleMsgBtn" class="attach-btn" type="button" aria-label="Отложенное сообщение" title="Отложенное сообщение">⏰</button>
             <button id="spaceScheduleBtn" class="attach-btn" type="button" aria-label="Отложенный пост" title="Отложенный пост" hidden>🕒</button>
-            <button id="emojiBtn" class="attach-btn" type="button" aria-label="Эмодзи и стикеры" title="Эмодзи и стикеры">😊</button>
+            <button id="emojiBtn" class="attach-btn" type="button" aria-label="Эмодзи, стикеры и GIF" title="Эмодзи, стикеры и GIF">😊</button>
             <button id="voiceBtn" class="attach-btn" type="button" aria-label="Голосовое сообщение" title="Голосовое сообщение">🎤</button>
             <input id="fileInput" type="file" multiple hidden>
             <textarea id="messageInput" rows="1" maxlength="4096"
@@ -617,6 +623,40 @@
           <span id="spaceScheduleStatus" class="settings-status" role="status"></span>
         </div>
         <div id="spaceScheduledList" class="scheduled-list"></div>
+      </div>
+    </div>
+
+    <div id="scheduleMessageOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="scheduleMessageTitle">
+        <div class="picker-head">
+          <h2 id="scheduleMessageTitle">Отложенное сообщение</h2>
+          <button id="scheduleMessageClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="settings-hint">Сообщение хранится в зашифрованном локальном кэше и будет отправлено в выбранное время, пока открыт Web-клиент (или при следующем открытии).</p>
+        <div id="scheduleMessagePreview" class="forward-preview"></div>
+        <label class="settings-field">Время отправки
+          <input id="scheduleMessageAt" type="datetime-local">
+        </label>
+        <div class="settings-actions">
+          <button id="scheduleMessageSubmit" class="primary-btn" type="button">Отложить</button>
+          <span id="scheduleMessageStatus" class="settings-status" role="status"></span>
+        </div>
+        <div id="scheduledPrivateList" class="scheduled-list"></div>
+      </div>
+    </div>
+
+    <div id="circleRecorderOverlay" class="video-overlay circle-recorder-overlay" hidden>
+      <div class="circle-recorder-card" role="dialog" aria-modal="true" aria-label="Запись видеокружка">
+        <div class="circle-preview-wrap">
+          <video id="circlePreview" autoplay muted playsinline></video>
+          <span class="circle-rec-dot" aria-hidden="true"></span>
+        </div>
+        <div id="circleRecorderTimer" class="circle-recorder-timer">0:00</div>
+        <div class="circle-recorder-hint">Видеокружок · до 60 секунд</div>
+        <div class="circle-recorder-actions">
+          <button id="circleCancelBtn" class="ghost-btn" type="button">Отмена</button>
+          <button id="circleSendBtn" class="primary-btn" type="button">Отправить</button>
+        </div>
       </div>
     </div>
 

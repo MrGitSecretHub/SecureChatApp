@@ -3,7 +3,7 @@ import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.89';
+const APP_VERSION = 'web-3.20.91';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -97,6 +97,23 @@ const state = {
   settings: loadSettings(),
   settingsTab: 'profile',
   settingsAvatarDraft: undefined,
+  settingsCoverDraft: undefined,
+  viewOnceNext: false,
+  viewOnceOpening: null,
+  circleStream: null,
+  circleRecorder: null,
+  circleChunks: [],
+  circleStartedAt: 0,
+  circleTimer: null,
+  circleMime: '',
+  circleSendAfterStop: false,
+  circleDurationMs: 0,
+  circleBusy: false,
+  scheduledPrivateMessages: [],
+  scheduleMessageDraft: '',
+  flushingScheduledPrivate: false,
+  customPacks: [],
+  packUrls: new Map(),
   drafts: {},
   searchQuery: '',
   searchMatches: [],
@@ -268,6 +285,806 @@ function displayName(profile) {
   return (profile.nickname || '').trim() || profile.username || '';
 }
 
+function canEditDirectMessage(msg) {
+  if (!msg || !msg.outgoing || msg.isOnce) return false;
+  if (msg.kind === 'text' && !msg.media) return true;
+  if (msg.media && msg.media.id && !msg.albumId) {
+    const kind = String(msg.kind || '');
+    return kind === 'image' || kind === 'video' || kind === 'file' || kind === 'videocircle';
+  }
+  return false;
+}
+
+function canEditSpaceMessage(msg) {
+  if (!msg || !msg.isMine || msg.decryptError) return false;
+  if (msg.commentToMessageId) return false;
+  const kind = String(msg.kind || 'text');
+  if (kind === 'poll' || kind === 'pollvote') return false;
+  if (msg.media && msg.media.id) return kind !== 'voice';
+  return kind === 'text';
+}
+
+function viewOncePayloadFields() {
+  return state.viewOnceNext ? { isOnce: true } : {};
+}
+
+function syncViewOnceButton() {
+  const button = $('viewOnceBtn');
+  if (!button) return;
+  button.classList.toggle('active', !!state.viewOnceNext);
+  button.setAttribute('aria-pressed', state.viewOnceNext ? 'true' : 'false');
+  button.title = state.viewOnceNext
+    ? 'Одноразовое сообщение включено — нажмите, чтобы отключить'
+    : 'Одноразовое сообщение';
+  button.setAttribute('aria-label', button.title);
+}
+
+function resetViewOnce() {
+  state.viewOnceNext = false;
+  syncViewOnceButton();
+}
+
+function toggleViewOnce() {
+  if (state.activeSpaceId) return;
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || isSelfConversation(conv) || state.blocked.has(conv.key)) {
+    showToast('Одноразовые сообщения доступны в личном чате.', 'error', 2200);
+    return;
+  }
+  state.viewOnceNext = !state.viewOnceNext;
+  syncViewOnceButton();
+  try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+async function openViewOnceMessage(conv, msg) {
+  if (!conv || !msg || !msg.isOnce || msg.outgoing) return;
+  if (state.viewOnceOpening === msg.id) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  state.viewOnceOpening = msg.id;
+  let finish = null;
+  try {
+    let url = null;
+    if (msg.media && msg.media.id) {
+      url = state.mediaUrls.get(msg.media.id) || await ensureMediaLoaded(msg);
+      if (!url) throw new Error('Не удалось загрузить вложение.');
+    }
+    document.querySelectorAll('.view-once-overlay').forEach((node) => node.remove());
+    const overlay = makeElement('div', 'view-once-overlay');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'Одноразовое сообщение');
+    const dialog = makeElement('div', 'view-once-dialog');
+    const head = makeElement('div', 'view-once-dialog-head');
+    head.appendChild(makeElement('div', 'view-once-dialog-title', '🔥 Одноразовое сообщение'));
+    const closeButton = makeElement('button', 'icon-btn', '✕');
+    closeButton.type = 'button';
+    closeButton.title = 'Закрыть и удалить';
+    closeButton.setAttribute('aria-label', 'Закрыть и удалить');
+    head.appendChild(closeButton);
+    dialog.appendChild(head);
+    const body = makeElement('div', 'view-once-dialog-body');
+    if (msg.media && msg.media.id) {
+      const contentType = String(msg.media.contentType || '').toLowerCase();
+      const kind = String(msg.kind || '');
+      if (contentType.startsWith('image/') || kind === 'image') {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = msg.media.fileName || 'Фото';
+        body.appendChild(img);
+      } else if (contentType.startsWith('video/') || kind === 'video' || kind === 'videocircle') {
+        const video = document.createElement('video');
+        video.src = url;
+        video.controls = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.preload = 'auto';
+        body.appendChild(video);
+      } else if (contentType.startsWith('audio/') || kind === 'voice') {
+        const audio = document.createElement('audio');
+        audio.src = url;
+        audio.controls = true;
+        audio.autoplay = true;
+        body.appendChild(audio);
+        body.appendChild(makeElement('div', 'view-once-dialog-file', msg.media.fileName || 'Голосовое сообщение'));
+      } else {
+        body.appendChild(makeElement('div', 'view-once-dialog-file',
+          (msg.media.fileName || 'Файл') + (msg.media.size ? ' · ' + formatBytes(msg.media.size) : '')));
+        const download = document.createElement('a');
+        download.href = url;
+        download.download = msg.media.fileName || 'file';
+        download.className = 'ghost-btn';
+        download.textContent = 'Скачать один раз';
+        body.appendChild(download);
+      }
+    } else {
+      const text = makeElement('div', 'view-once-dialog-text', msg.rawText || msg.text || '');
+      body.appendChild(text);
+    }
+    dialog.appendChild(body);
+    const foot = makeElement('div', 'view-once-dialog-foot');
+    foot.appendChild(makeElement('span', 'settings-hint', 'После закрытия сообщение будет удалено у обоих участников.'));
+    const doneButton = makeElement('button', 'primary-btn', 'Закрыть');
+    doneButton.type = 'button';
+    foot.appendChild(doneButton);
+    dialog.appendChild(foot);
+    overlay.appendChild(dialog);
+    document.body.appendChild(overlay);
+
+    let closing = false;
+    finish = async () => {
+      if (closing) return;
+      closing = true;
+      try {
+        dialog.querySelectorAll('video, audio').forEach((mediaEl) => { try { mediaEl.pause(); } catch { /* ignore */ } });
+        overlay.remove();
+        const mediaId = msg.media && msg.media.id ? msg.media.id : null;
+        const ok = await state.hub.invoke('ConsumeViewOnceWithMedia', msg.id, mediaId);
+        if (!ok) throw new Error('Сервер не подтвердил удаление одноразового сообщения.');
+        handleMessageDeleted(msg.id);
+        if (mediaId && state.mediaUrls.has(mediaId)) {
+          const storedUrl = state.mediaUrls.get(mediaId);
+          state.mediaUrls.delete(mediaId);
+          try { URL.revokeObjectURL(storedUrl); } catch { /* ignore */ }
+        }
+        showToast('Одноразовое сообщение удалено', 'ok', 1600);
+      } catch (err) {
+        showToast(err && err.message ? err.message : 'Не удалось удалить одноразовое сообщение.', 'error');
+      } finally {
+        if (state.viewOnceOpening === msg.id) state.viewOnceOpening = null;
+      }
+    };
+    closeButton.addEventListener('click', () => { finish().catch(() => {}); });
+    doneButton.addEventListener('click', () => { finish().catch(() => {}); });
+    setTimeout(() => { try { doneButton.focus({ preventScroll: true }); } catch { /* ignore */ } }, 30);
+  } catch (err) {
+    if (state.viewOnceOpening === msg.id) state.viewOnceOpening = null;
+    showToast(err && err.message ? err.message : 'Не удалось открыть одноразовое сообщение.', 'error');
+  }
+}
+
+function stopCircleTracks() {
+  if (state.circleStream) {
+    try { state.circleStream.getTracks().forEach((track) => track.stop()); } catch { /* ignore */ }
+    state.circleStream = null;
+  }
+}
+
+function resetCircleRecorderUi() {
+  clearInterval(state.circleTimer);
+  state.circleTimer = null;
+  state.circleRecorder = null;
+  state.circleChunks = [];
+  state.circleMime = '';
+  stopCircleTracks();
+  const overlay = $('circleRecorderOverlay');
+  if (overlay) overlay.hidden = true;
+  const preview = $('circlePreview');
+  if (preview) {
+    try { preview.pause(); } catch { /* ignore */ }
+    preview.srcObject = null;
+  }
+}
+
+function formatCircleTimer(ms) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+async function openCircleRecorder() {
+  if (state.circleBusy || state.circleRecorder) return;
+  if (state.activeSpaceId) {
+    const space = state.spaces.get(state.activeSpaceId);
+    if (!space || !space.canPost || isActiveSpaceTopicClosed()) {
+      showToast('Запись видеокружка здесь недоступна.', 'error', 2400);
+      return;
+    }
+  } else {
+    const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+    if (!conv) return;
+    if (isSelfConversation(conv) || state.blocked.has(conv.key)) {
+      showToast('Видеокружок можно отправить только в активный личный чат.', 'error', 2400);
+      return;
+    }
+    if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+      showToast('Нет подключения к серверу сообщений.', 'error');
+      return;
+    }
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    showToast('Запись видео не поддерживается этим браузером.', 'error', 2800);
+    return;
+  }
+  state.circleBusy = true;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 } },
+      audio: true,
+    });
+    const candidates = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    const mime = candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+    const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    state.circleStream = stream;
+    state.circleRecorder = recorder;
+    state.circleChunks = [];
+    state.circleMime = recorder.mimeType || mime || 'video/webm';
+    state.circleStartedAt = Date.now();
+    state.circleSendAfterStop = false;
+    const preview = $('circlePreview');
+    preview.srcObject = stream;
+    try { await preview.play(); } catch { /* ignore */ }
+    recorder.addEventListener('dataavailable', (event) => {
+      if (event.data && event.data.size > 0) state.circleChunks.push(event.data);
+    });
+    recorder.addEventListener('stop', () => { handleCircleRecorderStopped().catch(() => {}); });
+    recorder.start(250);
+    $('circleRecorderTimer').textContent = '0:00';
+    $('circleRecorderOverlay').hidden = false;
+    clearInterval(state.circleTimer);
+    state.circleTimer = setInterval(() => {
+      if (!state.circleRecorder) return;
+      const elapsed = Date.now() - state.circleStartedAt;
+      $('circleRecorderTimer').textContent = formatCircleTimer(elapsed);
+      if (elapsed >= 60000) finishCircleRecording(true);
+    }, 250);
+  } catch (err) {
+    stopCircleTracks();
+    state.circleRecorder = null;
+    showToast('Нет доступа к камере и микрофону.', 'error');
+  } finally {
+    state.circleBusy = false;
+  }
+}
+
+function finishCircleRecording(send) {
+  const recorder = state.circleRecorder;
+  if (!recorder) {
+    resetCircleRecorderUi();
+    return;
+  }
+  state.circleSendAfterStop = !!send;
+  if (recorder.state !== 'inactive') {
+    try { recorder.stop(); return; } catch { /* fallthrough */ }
+  }
+  handleCircleRecorderStopped().catch(() => {});
+}
+
+function cancelCircleRecording(silent = false) {
+  const recorder = state.circleRecorder;
+  state.circleSendAfterStop = false;
+  if (recorder && recorder.state !== 'inactive') {
+    try { recorder.stop(); } catch { /* fallthrough */ }
+  } else {
+    resetCircleRecorderUi();
+  }
+  if (!silent) showToast('Запись отменена', '', 1400);
+}
+
+async function handleCircleRecorderStopped() {
+  const sendAfterStop = state.circleSendAfterStop;
+  const durationMs = Math.max(1, Date.now() - state.circleStartedAt);
+  const mime = state.circleMime || 'video/webm';
+  const chunks = state.circleChunks.slice();
+  resetCircleRecorderUi();
+  state.circleSendAfterStop = false;
+  if (!sendAfterStop || chunks.length === 0) return;
+  const blob = new Blob(chunks, { type: mime.split(';')[0] || 'video/webm' });
+  if (blob.size === 0) {
+    showToast('Не удалось записать видеокружок.', 'error');
+    return;
+  }
+  if (durationMs < 700) {
+    showToast('Слишком короткий видеокружок.', 'error', 2200);
+    return;
+  }
+  const ext = mime.includes('mp4') ? 'mp4' : 'webm';
+  const file = new File([blob], `circle-${Date.now()}.${ext}`, { type: blob.type || 'video/webm' });
+  await sendFile(file, {
+    kind: 'videocircle',
+    durationMs,
+    captionOverride: '',
+    preserveInput: true,
+  });
+  resetViewOnce();
+}
+
+function getScheduledPrivateFor(conversationKey) {
+  return (state.scheduledPrivateMessages || [])
+    .filter((item) => item.conversationKey === conversationKey)
+    .slice()
+    .sort((a, b) => (a.sendAtUnixMs || 0) - (b.sendAtUnixMs || 0));
+}
+
+function removeScheduledPrivateMessage(id) {
+  state.scheduledPrivateMessages = (state.scheduledPrivateMessages || []).filter((item) => item.id !== id);
+}
+
+function renderScheduledPrivateBar() {
+  const bar = $('scheduledPrivateBar');
+  if (!bar) return;
+  const conv = !state.activeSpaceId && state.activeKey ? state.conversations.get(state.activeKey) : null;
+  const list = conv ? getScheduledPrivateFor(conv.key) : [];
+  bar.hidden = !conv || list.length === 0;
+  if ($('scheduledPrivateCount')) $('scheduledPrivateCount').textContent = String(list.length);
+}
+
+function renderScheduledPrivateList() {
+  const container = $('scheduledPrivateList');
+  if (!container) return;
+  const conv = !state.activeSpaceId && state.activeKey ? state.conversations.get(state.activeKey) : null;
+  const list = conv ? getScheduledPrivateFor(conv.key) : [];
+  container.textContent = '';
+  if (list.length === 0) {
+    container.appendChild(makeElement('p', 'settings-hint', 'В этом чате нет отложенных сообщений.'));
+    return;
+  }
+  for (const item of list) {
+    const row = makeElement('div', 'scheduled-item');
+    const main = makeElement('div', 'scheduled-main');
+    main.appendChild(makeElement('div', 'scheduled-time', formatDateTime(item.sendAtUnixMs) +
+      (item.isOnce ? ' · 🔥 один раз' : '')));
+    main.appendChild(makeElement('div', 'scheduled-preview', item.preview || item.text || 'Без текста'));
+    row.appendChild(main);
+    const cancel = makeElement('button', 'ghost-btn danger-btn', 'Отменить');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => {
+      removeScheduledPrivateMessage(item.id);
+      saveCacheSoon();
+      renderScheduledPrivateList();
+      renderScheduledPrivateBar();
+      showToast('Отложенное сообщение отменено', 'ok', 1600);
+    });
+    row.appendChild(cancel);
+    container.appendChild(row);
+  }
+}
+
+function openScheduleMessageOverlay() {
+  if (state.activeSpaceId || !state.activeKey) return;
+  const conv = state.conversations.get(state.activeKey);
+  if (!conv) return;
+  if (!isSelfConversation(conv) && state.blocked.has(conv.key)) {
+    showToast('Пользователь заблокирован — отложенная отправка недоступна.', 'error', 2600);
+    return;
+  }
+  const text = $('messageInput').value.trim();
+  state.scheduleMessageDraft = text;
+  $('scheduleMessagePreview').textContent = text
+    ? 'К отправке: ' + text.slice(0, 200)
+    : (getScheduledPrivateFor(conv.key).length > 0
+      ? 'Напишите текст в поле сообщения, затем нажмите «Отложить».'
+      : 'Напишите текст в поле сообщения, затем нажмите «Отложить».');
+  const defaultAt = Date.now() + 10 * 60 * 1000;
+  $('scheduleMessageAt').value = formatDateTimeLocalInput(defaultAt);
+  $('scheduleMessageAt').min = formatDateTimeLocalInput(Date.now() + 60000);
+  $('scheduleMessageStatus').textContent = '';
+  $('scheduleMessageStatus').className = 'settings-status';
+  $('scheduleMessageSubmit').disabled = !text;
+  renderScheduledPrivateList();
+  $('scheduleMessageOverlay').hidden = false;
+}
+
+function closeScheduleMessageOverlay() {
+  $('scheduleMessageOverlay').hidden = true;
+  state.scheduleMessageDraft = '';
+}
+
+async function submitScheduledPrivateMessage() {
+  if (state.activeSpaceId || !state.activeKey) return;
+  const conv = state.conversations.get(state.activeKey);
+  const status = $('scheduleMessageStatus');
+  const button = $('scheduleMessageSubmit');
+  if (!conv || button.disabled) return;
+  if (!isSelfConversation(conv) && state.blocked.has(conv.key)) {
+    status.className = 'settings-status error';
+    status.textContent = 'Пользователь заблокирован.';
+    return;
+  }
+  const text = String(state.scheduleMessageDraft || '').trim();
+  if (!text) {
+    status.className = 'settings-status error';
+    status.textContent = 'Напишите текст сообщения в поле ввода.';
+    return;
+  }
+  const sendAtUnixMs = new Date($('scheduleMessageAt').value).getTime();
+  if (!Number.isFinite(sendAtUnixMs) || sendAtUnixMs <= Date.now() + 2000) {
+    status.className = 'settings-status error';
+    status.textContent = 'Укажите будущее время отправки.';
+    return;
+  }
+  button.disabled = true;
+  status.className = 'settings-status';
+  status.textContent = 'Сохранение…';
+  try {
+    const item = {
+      id: SC.newId(),
+      conversationKey: conv.key,
+      sendAtUnixMs,
+      preview: text.slice(0, 120),
+      text: text.slice(0, 4096),
+      isOnce: !!state.viewOnceNext && !isSelfConversation(conv),
+      replyToMessageId: state.replyTo ? state.replyTo.messageId : '',
+      replyToText: state.replyTo ? state.replyTo.text : '',
+      replyToSender: state.replyTo ? state.replyTo.sender : '',
+    };
+    state.scheduledPrivateMessages.push(item);
+    state.scheduledPrivateMessages.sort((a, b) => (a.sendAtUnixMs || 0) - (b.sendAtUnixMs || 0));
+    $('messageInput').value = '';
+    delete state.drafts[conv.key];
+    autoResizeInput();
+    cancelReply();
+    resetViewOnce();
+    saveCacheSoon();
+    status.textContent = '';
+    closeScheduleMessageOverlay();
+    renderScheduledPrivateBar();
+    renderConversations();
+    showToast('Сообщение отложено до ' + formatDateTime(sendAtUnixMs), 'ok', 2200);
+    flushScheduledPrivateMessages().catch(() => {});
+  } catch (err) {
+    status.className = 'settings-status error';
+    status.textContent = err && err.message ? err.message : 'Не удалось отложить сообщение.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function sendScheduledPrivateItem(item) {
+  const conv = state.conversations.get(item.conversationKey);
+  if (!conv) {
+    removeScheduledPrivateMessage(item.id);
+    return;
+  }
+  const sentAtUnixMs = Date.now();
+  const text = item.text;
+  const localMessage = {
+    id: item.id,
+    text,
+    rawText: text,
+    kind: 'text',
+    sentAt: sentAtUnixMs,
+    outgoing: true,
+    status: isSelfConversation(conv) ? 'сохранено' : 'доставлено',
+    reactions: [],
+    edited: false,
+  };
+  if (item.isOnce) localMessage.isOnce = true;
+  if (item.replyToText) {
+    localMessage.replyToText = item.replyToText;
+    localMessage.replyToSender = item.replyToSender || '';
+  }
+  if (isSelfConversation(conv)) {
+    conv.messages.push(localMessage);
+    conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+    removeScheduledPrivateMessage(item.id);
+    saveCacheSoon();
+    renderConversations();
+    if (state.activeKey === conv.key) {
+      renderMessages();
+      renderScheduledPrivateBar();
+    }
+    if (!$('scheduleMessageOverlay').hidden) renderScheduledPrivateList();
+    showToast('Отложенное сообщение сохранено', 'ok', 1800);
+    return;
+  }
+  if (state.blocked.has(conv.key)) {
+    removeScheduledPrivateMessage(item.id);
+    saveCacheSoon();
+    renderScheduledPrivateBar();
+    if (!$('scheduleMessageOverlay').hidden) renderScheduledPrivateList();
+    showToast('Отложенное сообщение отменено: пользователь заблокирован.', 'error', 3800);
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    throw new Error('Нет подключения к серверу сообщений.');
+  }
+  let profile = conv.profile;
+  if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
+    const fresh = await fetchProfile(profile.username);
+    conv.profile = mergeProfileFields(conv.profile, fresh);
+    state.profiles.set(conv.key, conv.profile);
+    profile = conv.profile;
+  }
+  const payload = { text, kind: 'text', sentAtUnixMs };
+  if (item.isOnce) payload.isOnce = true;
+  if (item.replyToText) {
+    payload.replyToMessageId = item.replyToMessageId || '';
+    payload.replyToText = item.replyToText;
+    payload.replyToSender = item.replyToSender || '';
+  }
+  const envelope = await SC.encryptMessage(
+    state.identity,
+    { id: state.user.id, username: state.user.username },
+    { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+    { id: item.id, sentAtUnixMs, text, payload });
+  const selfPayload = Object.assign({}, payload, {
+    syncPeerUsername: profile.username,
+    syncPeerUserId: profile.id,
+  });
+  const selfCopy = await SC.encryptMessage(
+    state.identity,
+    { id: state.user.id, username: state.user.username },
+    { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+    { id: item.id, sentAtUnixMs, text, payload: selfPayload });
+  const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+  if (!result || !result.accepted) {
+    const error = new Error((result && result.error) || 'Сервер отклонил отложенное сообщение.');
+    error.permanent = true;
+    throw error;
+  }
+  conv.messages.push(localMessage);
+  conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+  removeScheduledPrivateMessage(item.id);
+  saveCacheSoon();
+  renderConversations();
+  if (state.activeKey === conv.key) {
+    renderMessages();
+    renderScheduledPrivateBar();
+  }
+  if (!$('scheduleMessageOverlay').hidden) renderScheduledPrivateList();
+  showToast('Отложенное сообщение отправлено', 'ok', 1900);
+}
+
+async function flushScheduledPrivateMessages() {
+  if (state.flushingScheduledPrivate || !state.token || !state.user || !state.identity) return;
+  if (!Array.isArray(state.scheduledPrivateMessages) || state.scheduledPrivateMessages.length === 0) return;
+  const due = state.scheduledPrivateMessages
+    .filter((item) => item && Number(item.sendAtUnixMs) <= Date.now() &&
+      (isSelfConversation(state.conversations.get(item.conversationKey)) ||
+        (state.hub && state.hub.state === signalR.HubConnectionState.Connected)))
+    .sort((a, b) => (a.sendAtUnixMs || 0) - (b.sendAtUnixMs || 0));
+  if (due.length === 0) return;
+  state.flushingScheduledPrivate = true;
+  try {
+    for (const item of due) {
+      try {
+        await sendScheduledPrivateItem(item);
+      } catch (err) {
+        if (err && err.permanent) {
+          removeScheduledPrivateMessage(item.id);
+          saveCacheSoon();
+          renderScheduledPrivateBar();
+          if (!$('scheduleMessageOverlay').hidden) renderScheduledPrivateList();
+          showToast(err.message || 'Отложенное сообщение не отправлено.', 'error', 3600);
+          continue;
+        }
+        break;
+      }
+    }
+  } finally {
+    state.flushingScheduledPrivate = false;
+  }
+}
+
+async function savePackFileCiphertext(itemId, ciphertext) {
+  const db = await openSelfMediaDb();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction('packFiles', 'readwrite');
+    tx.objectStore('packFiles').put(ciphertext, itemId);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Не удалось сохранить файл пака.'));
+    tx.onabort = () => reject(tx.error || new Error('Не удалось сохранить файл пака.'));
+  });
+  db.close();
+}
+
+async function loadPackFileCiphertext(itemId) {
+  const db = await openSelfMediaDb();
+  const value = await new Promise((resolve, reject) => {
+    const tx = db.transaction('packFiles', 'readonly');
+    const request = tx.objectStore('packFiles').get(itemId);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('Не удалось прочитать файл пака.'));
+  });
+  db.close();
+  if (!value) throw new Error('Файл пака не найден.');
+  return value instanceof Uint8Array ? value : new Uint8Array(value);
+}
+
+async function deletePackFileCiphertext(itemId) {
+  try {
+    const db = await openSelfMediaDb();
+    await new Promise((resolve) => {
+      const tx = db.transaction('packFiles', 'readwrite');
+      tx.objectStore('packFiles').delete(itemId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+    db.close();
+  } catch { /* ignore */ }
+}
+
+function revokePackUrls() {
+  for (const value of state.packUrls.values()) {
+    if (value && typeof value.then === 'function') {
+      value.then((url) => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }).catch(() => {});
+    } else {
+      try { URL.revokeObjectURL(value); } catch { /* ignore */ }
+    }
+  }
+  state.packUrls.clear();
+}
+
+async function loadPackItemBytes(item) {
+  const encrypted = await loadPackFileCiphertext(item.id);
+  const plain = await SC.decryptMedia(encrypted, item.id, item.key, item.nonce, item.tag);
+  return plain instanceof Uint8Array ? plain : new Uint8Array(plain);
+}
+
+async function ensurePackItemUrl(item) {
+  const existing = state.packUrls.get(item.id);
+  if (existing) return await existing;
+  const task = (async () => {
+    const bytes = await loadPackItemBytes(item);
+    const blob = new Blob([bytes], { type: item.contentType || 'image/png' });
+    return URL.createObjectURL(blob);
+  })();
+  state.packUrls.set(item.id, task);
+  try {
+    return await task;
+  } catch (err) {
+    state.packUrls.delete(item.id);
+    throw err;
+  }
+}
+
+async function importCustomPackFiles(kind, fileList) {
+  const files = Array.from(fileList || []);
+  if (files.length === 0) return;
+  let pack = state.customPacks.find((entry) => entry.kind === kind);
+  if (!pack) {
+    pack = { id: SC.newId(), name: kind === 'gif' ? 'Мои GIF' : 'Мои стикеры', kind, items: [] };
+    state.customPacks.push(pack);
+  }
+  let added = 0;
+  let skipped = 0;
+  for (const file of files) {
+    try {
+      if (!file || file.size <= 0 || file.size > 20 * 1024 * 1024) { skipped += 1; continue; }
+      const contentType = String(file.type ||
+        (String(file.name || '').toLowerCase().endsWith('.gif') ? 'image/gif' : 'image/png')).slice(0, 100);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const itemId = SC.newId();
+      const encrypted = await SC.encryptMedia(bytes, itemId);
+      await savePackFileCiphertext(itemId, encrypted.ciphertext);
+      pack.items.push({
+        id: itemId,
+        fileName: String(file.name || 'pack-item').slice(0, 200),
+        contentType,
+        size: bytes.length,
+        key: encrypted.key,
+        nonce: encrypted.nonce,
+        tag: encrypted.tag,
+      });
+      added += 1;
+    } catch {
+      skipped += 1;
+    }
+  }
+  if (added === 0 && pack.items.length === 0) {
+    state.customPacks = state.customPacks.filter((entry) => entry !== pack);
+  }
+  saveCacheSoon();
+  renderEmojiPanel();
+  if (added > 0) showToast(`Добавлено в пак: ${added}` + (skipped > 0 ? `, пропущено: ${skipped}` : ''), 'ok', 2200);
+  else showToast('Не удалось импортировать выбранные файлы.', 'error', 2600);
+}
+
+async function deleteCustomPackItem(packId, itemId) {
+  const pack = state.customPacks.find((entry) => entry.id === packId);
+  if (!pack) return;
+  const item = pack.items.find((entry) => entry.id === itemId);
+  if (!item) return;
+  if (!window.confirm('Удалить «' + (item.fileName || 'файл') + '» из пака?')) return;
+  pack.items = pack.items.filter((entry) => entry.id !== itemId);
+  if (pack.items.length === 0) state.customPacks = state.customPacks.filter((entry) => entry.id !== packId);
+  const cached = state.packUrls.get(itemId);
+  if (cached && typeof cached.then !== 'function') {
+    try { URL.revokeObjectURL(cached); } catch { /* ignore */ }
+  }
+  state.packUrls.delete(itemId);
+  await deletePackFileCiphertext(itemId);
+  saveCacheSoon();
+  renderEmojiPanel();
+  showToast('Файл удалён из пака', 'ok', 1600);
+}
+
+async function sendCustomPackItem(pack, item) {
+  if (!pack || !item) return;
+  if (state.busy) {
+    showToast('Дождитесь завершения текущей отправки.', 'error', 2000);
+    return;
+  }
+  try {
+    const bytes = await loadPackItemBytes(item);
+    const blob = new Blob([bytes], { type: item.contentType || 'image/png' });
+    const file = new File([blob], item.fileName || 'sticker', { type: item.contentType || 'image/png' });
+    await sendFile(file, { kind: 'image', captionOverride: '', preserveInput: true });
+    closeEmojiPanel();
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить файл из пака.', 'error');
+  }
+}
+
+async function openAvatarHistoryOverlay() {
+  if (!state.user) return;
+  document.querySelectorAll('.avatar-history-overlay').forEach((node) => node.remove());
+  const overlay = makeElement('div', 'picker-overlay avatar-history-overlay');
+  const card = makeElement('div', 'picker-card avatar-history-card');
+  const head = makeElement('div', 'picker-head');
+  head.appendChild(makeElement('h2', null, 'История аватаров'));
+  const close = makeElement('button', 'icon-btn', '✕');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Закрыть историю аватаров');
+  head.appendChild(close);
+  card.appendChild(head);
+  const grid = makeElement('div', 'avatar-history-grid');
+  grid.appendChild(makeElement('p', 'settings-hint', 'Загрузка…'));
+  card.appendChild(grid);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  const dismiss = () => overlay.remove();
+  close.addEventListener('click', dismiss);
+  overlay.addEventListener('click', (event) => { if (event.target === overlay) dismiss(); });
+  const load = async () => {
+    grid.textContent = '';
+    try {
+      const history = await api('/api/users/' + encodeURIComponent(state.user.username) + '/avatar-history');
+      const entries = (Array.isArray(history) ? history : []).map((entry) => ({
+        id: String(entry.id || entry.Id || ''),
+        base64: String(entry.base64 || entry.Base64 || ''),
+        createdAtUnixMs: Number(entry.createdAtUnixMs || entry.CreatedAtUnixMs) || 0,
+      })).filter((entry) => entry.base64);
+      const current = String(state.user.avatarBase64 || '');
+      if (current && !entries.some((entry) => entry.base64 === current)) {
+        entries.unshift({ id: '', base64: current, createdAtUnixMs: 0, current: true });
+      }
+      if (entries.length === 0) {
+        grid.appendChild(makeElement('p', 'settings-hint', 'Сохранённых аватаров пока нет.'));
+        return;
+      }
+      for (const entry of entries) {
+        const isCurrent = entry.base64 === current;
+        const item = makeElement('div', 'avatar-history-item');
+        const img = document.createElement('img');
+        img.className = 'avatar-history-img';
+        img.alt = 'Аватар';
+        img.src = avatarDataUrl(entry.base64) || '';
+        item.appendChild(img);
+        if (isCurrent) {
+          item.appendChild(makeElement('span', 'avatar-history-current', 'Текущий'));
+        } else {
+          item.appendChild(makeElement('span', 'avatar-history-date',
+            entry.createdAtUnixMs ? formatDateTime(entry.createdAtUnixMs) : 'Сохранённый'));
+          if (entry.id) {
+            const remove = makeElement('button', 'avatar-history-delete', 'Удалить');
+            remove.type = 'button';
+            remove.addEventListener('click', async () => {
+              if (!window.confirm('Удалить этот аватар из истории?')) return;
+              try {
+                await api('/api/users/me/avatar-history/' + encodeURIComponent(entry.id), { method: 'DELETE' });
+                showToast('Аватар удалён из истории', 'ok', 1700);
+                await load();
+              } catch (err) {
+                showToast(err && err.message ? err.message : 'Не удалось удалить аватар.', 'error');
+              }
+            });
+            item.appendChild(remove);
+          }
+        }
+        grid.appendChild(item);
+      }
+    } catch (err) {
+      grid.textContent = '';
+      grid.appendChild(makeElement('p', 'settings-hint', err && err.message ? err.message : 'Не удалось загрузить историю аватаров.'));
+    }
+  };
+  await load();
+}
+
 function sanitizeProfile(profile) {
   let avatar = typeof profile.avatarBase64 === 'string' ? profile.avatarBase64.trim() : '';
   if (avatar.length > 700000) avatar = '';
@@ -280,9 +1097,12 @@ function sanitizeProfile(profile) {
     signingPublicKey: profile.signingPublicKey || '',
     fingerprint: profile.fingerprint || '',
     avatarBase64: avatar,
+    coverBase64: typeof profile.coverBase64 === 'string' && profile.coverBase64.length <= 1100000
+      ? profile.coverBase64 : '',
     bio: typeof profile.bio === 'string' ? profile.bio.slice(0, 500) : '',
     statusMessage: typeof profile.statusMessage === 'string' ? profile.statusMessage.slice(0, 120) : '',
     statusText: typeof profile.statusText === 'string' ? profile.statusText.slice(0, 200) : '',
+    statusExpiresAtUnixMs: Number(profile.statusExpiresAtUnixMs) || 0,
     lastSeenUnixMs: Number(profile.lastSeenUnixMs) || 0,
     createdAt: typeof profile.createdAt === 'string' ? profile.createdAt : '',
   };
@@ -659,6 +1479,41 @@ async function initCache(password) {
           cipher: post.cipher,
         }));
     }
+    if (Array.isArray(data.scheduledPrivateMessages)) {
+      state.scheduledPrivateMessages = data.scheduledPrivateMessages.filter((item) =>
+        item && typeof item.id === 'string' && typeof item.conversationKey === 'string' &&
+        typeof item.text === 'string' && Number(item.sendAtUnixMs) > 0).map((item) => ({
+          id: item.id,
+          conversationKey: item.conversationKey,
+          sendAtUnixMs: Number(item.sendAtUnixMs) || 0,
+          preview: String(item.preview || item.text || '').slice(0, 120),
+          text: String(item.text || '').slice(0, 4096),
+          isOnce: !!item.isOnce,
+          replyToMessageId: item.replyToMessageId || '',
+          replyToText: item.replyToText || '',
+          replyToSender: item.replyToSender || '',
+        }));
+    }
+    if (Array.isArray(data.customPacks)) {
+      state.customPacks = data.customPacks.filter((pack) =>
+        pack && typeof pack.id === 'string' && Array.isArray(pack.items) &&
+        (pack.kind === 'gif' || pack.kind === 'sticker')).map((pack) => ({
+          id: pack.id,
+          name: String(pack.name || (pack.kind === 'gif' ? 'Мои GIF' : 'Мои стикеры')).slice(0, 60),
+          kind: pack.kind,
+          items: pack.items.filter((item) => item && typeof item.id === 'string' &&
+            typeof item.key === 'string' && typeof item.nonce === 'string' && typeof item.tag === 'string')
+            .map((item) => ({
+              id: item.id,
+              fileName: String(item.fileName || 'pack-item').slice(0, 200),
+              contentType: String(item.contentType || 'image/png').slice(0, 100),
+              size: Number(item.size) || 0,
+              key: item.key,
+              nonce: item.nonce,
+              tag: item.tag,
+            })),
+        }));
+    }
   } catch {
     try { localStorage.removeItem(dataKey); } catch { /* ignore */ }
   }
@@ -750,7 +1605,11 @@ function applyPayloadUpdate(msg, payload) {
   if (textChanged && newKind === 'text') { msg.edited = true; changed = true; }
   if (payload.caption !== undefined) {
     const caption = payload.caption ? String(payload.caption) : '';
-    if ((msg.caption || '') !== caption) { msg.caption = caption; changed = true; }
+    if ((msg.caption || '') !== caption) { msg.caption = caption; msg.edited = true; changed = true; }
+  }
+  if (Object.prototype.hasOwnProperty.call(payload, 'isOnce')) {
+    const once = !!payload.isOnce;
+    if (!!msg.isOnce !== once) { msg.isOnce = once; changed = true; }
   }
   if (media) { msg.media = media; changed = true; }
   if (Array.isArray(payload.reactions)) {
@@ -790,6 +1649,7 @@ function cacheSnapshot() {
   for (const conv of state.conversations.values()) {
     const profile = sanitizeProfile(conv.profile);
     profile.avatarBase64 = '';
+    profile.coverBase64 = '';
     conversations.push({
       profile,
       lastAt: conv.lastAt,
@@ -810,6 +1670,7 @@ function cacheSnapshot() {
         albumId: m.albumId || null,
         albumIndex: Number(m.albumIndex) || 0,
         albumCount: Number(m.albumCount) || 0,
+        isOnce: !!m.isOnce,
       })),
       archived: !!conv.archived,
       pinned: !!conv.pinned,
@@ -829,11 +1690,39 @@ function cacheSnapshot() {
     if (typeof value === 'string' && value.trim()) drafts[key] = value.slice(0, 4096);
   }
   return {
-    v: 5,
+    v: 6,
     conversations,
     drafts,
     folders: sanitizeFolders(state.folders),
     blocked: Array.from(state.blocked || []),
+    scheduledPrivateMessages: (state.scheduledPrivateMessages || []).filter((item) =>
+      item && typeof item.id === 'string' && typeof item.conversationKey === 'string' &&
+      typeof item.text === 'string' && Number(item.sendAtUnixMs) > 0).slice(0, 200).map((item) => ({
+        id: item.id,
+        conversationKey: item.conversationKey,
+        sendAtUnixMs: Number(item.sendAtUnixMs) || 0,
+        preview: String(item.preview || '').slice(0, 120),
+        text: String(item.text || '').slice(0, 4096),
+        isOnce: !!item.isOnce,
+        replyToMessageId: item.replyToMessageId || '',
+        replyToText: item.replyToText || '',
+        replyToSender: item.replyToSender || '',
+      })),
+    customPacks: (state.customPacks || []).filter((pack) => pack && pack.id &&
+      (pack.kind === 'gif' || pack.kind === 'sticker')).map((pack) => ({
+        id: pack.id,
+        name: String(pack.name || '').slice(0, 60),
+        kind: pack.kind,
+        items: (pack.items || []).slice(0, 100).map((item) => ({
+          id: item.id,
+          fileName: item.fileName || '',
+          contentType: item.contentType || 'image/png',
+          size: Number(item.size) || 0,
+          key: item.key,
+          nonce: item.nonce,
+          tag: item.tag,
+        })),
+      })),
     scheduledSpacePosts: (state.scheduledSpacePosts || []).filter((post) =>
       post && typeof post.id === 'string' && typeof post.spaceId === 'string' &&
       post.cipher && typeof post.cipher.ciphertext === 'string').slice(0, 200).map((post) => ({
@@ -1108,6 +1997,7 @@ async function connectHub() {
     applyPresenceSetting();
     flushOutbox().catch(() => {});
     flushScheduledSpacePosts().catch(() => {});
+    flushScheduledPrivateMessages().catch(() => {});
     if (state.activeSpaceId) loadSpaceMessages(state.activeSpaceId, state.activeTopicId || null).catch(() => {});
     scheduleContactMetaSync(700);
     scheduleHistorySync(300);
@@ -1561,6 +2451,7 @@ async function handleIncomingEnvelope(envelope) {
     reactions: normalizeReactions(payload.reactions),
     edited: false,
     media,
+    isOnce: !!payload.isOnce,
   };
   if (payload.replyToText) msg.replyToText = String(payload.replyToText);
   if (payload.replyToSender) msg.replyToSender = String(payload.replyToSender);
@@ -1817,6 +2708,12 @@ function renderFolderTabs() {
   tabs.appendChild(manage);
 }
 
+function conversationPreviewText(msg) {
+  if (!msg) return '';
+  if (msg.isOnce) return '🔥 Одноразовое сообщение';
+  return (msg.outgoing ? 'Вы: ' + msg.text : msg.text).replace(/\s+/g, ' ');
+}
+
 function renderConversations() {
   if (state.dossier && state.dossier.open) scheduleDossierRefresh();
   const list = $('conversationList');
@@ -1866,7 +2763,7 @@ function renderConversations() {
       preview.classList.add('draft-preview');
     } else if (last) {
       const blockedPrefix = state.blocked.has(conv.key) ? '🚫 ' : '';
-      preview.textContent = blockedPrefix + (conv.muted ? '🔇 ' : '') + (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ');
+      preview.textContent = blockedPrefix + (conv.muted ? '🔇 ' : '') + conversationPreviewText(last);
     } else {
       preview.textContent = isSelfConversation(conv) ? 'Заметки и сохранённые сообщения' : 'Нет сообщений';
     }
@@ -2221,8 +3118,8 @@ function notifyIncoming(conv, msg) {
   if (state.settings.sound) playNotificationSound();
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
-    const body = state.settings.hideNotificationPreview
-      ? 'Новое сообщение'
+    const body = (state.settings.hideNotificationPreview || msg.isOnce)
+      ? (msg.isOnce ? 'Одноразовое сообщение' : 'Новое сообщение')
       : (String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 180) || 'Новое сообщение');
     const notification = new Notification(displayName(conv.profile), {
       body,
@@ -2351,10 +3248,11 @@ function openSelfMediaDb() {
       reject(new Error('IndexedDB недоступен.'));
       return;
     }
-    const request = indexedDB.open('securechat-web-media', 1);
+    const request = indexedDB.open('securechat-web-media', 2);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains('selfMedia')) db.createObjectStore('selfMedia');
+      if (!db.objectStoreNames.contains('packFiles')) db.createObjectStore('packFiles');
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error || new Error('Не удалось открыть хранилище.'));
@@ -2447,7 +3345,39 @@ function renderMediaInto(container, msg, conv) {
   const kind = String(msg.kind || '');
   const isImage = kind === 'image' || contentType.startsWith('image/');
   const isAudio = contentType.startsWith('audio/') || kind === 'voice';
-  const isVideo = contentType.startsWith('video/') || kind === 'videocircle';
+  const isVideoCircle = kind === 'videocircle';
+  const isVideo = contentType.startsWith('video/') || isVideoCircle;
+
+  if (isVideoCircle) {
+    const circleWrap = document.createElement('div');
+    circleWrap.className = 'media-circle-wrap';
+    if (url) {
+      const video = document.createElement('video');
+      video.className = 'circle-video';
+      video.src = url;
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.addEventListener('click', (event) => event.stopPropagation());
+      circleWrap.appendChild(video);
+      circleWrap.appendChild(makeElement('span', 'circle-video-label', 'Видеокружок'));
+    } else if (loading) {
+      circleWrap.appendChild(makeElement('div', 'circle-video-placeholder', 'Загрузка…'));
+    } else {
+      const placeholder = makeElement('button', 'circle-video-placeholder');
+      placeholder.type = 'button';
+      placeholder.appendChild(makeElement('span', 'circle-play-icon', '▶'));
+      placeholder.appendChild(makeElement('span', null, 'Видеокружок'));
+      placeholder.addEventListener('click', (event) => {
+        event.stopPropagation();
+        ensureMediaLoaded(msg).catch(() => {});
+      });
+      circleWrap.appendChild(placeholder);
+    }
+    wrap.appendChild(circleWrap);
+    container.appendChild(wrap);
+    return;
+  }
 
   if (isImage && (url || mediaThumbUrl(media))) {
     const img = document.createElement('img');
@@ -2579,6 +3509,7 @@ function scheduleAutoLoadImages() {
     for (const msg of messageLists) {
       const media = msg.media;
       if (!media || !media.id) continue;
+      if (msg.isOnce && !msg.outgoing) continue;
       const isImage = msg.kind === 'image' || String(media.contentType || '').startsWith('image/');
       if (autoMode === 'images' && !isImage) continue;
       const limit = isImage ? 15 * 1024 * 1024 : 20 * 1024 * 1024;
@@ -2593,8 +3524,8 @@ function scheduleAutoLoadImages() {
 function startReply(conv, msg) {
   if (!conv || !msg) return;
   if (state.editing) cancelEdit(true);
-  let preview = msg.text || '';
-  if (msg.media) preview = msg.caption || msg.media.fileName || preview || 'Вложение';
+  let preview = msg.isOnce ? '🔥 Одноразовое сообщение' : (msg.text || '');
+  if (msg.media && !msg.isOnce) preview = msg.caption || msg.media.fileName || preview || 'Вложение';
   preview = String(preview).replace(/\s+/g, ' ').trim().slice(0, 240);
   const sender = msg.outgoing ? state.user.username : conv.profile.username;
   state.replyTo = {
@@ -2724,6 +3655,7 @@ function buildMessageStatePayload(msg) {
     payload.replyToText = msg.replyToText;
     payload.replyToSender = msg.replyToSender || '';
   }
+  if (msg.isOnce) payload.isOnce = true;
   return payload;
 }
 
@@ -2806,16 +3738,22 @@ function renderReactionsInto(bubble, conv, msg) {
 }
 
 function startEdit(conv, msg) {
-  if (!conv || !msg || !msg.outgoing || msg.kind !== 'text' || msg.media) return;
+  if (!conv || !canEditDirectMessage(msg)) return;
   cancelReply();
-  const original = msg.rawText || msg.text || '';
-  state.editing = { messageId: msg.id, conversationKey: conv.key, original };
-  $('editPreview').textContent = original.slice(0, 240);
+  resetViewOnce();
+  const captionMode = !!(msg.media && msg.media.id);
+  const original = captionMode ? (msg.caption || '') : (msg.rawText || msg.text || '');
+  state.editing = { messageId: msg.id, conversationKey: conv.key, original, captionMode };
+  $('editPreview').textContent = (captionMode ? 'Подпись: ' : '') + (original || 'Без подписи').slice(0, 220);
   $('editBar').hidden = false;
   $('messageInput').value = original;
   autoResizeInput();
   $('attachBtn').disabled = true;
   $('voiceBtn').disabled = true;
+  for (const id of ['pollBtn', 'videoCircleBtn', 'viewOnceBtn', 'scheduleMsgBtn']) {
+    const button = $(id);
+    if (button) button.disabled = true;
+  }
   try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
 }
 
@@ -2827,8 +3765,9 @@ function cancelEdit(clearInput = true) {
   if (state.activeSpaceId) {
     updateSpaceComposerState();
   } else {
-    $('attachBtn').disabled = false;
-    $('voiceBtn').disabled = false;
+    const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+    if (conv) updateBlockedControls(conv);
+    else resetComposerActionButtons();
   }
   if (clearInput) {
     $('messageInput').value = '';
@@ -2840,17 +3779,35 @@ async function submitEdit(conv, newText) {
   const editing = state.editing;
   const message = editing ? conv.messages.find((item) => item.id === editing.messageId) : null;
   if (!editing || !message) { cancelEdit(true); return; }
+  const captionMode = !!editing.captionMode || !!(message.media && message.media.id);
+  const value = String(newText || '');
+  if (!captionMode && !value.trim()) {
+    showToast('Текст сообщения не может быть пустым.', 'error', 2200);
+    return;
+  }
   state.busy = true;
   $('sendBtn').disabled = true;
   $('attachBtn').disabled = true;
   $('voiceBtn').disabled = true;
   const oldText = message.text;
   const oldRaw = message.rawText;
+  const oldCaption = message.caption;
   const oldEdited = message.edited;
   const oldAt = message.sentAt;
   try {
-    message.text = newText;
-    message.rawText = newText;
+    if (captionMode) {
+      message.caption = value.slice(0, 1024);
+      message.edited = true;
+      message.text = formatPayloadText({
+        kind: message.kind || 'file',
+        text: message.rawText || '',
+        caption: message.caption,
+        media: message.media ? { id: message.media.id, fileName: message.media.fileName } : null,
+      });
+    } else {
+      message.text = value;
+      message.rawText = value;
+    }
     if (isSelfConversation(conv)) {
       message.edited = true;
       cancelEdit(true);
@@ -2858,7 +3815,7 @@ async function submitEdit(conv, newText) {
       saveCacheSoon();
       renderConversations();
       renderMessages();
-      showToast('Сообщение изменено', 'ok', 1600);
+      showToast(captionMode ? 'Подпись изменена' : 'Сообщение изменено', 'ok', 1600);
       return;
     }
     message.edited = false; // будет выставлено после успешной отправки
@@ -2871,11 +3828,13 @@ async function submitEdit(conv, newText) {
     saveCacheSoon();
     renderConversations();
     renderMessages();
-    showToast('Сообщение изменено', 'ok', 1600);
+    showToast(captionMode ? 'Подпись изменена' : 'Сообщение изменено', 'ok', 1600);
   } catch (err) {
     message.text = oldText;
     message.rawText = oldRaw;
+    message.caption = oldCaption;
     message.edited = oldEdited;
+    renderMessages();
     showToast(err && err.message ? err.message : 'Не удалось изменить сообщение.', 'error');
   } finally {
     state.busy = false;
@@ -2905,11 +3864,11 @@ function renderMessageTools(conv, msg, bubble) {
   };
   addTool('↩', 'Ответить', () => startReply(conv, msg));
   addTool('☺', 'Реакция', () => openReactionPicker(bubble, conv, msg));
-  addTool('➦', 'Переслать', () => openForwardPicker(conv, msg));
-  if (msg.outgoing && msg.kind === 'text' && !msg.media) {
+  if (!msg.isOnce) addTool('➦', 'Переслать', () => openForwardPicker(conv, msg));
+  if (canEditDirectMessage(msg)) {
     addTool('✎', 'Редактировать', () => startEdit(conv, msg));
   }
-  if (!msg.media && msg.text) addTool('⧉', 'Копировать', () => copyMessageText(msg));
+  if (!msg.media && !msg.isOnce && msg.text) addTool('⧉', 'Копировать', () => copyMessageText(msg));
   if (msg.outgoing) addTool('🗑', 'Удалить для всех', () => deleteMessageForAll(conv, msg));
   return tools;
 }
@@ -3431,6 +4390,7 @@ async function sendSelfFile(file, options = {}) {
   $('attachBtn').disabled = true;
   $('voiceBtn').disabled = true;
   const isVoice = options.kind === 'voice';
+  const viewOnce = !!options.isOnce || (!!state.viewOnceNext && Number(options.albumCount || 0) <= 1);
   const caption = isVoice ? ''
     : (Object.prototype.hasOwnProperty.call(options, 'captionOverride')
       ? String(options.captionOverride || '').slice(0, 1024)
@@ -3455,7 +4415,7 @@ async function sendSelfFile(file, options = {}) {
     await saveSelfMediaCiphertext(mediaId, encrypted.ciphertext);
     const isImage = !isVoice && contentType.startsWith('image/');
     const kind = options.kind || (isImage ? 'image' : 'file');
-    const thumb = isImage ? await makeImageThumbnail(file) : {};
+    const thumb = isImage && !viewOnce ? await makeImageThumbnail(file) : {};
     const mediaPayload = {
       id: mediaId,
       fileName,
@@ -3499,10 +4459,13 @@ async function sendSelfFile(file, options = {}) {
     }
     conv.messages.push(localMessage);
     conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
-    $('messageInput').value = '';
-    delete state.drafts[conv.key];
-    autoResizeInput();
+    if (!options.preserveInput) {
+      $('messageInput').value = '';
+      delete state.drafts[conv.key];
+      autoResizeInput();
+    }
     cancelReply();
+    resetViewOnce();
     setUploadStatus(fileName, 100, 'Сохранение');
     saveCacheSoon();
     renderConversations();
@@ -3560,6 +4523,7 @@ async function sendFile(file, options = {}) {
   $('attachBtn').disabled = true;
   $('voiceBtn').disabled = true;
   const isVoice = options.kind === 'voice';
+  const viewOnce = !!options.isOnce || (!!state.viewOnceNext && Number(options.albumCount || 0) <= 1);
   const caption = isVoice ? ''
     : (Object.prototype.hasOwnProperty.call(options, 'captionOverride')
       ? String(options.captionOverride || '').slice(0, 1024)
@@ -3592,7 +4556,7 @@ async function sendFile(file, options = {}) {
       (percent) => setUploadStatus(fileName, percent, 'Загрузка'));
     const isImage = !isVoice && contentType.startsWith('image/');
     const kind = options.kind || (isImage ? 'image' : 'file');
-    const thumb = isImage ? await makeImageThumbnail(file) : {};
+    const thumb = isImage && !viewOnce ? await makeImageThumbnail(file) : {};
     const mediaPayload = {
       id: mediaId,
       fileName,
@@ -3613,6 +4577,7 @@ async function sendFile(file, options = {}) {
     const payload = Object.assign(
       { text, caption, kind, sentAtUnixMs, media: mediaPayload },
       options.suppressReply ? {} : replyPayloadFields());
+    if (viewOnce) payload.isOnce = true;
     if (albumId) {
       payload.albumId = albumId;
       payload.albumIndex = albumIndex;
@@ -3652,6 +4617,7 @@ async function sendFile(file, options = {}) {
       caption,
       reactions: [],
       edited: false,
+      isOnce: viewOnce,
       media: mapPayloadMedia(mediaPayload),
     };
     if (albumId) {
@@ -3665,14 +4631,22 @@ async function sendFile(file, options = {}) {
     }
     conv.messages.push(localMessage);
     conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
-    $('messageInput').value = '';
-    delete state.drafts[conv.key];
-    autoResizeInput();
+    if (!options.preserveInput) {
+      $('messageInput').value = '';
+      delete state.drafts[conv.key];
+      autoResizeInput();
+    }
     cancelReply();
+    if (viewOnce) resetViewOnce();
     saveCacheSoon();
     renderConversations();
     renderMessages();
-    if (!options.suppressToast) showToast(isVoice ? 'Голосовое отправлено' : 'Вложение отправлено', 'ok', 1800);
+    if (!options.suppressToast) {
+      showToast(viewOnce ? 'Одноразовое вложение отправлено'
+        : isVoice ? 'Голосовое отправлено'
+        : kind === 'videocircle' ? 'Видеокружок отправлен'
+        : 'Вложение отправлено', 'ok', 1800);
+    }
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось отправить вложение.', 'error', 5000);
   } finally {
@@ -3693,6 +4667,10 @@ async function sendFiles(fileList) {
   if (files.length === 0) return;
   if (files.length > 10) {
     showToast('В одном альбоме можно отправить не более 10 вложений.', 'error', 4500);
+    return;
+  }
+  if (state.viewOnceNext && files.length > 1) {
+    showToast('Одноразовым можно отправить только одно вложение.', 'error', 3400);
     return;
   }
   if (files.length === 1) {
@@ -3727,6 +4705,7 @@ async function sendFiles(fileList) {
 
 // ---------- Поиск по чату ----------
 function messageSearchHaystack(msg) {
+  if (msg.isOnce && !msg.outgoing) return '';
   return [msg.text, msg.rawText, msg.caption, msg.media && msg.media.fileName]
     .filter((v) => typeof v === 'string' && v)
     .join('\n')
@@ -3772,6 +4751,7 @@ function navigateSearch(delta) {
 // ---------- Пересылка сообщений ----------
 function forwardPreviewText(msg) {
   if (!msg) return '';
+  if (msg.isOnce) return '🔥 Одноразовое сообщение';
   if (msg.media) {
     const name = msg.media.fileName || 'Вложение';
     const caption = String(msg.caption || '').trim();
@@ -4307,9 +5287,11 @@ function renderMessages() {
       sep.textContent = day;
       container.appendChild(sep);
     }
+    const incomingViewOnce = !!msg.isOnce && !msg.outgoing;
     const bubble = document.createElement('div');
     bubble.className = 'msg ' + (msg.outgoing ? 'out' : 'in') +
       (isAlbum ? ' album-msg' : '') +
+      (msg.isOnce ? ' view-once-msg' : '') +
       (!isAlbum && msg.kind === 'sticker' && !msg.media ? ' sticker-msg' : '') +
       (selectionActive ? ' selectable' : '') +
       (groupSelected ? ' selected-msg' : '') +
@@ -4336,7 +5318,37 @@ function renderMessages() {
       quote.textContent = who + msg.replyToText;
       bubble.appendChild(quote);
     }
-    if (isAlbum) {
+    if (incomingViewOnce) {
+      const card = makeElement('div', 'view-once-card');
+      card.appendChild(makeElement('div', 'view-once-icon', '🔥'));
+      card.appendChild(makeElement('div', 'view-once-title', 'Одноразовое сообщение'));
+      const openBtn = makeElement('button', 'view-once-open-btn', '👁 Открыть один раз');
+      openBtn.type = 'button';
+      openBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openViewOnceMessage(conv, msg).catch(() => {});
+      });
+      card.appendChild(openBtn);
+      bubble.appendChild(card);
+    } else if (msg.isOnce) {
+      bubble.appendChild(makeElement('div', 'view-once-badge', '🔥 Одноразовое · исчезнет после просмотра'));
+      if (isAlbum) {
+        renderAlbumInto(bubble, conv, group.messages);
+      } else if (msg.kind === 'sticker' && !msg.media) {
+        bubble.appendChild(makeElement('div', 'sticker-glyph', msg.text || msg.rawText || ''));
+      } else if (msg.kind === 'poll') {
+        const poll = parsePollData(msg.rawText || msg.text);
+        if (poll) renderPollInto(bubble, conv, msg, poll);
+        else bubble.appendChild(makeElement('div', 'msg-text', '📊 Опрос'));
+      } else if (msg.media && msg.media.id) {
+        renderMediaInto(bubble, msg, conv);
+      } else {
+        const text = document.createElement('div');
+        text.className = 'msg-text';
+        text.textContent = msg.text;
+        bubble.appendChild(text);
+      }
+    } else if (isAlbum) {
       renderAlbumInto(bubble, conv, group.messages);
     } else if (msg.kind === 'sticker' && !msg.media) {
       bubble.appendChild(makeElement('div', 'sticker-glyph', msg.text || msg.rawText || ''));
@@ -4352,7 +5364,7 @@ function renderMessages() {
       text.textContent = msg.text;
       bubble.appendChild(text);
     }
-    if (!isAlbum && msg.caption) {
+    if (!incomingViewOnce && !isAlbum && msg.caption) {
       const caption = document.createElement('div');
       caption.className = 'msg-caption';
       caption.textContent = msg.caption;
@@ -4400,6 +5412,8 @@ function openConversation(key) {
   if (state.recorder) cancelVoiceRecording();
   closeChatSearch(true);
   closeEmojiPanel();
+  closeScheduleMessageOverlay();
+  resetViewOnce();
   clearSelectionState();
   cancelReply();
   cancelEdit(true);
@@ -4414,6 +5428,10 @@ function openConversation(key) {
   $('spaceToolbar').hidden = true;
   $('spaceTopicsPanel').hidden = true;
   if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
+  const selfChatButtons = isSelfConversation(conv);
+  if ($('viewOnceBtn')) { $('viewOnceBtn').hidden = selfChatButtons; $('viewOnceBtn').disabled = false; }
+  if ($('videoCircleBtn')) { $('videoCircleBtn').hidden = selfChatButtons; $('videoCircleBtn').disabled = false; }
+  if ($('scheduleMsgBtn')) { $('scheduleMsgBtn').hidden = false; $('scheduleMsgBtn').disabled = false; }
   if ($('chatDossierBtn')) $('chatDossierBtn').hidden = false;
   $('chatAvatar').classList.add('clickable');
   $('chatName').classList.add('clickable');
@@ -4446,6 +5464,7 @@ function openConversation(key) {
   document.body.classList.add('chat-open');
   renderConversations();
   renderMessages();
+  renderScheduledPrivateBar();
   saveCacheSoon();
   const readIds = conv.messages.filter((m) => !m.outgoing && m.kind !== 'pollvote').map((m) => m.id);
   if (readIds.length && state.settings.sendReadReceipts !== false) {
@@ -4458,6 +5477,10 @@ function openConversation(key) {
 
 function closeConversationOnMobile() {
   closeDossierPanel();
+  closeEmojiPanel();
+  closeScheduleMessageOverlay();
+  resetViewOnce();
+  cancelCircleRecording(true);
   if (state.activeKey && !state.editing) {
     const value = $('messageInput').value;
     if (value.trim()) state.drafts[state.activeKey] = value.slice(0, 4096);
@@ -4482,6 +5505,7 @@ function closeConversationOnMobile() {
   $('emptyState').hidden = false;
   if (hadSpace) renderSpaces();
   renderConversations();
+  renderScheduledPrivateBar();
 }
 
 function autoResizeInput() {
@@ -4503,11 +5527,11 @@ async function sendActiveMessage() {
   }
   const input = $('messageInput');
   const text = input.value.trim();
-  if (!text) return;
   if (state.editing) {
     await submitEdit(conv, text);
     return;
   }
+  if (!text) return;
   if (isSelfConversation(conv)) {
     const replyFields = replyPayloadFields();
     const replySnapshot = state.replyTo ? {
@@ -4549,7 +5573,9 @@ async function sendActiveMessage() {
     } : null;
     const sentAtUnixMs = Date.now();
     const id = SC.newId();
-    const payload = Object.assign({ text, kind: 'text', sentAtUnixMs }, replyFields);
+    const viewOnce = !!state.viewOnceNext;
+    const payload = Object.assign({ text, kind: 'text', sentAtUnixMs }, replyFields,
+      viewOnce ? { isOnce: true } : {});
     const queued = {
       id,
       text,
@@ -4561,6 +5587,7 @@ async function sendActiveMessage() {
       reactions: [],
       edited: false,
     };
+    if (viewOnce) queued.isOnce = true;
     if (replySnapshot) {
       queued.replyToText = replySnapshot.replyToText;
       queued.replyToSender = replySnapshot.replyToSender;
@@ -4572,6 +5599,7 @@ async function sendActiveMessage() {
     delete state.drafts[conv.key];
     autoResizeInput();
     cancelReply();
+    resetViewOnce();
     saveCacheSoon();
     renderConversations();
     renderMessages();
@@ -4594,12 +5622,14 @@ async function sendActiveMessage() {
     }
     const sentAtUnixMs = Date.now();
     const id = SC.newId();
+    const viewOnce = !!state.viewOnceNext;
     const replyFields = replyPayloadFields();
     const replySnapshot = state.replyTo ? {
       replyToText: state.replyTo.text,
       replyToSender: state.replyTo.sender,
     } : null;
-    const messagePayload = Object.assign({ text, kind: 'text', sentAtUnixMs }, replyFields);
+    const messagePayload = Object.assign({ text, kind: 'text', sentAtUnixMs }, replyFields,
+      viewOnce ? { isOnce: true } : {});
     const envelope = await SC.encryptMessage(
       state.identity,
       { id: state.user.id, username: state.user.username },
@@ -4629,6 +5659,7 @@ async function sendActiveMessage() {
       reactions: [],
       edited: false,
     };
+    if (viewOnce) localMessage.isOnce = true;
     if (replySnapshot) {
       localMessage.replyToText = replySnapshot.replyToText;
       localMessage.replyToSender = replySnapshot.replyToSender;
@@ -4639,9 +5670,11 @@ async function sendActiveMessage() {
     delete state.drafts[conv.key];
     autoResizeInput();
     cancelReply();
+    resetViewOnce();
     saveCacheSoon();
     renderConversations();
     renderMessages();
+    if (viewOnce) showToast('Одноразовое сообщение отправлено', 'ok', 1700);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось отправить сообщение.', 'error');
   } finally {
@@ -4754,6 +5787,15 @@ async function resetForAuth() {
   state.busy = false;
   state.drafts = {};
   state.settingsAvatarDraft = undefined;
+  state.settingsCoverDraft = undefined;
+  state.viewOnceNext = false;
+  state.viewOnceOpening = null;
+  cancelCircleRecording(true);
+  state.scheduledPrivateMessages = [];
+  state.scheduleMessageDraft = '';
+  state.flushingScheduledPrivate = false;
+  state.customPacks = [];
+  revokePackUrls();
   state.forwarding = null;
   state.searchQuery = '';
   state.searchMatches = [];
@@ -4806,8 +5848,12 @@ async function resetForAuth() {
   state.storyComposeImage = null;
   document.title = 'SecureChat Web';
   $('forwardOverlay').hidden = true;
+  $('scheduleMessageOverlay').hidden = true;
+  $('circleRecorderOverlay').hidden = true;
+  $('scheduledPrivateBar').hidden = true;
   $('settingsOverlay').hidden = true;
   $('pollOverlay').hidden = true;
+  resetViewOnce();
   $('emojiPanel').hidden = true;
   $('multiSelectBar').hidden = true;
   $('globalSearchOverlay').hidden = true;
@@ -5142,6 +6188,8 @@ async function startSession(auth, identity, password) {
   await processPendingInvite().catch(() => {});
   startScheduledSpacePostTimer();
   flushScheduledSpacePosts().catch(() => {});
+  flushScheduledPrivateMessages().catch(() => {});
+  renderScheduledPrivateBar();
   clearInterval(state.storyPollTimer);
   state.storyPollTimer = setInterval(() => {
     if (state.token) loadStories().catch(() => {});
@@ -6544,7 +7592,10 @@ async function submitScheduledSpacePost() {
 function startScheduledSpacePostTimer() {
   clearInterval(state.spaceScheduledTimer);
   state.spaceScheduledTimer = setInterval(() => {
-    if (state.token) flushScheduledSpacePosts().catch(() => {});
+    if (state.token) {
+      flushScheduledSpacePosts().catch(() => {});
+      flushScheduledPrivateMessages().catch(() => {});
+    }
   }, 15000);
 }
 
@@ -7557,6 +8608,12 @@ function updateSpaceComposerState() {
   $('voiceBtn').disabled = editing || !canPost || state.busy;
   if ($('pollBtn')) $('pollBtn').disabled = editing || !canPost || state.busy;
   if ($('spaceScheduleBtn')) $('spaceScheduleBtn').disabled = editing || !canPost || state.busy;
+  if ($('videoCircleBtn')) {
+    $('videoCircleBtn').hidden = false;
+    $('videoCircleBtn').disabled = editing || !canPost || state.busy;
+  }
+  if ($('viewOnceBtn')) { $('viewOnceBtn').hidden = true; $('viewOnceBtn').disabled = true; }
+  if ($('scheduleMsgBtn')) { $('scheduleMsgBtn').hidden = true; $('scheduleMsgBtn').disabled = true; }
   if ($('multiSelectBtn')) $('multiSelectBtn').disabled = true;
   renderSpaceToolbar();
 }
@@ -7607,6 +8664,9 @@ async function openSpace(spaceId) {
   state.spaceUnread.set(spaceId, 0);
   closeChatSearch(true);
   closeEmojiPanel();
+  closeScheduleMessageOverlay();
+  resetViewOnce();
+  cancelCircleRecording(true);
   clearSelectionState();
   cancelReply();
   cancelEdit(true);
@@ -7624,6 +8684,7 @@ async function openSpace(spaceId) {
   renderSpaces();
   renderConversations();
   renderMessages();
+  renderScheduledPrivateBar();
   updateDocumentBadge();
   if (spaceSupportsTopics(space)) {
     await ensureSpaceTopics(spaceId, true);
@@ -7847,7 +8908,36 @@ function renderSpaceMediaInto(container, msg) {
   const contentType = String(media.contentType || '');
   const isImage = msg.kind === 'image' || contentType.startsWith('image/');
   const isAudio = msg.kind === 'voice' || contentType.startsWith('audio/');
-  const isVideo = contentType.startsWith('video/');
+  const isVideoCircle = msg.kind === 'videocircle';
+  const isVideo = contentType.startsWith('video/') || isVideoCircle;
+  if (isVideoCircle) {
+    const circleWrap = makeElement('div', 'media-circle-wrap');
+    if (url) {
+      const video = makeElement('video', 'circle-video');
+      video.src = url;
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      video.addEventListener('click', (event) => event.stopPropagation());
+      circleWrap.appendChild(video);
+      circleWrap.appendChild(makeElement('span', 'circle-video-label', 'Видеокружок'));
+    } else if (loading) {
+      circleWrap.appendChild(makeElement('div', 'circle-video-placeholder', 'Загрузка…'));
+    } else {
+      const placeholder = makeElement('button', 'circle-video-placeholder');
+      placeholder.type = 'button';
+      placeholder.appendChild(makeElement('span', 'circle-play-icon', '▶'));
+      placeholder.appendChild(makeElement('span', null, 'Видеокружок'));
+      placeholder.addEventListener('click', (event) => {
+        event.stopPropagation();
+        ensureMediaLoaded(msg).catch(() => {});
+      });
+      circleWrap.appendChild(placeholder);
+    }
+    wrap.appendChild(circleWrap);
+    container.appendChild(wrap);
+    return;
+  }
   if (isImage && url) {
     const link = document.createElement('a');
     link.href = url; link.target = '_blank'; link.rel = 'noopener';
@@ -8083,7 +9173,7 @@ function renderSpaceMessages() {
       }
       addTool('☺', 'Реакция', () => openSpaceReactionPicker(bubble, space.id, msg));
       if (msg.text && !msg.media) addTool('⧉', 'Копировать', () => copyMessageText(msg));
-      if (msg.isMine && msg.kind === 'text' && !msg.media && space.canPost && !isActiveSpaceTopicClosed()) {
+      if (canEditSpaceMessage(msg) && space.canPost && !isActiveSpaceTopicClosed()) {
         addTool('✎', 'Редактировать', () => startSpaceEdit(msg));
       }
       if (isSpaceAdmin(space)) {
@@ -8179,15 +9269,19 @@ async function toggleSpaceReaction(spaceId, msg, emoji) {
 }
 
 function startSpaceEdit(msg) {
-  if (!msg || !msg.isMine || msg.kind !== 'text' || msg.media) return;
+  if (!canEditSpaceMessage(msg)) return;
   cancelReply();
+  resetViewOnce();
+  const captionMode = !!(msg.media && msg.media.id);
   state.spaceEditing = {
     spaceId: state.activeSpaceId,
     messageId: msg.id,
     original: msg.text || '',
+    captionMode,
   };
   state.editing = null;
-  $('editPreview').textContent = state.spaceEditing.original.slice(0, 240);
+  $('editPreview').textContent = (captionMode ? 'Подпись: ' : '') +
+    (state.spaceEditing.original || 'Без подписи').slice(0, 220);
   $('editBar').hidden = false;
   $('messageInput').value = state.spaceEditing.original;
   autoResizeInput();
@@ -8212,8 +9306,9 @@ async function submitSpaceEdit() {
     showToast('Редактирование недоступно: тема закрыта или нет прав писать.', 'error', 2800);
     return;
   }
+  const captionMode = !!edit.captionMode || !!(msg.media && msg.media.id);
   const text = $('messageInput').value.trim();
-  if (!text) {
+  if (!text && !captionMode) {
     showToast('Текст сообщения не может быть пустым.', 'error', 2200);
     return;
   }
@@ -8229,10 +9324,22 @@ async function submitSpaceEdit() {
     if (!key) throw new Error('Нет ключа шифрования пространства.');
     const members = await ensureSpaceMembers(edit.spaceId).catch(() => state.spaceMembers.get(edit.spaceId) || []);
     const payload = {
-      kind: 'text',
+      kind: captionMode ? (msg.kind || 'file') : 'text',
       text,
       mentions: parseSpaceMentions(text, members, isSpaceAdmin(space)),
     };
+    if (captionMode && msg.media && msg.media.id) {
+      payload.media = {
+        id: msg.media.id,
+        fileName: msg.media.fileName,
+        contentType: msg.media.contentType,
+        size: msg.media.size,
+        key: msg.media.key,
+        nonce: msg.media.nonce,
+        tag: msg.media.tag,
+        durationMs: msg.media.durationMs || 0,
+      };
+    }
     if (msg.replyToText) {
       payload.replyToMessageId = msg.replyToMessageId || '';
       payload.replyToText = msg.replyToText;
@@ -8246,7 +9353,7 @@ async function submitSpaceEdit() {
     cancelEdit(true);
     cancelReply();
     await enqueueSpaceMessage(updated, true);
-    showToast('Сообщение изменено', 'ok', 1600);
+    showToast(captionMode ? 'Подпись изменена' : 'Сообщение изменено', 'ok', 1600);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось изменить сообщение.', 'error');
   } finally {
@@ -8392,7 +9499,10 @@ async function sendSpaceFile(file, options = {}) {
   $('attachBtn').disabled = true;
   $('voiceBtn').disabled = true;
   const isVoice = options.kind === 'voice';
-  const caption = isVoice ? '' : $('messageInput').value.trim().slice(0, 1024);
+  const caption = isVoice ? ''
+    : (Object.prototype.hasOwnProperty.call(options, 'captionOverride')
+      ? String(options.captionOverride || '').slice(0, 1024)
+      : $('messageInput').value.trim().slice(0, 1024));
   const contentType = file.type || 'application/octet-stream';
   const fileName = String(file.name || (contentType.startsWith('image/') ? 'image' : isVoice ? 'voice.webm' : 'file')).slice(0, 200);
   try {
@@ -8439,11 +9549,13 @@ async function sendSpaceFile(file, options = {}) {
     });
     if (!sent) throw new Error('Сервер отклонил сообщение.');
     state.mediaUrls.set(mediaId, URL.createObjectURL(file));
-    $('messageInput').value = '';
-    autoResizeInput();
+    if (!options.preserveInput) {
+      $('messageInput').value = '';
+      autoResizeInput();
+    }
     cancelReply();
     await enqueueSpaceMessage(sent);
-    showToast('Вложение опубликовано', 'ok', 1800);
+    showToast(kind === 'videocircle' ? 'Видеокружок опубликован' : 'Вложение опубликовано', 'ok', 1800);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось отправить вложение в пространство.', 'error', 5000);
   } finally {
@@ -9227,6 +10339,7 @@ function openSettings(tab = 'profile') {
   if (!state.user) return;
   state.settingsTab = tab || 'profile';
   state.settingsAvatarDraft = undefined;
+  state.settingsCoverDraft = undefined;
   $('settingsOverlay').hidden = false;
   renderSettingsTabs();
   renderSettingsBody();
@@ -9235,6 +10348,7 @@ function openSettings(tab = 'profile') {
 function closeSettings() {
   $('settingsOverlay').hidden = true;
   state.settingsAvatarDraft = undefined;
+  state.settingsCoverDraft = undefined;
 }
 
 function renderSettingsTabs() {
@@ -9349,10 +10463,67 @@ function buildProfileSettings(body) {
   });
   avatarActions.appendChild(pick);
   avatarActions.appendChild(removePhoto);
+  const historyButton = makeElement('button', 'ghost-btn', '🕘 История аватаров');
+  historyButton.type = 'button';
+  historyButton.addEventListener('click', () => { openAvatarHistoryOverlay().catch(() => {}); });
+  avatarActions.appendChild(historyButton);
   avatarActions.appendChild(file);
   avatarRow.appendChild(avatarActions);
   section.appendChild(avatarRow);
-  section.appendChild(makeElement('p', 'settings-hint', 'Имя, тег, описание и аватар видны другим пользователям. Логин @' + user.username + ' не меняется.'));
+
+  const coverRow = makeElement('div', 'profile-cover-row');
+  const coverPreview = makeElement('div', 'profile-cover-preview');
+  const applyCoverPreview = () => {
+    const current = state.settingsCoverDraft !== undefined
+      ? state.settingsCoverDraft
+      : (user.coverBase64 || '');
+    const url = current ? avatarDataUrl(current) : null;
+    if (url) {
+      coverPreview.style.backgroundImage = `url("${url}")`;
+      coverPreview.textContent = '';
+    } else {
+      coverPreview.style.backgroundImage = '';
+      coverPreview.textContent = 'Обложка профиля не задана';
+    }
+  };
+  applyCoverPreview();
+  const coverFile = document.createElement('input');
+  coverFile.type = 'file';
+  coverFile.accept = 'image/*';
+  coverFile.hidden = true;
+  const coverPick = makeElement('button', 'ghost-btn', 'Загрузить обложку');
+  coverPick.type = 'button';
+  coverPick.addEventListener('click', () => coverFile.click());
+  const coverRemove = makeElement('button', 'ghost-btn', 'Удалить обложку');
+  coverRemove.type = 'button';
+  coverRemove.addEventListener('click', () => {
+    state.settingsCoverDraft = null;
+    applyCoverPreview();
+  });
+  coverFile.addEventListener('change', async () => {
+    const selected = coverFile.files && coverFile.files[0];
+    coverFile.value = '';
+    if (!selected) return;
+    try {
+      const base64 = await readImageFileAsBase64(selected, 720);
+      if (base64.length > 1024 * 1024) {
+        showToast('Обложка слишком большая (максимум 1 МБ).', 'error', 2800);
+        return;
+      }
+      state.settingsCoverDraft = base64;
+      applyCoverPreview();
+    } catch (err) {
+      showToast(err && err.message ? err.message : 'Не удалось прочитать обложку.', 'error');
+    }
+  });
+  const coverActions = makeElement('div', 'profile-cover-actions');
+  coverActions.appendChild(coverPick);
+  coverActions.appendChild(coverRemove);
+  coverActions.appendChild(coverFile);
+  coverRow.appendChild(coverPreview);
+  coverRow.appendChild(coverActions);
+  section.appendChild(coverRow);
+  section.appendChild(makeElement('p', 'settings-hint', 'Имя, тег, описание, аватар и обложка видны другим пользователям. Логин @' + user.username + ' не меняется.'));
 
   const nicknameInput = document.createElement('input');
   nicknameInput.value = user.nickname || '';
@@ -9390,6 +10561,13 @@ function buildProfileSettings(body) {
   statusInput.placeholder = 'Например: 🎧 В дороге';
   section.appendChild(settingsField('Текстовый статус', statusInput, 'До 100 символов. Оставьте пустым, чтобы убрать статус.'));
 
+  const statusExpiresInput = document.createElement('input');
+  statusExpiresInput.type = 'datetime-local';
+  const existingExpires = Number(user.statusExpiresAtUnixMs) || 0;
+  if (existingExpires > Date.now()) statusExpiresInput.value = formatDateTimeLocalInput(existingExpires);
+  section.appendChild(settingsField('Статус действует до', statusExpiresInput,
+    'Оставьте пустым, чтобы статус не истекал автоматически.'));
+
   const actions = makeElement('div', 'settings-actions');
   const saveButton = makeElement('button', 'primary-btn', 'Сохранить профиль');
   saveButton.type = 'button';
@@ -9402,6 +10580,8 @@ function buildProfileSettings(body) {
     const bio = bioInput.value.trim();
     const statusMessage = statusSelect.value;
     const statusText = statusInput.value.trim();
+    const statusExpiresValue = statusExpiresInput.value;
+    const statusExpiresAtUnixMs = statusExpiresValue ? new Date(statusExpiresValue).getTime() : 0;
     if (nickname.length > 64) {
       statusBox.className = 'settings-status error';
       statusBox.textContent = 'Имя не длиннее 64 символов.';
@@ -9422,6 +10602,11 @@ function buildProfileSettings(body) {
       statusBox.textContent = 'Текстовый статус не длиннее 100 символов.';
       return;
     }
+    if (statusExpiresValue && (!Number.isFinite(statusExpiresAtUnixMs) || statusExpiresAtUnixMs <= Date.now())) {
+      statusBox.className = 'settings-status error';
+      statusBox.textContent = 'Время окончания статуса должно быть в будущем.';
+      return;
+    }
     saveButton.disabled = true;
     statusBox.className = 'settings-status';
     statusBox.textContent = 'Сохранение…';
@@ -9429,7 +10614,9 @@ function buildProfileSettings(body) {
       let avatarValue = user.avatarBase64 || '';
       if (state.settingsAvatarDraft === null) avatarValue = '';
       else if (typeof state.settingsAvatarDraft === 'string') avatarValue = state.settingsAvatarDraft;
-      const statusChanged = statusText !== String(user.statusText || '');
+      let coverValue = user.coverBase64 || '';
+      if (state.settingsCoverDraft === null) coverValue = '';
+      else if (typeof state.settingsCoverDraft === 'string') coverValue = state.settingsCoverDraft;
       const updated = await api('/api/users/me/profile', {
         method: 'PUT',
         body: {
@@ -9439,14 +10626,15 @@ function buildProfileSettings(body) {
           avatarBase64: avatarValue,
           statusMessage,
           statusText,
-          statusExpiresAtUnixMs: statusChanged ? 0 : (Number(user.statusExpiresAtUnixMs) || 0),
-          coverBase64: user.coverBase64 || '',
+          statusExpiresAtUnixMs: statusText ? statusExpiresAtUnixMs : 0,
+          coverBase64: coverValue,
         },
       });
       if (updated && typeof updated === 'object') {
         state.user = Object.assign({}, state.user, updated);
       }
       state.settingsAvatarDraft = undefined;
+      state.settingsCoverDraft = undefined;
       renderSelf();
       renderConversations();
       renderSettingsBody();
@@ -10108,12 +11296,17 @@ function resetComposerActionButtons() {
     updateSpaceComposerState();
     return;
   }
-  const canPost = !!state.activeKey;
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  const canPost = !!conv && !state.blocked.has(conv.key);
+  const selfChat = !!conv && isSelfConversation(conv);
   $('sendBtn').disabled = !canPost;
   $('attachBtn').disabled = !canPost;
   $('voiceBtn').disabled = !canPost;
   if ($('pollBtn')) $('pollBtn').disabled = !canPost;
   if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
+  if ($('videoCircleBtn')) { $('videoCircleBtn').disabled = !canPost; $('videoCircleBtn').hidden = !canPost || selfChat; }
+  if ($('viewOnceBtn')) { $('viewOnceBtn').disabled = !canPost; $('viewOnceBtn').hidden = !canPost || selfChat; }
+  if ($('scheduleMsgBtn')) { $('scheduleMsgBtn').disabled = !canPost; $('scheduleMsgBtn').hidden = !conv; }
   if ($('messageInput')) $('messageInput').disabled = false;
 }
 
@@ -10392,6 +11585,73 @@ const STICKER_CATEGORIES = [
   { label: 'Знаки', items: ['❤️','💚','💜','💯','⭐','⚡','❓','❗','✅','❌','🚩','🎯','🔒','🔑','💀','👻'] },
 ];
 
+function appendCustomPackSection(panel, kind) {
+  const section = makeElement('div', 'custom-pack-section');
+  const head = makeElement('div', 'custom-pack-head');
+  head.appendChild(makeElement('strong', null, kind === 'gif' ? 'Мои GIF' : 'Мои стикеры'));
+  const importBtn = makeElement('button', 'ghost-btn custom-pack-import-btn',
+    kind === 'gif' ? '＋ Импорт GIF' : '＋ Импорт стикеров');
+  importBtn.type = 'button';
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.multiple = true;
+  input.accept = kind === 'gif' ? 'image/gif,.gif' : 'image/png,image/webp,image/jpeg,image/gif';
+  input.hidden = true;
+  input.addEventListener('change', () => {
+    const files = input.files ? Array.from(input.files) : [];
+    input.value = '';
+    importCustomPackFiles(kind, files).catch(() => {});
+  });
+  importBtn.addEventListener('click', () => input.click());
+  head.appendChild(importBtn);
+  head.appendChild(input);
+  section.appendChild(head);
+  const packs = (state.customPacks || []).filter((pack) => pack && pack.kind === kind && (pack.items || []).length > 0);
+  if (packs.length === 0) {
+    section.appendChild(makeElement('div', 'custom-pack-empty', kind === 'gif'
+      ? 'Импортируйте свои GIF-файлы — они хранятся зашифрованными локально и отправляются как зашифрованные вложения.'
+      : 'Импортируйте PNG, WebP или JPG — они станут вашими стикерами и отправятся как зашифрованные вложения.'));
+    panel.appendChild(section);
+    return;
+  }
+  for (const pack of packs) {
+    const grid = makeElement('div', 'custom-pack-grid');
+    for (const item of pack.items) {
+      const tile = makeElement('div', 'custom-pack-tile');
+      const open = makeElement('button', 'custom-pack-open');
+      open.type = 'button';
+      open.title = item.fileName || (kind === 'gif' ? 'Отправить GIF' : 'Отправить стикер');
+      const placeholder = makeElement('span', 'custom-pack-placeholder', kind === 'gif' ? '🎞' : '✨');
+      open.appendChild(placeholder);
+      const img = document.createElement('img');
+      img.className = 'custom-pack-img';
+      img.alt = item.fileName || '';
+      img.hidden = true;
+      open.appendChild(img);
+      ensurePackItemUrl(item).then((url) => {
+        if (!img.isConnected) return;
+        img.src = url;
+        img.hidden = false;
+        placeholder.hidden = true;
+      }).catch(() => { /* оставляем заглушку */ });
+      open.addEventListener('click', () => { sendCustomPackItem(pack, item).catch(() => {}); });
+      tile.appendChild(open);
+      const remove = makeElement('button', 'custom-pack-remove', '✕');
+      remove.type = 'button';
+      remove.title = 'Удалить из пака';
+      remove.setAttribute('aria-label', 'Удалить из пака');
+      remove.addEventListener('click', (event) => {
+        event.stopPropagation();
+        deleteCustomPackItem(pack.id, item.id).catch(() => {});
+      });
+      tile.appendChild(remove);
+      grid.appendChild(tile);
+    }
+    section.appendChild(grid);
+  }
+  panel.appendChild(section);
+}
+
 function renderEmojiPanel() {
   const panel = $('emojiPanel');
   if (!panel) return;
@@ -10403,7 +11663,11 @@ function renderEmojiPanel() {
   panel.hidden = false;
   panel.textContent = '';
   const tabs = makeElement('div', 'emoji-tabs');
-  for (const mode of [{ id: 'emoji', label: '😀 Эмодзи' }, { id: 'stickers', label: '✨ Стикеры' }]) {
+  for (const mode of [
+    { id: 'emoji', label: '😀 Эмодзи' },
+    { id: 'stickers', label: '✨ Стикеры' },
+    { id: 'gif', label: '🎞 GIF' },
+  ]) {
     const button = makeElement('button', 'emoji-tab' + (state.emojiTab === mode.id ? ' active' : ''), mode.label);
     button.type = 'button';
     button.addEventListener('click', () => {
@@ -10414,6 +11678,10 @@ function renderEmojiPanel() {
     tabs.appendChild(button);
   }
   panel.appendChild(tabs);
+  if (state.emojiTab === 'gif') {
+    appendCustomPackSection(panel, 'gif');
+    return;
+  }
   const categories = state.emojiTab === 'stickers' ? STICKER_CATEGORIES : EMOJI_CATEGORIES;
   if (state.emojiCategory >= categories.length) state.emojiCategory = 0;
   const catRow = makeElement('div', 'emoji-cats');
@@ -10440,6 +11708,7 @@ function renderEmojiPanel() {
     grid.appendChild(cell);
   }
   panel.appendChild(grid);
+  if (state.emojiTab === 'stickers') appendCustomPackSection(panel, 'sticker');
 }
 
 function toggleEmojiPanel(force) {
@@ -11342,6 +12611,7 @@ function toggleBlockedConversation(conv) {
 function updateBlockedControls(conv) {
   if (!conv || state.activeSpaceId) return;
   const blocked = state.blocked.has(conv.key);
+  const selfChat = isSelfConversation(conv);
   if (blocked) {
     $('messageInput').disabled = true;
     $('messageInput').placeholder = 'Пользователь заблокирован';
@@ -11349,6 +12619,10 @@ function updateBlockedControls(conv) {
     $('attachBtn').disabled = true;
     $('voiceBtn').disabled = true;
     if ($('pollBtn')) $('pollBtn').disabled = true;
+    if ($('videoCircleBtn')) { $('videoCircleBtn').disabled = true; $('videoCircleBtn').hidden = true; }
+    if ($('viewOnceBtn')) { $('viewOnceBtn').disabled = true; $('viewOnceBtn').hidden = true; }
+    if ($('scheduleMsgBtn')) { $('scheduleMsgBtn').disabled = true; $('scheduleMsgBtn').hidden = false; }
+    resetViewOnce();
   } else {
     $('messageInput').disabled = false;
     $('messageInput').placeholder = 'Сообщение…';
@@ -11356,6 +12630,9 @@ function updateBlockedControls(conv) {
     $('attachBtn').disabled = false;
     $('voiceBtn').disabled = false;
     if ($('pollBtn')) $('pollBtn').disabled = false;
+    if ($('videoCircleBtn')) { $('videoCircleBtn').disabled = false; $('videoCircleBtn').hidden = selfChat; }
+    if ($('viewOnceBtn')) { $('viewOnceBtn').disabled = false; $('viewOnceBtn').hidden = selfChat; }
+    if ($('scheduleMsgBtn')) { $('scheduleMsgBtn').disabled = false; $('scheduleMsgBtn').hidden = false; }
   }
 }
 
@@ -11418,6 +12695,7 @@ function getDossierItems(conv) {
   for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
     const msg = conv.messages[i];
     if (!msg || msg.kind === 'pollvote' || msg.decryptError) continue;
+    if (msg.isOnce && !msg.outgoing) continue;
     const date = Number(msg.sentAt) || 0;
     const category = dossierMediaCategory(msg);
     const text = String(msg.text || msg.rawText || '');
@@ -11734,6 +13012,12 @@ function renderDossierProfile(container, conv, counts) {
   const wrap = makeElement('div', 'dossier-profile');
   const name = conversationName(conv);
   const self = isSelfConversation(conv);
+  const coverUrl = !self ? avatarDataUrl(conv.profile.coverBase64) : null;
+  if (coverUrl) {
+    const cover = makeElement('div', 'dossier-cover');
+    cover.style.backgroundImage = `url("${coverUrl}")`;
+    wrap.appendChild(cover);
+  }
   const hero = makeElement('div', 'dossier-hero');
   const avatar = makeAvatar(name, conv.profile);
   avatar.classList.add('dossier-avatar');
@@ -11746,7 +13030,8 @@ function renderDossierProfile(container, conv, counts) {
     hero.appendChild(makeElement('div', 'dossier-self-note', 'Локально в этом браузере'));
   } else {
     const statusParts = [];
-    if (conv.profile.statusText) statusParts.push(conv.profile.statusText);
+    const statusExpires = Number(conv.profile.statusExpiresAtUnixMs) || 0;
+    if (conv.profile.statusText && (!statusExpires || statusExpires > Date.now())) statusParts.push(conv.profile.statusText);
     if (conv.profile.statusMessage && conv.profile.statusMessage !== 'Онлайн') statusParts.push(conv.profile.statusMessage);
     if (statusParts.length) hero.appendChild(makeElement('div', 'dossier-tag', statusParts.join(' · ').slice(0, 220)));
     if (conv.profile.bio) hero.appendChild(makeElement('div', 'dossier-tag', conv.profile.bio.slice(0, 300)));
@@ -12191,6 +13476,17 @@ function bindUi() {
   $('pollMultipleInput').addEventListener('change', refreshPollOptionUi);
   $('pollCreateBtn').addEventListener('click', () => { submitPollCreate().catch(() => {}); });
   $('emojiBtn').addEventListener('click', () => toggleEmojiPanel());
+  $('viewOnceBtn').addEventListener('click', toggleViewOnce);
+  $('videoCircleBtn').addEventListener('click', () => { openCircleRecorder().catch(() => {}); });
+  $('circleCancelBtn').addEventListener('click', () => cancelCircleRecording(false));
+  $('circleSendBtn').addEventListener('click', () => finishCircleRecording(true));
+  $('scheduleMsgBtn').addEventListener('click', openScheduleMessageOverlay);
+  $('scheduledPrivateOpen').addEventListener('click', openScheduleMessageOverlay);
+  $('scheduleMessageClose').addEventListener('click', closeScheduleMessageOverlay);
+  $('scheduleMessageOverlay').addEventListener('click', (event) => {
+    if (event.target === $('scheduleMessageOverlay')) closeScheduleMessageOverlay();
+  });
+  $('scheduleMessageSubmit').addEventListener('click', () => { submitScheduledPrivateMessage().catch(() => {}); });
   $('globalSearchBtn').addEventListener('click', openGlobalSearch);
   $('globalSearchClose').addEventListener('click', closeGlobalSearch);
   $('globalSearchOverlay').addEventListener('click', (event) => {
@@ -12289,6 +13585,13 @@ function bindUi() {
         if (cancel) cancel.click();
         return;
       }
+      if (document.querySelector('.view-once-overlay')) return;
+      if (document.querySelector('.avatar-history-overlay')) {
+        document.querySelectorAll('.avatar-history-overlay').forEach((node) => node.remove());
+        return;
+      }
+      if (!$('scheduleMessageOverlay').hidden) { closeScheduleMessageOverlay(); return; }
+      if (!$('circleRecorderOverlay').hidden) { cancelCircleRecording(false); return; }
       if (!$('spaceCommentsOverlay').hidden) { closeSpaceComments(); return; }
       if (state.spaceMention.open) { closeSpaceMentionMenu(); return; }
       if (document.querySelector('.dossier-lightbox')) {
@@ -12398,7 +13701,7 @@ function bindUi() {
             for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
               if (conv.messages[i].kind !== 'pollvote') { last = conv.messages[i]; break; }
             }
-            item.textContent = last ? (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ') : 'Нет сообщений';
+            item.textContent = last ? conversationPreviewText(last) : 'Нет сообщений';
             item.classList.remove('draft-preview');
           }
         }
