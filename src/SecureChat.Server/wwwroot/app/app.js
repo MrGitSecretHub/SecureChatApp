@@ -2,8 +2,47 @@ import * as SC from './crypto.js';
 import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
+
+/// <summary>Разрешает только локальные blob:-адреса и безопасные data:-медиа.</summary>
+function safeMediaUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value) return '';
+  if (value.startsWith('blob:')) {
+    try {
+      const url = new URL(value);
+      return url.origin === window.location.origin && url.protocol === 'blob:' ? value : '';
+    } catch { return ''; }
+  }
+  if (/^data:(?:image|video|audio)\/[A-Za-z0-9.+-]+(?:;charset=[A-Za-z0-9-]+)?(?:;base64)?,[A-Za-z0-9+/=%;,.+\-_]+$/i.test(value)) {
+    return value;
+  }
+  if (/^data:application\/octet-stream;base64,[A-Za-z0-9+/=]+$/i.test(value)) {
+    return value;
+  }
+  return '';
+}
+
+function safeHttpUrl(raw) {
+  const value = String(raw || '').trim();
+  if (!value || /[\u0000-\u001F\u007F]/.test(value)) return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+  } catch { return ''; }
+}
+
+function safeCssImageUrl(raw) {
+  const value = safeMediaUrl(raw);
+  return value ? `url("${value}")` : '';
+}
+
+function safeMessageSelector(id) {
+  const value = String(id || '');
+  return /^[A-Za-z0-9_-]{1,128}$/.test(value) ? `[data-message-id="${value}"]` : '';
+}
+
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.98';
+const APP_VERSION = 'web-3.20.99';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -392,12 +431,12 @@ async function openViewOnceMessage(conv, msg) {
       const kind = String(msg.kind || '');
       if (contentType.startsWith('image/') || kind === 'image') {
         const img = document.createElement('img');
-        img.src = url;
+        img.src = safeMediaUrl(url);
         img.alt = msg.media.fileName || 'Фото';
         body.appendChild(img);
       } else if (contentType.startsWith('video/') || kind === 'video' || kind === 'videocircle') {
         const video = document.createElement('video');
-        video.src = url;
+        video.src = safeMediaUrl(url);
         video.controls = true;
         video.autoplay = true;
         video.playsInline = true;
@@ -405,7 +444,7 @@ async function openViewOnceMessage(conv, msg) {
         body.appendChild(video);
       } else if (contentType.startsWith('audio/') || kind === 'voice') {
         const audio = document.createElement('audio');
-        audio.src = url;
+        audio.src = safeMediaUrl(url);
         audio.controls = true;
         audio.autoplay = true;
         body.appendChild(audio);
@@ -414,7 +453,7 @@ async function openViewOnceMessage(conv, msg) {
         body.appendChild(makeElement('div', 'view-once-dialog-file',
           (msg.media.fileName || 'Файл') + (msg.media.size ? ' · ' + formatBytes(msg.media.size) : '')));
         const download = document.createElement('a');
-        download.href = url;
+        download.href = safeMediaUrl(url);
         download.download = msg.media.fileName || 'file';
         download.className = 'ghost-btn';
         download.textContent = 'Скачать один раз';
@@ -1073,7 +1112,7 @@ async function openAvatarHistoryOverlay() {
         const img = document.createElement('img');
         img.className = 'avatar-history-img';
         img.alt = 'Аватар';
-        img.src = avatarDataUrl(entry.base64) || '';
+        img.src = safeMediaUrl(avatarDataUrl(entry.base64));
         item.appendChild(img);
         if (isCurrent) {
           item.appendChild(makeElement('span', 'avatar-history-current', 'Текущий'));
@@ -2635,7 +2674,7 @@ function fillAvatar(element, name, profile) {
   if (url) {
     const img = document.createElement('img');
     img.alt = '';
-    img.src = url;
+    img.src = safeMediaUrl(url);
     img.addEventListener('error', () => { img.remove(); });
     element.appendChild(img);
   }
@@ -3422,7 +3461,7 @@ async function ensureMediaLoaded(message, triggerDownload = false) {
   }
   if (url && triggerDownload) {
     const anchor = document.createElement('a');
-    anchor.href = url;
+    anchor.href = safeMediaUrl(url);
     anchor.download = media.fileName || 'file';
     document.body.appendChild(anchor);
     anchor.click();
@@ -3451,7 +3490,7 @@ function renderMediaInto(container, msg, conv) {
     if (url) {
       const video = document.createElement('video');
       video.className = 'circle-video';
-      video.src = url;
+      video.src = safeMediaUrl(url);
       video.controls = true;
       video.playsInline = true;
       video.preload = 'metadata';
@@ -3481,10 +3520,10 @@ function renderMediaInto(container, msg, conv) {
     img.className = 'media-thumb';
     img.alt = media.fileName || 'Фото';
     img.loading = 'lazy';
-    img.src = url || mediaThumbUrl(media);
+    img.src = safeMediaUrl(url || mediaThumbUrl(media));
     if (url) {
       const link = document.createElement('a');
-      link.href = url;
+      link.href = safeMediaUrl(url);
       link.target = '_blank';
       link.rel = 'noopener';
       link.appendChild(img);
@@ -4144,7 +4183,7 @@ async function openMiniPlayer(conv, msg) {
   $('miniAudioIcon').textContent = isVideo ? '🎬' : (kind === 'voice' ? '🎤' : '🎵');
   video.hidden = !isVideo;
   $('miniFull').hidden = !isVideo;
-  element.src = url;
+  element.src = safeMediaUrl(url);
   $('miniPlayer').hidden = false;
   element.load();
   $('miniSeek').value = '0';
@@ -4268,7 +4307,7 @@ async function openVideoPlayer(conv, msg, options = {}) {
     url,
   };
   state.videoElement = video;
-  video.src = url;
+  video.src = safeMediaUrl(url);
   $('videoOverlay').hidden = false;
   video.load();
   updateVideoUi();
@@ -6514,7 +6553,7 @@ function fillSpaceAvatar(element, space) {
   if (url) {
     const img = document.createElement('img');
     img.alt = '';
-    img.src = url;
+    img.src = safeMediaUrl(url);
     img.addEventListener('error', () => {
       img.remove();
       element.textContent = SPACE_TYPE_ICONS[space.type] || '👥';
@@ -7794,7 +7833,8 @@ function openSpacePinnedOverlay() {
           await selectSpaceTopic(space.id, msg.topicId || null);
         }
         requestAnimationFrame(() => {
-          const hit = $('messages').querySelector(`[data-message-id="${String(msg.id).replace(/"/g, '\\"')}"]`);
+          const selector = safeMessageSelector(msg.id);
+      const hit = selector ? $('messages').querySelector(selector) : null;
           if (hit) {
             try { hit.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
             hit.classList.add('search-current');
@@ -7943,7 +7983,8 @@ function jumpToNextSpaceMention() {
   const target = list[index % list.length];
   state.spaceMentionJumpIndex = (index + 1) % list.length;
   const container = $('messages');
-  const bubble = container ? container.querySelector(`[data-message-id="${String(target.id).replace(/"/g, '\\"')}"]`) : null;
+  const selector = safeMessageSelector(target.id);
+  const bubble = container && selector ? container.querySelector(selector) : null;
   if (bubble) {
     try { bubble.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
     catch { container.scrollTop = Math.max(0, bubble.offsetTop - container.clientHeight / 2); }
@@ -9038,7 +9079,7 @@ function renderSpaceMediaInto(container, msg) {
     const circleWrap = makeElement('div', 'media-circle-wrap');
     if (url) {
       const video = makeElement('video', 'circle-video');
-      video.src = url;
+      video.src = safeMediaUrl(url);
       video.controls = true;
       video.playsInline = true;
       video.preload = 'metadata';
@@ -9064,11 +9105,11 @@ function renderSpaceMediaInto(container, msg) {
   }
   if (isImage && url) {
     const link = document.createElement('a');
-    link.href = url; link.target = '_blank'; link.rel = 'noopener';
+    link.href = safeMediaUrl(url); link.target = '_blank'; link.rel = 'noopener';
     const img = document.createElement('img');
     img.className = 'media-thumb';
     img.alt = media.fileName || 'Фото';
-    img.src = url;
+    img.src = safeMediaUrl(url);
     link.appendChild(img);
     wrap.appendChild(link);
     const actions = makeElement('div', 'media-actions');
@@ -10051,7 +10092,7 @@ function renderStoryHighlightsBar() {
     const avatar = makeElement('div', 'avatar');
     if (item.imageBase64) {
       const img = document.createElement('img');
-      img.src = avatarDataUrl(item.imageBase64) || ('data:image/jpeg;base64,' + item.imageBase64);
+      img.src = safeMediaUrl(avatarDataUrl(item.imageBase64) || ('data:image/jpeg;base64,' + item.imageBase64));
       img.alt = '';
       avatar.appendChild(img);
     } else {
@@ -10441,7 +10482,7 @@ function renderStoryViewer() {
     const video = document.createElement('video');
     revokeStoryVideoUrl();
     state.storyVideoUrl = storyBase64ToBlobUrl(story.videoBase64, story.videoContentType || 'video/mp4');
-    video.src = state.storyVideoUrl;
+    video.src = safeMediaUrl(state.storyVideoUrl);
     video.playsInline = true;
     video.autoplay = !state.storyPaused;
     video.muted = true;
@@ -10454,7 +10495,7 @@ function renderStoryViewer() {
     content.classList.add('image');
     const img = document.createElement('img');
     img.alt = 'История';
-    img.src = avatarDataUrl(story.imageBase64) || ('data:image/jpeg;base64,' + story.imageBase64);
+    img.src = safeMediaUrl(avatarDataUrl(story.imageBase64) || ('data:image/jpeg;base64,' + story.imageBase64));
     content.appendChild(img);
   } else {
     content.style.background = story.backgroundHex || '#3B6FE8';
@@ -10471,7 +10512,7 @@ function renderStoryViewer() {
 
   const link = $('storyLink');
   if (story.linkUrl && /^https?:\/\//i.test(story.linkUrl)) {
-    link.href = story.linkUrl;
+    link.href = safeHttpUrl(story.linkUrl);
     link.textContent = '🔗 ' + story.linkUrl.replace(/^https?:\/\//i, '').slice(0, 48);
     link.hidden = false;
   } else {
@@ -10625,7 +10666,7 @@ function downloadStoryFile(story) {
   const contentType = isVideo ? (story.videoContentType || 'video/mp4') : 'image/jpeg';
   const href = storyBase64ToBlobUrl(base64, contentType);
   const anchor = document.createElement('a');
-  anchor.href = href;
+  anchor.href = safeMediaUrl(href);
   anchor.download = `story-${story.id}.${isVideo ? 'mp4' : 'jpg'}`;
   document.body.appendChild(anchor);
   anchor.click();
@@ -11070,7 +11111,7 @@ function aiAppendInline(parent, text) {
       const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
       if (linkMatch) {
         const anchor = document.createElement('a');
-        anchor.href = linkMatch[2];
+        anchor.href = safeHttpUrl(linkMatch[2]);
         anchor.target = '_blank';
         anchor.rel = 'noopener noreferrer';
         anchor.textContent = linkMatch[1];
@@ -11547,7 +11588,7 @@ function aiExportSession() {
   }
   const url = URL.createObjectURL(new Blob([md.join('\n')], { type: 'text/markdown;charset=utf-8' }));
   const anchor = document.createElement('a');
-  anchor.href = url;
+  anchor.href = safeMediaUrl(url);
   anchor.download = 'ai-chat-' + session.id.slice(0, 8) + '.md';
   document.body.appendChild(anchor);
   anchor.click();
@@ -11834,7 +11875,7 @@ function readImageFileAsBase64(file, maxDim = 256) {
       try { URL.revokeObjectURL(url); } catch { /* ignore */ }
       reject(new Error('Не удалось открыть изображение.'));
     };
-    img.src = url;
+    img.src = safeMediaUrl(url);
   });
 }
 
@@ -12296,12 +12337,13 @@ async function loadSessionsIntoSettings(container) {
     }
     const trustedSessions = loadTrustedSessions();
     for (const session of sessions) {
+      const trustedHash = await trustedSessionHash(session.deviceId || session.id);
       const item = makeElement('div', 'session-item');
       const meta = makeElement('div', 'session-meta');
       const title = makeElement('div', 'session-title', (session.deviceName || session.platform || 'Устройство') + ' · ' + (session.platform || 'Web'));
       if (session.isCurrent) title.appendChild(makeElement('span', 'badge-current', 'это устройство'));
       const trustedId = session.deviceId || session.id;
-      if (trustedSessions.has(trustedId)) title.appendChild(makeElement('span', 'badge-current', '★ доверенное'));
+      if (trustedSessions.has(trustedHash)) title.appendChild(makeElement('span', 'badge-current', '★ доверенное'));
       meta.appendChild(title);
       const details = [
         session.appVersion ? String(session.appVersion) : '',
@@ -12329,13 +12371,13 @@ async function loadSessionsIntoSettings(container) {
       if (!session.isCurrent) {
         const trust = makeElement('button', 'ghost-btn', trustedSessions.has(trustedId) ? 'Снять доверие' : 'Доверять');
         trust.type = 'button';
-        trust.addEventListener('click', () => {
+        trust.addEventListener('click', async () => {
           const next = loadTrustedSessions();
-          if (next.has(trustedId)) next.delete(trustedId);
-          else next.add(trustedId);
-          saveTrustedSessions(next);
-          showToast(next.has(trustedId) ? 'Устройство помечено как доверенное' : 'Отметка доверия снята', 'ok', 1700);
-          loadSessionsIntoSettings(container);
+          if (next.has(trustedHash)) next.delete(trustedHash);
+          else next.add(trustedHash);
+          await saveTrustedSessions(next);
+          showToast(next.has(trustedHash) ? 'Устройство помечено как доверенное' : 'Отметка доверия снята', 'ok', 1700);
+          await loadSessionsIntoSettings(container);
         });
         item.appendChild(trust);
       }
@@ -13045,7 +13087,7 @@ function appendCustomPackSection(panel, kind) {
       open.appendChild(img);
       ensurePackItemUrl(item).then((url) => {
         if (!img.isConnected) return;
-        img.src = url;
+        img.src = safeMediaUrl(url);
         img.hidden = false;
         placeholder.hidden = true;
       }).catch(() => { /* оставляем заглушку */ });
@@ -14054,14 +14096,23 @@ function updateBlockedControls(conv) {
 function loadTrustedSessions() {
   try {
     const raw = JSON.parse(localStorage.getItem('scweb.trusted.sessions') || '[]');
-    return new Set(Array.isArray(raw) ? raw.filter((value) => typeof value === 'string') : []);
+    return new Set(Array.isArray(raw)
+      ? raw.filter((value) => typeof value === 'string' && /^[A-Fa-f0-9]{64}$/.test(value))
+      : []);
   } catch {
     return new Set();
   }
 }
 
-function saveTrustedSessions(set) {
-  try { localStorage.setItem('scweb.trusted.sessions', JSON.stringify(Array.from(set))); } catch { /* ignore */ }
+async function trustedSessionHash(identifier) {
+  return SC.sha256Hex(SC.utf8(String(identifier || '')));
+}
+
+async function saveTrustedSessions(set) {
+  try {
+    const hashes = Array.from(set).filter((value) => /^[A-Fa-f0-9]{64}$/.test(value));
+    localStorage.setItem('scweb.trusted.sessions', JSON.stringify(hashes));
+  } catch { /* ignore */ }
 }
 
 // ---------- Досье: профиль, медиа и файлы ----------
@@ -14235,7 +14286,7 @@ function showDossierLightbox(url, title) {
   bar.appendChild(makeElement('div', 'dossier-lightbox-title', title || 'Фото'));
   const actions = makeElement('div', 'dossier-lightbox-actions');
   const download = document.createElement('a');
-  download.href = url;
+  download.href = safeMediaUrl(url);
   download.download = title || 'photo';
   download.textContent = 'Скачать';
   actions.appendChild(download);
@@ -14246,7 +14297,7 @@ function showDossierLightbox(url, title) {
   bar.appendChild(actions);
   box.appendChild(bar);
   const img = document.createElement('img');
-  img.src = url;
+  img.src = safeMediaUrl(url);
   img.alt = title || 'Фото';
   box.appendChild(img);
   box.addEventListener('click', (event) => { if (event.target === box) box.remove(); });
@@ -14266,7 +14317,7 @@ function openDossierLink(url) {
   if (!url) return;
   try {
     const anchor = document.createElement('a');
-    anchor.href = url;
+    anchor.href = safeMediaUrl(url);
     anchor.target = '_blank';
     anchor.rel = 'noopener noreferrer';
     document.body.appendChild(anchor);
@@ -14304,7 +14355,7 @@ function createDossierItemElement(item, conv) {
   const url = item.category === 'photo' ? (state.mediaUrls.get(media.id) || mediaThumbUrl(media)) : null;
   if (url) {
     const img = document.createElement('img');
-    img.src = url;
+    img.src = safeMediaUrl(url);
     img.alt = '';
     img.loading = 'lazy';
     thumb.appendChild(img);
@@ -14430,7 +14481,7 @@ function renderDossierProfile(container, conv, counts) {
   const coverUrl = !self ? avatarDataUrl(conv.profile.coverBase64) : null;
   if (coverUrl) {
     const cover = makeElement('div', 'dossier-cover');
-    cover.style.backgroundImage = `url("${coverUrl}")`;
+    cover.style.backgroundImage = safeCssImageUrl(coverUrl);
     wrap.appendChild(cover);
   }
   const hero = makeElement('div', 'dossier-hero');
