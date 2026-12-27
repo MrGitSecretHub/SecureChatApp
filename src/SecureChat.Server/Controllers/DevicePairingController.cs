@@ -329,7 +329,7 @@ public sealed class DevicePairingController : ControllerBase
                 }
                 catch (JsonException ex)
                 {
-                    _logger.LogWarning(ex, "Повреждённый бандл привязки {PairingId}", id);
+                    _logger.LogWarning(ex, "Повреждённый бандл привязки {PairingId}", ServerLog.Safe(id));
                     return PairingNotFound();
                 }
 

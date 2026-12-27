@@ -56,7 +56,7 @@ public sealed class AuthController : ControllerBase
         var minutes = Math.Max(1, (int)Math.Ceiling((until - DateTimeOffset.UtcNow).TotalMinutes));
         _logger.LogWarning(
             "Попытка входа/восстановления заблокирована: {Key}, IP {Ip}",
-            key, HttpContext.Connection.RemoteIpAddress);
+            ServerLog.Safe(key), HttpContext.Connection.RemoteIpAddress);
         return StatusCode(StatusCodes.Status423Locked, new ApiError
         {
             Error = $"Слишком много неудачных попыток. Повторите через {minutes} мин."
@@ -160,7 +160,7 @@ public sealed class AuthController : ControllerBase
             _guard.RecordFailure(guardKey);
             _logger.LogWarning(
                 "Неудачная попытка входа: пользователь {Username}, IP {Ip}",
-                login, HttpContext.Connection.RemoteIpAddress);
+                ServerLog.Safe(login), HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new ApiError { Error = "Неверное имя пользователя или пароль." });
         }
 
@@ -169,7 +169,7 @@ public sealed class AuthController : ControllerBase
             _guard.RecordFailure(guardKey);
             _logger.LogWarning(
                 "Неудачная попытка входа: пользователь {Username}, IP {Ip}",
-                login, HttpContext.Connection.RemoteIpAddress);
+                ServerLog.Safe(login), HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new ApiError { Error = "Неверное имя пользователя или пароль." });
         }
 
@@ -229,7 +229,7 @@ public sealed class AuthController : ControllerBase
             _guard.RecordFailure(guardKey);
             _logger.LogWarning(
                 "Неудачная попытка восстановления: пользователь {Username}, IP {Ip}",
-                username, HttpContext.Connection.RemoteIpAddress);
+                ServerLog.Safe(username), HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new ApiError
             {
                 Error = "Неверный логин или резервный код."

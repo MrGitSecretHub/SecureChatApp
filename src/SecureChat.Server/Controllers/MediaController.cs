@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Mvc;
 using SecureChat.Core.Contracts;
 using SecureChat.Server.Data;
 
+using SecureChat.Server.Services;
+
 namespace SecureChat.Server.Controllers;
 
 /// <summary>
@@ -131,9 +133,9 @@ public sealed class MediaController : ControllerBase
 
             _logger.LogInformation(
                 "Вложение {MediaId} сохранено: {Size} байт, получатель {Recipient}",
-                mediaId,
+                ServerLog.Safe(mediaId),
                 size,
-                storedRecipient);
+                ServerLog.Safe(storedRecipient));
 
             return Ok(new { id = mediaId, size });
         }
@@ -364,7 +366,7 @@ public sealed class MediaController : ControllerBase
                 try { System.IO.File.Delete(finalPath); } catch { }
             }
 
-            _logger.LogInformation("Докачиваемое вложение {MediaId} сохранено: {Size}", mediaId, meta.Size);
+            _logger.LogInformation("Докачиваемое вложение {MediaId} сохранено: {Size}", ServerLog.Safe(mediaId), meta.Size);
             return Ok(new { id = mediaId, size = meta.Size });
         }
         finally
@@ -382,13 +384,13 @@ public sealed class MediaController : ControllerBase
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(userId))
         {
-            _logger.LogWarning("Скачивание вложения {MediaId}: запрос без авторизации", mediaId);
+            _logger.LogWarning("Скачивание вложения {MediaId}: запрос без авторизации", ServerLog.Safe(mediaId));
             return Unauthorized();
         }
 
         if (!TryCanonicalMediaId(mediaId, out mediaId))
         {
-            _logger.LogWarning("Скачивание вложения {MediaId}: некорректный идентификатор", mediaId);
+            _logger.LogWarning("Скачивание вложения {MediaId}: некорректный идентификатор", ServerLog.Safe(mediaId));
             return NotFound();
         }
 
@@ -396,21 +398,21 @@ public sealed class MediaController : ControllerBase
         if (media is null || !await CanReadAsync(media, userId, cancellationToken))
         {
             // Не раскрываем существование чужого вложения.
-            _logger.LogWarning("Скачивание вложения {MediaId}: нет доступа у {UserId}", mediaId, userId);
+            _logger.LogWarning("Скачивание вложения {MediaId}: нет доступа у {UserId}", ServerLog.Safe(mediaId), ServerLog.Safe(userId));
             return NotFound();
         }
 
         var path = _repository.GetMediaPath(mediaId);
         if (!System.IO.File.Exists(path))
         {
-            _logger.LogWarning("Скачивание вложения {MediaId}: файл отсутствует", mediaId);
+            _logger.LogWarning("Скачивание вложения {MediaId}: файл отсутствует", ServerLog.Safe(mediaId));
             return NotFound();
         }
 
         _logger.LogInformation(
             "Скачивание вложения {MediaId} пользователем {UserId}, размер {Size} байт",
-            mediaId,
-            userId,
+            ServerLog.Safe(mediaId),
+            ServerLog.Safe(userId),
             media.Size);
         Response.Headers.CacheControl = "no-store";
         return PhysicalFile(path, "application/octet-stream", enableRangeProcessing: true);
