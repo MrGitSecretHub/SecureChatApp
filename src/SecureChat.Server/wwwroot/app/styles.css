@@ -989,3 +989,45 @@ html[data-reduce-motion="true"] *::after {
   scroll-behavior: auto !important;
 }
 body.privacy-blurred .app-view { filter: blur(18px); pointer-events: none; user-select: none; }
+
+/* ---------- Глобальный поиск, мультивыбор и офлайн-очередь ---------- */
+.global-search-card { width: min(560px, 100%); max-height: min(720px, 90vh); display: flex; flex-direction: column; gap: 10px; }
+.global-search-results { overflow-y: auto; display: flex; flex-direction: column; gap: 3px; min-height: 70px; }
+.gs-group-title {
+  font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase;
+  letter-spacing: .04em; padding: 6px 4px 2px;
+}
+.gs-item {
+  display: flex; align-items: center; gap: 9px; width: 100%; border: 0; background: transparent;
+  color: var(--text); text-align: left; padding: 8px; border-radius: 11px; cursor: pointer;
+}
+.gs-item:hover { background: rgba(255, 255, 255, .06); }
+.gs-item .avatar { width: 34px; height: 34px; font-size: 13px; }
+.gs-main { min-width: 0; flex: 1; }
+.gs-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gs-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-time { font-size: 10px; color: var(--muted); flex: 0 0 auto; white-space: nowrap; }
+.gs-empty { padding: 18px 10px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.45; }
+[data-theme="light"] .gs-item:hover { background: rgba(15, 23, 42, .05); }
+
+.multi-select-bar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  padding: 7px 12px; border-top: 1px solid var(--border); background: rgba(37, 99, 235, .14);
+}
+.multi-select-count { font-size: 12px; color: var(--muted); margin-right: auto; white-space: nowrap; }
+.multi-select-bar .ghost-btn { padding: 6px 9px; font-size: 11px; }
+.msg.selectable { cursor: pointer; position: relative; }
+.msg.selectable:not(.out) { padding-left: 32px; }
+.msg.out.selectable { padding-right: 32px; }
+.msg.selected-msg { outline: 2px solid var(--accent-2); outline-offset: 1px; }
+.msg-select-box {
+  position: absolute; top: 6px; left: 7px; width: 19px; height: 19px; border-radius: 50%;
+  border: 1px solid var(--accent-2); background: var(--panel); color: var(--accent-2);
+  display: grid; place-items: center; font-size: 12px; line-height: 1; z-index: 2; pointer-events: none;
+}
+.msg.out .msg-select-box { left: auto; right: 7px; }
+.msg.selected-msg .msg-select-box { background: var(--accent); color: #fff; border-color: var(--accent); }
+.album-msg.selectable:not(.out) { padding-left: 32px; }
+.sticker-msg.selectable:not(.out) { padding-left: 32px !important; }
+.sticker-msg.out.selectable { padding-right: 32px !important; }
+.msg-status-queued { color: var(--warn) !important; }

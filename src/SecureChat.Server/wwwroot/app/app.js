@@ -2,7 +2,7 @@ import * as SC from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.78';
+const APP_VERSION = 'web-3.20.80';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -127,6 +127,12 @@ const state = {
   storyComposeImage: null,
   storyPollTimer: null,
   autoLogoutTimer: null,
+  outbox: [],
+  flushingOutbox: false,
+  selectionMode: false,
+  selectedIds: new Set(),
+  focusMessageId: null,
+  focusSpaceMessageId: null,
 };
 
 function loadSettings() {
@@ -455,6 +461,10 @@ async function initCache(password) {
         if (typeof value === 'string' && value.trim()) state.drafts[key] = value.slice(0, 4096);
       }
     }
+    if (Array.isArray(data.outbox)) {
+      state.outbox = data.outbox.filter((item) => item && typeof item.id === 'string' &&
+        typeof item.conversationKey === 'string' && typeof item.text === 'string');
+    }
   } catch {
     try { localStorage.removeItem(dataKey); } catch { /* ignore */ }
   }
@@ -617,7 +627,19 @@ function cacheSnapshot() {
   for (const [key, value] of Object.entries(state.drafts || {})) {
     if (typeof value === 'string' && value.trim()) drafts[key] = value.slice(0, 4096);
   }
-  return { v: 4, conversations, drafts, folders: sanitizeFolders(state.folders) };
+  return {
+    v: 4,
+    conversations,
+    drafts,
+    folders: sanitizeFolders(state.folders),
+    outbox: state.outbox.slice(-200).map((item) => ({
+      id: item.id,
+      conversationKey: item.conversationKey,
+      text: item.text,
+      sentAt: item.sentAt,
+      payload: item.payload,
+    })),
+  };
 }
 
 function saveCacheSoon() {
@@ -782,6 +804,7 @@ async function connectHub() {
     try { await loadContacts(); renderConversations(); } catch { /* ignore */ }
     try { await connection.invoke('SyncSpaceGroups'); await loadSpaces(); } catch { /* ignore */ }
     applyPresenceSetting();
+    flushOutbox().catch(() => {});
     scheduleHistorySync(300);
     scheduleSyncEvents(200);
   });
@@ -2284,6 +2307,8 @@ async function deleteMessageForAll(conv, msg) {
       }
     }
     conv.messages = conv.messages.filter((item) => !ids.includes(item.id));
+    state.outbox = state.outbox.filter((item) => !ids.includes(item.id));
+    if (state.selectionMode) clearSelectionState();
     conv.lastAt = conv.messages.reduce((max, item) => Math.max(max, item.sentAt || 0), 0);
     if (state.replyTo && ids.includes(state.replyTo.messageId)) cancelReply();
     saveCacheSoon();
@@ -3883,12 +3908,15 @@ function renderMessages() {
     return;
   }
   const currentSearchId = query ? state.searchMatches[state.searchIndex] : null;
+  const jumpId = state.focusMessageId || currentSearchId;
   const groups = groupMessagesForRender(visibleMessages, query);
   let currentDay = null;
   for (const group of groups) {
     const msg = group.messages[0];
     const isAlbum = group.messages.length > 1;
-    const isCurrent = currentSearchId && group.messages.some((item) => item.id === currentSearchId);
+    const isCurrent = jumpId && group.messages.some((item) => item.id === jumpId);
+    const selectionActive = state.selectionMode;
+    const groupSelected = selectionActive && group.messages.every((item) => state.selectedIds.has(item.id));
     const day = formatDay(msg.sentAt);
     if (day !== currentDay) {
       currentDay = day;
@@ -3901,8 +3929,24 @@ function renderMessages() {
     bubble.className = 'msg ' + (msg.outgoing ? 'out' : 'in') +
       (isAlbum ? ' album-msg' : '') +
       (!isAlbum && msg.kind === 'sticker' && !msg.media ? ' sticker-msg' : '') +
+      (selectionActive ? ' selectable' : '') +
+      (groupSelected ? ' selected-msg' : '') +
       (isCurrent ? ' search-current' : '');
     bubble.dataset.messageId = msg.id;
+    if (selectionActive) {
+      bubble.appendChild(makeElement('div', 'msg-select-box', groupSelected ? '✓' : ''));
+      bubble.addEventListener('click', (event) => {
+        if (!state.selectionMode) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const ids = group.messages.map((item) => item.id);
+        const allSelected = ids.every((id) => state.selectedIds.has(id));
+        if (allSelected) ids.forEach((id) => state.selectedIds.delete(id));
+        else ids.forEach((id) => state.selectedIds.add(id));
+        updateSelectionUi();
+        renderMessages();
+      }, true);
+    }
     if (msg.replyToText) {
       const quote = document.createElement('div');
       quote.className = 'msg-reply';
@@ -3936,7 +3980,7 @@ function renderMessages() {
     const foot = document.createElement('div');
     foot.className = 'msg-foot';
     const time = document.createElement('div');
-    time.className = 'msg-time';
+    time.className = 'msg-time' + (msg.outgoing && msg.status === 'ожидает отправки' ? ' msg-status-queued' : '');
     time.textContent = formatMsgTime(msg.sentAt) +
       (msg.edited ? ' · изм.' : '') +
       (msg.outgoing ? ' · ' + (msg.status || 'доставлено') : '');
@@ -3946,7 +3990,7 @@ function renderMessages() {
     container.appendChild(bubble);
   }
   requestAnimationFrame(() => {
-    if (currentSearchId) {
+    if (jumpId) {
       const hit = container.querySelector('.msg.search-current');
       if (hit) {
         try { hit.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
@@ -3971,12 +4015,15 @@ function openConversation(key) {
   if (state.recorder) cancelVoiceRecording();
   closeChatSearch(true);
   closeEmojiPanel();
+  clearSelectionState();
   cancelReply();
   cancelEdit(true);
   state.activeSpaceId = null;
   state.activeTopicId = null;
   state.activeKey = key;
+  state.focusSpaceMessageId = null;
   renderSpaces();
+  if ($('multiSelectBtn')) $('multiSelectBtn').disabled = false;
   conv.unread = 0;
   $('emptyState').hidden = true;
   $('chatView').hidden = false;
@@ -4087,7 +4134,40 @@ async function sendActiveMessage() {
     return;
   }
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
-    showToast('Нет подключения к серверу сообщений.', 'error');
+    const replyFields = replyPayloadFields();
+    const replySnapshot = state.replyTo ? {
+      replyToText: state.replyTo.text,
+      replyToSender: state.replyTo.sender,
+    } : null;
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const payload = Object.assign({ text, kind: 'text', sentAtUnixMs }, replyFields);
+    const queued = {
+      id,
+      text,
+      rawText: text,
+      kind: 'text',
+      sentAt: sentAtUnixMs,
+      outgoing: true,
+      status: 'ожидает отправки',
+      reactions: [],
+      edited: false,
+    };
+    if (replySnapshot) {
+      queued.replyToText = replySnapshot.replyToText;
+      queued.replyToSender = replySnapshot.replyToSender;
+    }
+    conv.messages.push(queued);
+    conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+    state.outbox.push({ id, conversationKey: conv.key, text, sentAt: sentAtUnixMs, payload });
+    input.value = '';
+    delete state.drafts[conv.key];
+    autoResizeInput();
+    cancelReply();
+    saveCacheSoon();
+    renderConversations();
+    renderMessages();
+    showToast('Нет сети — сообщение поставлено в очередь', 'ok', 2300);
     return;
   }
   state.busy = true;
@@ -4195,6 +4275,8 @@ async function resetForAuth() {
   closeChatSearch(true);
   closePollCreate();
   closeEmojiPanel();
+  closeGlobalSearch();
+  clearSelectionState();
   closeStoryViewer();
   closeStoryCompose();
   closeSpaceCreate();
@@ -4254,6 +4336,12 @@ async function resetForAuth() {
   state.emojiTab = 'emoji';
   state.emojiCategory = 0;
   state.pollOptionRows = [];
+  state.outbox = [];
+  state.flushingOutbox = false;
+  state.selectionMode = false;
+  state.selectedIds.clear();
+  state.focusMessageId = null;
+  state.focusSpaceMessageId = null;
   state.folders = [];
   state.folderEditing = null;
   state.archiveVersion = 0;
@@ -4272,6 +4360,8 @@ async function resetForAuth() {
   $('settingsOverlay').hidden = true;
   $('pollOverlay').hidden = true;
   $('emojiPanel').hidden = true;
+  $('multiSelectBar').hidden = true;
+  $('globalSearchOverlay').hidden = true;
   $('folderOverlay').hidden = true;
   $('spaceCreateOverlay').hidden = true;
   $('storyCompose').hidden = true;
@@ -4315,6 +4405,7 @@ async function startSession(auth, identity, password) {
   try {
     await connectHub();
     await applyPresenceSetting();
+    await flushOutbox();
   } catch (err) {
     showToast(err.message || 'Нет связи с сервером сообщений.', 'error', 6000);
   }
@@ -4926,8 +5017,10 @@ async function openSpace(spaceId) {
   state.spaceUnread.set(spaceId, 0);
   closeChatSearch(true);
   closeEmojiPanel();
+  clearSelectionState();
   cancelReply();
   cancelEdit(true);
+  state.focusMessageId = null;
   $('emptyState').hidden = true;
   $('chatView').hidden = false;
   $('typingIndicator').hidden = true;
@@ -4940,6 +5033,7 @@ async function openSpace(spaceId) {
   $('attachBtn').disabled = !space.canPost;
   $('voiceBtn').disabled = !space.canPost;
   if ($('pollBtn')) $('pollBtn').disabled = !space.canPost;
+  if ($('multiSelectBtn')) $('multiSelectBtn').disabled = true;
   autoResizeInput();
   document.body.classList.add('chat-open');
   renderSpaces();
@@ -5177,13 +5271,14 @@ function renderSpaceMessages() {
     return;
   }
   let currentDay = null;
+  const focusId = state.focusSpaceMessageId;
   for (const msg of list) {
     const day = formatDay(msg.sentAt);
     if (day !== currentDay) {
       currentDay = day;
       container.appendChild(makeElement('div', 'day-sep', day));
     }
-    const bubble = makeElement('div', 'msg ' + (msg.isMine ? 'out' : 'in'));
+    const bubble = makeElement('div', 'msg ' + (msg.isMine ? 'out' : 'in') + (focusId && msg.id === focusId ? ' search-current' : ''));
     bubble.dataset.messageId = msg.id;
     if (!msg.isMine && msg.senderUsername) {
       bubble.appendChild(makeElement('div', 'space-sender', '@' + msg.senderUsername));
@@ -5222,7 +5317,17 @@ function renderSpaceMessages() {
     bubble.appendChild(foot);
     container.appendChild(bubble);
   }
-  requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+  requestAnimationFrame(() => {
+    if (focusId) {
+      const hit = container.querySelector('.msg.search-current');
+      if (hit) {
+        try { hit.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        catch { container.scrollTop = Math.max(0, hit.offsetTop - container.clientHeight / 2); }
+        return;
+      }
+    }
+    container.scrollTop = container.scrollHeight;
+  });
   scheduleAutoLoadImages();
 }
 
@@ -6875,6 +6980,74 @@ function resetComposerActionButtons() {
   if ($('messageInput')) $('messageInput').disabled = state.activeSpaceId ? !canPost : false;
 }
 
+async function flushOutbox() {
+  if (state.flushingOutbox || !state.token || !state.identity || !state.hub ||
+      state.hub.state !== signalR.HubConnectionState.Connected || state.outbox.length === 0) {
+    return;
+  }
+  state.flushingOutbox = true;
+  let sent = 0;
+  try {
+    for (const item of state.outbox.slice()) {
+      const conv = state.conversations.get(item.conversationKey);
+      const msg = conv ? conv.messages.find((entry) => entry.id === item.id) : null;
+      if (!conv) {
+        state.outbox = state.outbox.filter((entry) => entry.id !== item.id);
+        continue;
+      }
+      let profile = conv.profile;
+      if (!profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
+        try {
+          const fresh = await fetchProfile(profile.username);
+          conv.profile = mergeProfileFields(conv.profile, fresh);
+          state.profiles.set(conv.key, conv.profile);
+          profile = conv.profile;
+        } catch {
+          break;
+        }
+      }
+      try {
+        const sentAtUnixMs = item.sentAt || Date.now();
+        const payload = Object.assign({ text: item.text, kind: 'text', sentAtUnixMs }, item.payload || {});
+        payload.text = item.text;
+        payload.kind = payload.kind || 'text';
+        payload.sentAtUnixMs = sentAtUnixMs;
+        const text = item.text;
+        const envelope = await SC.encryptMessage(
+          state.identity,
+          { id: state.user.id, username: state.user.username },
+          { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+          { id: item.id, sentAtUnixMs, text, payload });
+        const selfPayload = Object.assign({}, payload, {
+          syncPeerUsername: profile.username,
+          syncPeerUserId: profile.id,
+        });
+        const selfCopy = await SC.encryptMessage(
+          state.identity,
+          { id: state.user.id, username: state.user.username },
+          { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+          { id: item.id, sentAtUnixMs, text, payload: selfPayload });
+        const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+        if (!result || !result.accepted) break;
+        state.outbox = state.outbox.filter((entry) => entry.id !== item.id);
+        if (msg) msg.status = 'доставлено';
+        sent += 1;
+        saveCacheSoon();
+        renderConversations();
+        if (state.activeKey === conv.key) renderMessages();
+      } catch {
+        break;
+      }
+    }
+  } finally {
+    state.flushingOutbox = false;
+    if (sent > 0) {
+      saveCacheSoon();
+      showToast(sent === 1 ? 'Сообщение из очереди отправлено' : `Отправлено из очереди: ${sent}`, 'ok', 1900);
+    }
+  }
+}
+
 async function deliverEncryptedMessage(conv, payload, localMessage) {
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
     throw new Error('Нет подключения к серверу сообщений.');
@@ -7289,6 +7462,258 @@ async function submitPollCreate() {
   }
 }
 
+// ---------- Глобальный поиск и мультивыбор ----------
+function openGlobalSearch() {
+  if (!state.user) return;
+  $('globalSearchOverlay').hidden = false;
+  $('globalSearchInput').value = '';
+  renderGlobalSearchResults('');
+  setTimeout(() => { try { $('globalSearchInput').focus(); } catch { /* ignore */ } }, 30);
+}
+
+function closeGlobalSearch() {
+  $('globalSearchOverlay').hidden = true;
+  $('globalSearchInput').value = '';
+  $('globalSearchResults').textContent = '';
+}
+
+function makeSnippet(text, needle, maxLength = 140) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const pos = clean.toLowerCase().indexOf(needle);
+  if (pos < 0 || clean.length <= maxLength) return clean.slice(0, maxLength);
+  const start = Math.max(0, pos - 40);
+  return (start > 0 ? '…' : '') + clean.slice(start, start + maxLength) + (start + maxLength < clean.length ? '…' : '');
+}
+
+function jumpToMessage(conversationKey, messageId) {
+  if (!state.conversations.has(conversationKey)) return;
+  if (state.activeKey !== conversationKey || state.activeSpaceId) {
+    openConversation(conversationKey);
+  }
+  state.focusMessageId = messageId;
+  renderMessages();
+  setTimeout(() => {
+    if (state.focusMessageId === messageId) state.focusMessageId = null;
+  }, 2500);
+}
+
+async function jumpToSpaceMessage(spaceId, messageId) {
+  if (state.activeSpaceId !== spaceId) await openSpace(spaceId);
+  state.focusSpaceMessageId = messageId;
+  renderMessages();
+  setTimeout(() => {
+    if (state.focusSpaceMessageId === messageId) state.focusSpaceMessageId = null;
+  }, 2500);
+}
+
+function renderGlobalSearchResults(query) {
+  const container = $('globalSearchResults');
+  if (!container) return;
+  container.textContent = '';
+  const needle = String(query || '').trim().toLowerCase();
+  if (needle.length < 2) {
+    container.appendChild(makeElement('div', 'gs-empty', 'Введите минимум 2 символа для поиска по сообщениям, файлам и контактам.'));
+    return;
+  }
+  const convMatches = [];
+  const messageMatches = [];
+  const spaceMatches = [];
+  for (const conv of state.conversations.values()) {
+    if (conv.hidden) continue;
+    const hay = [displayName(conv.profile), conv.profile.username, conv.profile.tag, conv.alias, conv.note]
+      .filter(Boolean).join(' ').toLowerCase();
+    if (hay.includes(needle) && convMatches.length < 12) convMatches.push(conv);
+    const messages = conv.messages;
+    for (let i = messages.length - 1; i >= 0 && messageMatches.length < 70; i -= 1) {
+      const msg = messages[i];
+      if (msg.kind === 'pollvote') continue;
+      const text = [msg.text, msg.caption, msg.media && msg.media.fileName].filter(Boolean).join(' ');
+      const rawHay = [text, msg.rawText].filter(Boolean).join(' ').toLowerCase();
+      if (!rawHay.includes(needle)) continue;
+      messageMatches.push({ conv, msg, text });
+    }
+  }
+  for (const [spaceId, messages] of state.spaceMessages.entries()) {
+    const space = state.spaces.get(spaceId);
+    if (!space || !Array.isArray(messages)) continue;
+    for (let i = messages.length - 1; i >= 0 && spaceMatches.length < 30; i -= 1) {
+      const msg = messages[i];
+      if (msg.decryptError || msg.kind === 'pollvote') continue;
+      const text = msg.kind === 'poll' && msg.poll ? msg.poll.question : formatSpaceMessageText(msg);
+      const hay = [text, msg.senderUsername].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(needle)) continue;
+      spaceMatches.push({ space, msg, text });
+    }
+  }
+  if (convMatches.length === 0 && messageMatches.length === 0 && spaceMatches.length === 0) {
+    container.appendChild(makeElement('div', 'gs-empty', 'Ничего не найдено.'));
+    return;
+  }
+  if (convMatches.length > 0) {
+    container.appendChild(makeElement('div', 'gs-group-title', 'Контакты и чаты'));
+    const seen = new Set();
+    for (const conv of convMatches) {
+      if (seen.has(conv.key)) continue;
+      seen.add(conv.key);
+      const item = makeElement('button', 'gs-item');
+      item.type = 'button';
+      item.appendChild(makeAvatar(displayName(conv.profile), conv.profile));
+      const main = makeElement('div', 'gs-main');
+      main.appendChild(makeElement('div', 'gs-title', displayName(conv.profile)));
+      const tag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
+      main.appendChild(makeElement('div', 'gs-sub', [conv.alias, tag].filter(Boolean).join(' · ')));
+      item.appendChild(main);
+      item.addEventListener('click', () => {
+        closeGlobalSearch();
+        openConversation(conv.key);
+      });
+      container.appendChild(item);
+    }
+  }
+  if (messageMatches.length > 0) {
+    container.appendChild(makeElement('div', 'gs-group-title', 'Сообщения'));
+    for (const entry of messageMatches) {
+      const item = makeElement('button', 'gs-item');
+      item.type = 'button';
+      item.appendChild(makeAvatar(displayName(entry.conv.profile), entry.conv.profile));
+      const main = makeElement('div', 'gs-main');
+      main.appendChild(makeElement('div', 'gs-title', displayName(entry.conv.profile)));
+      main.appendChild(makeElement('div', 'gs-sub', makeSnippet(entry.text, needle)));
+      item.appendChild(main);
+      item.appendChild(makeElement('span', 'gs-time', formatConvTime(entry.msg.sentAt)));
+      item.addEventListener('click', () => {
+        closeGlobalSearch();
+        jumpToMessage(entry.conv.key, entry.msg.id);
+      });
+      container.appendChild(item);
+    }
+  }
+  if (spaceMatches.length > 0) {
+    container.appendChild(makeElement('div', 'gs-group-title', 'Пространства'));
+    for (const entry of spaceMatches) {
+      const item = makeElement('button', 'gs-item');
+      item.type = 'button';
+      const icon = makeElement('div', 'space-icon');
+      fillSpaceAvatar(icon, entry.space);
+      item.appendChild(icon);
+      const main = makeElement('div', 'gs-main');
+      main.appendChild(makeElement('div', 'gs-title', entry.space.name + (entry.msg.senderUsername ? ' · @' + entry.msg.senderUsername : '')));
+      main.appendChild(makeElement('div', 'gs-sub', makeSnippet(entry.text, needle)));
+      item.appendChild(main);
+      item.appendChild(makeElement('span', 'gs-time', formatConvTime(entry.msg.sentAt)));
+      item.addEventListener('click', () => {
+        closeGlobalSearch();
+        jumpToSpaceMessage(entry.space.id, entry.msg.id).catch(() => {});
+      });
+      container.appendChild(item);
+    }
+  }
+}
+
+function switchAdjacentConversation(delta) {
+  const items = getVisibleConversations();
+  if (items.length === 0) return;
+  const current = state.activeKey ? items.findIndex((conv) => conv.key === state.activeKey) : -1;
+  let next = current < 0 ? 0 : (current + delta + items.length) % items.length;
+  openConversation(items[next].key);
+}
+
+function updateSelectionUi() {
+  const bar = $('multiSelectBar');
+  if (!bar) return;
+  bar.hidden = !state.selectionMode;
+  const btn = $('multiSelectBtn');
+  if (btn) btn.classList.toggle('active', state.selectionMode);
+  if (!state.selectionMode) return;
+  const count = state.selectedIds.size;
+  $('multiSelectCount').textContent = 'Выбрано: ' + count;
+  $('multiSelectCopy').disabled = count === 0;
+  $('multiSelectDelete').disabled = count === 0;
+}
+
+function startSelectionMode() {
+  if (!state.activeKey || state.activeSpaceId) {
+    showToast('Выбор сообщений доступен в личных чатах и «Избранном».', 'error', 2600);
+    return;
+  }
+  state.selectionMode = true;
+  state.selectedIds.clear();
+  closeEmojiPanel();
+  cancelReply();
+  updateSelectionUi();
+  renderMessages();
+}
+
+function clearSelectionState() {
+  state.selectionMode = false;
+  state.selectedIds.clear();
+  updateSelectionUi();
+}
+
+function cancelSelectionMode() {
+  clearSelectionState();
+  if (state.activeKey) renderMessages();
+}
+
+function toggleSelectionAll() {
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || !state.selectionMode) return;
+  const ids = conv.messages.filter((msg) => msg.kind !== 'pollvote').map((msg) => msg.id);
+  const allSelected = ids.length > 0 && ids.every((id) => state.selectedIds.has(id));
+  state.selectedIds.clear();
+  if (!allSelected) ids.forEach((id) => state.selectedIds.add(id));
+  updateSelectionUi();
+  renderMessages();
+}
+
+async function copySelectedMessages() {
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || state.selectedIds.size === 0) return;
+  const parts = [];
+  for (const msg of conv.messages) {
+    if (!state.selectedIds.has(msg.id)) continue;
+    const text = String(msg.caption || msg.text || (msg.media && msg.media.fileName) || '').trim();
+    if (text) parts.push(text);
+  }
+  if (parts.length === 0) return;
+  try {
+    await navigator.clipboard.writeText(parts.join('\n\n'));
+    showToast('Выбранные сообщения скопированы', 'ok', 1700);
+  } catch {
+    showToast('Не удалось скопировать.', 'error');
+  }
+}
+
+async function deleteSelectedMessages() {
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || state.selectedIds.size === 0) return;
+  const ids = Array.from(state.selectedIds);
+  if (!window.confirm(`Удалить выбранные сообщения (${ids.length}) ${isSelfConversation(conv) ? 'из «Избранного»' : 'для всех участников чата'}?`)) return;
+  if (!isSelfConversation(conv) && (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected)) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  try {
+    if (!isSelfConversation(conv)) {
+      for (const messageId of ids) {
+        const ok = await state.hub.invoke('DeletePrivateMessage', messageId);
+        if (!ok) throw new Error('Сервер не разрешил удалить сообщение.');
+      }
+    }
+    conv.messages = conv.messages.filter((msg) => !ids.includes(msg.id));
+    state.outbox = state.outbox.filter((item) => !ids.includes(item.id));
+    conv.lastAt = conv.messages.reduce((max, msg) => Math.max(max, msg.sentAt || 0), 0);
+    clearSelectionState();
+    saveCacheSoon();
+    renderConversations();
+    renderMessages();
+    showToast(ids.length === 1 ? 'Сообщение удалено' : 'Сообщения удалены', 'ok', 1700);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось удалить сообщения.', 'error');
+  }
+}
+
 function bindUi() {
   $('tabLogin').addEventListener('click', () => {
     $('tabLogin').classList.add('active');
@@ -7391,6 +7816,33 @@ function bindUi() {
   $('pollMultipleInput').addEventListener('change', refreshPollOptionUi);
   $('pollCreateBtn').addEventListener('click', () => { submitPollCreate().catch(() => {}); });
   $('emojiBtn').addEventListener('click', () => toggleEmojiPanel());
+  $('globalSearchBtn').addEventListener('click', openGlobalSearch);
+  $('globalSearchClose').addEventListener('click', closeGlobalSearch);
+  $('globalSearchOverlay').addEventListener('click', (event) => {
+    if (event.target === $('globalSearchOverlay')) closeGlobalSearch();
+  });
+  $('globalSearchInput').addEventListener('input', () => {
+    clearTimeout(state.globalSearchTimer);
+    const value = $('globalSearchInput').value;
+    state.globalSearchTimer = setTimeout(() => renderGlobalSearchResults(value), 100);
+  });
+  $('globalSearchInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      const first = $('globalSearchResults').querySelector('.gs-item');
+      if (first) {
+        event.preventDefault();
+        first.click();
+      }
+    }
+  });
+  $('multiSelectBtn').addEventListener('click', () => {
+    if (state.selectionMode) cancelSelectionMode();
+    else startSelectionMode();
+  });
+  $('multiSelectAll').addEventListener('click', toggleSelectionAll);
+  $('multiSelectCopy').addEventListener('click', () => { copySelectedMessages().catch(() => {}); });
+  $('multiSelectDelete').addEventListener('click', () => { deleteSelectedMessages().catch(() => {}); });
+  $('multiSelectCancel').addEventListener('click', cancelSelectionMode);
   $('chatSearchBtn').addEventListener('click', () => {
     if ($('chatSearchBar').hidden) openChatSearch();
     else closeChatSearch();
@@ -7413,7 +7865,39 @@ function bindUi() {
   $('chatSearchNext').addEventListener('click', () => navigateSearch(1));
   $('chatSearchClose').addEventListener('click', () => closeChatSearch());
   document.addEventListener('keydown', (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && !event.altKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      openGlobalSearch();
+      return;
+    }
+    if (mod && !event.altKey && event.key === ',') {
+      event.preventDefault();
+      openSettings(state.settingsTab || 'profile');
+      return;
+    }
+    if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' &&
+        state.activeKey && !state.activeSpaceId) {
+      event.preventDefault();
+      openChatSearch();
+      return;
+    }
+    if (mod && event.shiftKey && event.key.toLowerCase() === 'm' && state.activeKey && !state.activeSpaceId) {
+      const conv = state.conversations.get(state.activeKey);
+      if (conv) {
+        event.preventDefault();
+        setConversationFlag(conv, 'muted', !conv.muted);
+      }
+      return;
+    }
+    if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      switchAdjacentConversation(event.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
     if (event.key === 'Escape') {
+      if (!$('globalSearchOverlay').hidden) { closeGlobalSearch(); return; }
+      if (state.selectionMode) { cancelSelectionMode(); return; }
       if (document.querySelector('.conv-menu')) { closeConversationMenu(); return; }
       if (!$('pollOverlay').hidden) { closePollCreate(); return; }
       if (state.emojiPanelOpen) { closeEmojiPanel(); return; }

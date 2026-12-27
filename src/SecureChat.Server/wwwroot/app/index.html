@@ -70,6 +70,7 @@
       </div>
       <div class="topbar-actions">
         <span id="connBadge" class="conn-badge reconnecting">Подключение…</span>
+        <button id="globalSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск по чатам (Ctrl+K)" aria-label="Поиск по чатам">🔍</button>
         <button id="settingsBtn" class="ghost-btn settings-open-btn" type="button" title="Настройки" aria-label="Настройки">⚙ <span class="btn-label">Настройки</span></button>
         <button id="logoutBtn" class="ghost-btn" type="button">Выйти</button>
       </div>
@@ -119,6 +120,7 @@
             </div>
             <div id="e2eePill" class="e2ee-pill" title="Сквозное шифрование">🔒 E2EE</div>
             <button id="chatSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск в чате" aria-label="Поиск в чате">🔍</button>
+            <button id="multiSelectBtn" class="ghost-btn icon-btn" type="button" title="Выбрать сообщения" aria-label="Выбрать сообщения">☑</button>
           </div>
           <div id="chatSearchBar" class="chat-search-bar" hidden>
             <input id="chatSearchInput" type="search" placeholder="Поиск в этом чате…" maxlength="200"
@@ -157,6 +159,13 @@
               <span id="uploadPercent"></span>
             </div>
             <div class="upload-track"><div id="uploadBar" class="upload-bar"></div></div>
+          </div>
+          <div id="multiSelectBar" class="multi-select-bar" hidden>
+            <span id="multiSelectCount" class="multi-select-count">Выбрано: 0</span>
+            <button id="multiSelectAll" class="ghost-btn" type="button">Все</button>
+            <button id="multiSelectCopy" class="ghost-btn" type="button">Копировать</button>
+            <button id="multiSelectDelete" class="ghost-btn danger-btn" type="button">Удалить</button>
+            <button id="multiSelectCancel" class="ghost-btn" type="button">Отмена</button>
           </div>
           <div id="emojiPanel" class="emoji-panel" hidden></div>
           <form id="composer" class="composer">
@@ -369,6 +378,16 @@
           <button id="pollCreateBtn" class="primary-btn" type="button">Создать опрос</button>
           <span id="pollCreateStatus" class="settings-status" role="status"></span>
         </div>
+      </div>
+    </div>
+    <div id="globalSearchOverlay" class="picker-overlay" hidden>
+      <div class="picker-card global-search-card" role="dialog" aria-modal="true" aria-labelledby="globalSearchTitle">
+        <div class="picker-head">
+          <h2 id="globalSearchTitle">Поиск по чатам</h2>
+          <button id="globalSearchClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <input id="globalSearchInput" type="search" placeholder="Сообщения, файлы, контакты…" maxlength="200" autocomplete="off">
+        <div id="globalSearchResults" class="global-search-results"></div>
       </div>
     </div>
   </div>
