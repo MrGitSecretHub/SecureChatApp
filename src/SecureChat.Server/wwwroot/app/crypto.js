@@ -588,3 +588,105 @@ export async function decryptSpaceMessage(spaceKeyBytes, spaceId, messageId, sen
   }
   return fromUtf8(new Uint8Array(plaintext));
 }
+
+
+// ===== QR-???????? ?????? ?????????? (?????????? ? SecureChat.Core.DevicePairingCrypto) =====
+export async function createPairingEphemeralKey() {
+  const keyPair = await crypto.subtle.generateKey(
+    { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const publicKey = b64(new Uint8Array(await crypto.subtle.exportKey('spki', keyPair.publicKey)));
+  return { keyPair, publicKey };
+}
+
+export async function sha256Base64(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return b64(new Uint8Array(digest));
+}
+
+export function buildPairingQrText(serverUrl, pairingId, ephemeralPublicKey) {
+  const payload = {
+    Version: 1,
+    ServerUrl: String(serverUrl || ''),
+    PairingId: String(pairingId || ''),
+    EphemeralPublicKey: String(ephemeralPublicKey || ''),
+  };
+  let binary = '';
+  const bytes = encoder.encode(JSON.stringify(payload));
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  const base64Url = btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  return 'securechat:pair:' + base64Url;
+}
+
+async function devicePairingKey(privateKey, peerPublicKeyBase64, ownPublicBytes, peerPublicBytes, pairingId) {
+  const peerPublic = await importEcdhPublic(peerPublicKeyBase64);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: peerPublic }, privateKey, 256));
+  // ownPublicBytes ? ???? ?????????? (?????? ??????????), peerPublicBytes ? ???? ??????????? (???????????).
+  const saltBytes = new Uint8Array(await crypto.subtle.digest(
+    'SHA-256', concat(peerPublicBytes, ownPublicBytes)));
+  const baseKey = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({
+    name: 'HKDF',
+    hash: 'SHA-256',
+    salt: saltBytes,
+    info: utf8(`SecureChat/device-pair/v1|${pairingId}`),
+  }, baseKey, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  return {
+    key,
+    senderPublicB64: b64(peerPublicBytes),
+    recipientPublicB64: b64(ownPublicBytes),
+  };
+}
+
+export async function decryptPairingBundle(privateKey, ownPublicKeyBase64, bundle, pairingId) {
+  const senderBytes = unb64(bundle.ephemeralPublicKey);
+  const ownBytes = unb64(ownPublicKeyBase64);
+  const { key, senderPublicB64, recipientPublicB64 } = await devicePairingKey(
+    privateKey, bundle.ephemeralPublicKey, ownBytes, senderBytes, pairingId);
+  const nonce = unb64(bundle.nonce);
+  const tag = unb64(bundle.tag);
+  const ciphertext = unb64(bundle.ciphertext);
+  if (nonce.length !== 12 || tag.length !== 16) {
+    throw new Error('???????????? ?????? ?????? ????????.');
+  }
+  const aad = utf8(`SecureChat/device-pair/v1|${pairingId}|${senderPublicB64}|${recipientPublicB64}`);
+  let plaintext;
+  try {
+    plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: nonce, additionalData: aad, tagLength: 128 },
+      key, concat(ciphertext, tag));
+  } catch {
+    throw new Error('?? ??????? ???????????? ?????? ????????. ?????? ????? ???? ?????????.');
+  }
+  return fromUtf8(new Uint8Array(plaintext));
+}
+
+function compareBytesUnsigned(left, right) {
+  const length = Math.min(left.length, right.length);
+  for (let i = 0; i < length; i += 1) {
+    if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
+  }
+  return left.length === right.length ? 0 : (left.length < right.length ? -1 : 1);
+}
+
+export async function derivePairingSas(privateKey, ownPublicKeyBase64, peerPublicKeyBase64, pairingId) {
+  const ownBytes = unb64(ownPublicKeyBase64);
+  const peerBytes = unb64(peerPublicKeyBase64);
+  const peerPublic = await importEcdhPublic(peerPublicKeyBase64);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: peerPublic }, privateKey, 256));
+  const ownFirst = compareBytesUnsigned(ownBytes, peerBytes) <= 0;
+  const first = ownFirst ? ownBytes : peerBytes;
+  const second = ownFirst ? peerBytes : ownBytes;
+  const saltBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', concat(first, second)));
+  const baseKey = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveBits']);
+  const derived = new Uint8Array(await crypto.subtle.deriveBits({
+    name: 'HKDF',
+    hash: 'SHA-256',
+    salt: saltBytes,
+    info: utf8(`SecureChat/device-pair-sas/v1|${pairingId}`),
+  }, baseKey, 32));
+  const value = ((derived[0] << 24) >>> 0) + (derived[1] << 16) + (derived[2] << 8) + derived[3];
+  return String(value % 1000000).padStart(6, '0');
+}

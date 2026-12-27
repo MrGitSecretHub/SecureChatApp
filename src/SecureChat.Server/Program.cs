@@ -318,12 +318,16 @@ static string InvitePage(
     string title,
     string subtitle,
     string deepLink,
-    bool valid)
+    bool valid,
+    string webInviteToken = "")
 {
     static string E(string value) => System.Net.WebUtility.HtmlEncode(value);
     var open = valid
         ? $"<a class=\"btn\" href=\"{E(deepLink)}\">Открыть в SecureChat</a>"
         : "<p class=\"warn\">Приглашение недействительно или отозвано.</p>";
+    var web = valid && !string.IsNullOrWhiteSpace(webInviteToken)
+        ? $"<a class=\"btn secondary\" href=\"/app/?invite={E(Uri.EscapeDataString(webInviteToken))}\">Открыть в браузере (Web)</a>"
+        : string.Empty;
     return $$"""
         <!doctype html>
         <html lang="ru">
@@ -357,6 +361,7 @@ static string InvitePage(
             <h1>{{E(title)}}</h1>
             <p>{{E(subtitle)}}</p>
             {{open}}
+            {{web}}
             <a class="btn secondary" href="https://github.com/MrGitSecretHub/SecureChatApp/releases/latest">Скачать SecureChat</a>
             <p class="hint">Если приложение не установлено, скачайте его и откройте ссылку снова.</p>
           </main>
@@ -384,7 +389,7 @@ app.MapGet("/invite/{token}", async (
         : $"Вас приглашает @{invite.InviterUsername} · участников: {invite.MemberCount}";
     var deepLink = $"securechat://invite/{Uri.EscapeDataString(token)}";
     return Results.Content(
-        InvitePage(title, subtitle, deepLink, true),
+        InvitePage(title, subtitle, deepLink, true, token),
         "text/html; charset=utf-8");
 });
 

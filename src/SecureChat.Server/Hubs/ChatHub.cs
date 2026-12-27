@@ -1878,7 +1878,12 @@ public sealed class ChatHub : Hub
             return false;
         }
 
-        return await _spaces.DeleteTopicAsync(spaceId, topicId);
+        var deleted = await _spaces.DeleteTopicAsync(spaceId, topicId);
+        if (deleted)
+        {
+            await Clients.Group($"space:{spaceId}").SendAsync("TopicDeleted", spaceId, topicId);
+        }
+        return deleted;
     }
 
     /// <summary>Переименовывает тему форума (владелец или администратор).</summary>

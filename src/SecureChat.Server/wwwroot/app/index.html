@@ -54,6 +54,10 @@
         <p class="hint">Ключи шифрования генерируются в браузере. Пароль не отправляется на сервер.</p>
       </form>
 
+      <div class="auth-qr-row">
+        <button id="qrLoginOpen" class="ghost-btn" type="button">📷 Войти по QR с другого устройства</button>
+      </div>
+
       <div id="authError" class="error" role="alert" hidden></div>
       <p class="auth-foot">Веб-клиент SecureChat · E2EE PWA</p>
     </div>
@@ -119,6 +123,8 @@
               <div id="chatSub" class="chat-sub"></div>
             </div>
             <div id="e2eePill" class="e2ee-pill" title="Сквозное шифрование">🔒 E2EE</div>
+            <button id="spaceTopicsBtn" class="ghost-btn icon-btn" type="button" title="Темы пространства" aria-label="Темы пространства" hidden>🧵</button>
+            <button id="spaceManageBtn" class="ghost-btn icon-btn" type="button" title="Участники и настройки пространства" aria-label="Участники и настройки пространства" hidden>👥</button>
             <button id="chatSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск в чате" aria-label="Поиск в чате">🔍</button>
             <button id="multiSelectBtn" class="ghost-btn icon-btn" type="button" title="Выбрать сообщения" aria-label="Выбрать сообщения">☑</button>
           </div>
@@ -130,6 +136,15 @@
             <button id="chatSearchNext" class="ghost-btn search-nav" type="button" title="Следующее совпадение" aria-label="Следующее совпадение">↓</button>
             <button id="chatSearchClose" class="ghost-btn search-nav" type="button" title="Закрыть поиск" aria-label="Закрыть поиск">✕</button>
           </div>
+          <div id="spaceToolbar" class="space-toolbar" hidden>
+            <button id="spaceTopicsToggle" class="ghost-btn space-tool-btn" type="button">🧵 Темы</button>
+            <button id="spacePinnedBtn" class="ghost-btn space-tool-btn" type="button">📌 Закреплённые</button>
+            <button id="spaceMembersBtn" class="ghost-btn space-tool-btn" type="button">👥 Участники</button>
+            <button id="spaceInviteBtn" class="ghost-btn space-tool-btn" type="button">🔗 Приглашение</button>
+            <button id="spaceSettingsBtn" class="ghost-btn space-tool-btn" type="button">⚙ Настройки</button>
+            <button id="spaceScheduledBtn" class="ghost-btn space-tool-btn" type="button">⏰ Отложенные</button>
+          </div>
+          <div id="spaceTopicsPanel" class="space-topics-panel" hidden></div>
           <div id="messages" class="messages"></div>
           <div id="typingIndicator" class="typing" hidden></div>
           <div id="recordBar" class="record-bar" hidden>
@@ -171,6 +186,7 @@
           <form id="composer" class="composer">
             <button id="attachBtn" class="attach-btn" type="button" aria-label="Прикрепить файлы" title="Прикрепить файлы">📎</button>
             <button id="pollBtn" class="attach-btn" type="button" aria-label="Создать опрос" title="Создать опрос">📊</button>
+            <button id="spaceScheduleBtn" class="attach-btn" type="button" aria-label="Отложенный пост" title="Отложенный пост" hidden>🕒</button>
             <button id="emojiBtn" class="attach-btn" type="button" aria-label="Эмодзи и стикеры" title="Эмодзи и стикеры">😊</button>
             <button id="voiceBtn" class="attach-btn" type="button" aria-label="Голосовое сообщение" title="Голосовое сообщение">🎤</button>
             <input id="fileInput" type="file" multiple hidden>
@@ -353,7 +369,18 @@
             </select>
           </label>
         </div>
-        <label class="switch"><input id="storyContactsOnly" type="checkbox" checked> Только контакты</label>
+        <div class="story-audience-row">
+          <label class="settings-field">Кому видно
+            <select id="storyAudienceInput">
+              <option value="contacts">Только контакты</option>
+              <option value="all">Все пользователи</option>
+              <option value="space">Пространство…</option>
+            </select>
+          </label>
+          <label id="storySpaceField" class="settings-field" hidden>Пространство
+            <select id="storySpaceInput"></select>
+          </label>
+        </div>
         <div class="settings-actions">
           <button id="storyPublishBtn" class="primary-btn" type="button">Опубликовать</button>
           <span id="storyPublishStatus" class="settings-status" role="status"></span>
@@ -392,7 +419,58 @@
     </div>
   </div>
 
-  <div id="modalBackdrop" class="modal-backdrop" hidden>
+  <div id="qrOverlay" class="picker-overlay" hidden>
+      <div class="picker-card qr-card" role="dialog" aria-modal="true" aria-labelledby="qrTitle">
+        <div class="picker-head">
+          <h2 id="qrTitle">Вход по QR</h2>
+          <button id="qrClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="settings-hint">Откройте SecureChat на доверенном устройстве: Настройки → Устройства и сеансы → Привязать новое устройство. Отсканируйте этот QR-код. Ключи и токен передаются только в зашифрованном виде (ECDH + AES-GCM).</p>
+        <div class="qr-stage">
+          <canvas id="qrCanvas" class="qr-canvas" width="320" height="320" hidden></canvas>
+          <div id="qrPlaceholder" class="qr-placeholder">Создание QR-кода…</div>
+        </div>
+        <div id="qrStatus" class="settings-status" role="status"></div>
+        <div id="qrCountdown" class="settings-hint qr-countdown"></div>
+        <div id="qrSas" class="qr-sas" hidden></div>
+        <div class="settings-actions">
+          <button id="qrRetry" class="ghost-btn" type="button" hidden>Создать новый QR</button>
+          <button id="qrCopy" class="ghost-btn" type="button" hidden>Копировать код</button>
+          <button id="qrSasConfirm" class="primary-btn" type="button" hidden>Код сверки совпадает</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="spaceManageOverlay" class="picker-overlay" hidden>
+      <div class="picker-card space-manage-card" role="dialog" aria-modal="true" aria-labelledby="spaceManageTitle">
+        <div class="picker-head">
+          <h2 id="spaceManageTitle">Пространство</h2>
+          <button id="spaceManageClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="spaceManageBody" class="space-manage-body"></div>
+      </div>
+    </div>
+
+    <div id="spaceScheduleOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="spaceScheduleTitle">
+        <div class="picker-head">
+          <h2 id="spaceScheduleTitle">Отложенные посты</h2>
+          <button id="spaceScheduleClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="settings-hint">Пост шифруется сейчас и будет отправлен в выбранное время, пока открыт Web-клиент (или при следующем открытии).</p>
+        <div id="spaceSchedulePreview" class="forward-preview"></div>
+        <label class="settings-field">Время отправки
+          <input id="spaceScheduleAt" type="datetime-local">
+        </label>
+        <div class="settings-actions">
+          <button id="spaceScheduleSubmit" class="primary-btn" type="button">Отложить</button>
+          <span id="spaceScheduleStatus" class="settings-status" role="status"></span>
+        </div>
+        <div id="spaceScheduledList" class="scheduled-list"></div>
+      </div>
+    </div>
+
+    <div id="modalBackdrop" class="modal-backdrop" hidden>
     <div class="modal-card" role="dialog" aria-modal="true">
       <h2 id="modalTitle"></h2>
       <div id="modalBody" class="modal-body"></div>
