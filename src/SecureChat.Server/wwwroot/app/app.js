@@ -2,7 +2,7 @@ import * as SC from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.79';
+const APP_VERSION = 'web-3.20.81';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -133,6 +133,11 @@ const state = {
   selectedIds: new Set(),
   focusMessageId: null,
   focusSpaceMessageId: null,
+  blocked: new Set(),
+  hiddenUnlocked: false,
+  pinResolver: null,
+  contactMetaTimer: null,
+  contactMetaSyncTimer: null,
 };
 
 function loadSettings() {
@@ -453,9 +458,19 @@ async function initCache(password) {
         pinned: !!item.pinned,
         muted: !!item.muted,
         favorite: !!item.favorite,
+        alias: typeof item.alias === 'string' ? item.alias : '',
+        note: typeof item.note === 'string' ? item.note : '',
+        aliasUpdatedAt: Number(item.aliasUpdatedAt) || 0,
+        noteUpdatedAt: Number(item.noteUpdatedAt) || 0,
+        favoriteUpdatedAt: Number(item.favoriteUpdatedAt) || 0,
+        pinnedUpdatedAt: Number(item.pinnedUpdatedAt) || 0,
+        hidden: !!item.hidden,
       });
     }
     if (Array.isArray(data.folders)) state.folders = sanitizeFolders(data.folders);
+    if (Array.isArray(data.blocked)) {
+      state.blocked = new Set(data.blocked.filter((name) => typeof name === 'string' && name.trim()).map(keyOf));
+    }
     if (data.drafts && typeof data.drafts === 'object' && !Array.isArray(data.drafts)) {
       for (const [key, value] of Object.entries(data.drafts)) {
         if (typeof value === 'string' && value.trim()) state.drafts[key] = value.slice(0, 4096);
@@ -621,6 +636,13 @@ function cacheSnapshot() {
       pinned: !!conv.pinned,
       muted: !!conv.muted,
       favorite: !!conv.favorite,
+      alias: conv.alias || '',
+      note: conv.note || '',
+      aliasUpdatedAt: Number(conv.aliasUpdatedAt) || 0,
+      noteUpdatedAt: Number(conv.noteUpdatedAt) || 0,
+      favoriteUpdatedAt: Number(conv.favoriteUpdatedAt) || 0,
+      pinnedUpdatedAt: Number(conv.pinnedUpdatedAt) || 0,
+      hidden: !!conv.hidden,
     });
   }
   const drafts = {};
@@ -632,6 +654,7 @@ function cacheSnapshot() {
     conversations,
     drafts,
     folders: sanitizeFolders(state.folders),
+    blocked: Array.from(state.blocked || []),
     outbox: state.outbox.slice(-200).map((item) => ({
       id: item.id,
       conversationKey: item.conversationKey,
@@ -690,6 +713,13 @@ function ensureConversation(profile, updateProfile = true) {
       pinned: false,
       muted: false,
       favorite: false,
+      alias: '',
+      note: '',
+      aliasUpdatedAt: 0,
+      noteUpdatedAt: 0,
+      favoriteUpdatedAt: 0,
+      pinnedUpdatedAt: 0,
+      hidden: false,
     };
     state.conversations.set(key, conv);
   } else if (updateProfile) {
@@ -756,6 +786,7 @@ async function connectHub() {
   connection.on('SyncAvailable', () => {
     scheduleHistorySync(900);
     scheduleSyncEvents(350);
+    scheduleContactMetaSync(1000);
   });
   connection.on('ProfileUpdated', (profile) => {
     if (!profile || !profile.username) return;
@@ -805,6 +836,7 @@ async function connectHub() {
     try { await connection.invoke('SyncSpaceGroups'); await loadSpaces(); } catch { /* ignore */ }
     applyPresenceSetting();
     flushOutbox().catch(() => {});
+    scheduleContactMetaSync(700);
     scheduleHistorySync(300);
     scheduleSyncEvents(200);
   });
@@ -1088,6 +1120,7 @@ async function processOutgoingSyncEvent(evt) {
     profile = await fetchProfile(peerUsername);
   }
   if (profile.id !== peerUserId) return;
+  if (state.blocked.has(keyOf(profile.username))) return;
   const conv = ensureConversation(profile, true);
   const existing = conv.messages.find((item) => item.id === selfCopy.id);
   if (existing) {
@@ -1213,6 +1246,10 @@ async function handleIncomingEnvelope(envelope) {
     return;
   }
   if (!profile || profile.id !== envelope.senderId) return;
+  if (state.blocked.has(keyOf(profile.username))) {
+    ackMessages([envelope.id]);
+    return;
+  }
 
   let payload;
   try {
@@ -1264,7 +1301,7 @@ async function handleIncomingEnvelope(envelope) {
   const silent = msg.kind === 'pollvote';
   if (state.activeKey === conv.key) {
     conv.unread = 0;
-  } else if (!silent) {
+  } else if (!silent && !conv.hidden) {
     conv.unread = (conv.unread || 0) + 1;
   }
   if (state.hub && state.hub.state === signalR.HubConnectionState.Connected) {
@@ -1427,8 +1464,11 @@ function ensureSelfConversation() {
 }
 
 function getVisibleConversations() {
-  const all = Array.from(state.conversations.values());
+  const rawAll = Array.from(state.conversations.values());
   const tab = state.folderFilter || 'all';
+  const all = tab === 'hidden'
+    ? rawAll.filter((conv) => conv.hidden && state.hiddenUnlocked)
+    : rawAll.filter((conv) => !conv.hidden);
   let items;
   if (tab === 'archive') {
     items = all.filter((conv) => !!conv.archived);
@@ -1459,7 +1499,7 @@ function getVisibleConversations() {
 function updateDocumentBadge() {
   let total = 0;
   for (const conv of state.conversations.values()) {
-    if (!conv.archived) total += Math.max(0, Number(conv.unread) || 0);
+    if (!conv.archived && !conv.hidden) total += Math.max(0, Number(conv.unread) || 0);
   }
   for (const count of state.spaceUnread.values()) total += Math.max(0, Number(count) || 0);
   document.title = (total > 0 ? `(${Math.min(total, 99)}${total > 99 ? '+' : ''}) ` : '') + 'SecureChat Web';
@@ -1469,10 +1509,12 @@ function renderFolderTabs() {
   const tabs = $('folderTabs');
   if (!tabs) return;
   tabs.textContent = '';
-  const all = Array.from(state.conversations.values());
+  const rawAll = Array.from(state.conversations.values());
+  const all = rawAll.filter((conv) => !conv.hidden);
+  const hiddenCount = rawAll.filter((conv) => conv.hidden).length;
   const regular = all.filter((conv) => !conv.archived);
   const folders = state.folders;
-  if (state.folderFilter !== 'all' &&
+  if (state.folderFilter !== 'all' && state.folderFilter !== 'hidden' &&
       !FIXED_FOLDERS.some((f) => f.id === state.folderFilter) &&
       !folders.some((f) => f.name.toLowerCase() === String(state.folderFilter).toLowerCase())) {
     state.folderFilter = 'all';
@@ -1488,6 +1530,7 @@ function renderFolderTabs() {
   addTab('unread', 'Непрочитанные', regular.filter((conv) => (conv.unread || 0) > 0).length);
   addTab('muted', 'Без звука', regular.filter((conv) => !!conv.muted).length);
   addTab('archive', 'Архив', all.filter((conv) => !!conv.archived).length);
+  if (hiddenCount > 0) addTab('hidden', '🙈 Скрытые', hiddenCount);
   for (const folder of folders) {
     const members = new Set(folder.usernames.map((u) => keyOf(u)));
     const badge = regular.filter((conv) => members.has(conv.key) && (conv.unread || 0) > 0).length;
@@ -1516,6 +1559,7 @@ function renderConversations() {
       if (tab === 'archive') message = 'Архив пуст.';
       else if (tab === 'unread') message = 'Нет непрочитанных чатов.';
       else if (tab === 'muted') message = 'Нет чатов без звука.';
+      else if (tab === 'hidden') message = 'Скрытых чатов нет.';
       else if (tab !== 'all') message = 'В этой папке пока нет чатов.';
       empty.appendChild(makeElement('p', null, message));
       if (tab === 'all') {
@@ -1527,7 +1571,7 @@ function renderConversations() {
     const item = makeElement('div', 'conv-item' + (conv.key === state.activeKey && !state.activeSpaceId ? ' active' : ''));
     item.setAttribute('role', 'button');
     item.tabIndex = 0;
-    const name = displayName(conv.profile);
+    const name = conversationName(conv);
     item.appendChild(makeAvatar(name, conv.profile));
     const main = makeElement('div', 'conv-main');
     const nameEl = makeElement('div', 'conv-name');
@@ -1547,7 +1591,8 @@ function renderConversations() {
       preview.textContent = 'Черновик: ' + draft.replace(/\s+/g, ' ');
       preview.classList.add('draft-preview');
     } else if (last) {
-      preview.textContent = (conv.muted ? '🔇 ' : '') + (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ');
+      const blockedPrefix = state.blocked.has(conv.key) ? '🚫 ' : '';
+      preview.textContent = blockedPrefix + (conv.muted ? '🔇 ' : '') + (last.outgoing ? 'Вы: ' + last.text : last.text).replace(/\s+/g, ' ');
     } else {
       preview.textContent = isSelfConversation(conv) ? 'Заметки и сохранённые сообщения' : 'Нет сообщений';
     }
@@ -1585,8 +1630,26 @@ function renderConversations() {
 }
 
 function selectFolder(id) {
+  if (id === 'hidden') {
+    if (!state.hiddenUnlocked) {
+      promptUnlockHiddenChats().then((ok) => {
+        if (!ok) return;
+        state.hiddenUnlocked = true;
+        selectFolder('hidden');
+      }).catch(() => {});
+      return;
+    }
+  } else if (state.folderFilter === 'hidden') {
+    state.hiddenUnlocked = false;
+    if (state.activeKey && state.conversations.get(state.activeKey)?.hidden) {
+      state.activeKey = null;
+      document.body.classList.remove('chat-open');
+      $('chatView').hidden = true;
+      $('emptyState').hidden = false;
+    }
+  }
   state.folderFilter = id || 'all';
-  try { localStorage.setItem('scweb.folder.filter', state.folderFilter); } catch { /* ignore */ }
+  try { localStorage.setItem('scweb.folder.filter', state.folderFilter === 'hidden' ? 'all' : state.folderFilter); } catch { /* ignore */ }
   renderFolderTabs();
   renderConversations();
 }
@@ -1697,6 +1760,14 @@ function setConversationFlag(conv, field, value) {
   }
   if (field === 'muted' && isSelfConversation(conv)) return;
   conv[field] = !!value;
+  const now = Date.now();
+  if (field === 'favorite') {
+    conv.favoriteUpdatedAt = now;
+    scheduleContactMetaUpload();
+  } else if (field === 'pinned') {
+    conv.pinnedUpdatedAt = now;
+    scheduleContactMetaUpload();
+  }
   saveCacheSoon();
   scheduleArchiveUpload();
   renderConversations();
@@ -1735,6 +1806,9 @@ function openConversationMenu(conv, anchor) {
     add(conv.favorite ? '★ Убрать из избранного' : '☆ В избранное', () => setConversationFlag(conv, 'favorite', !conv.favorite));
     add(conv.muted ? '🔔 Включить звук' : '🔕 Без звука', () => setConversationFlag(conv, 'muted', !conv.muted));
     add(conv.archived ? '📤 Разархивировать' : '📦 В архив', () => setConversationFlag(conv, 'archived', !conv.archived));
+    add(conv.hidden ? '🙈 Показать чат' : '🙈 Скрыть чат', () => setConversationHidden(conv, !conv.hidden));
+    add('📝 Заметка и имя…', () => openContactMetaEditor(conv));
+    add(state.blocked.has(conv.key) ? '✅ Разблокировать' : '🚫 Заблокировать', () => toggleBlockedConversation(conv));
   }
   add('📁 Папки чатов…', () => openFolderManager());
   document.body.appendChild(menu);
@@ -1868,6 +1942,7 @@ function deleteFolderByName(name) {
 
 function notifyIncoming(conv, msg) {
   if (!state.settings.notify || (conv && conv.muted)) return;
+  if (conv && (conv.hidden || state.blocked.has(conv.key))) return;
   if (state.activeKey === conv.key && !document.hidden) return;
   if (state.settings.sound) playNotificationSound();
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
@@ -3161,6 +3236,10 @@ async function sendFile(file, options = {}) {
   }
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv) return;
+  if (!isSelfConversation(conv) && state.blocked.has(conv.key)) {
+    showToast('Пользователь заблокирован. Разблокируйте его в меню чата.', 'error', 2600);
+    return;
+  }
   if (state.busy) {
     showToast('Дождитесь завершения текущей отправки.', 'error');
     return;
@@ -3420,6 +3499,7 @@ function renderForwardList(query = '') {
   const needle = String(query || '').trim().toLowerCase();
   const items = Array.from(state.conversations.values())
     .filter((conv) => conv.profile && conv.profile.id && conv.profile.encryptionPublicKey && conv.profile.signingPublicKey)
+    .filter((conv) => !state.blocked.has(conv.key))
     .filter((conv) => {
       if (!needle) return true;
       const hay = [displayName(conv.profile), conv.profile.username, conv.profile.tag].filter(Boolean).join(' ').toLowerCase();
@@ -3461,6 +3541,10 @@ function openForwardPicker(conv, msg) {
 async function forwardToConversation(target) {
   const fwd = state.forwarding;
   if (!fwd || !target || state.busy) return;
+  if (state.blocked.has(target.key)) {
+    showToast('Пользователь заблокирован — пересылка невозможна.', 'error', 2600);
+    return;
+  }
   const sourceConv = state.conversations.get(fwd.conversationKey);
   const sourceMsg = sourceConv ? sourceConv.messages.find((item) => item.id === fwd.messageId) : null;
   if (!sourceMsg) {
@@ -3883,6 +3967,10 @@ function renderMessages() {
   container.textContent = '';
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv) return;
+  if (!state.activeSpaceId && state.blocked.has(conv.key)) {
+    container.appendChild(makeElement('div', 'blocked-banner',
+      '🚫 Пользователь заблокирован. Разблокируйте его в меню чата «⋯», чтобы отправлять сообщения и получать новые.'));
+  }
   const baseMessages = conv.messages.filter((m) => m.kind !== 'pollvote');
   if (baseMessages.length === 0) {
     state.searchMatches = [];
@@ -4030,14 +4118,13 @@ function openConversation(key) {
   $('typingIndicator').hidden = true;
   const avatarEl = $('chatAvatar');
   avatarEl.className = 'avatar';
-  fillAvatar(avatarEl, displayName(conv.profile), conv.profile);
-  $('chatName').textContent = displayName(conv.profile);
+  fillAvatar(avatarEl, conversationName(conv), conv.profile);
+  $('chatName').textContent = conversationName(conv);
   if (isSelfConversation(conv)) {
     $('chatSub').textContent = 'Сохранённые сообщения · локально в этом браузере';
     $('e2eePill').textContent = '🔒 Локально';
   } else {
-    const publicTag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
-    $('chatSub').textContent = `${publicTag} · ключ ${conv.profile.fingerprint || '—'}`;
+    updateActiveChatHeader(conv);
     $('e2eePill').textContent = '🔒 E2EE';
   }
   $('messageInput').value = state.drafts[key] || '';
@@ -4047,6 +4134,7 @@ function openConversation(key) {
   $('attachBtn').disabled = false;
   $('voiceBtn').disabled = false;
   if ($('pollBtn')) $('pollBtn').disabled = false;
+  updateBlockedControls(conv);
   autoResizeInput();
   document.body.classList.add('chat-open');
   renderConversations();
@@ -4093,6 +4181,10 @@ async function sendActiveMessage() {
   }
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv || state.busy) return;
+  if (!isSelfConversation(conv) && state.blocked.has(conv.key)) {
+    showToast('Пользователь заблокирован. Разблокируйте его в меню чата.', 'error', 2600);
+    return;
+  }
   const input = $('messageInput');
   const text = input.value.trim();
   if (!text) return;
@@ -4251,6 +4343,15 @@ async function resetForAuth() {
   clearTimeout(state.saveTimer);
   clearTimeout(state.autoLogoutTimer);
   state.autoLogoutTimer = null;
+  clearTimeout(state.contactMetaTimer);
+  clearTimeout(state.contactMetaSyncTimer);
+  state.contactMetaTimer = null;
+  state.contactMetaSyncTimer = null;
+  if (state.pinResolver) {
+    try { state.pinResolver(); } catch { /* ignore */ }
+    state.pinResolver = null;
+  }
+  document.querySelectorAll('.contact-editor-overlay,.pin-dialog-overlay').forEach((node) => node.remove());
   document.body.classList.remove('privacy-blurred');
   clearTimeout(state.typingTimer);
   clearTimeout(state.typingHideTimer);
@@ -4342,6 +4443,8 @@ async function resetForAuth() {
   state.selectedIds.clear();
   state.focusMessageId = null;
   state.focusSpaceMessageId = null;
+  state.blocked.clear();
+  state.hiddenUnlocked = false;
   state.folders = [];
   state.folderEditing = null;
   state.archiveVersion = 0;
@@ -4401,6 +4504,7 @@ async function startSession(auth, identity, password) {
   renderStoriesBar();
   renderSpaces();
   await syncHistoryFromServer();
+  await syncContactMetaFromServer();
   setConnectionBadge('Подключение…', 'reconnecting');
   try {
     await connectHub();
@@ -6626,11 +6730,14 @@ async function loadSessionsIntoSettings(container) {
       container.appendChild(makeElement('p', 'settings-hint', 'Активных сессий нет.'));
       return;
     }
+    const trustedSessions = loadTrustedSessions();
     for (const session of sessions) {
       const item = makeElement('div', 'session-item');
       const meta = makeElement('div', 'session-meta');
       const title = makeElement('div', 'session-title', (session.deviceName || session.platform || 'Устройство') + ' · ' + (session.platform || 'Web'));
       if (session.isCurrent) title.appendChild(makeElement('span', 'badge-current', 'это устройство'));
+      const trustedId = session.deviceId || session.id;
+      if (trustedSessions.has(trustedId)) title.appendChild(makeElement('span', 'badge-current', '★ доверенное'));
       meta.appendChild(title);
       const details = [
         session.appVersion ? String(session.appVersion) : '',
@@ -6654,6 +6761,19 @@ async function loadSessionsIntoSettings(container) {
           }
         });
         item.appendChild(revoke);
+      }
+      if (!session.isCurrent) {
+        const trust = makeElement('button', 'ghost-btn', trustedSessions.has(trustedId) ? 'Снять доверие' : 'Доверять');
+        trust.type = 'button';
+        trust.addEventListener('click', () => {
+          const next = loadTrustedSessions();
+          if (next.has(trustedId)) next.delete(trustedId);
+          else next.add(trustedId);
+          saveTrustedSessions(next);
+          showToast(next.has(trustedId) ? 'Устройство помечено как доверенное' : 'Отметка доверия снята', 'ok', 1700);
+          loadSessionsIntoSettings(container);
+        });
+        item.appendChild(trust);
       }
       container.appendChild(item);
     }
@@ -6734,6 +6854,59 @@ async function changePassword(currentPassword, newPassword) {
 }
 
 function buildSecuritySettings(body) {
+  const hiddenSection = settingsSection('Скрытые чаты');
+  const hiddenCount = Array.from(state.conversations.values()).filter((conv) => conv.hidden).length;
+  hiddenSection.appendChild(makeElement('p', 'settings-hint',
+    `PIN скрытых чатов: ${hasHiddenPin() ? 'задан' : 'не задан'} · скрытых чатов: ${hiddenCount}. Скрытые чаты не показываются в общем списке, поиске и счётчике непрочитанных.`));
+  const hiddenActions = makeElement('div', 'settings-actions');
+  const pinButton = makeElement('button', 'ghost-btn', hasHiddenPin() ? 'Изменить PIN' : 'Задать PIN');
+  pinButton.type = 'button';
+  pinButton.addEventListener('click', () => { configureHiddenPin().catch(() => {}); });
+  hiddenActions.appendChild(pinButton);
+  if (hiddenCount > 0 && hasHiddenPin()) {
+    const openHidden = makeElement('button', 'ghost-btn', 'Открыть скрытые чаты');
+    openHidden.type = 'button';
+    openHidden.addEventListener('click', () => {
+      promptUnlockHiddenChats().then((ok) => {
+        if (!ok) return;
+        state.hiddenUnlocked = true;
+        state.folderFilter = 'hidden';
+        closeSettings();
+        renderFolderTabs();
+        renderConversations();
+      }).catch(() => {});
+    });
+    hiddenActions.appendChild(openHidden);
+  }
+  hiddenSection.appendChild(hiddenActions);
+  hiddenSection.appendChild(makeElement('p', 'settings-hint', 'PIN хранится только в этом браузере. Для скрытия чата используйте меню «⋯» рядом с чатом.'));
+  body.appendChild(hiddenSection);
+
+  const blockedSection = settingsSection('Заблокированные пользователи');
+  const blockedNames = Array.from(state.blocked);
+  if (blockedNames.length === 0) {
+    blockedSection.appendChild(makeElement('p', 'settings-hint', 'Нет заблокированных пользователей. Заблокировать собеседника можно в меню «⋯» рядом с чатом.'));
+  } else {
+    for (const blockedKey of blockedNames) {
+      const conv = state.conversations.get(blockedKey);
+      const item = makeElement('div', 'session-item');
+      item.appendChild(makeElement('div', 'session-meta', '@' + (conv ? conv.profile.username : blockedKey)));
+      const unblock = makeElement('button', 'ghost-btn', 'Разблокировать');
+      unblock.type = 'button';
+      unblock.addEventListener('click', () => {
+        if (conv) toggleBlockedConversation(conv);
+        else {
+          state.blocked.delete(blockedKey);
+          saveCacheSoon();
+          renderSettingsBody();
+        }
+      });
+      item.appendChild(unblock);
+      blockedSection.appendChild(item);
+    }
+  }
+  body.appendChild(blockedSection);
+
   const privacy = settingsSection('Приватность');
   privacy.appendChild(settingsSwitch(
     'Скрывать статус «онлайн»',
@@ -7095,6 +7268,10 @@ async function sendStickerMessage(glyph) {
   }
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
   if (!conv || state.busy) return;
+  if (!isSelfConversation(conv) && state.blocked.has(conv.key)) {
+    showToast('Пользователь заблокирован. Разблокируйте его в меню чата.', 'error', 2400);
+    return;
+  }
   const replyFields = replyPayloadFields();
   const replySnapshot = state.replyTo ? {
     replyToText: state.replyTo.text,
@@ -7144,6 +7321,9 @@ async function sendStickerMessage(glyph) {
 
 async function sendPollMessage(conv, pollData) {
   if (!conv || state.busy) return;
+  if (!isSelfConversation(conv) && state.blocked.has(conv.key)) {
+    throw new Error('Пользователь заблокирован — отправка опроса невозможна.');
+  }
   state.busy = true;
   $('sendBtn').disabled = true;
   $('attachBtn').disabled = true;
@@ -7184,6 +7364,10 @@ async function sendPollMessage(conv, pollData) {
 
 async function sendPollVote(conv, pollMessage, poll, indexes) {
   if (!conv || !poll || state.busy) return;
+  if (!isSelfConversation(conv) && state.blocked.has(conv.key)) {
+    showToast('Пользователь заблокирован.', 'error');
+    return;
+  }
   const normalized = normalizePollIndexes(indexes, poll.options.length);
   if (normalized.length === 0) return;
   state.busy = true;
@@ -7387,6 +7571,12 @@ function openPollCreate() {
     }
   } else if (!state.activeKey) {
     return;
+  } else {
+    const conv = state.conversations.get(state.activeKey);
+    if (conv && state.blocked.has(conv.key)) {
+      showToast('Пользователь заблокирован — создание опроса недоступно.', 'error', 2600);
+      return;
+    }
   }
   $('pollQuestionInput').value = '';
   $('pollQuizInput').checked = false;
@@ -7520,8 +7710,8 @@ function renderGlobalSearchResults(query) {
   const messageMatches = [];
   const spaceMatches = [];
   for (const conv of state.conversations.values()) {
-    if (conv.hidden) continue;
-    const hay = [displayName(conv.profile), conv.profile.username, conv.profile.tag, conv.alias, conv.note]
+    if (conv.hidden || state.blocked.has(conv.key)) continue;
+    const hay = [conversationName(conv), conv.profile.username, conv.profile.tag, conv.alias, conv.note]
       .filter(Boolean).join(' ').toLowerCase();
     if (hay.includes(needle) && convMatches.length < 12) convMatches.push(conv);
     const messages = conv.messages;
@@ -7558,9 +7748,9 @@ function renderGlobalSearchResults(query) {
       seen.add(conv.key);
       const item = makeElement('button', 'gs-item');
       item.type = 'button';
-      item.appendChild(makeAvatar(displayName(conv.profile), conv.profile));
+      item.appendChild(makeAvatar(conversationName(conv), conv.profile));
       const main = makeElement('div', 'gs-main');
-      main.appendChild(makeElement('div', 'gs-title', displayName(conv.profile)));
+      main.appendChild(makeElement('div', 'gs-title', conversationName(conv)));
       const tag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
       main.appendChild(makeElement('div', 'gs-sub', [conv.alias, tag].filter(Boolean).join(' · ')));
       item.appendChild(main);
@@ -7576,9 +7766,9 @@ function renderGlobalSearchResults(query) {
     for (const entry of messageMatches) {
       const item = makeElement('button', 'gs-item');
       item.type = 'button';
-      item.appendChild(makeAvatar(displayName(entry.conv.profile), entry.conv.profile));
+      item.appendChild(makeAvatar(conversationName(entry.conv), entry.conv.profile));
       const main = makeElement('div', 'gs-main');
-      main.appendChild(makeElement('div', 'gs-title', displayName(entry.conv.profile)));
+      main.appendChild(makeElement('div', 'gs-title', conversationName(entry.conv)));
       main.appendChild(makeElement('div', 'gs-sub', makeSnippet(entry.text, needle)));
       item.appendChild(main);
       item.appendChild(makeElement('span', 'gs-time', formatConvTime(entry.msg.sentAt)));
@@ -7712,6 +7902,506 @@ async function deleteSelectedMessages() {
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось удалить сообщения.', 'error');
   }
+}
+
+function conversationName(conv) {
+  const alias = conv && typeof conv.alias === 'string' ? conv.alias.trim() : '';
+  return alias || displayName(conv && conv.profile);
+}
+
+function updateActiveChatHeader(conv) {
+  if (!conv || state.activeSpaceId || state.activeKey !== conv.key) return;
+  fillAvatar($('chatAvatar'), conversationName(conv), conv.profile);
+  $('chatName').textContent = conversationName(conv);
+  if (isSelfConversation(conv)) {
+    $('chatSub').textContent = 'Сохранённые сообщения · локально в этом браузере';
+    return;
+  }
+  const publicTag = conv.profile.tag ? '@' + conv.profile.tag : '@' + conv.profile.username;
+  const note = conv.note ? ' · ' + conv.note.slice(0, 100) : '';
+  const blocked = state.blocked.has(conv.key) ? ' · 🚫 заблокирован' : '';
+  $('chatSub').textContent = `${publicTag} · ключ ${conv.profile.fingerprint || '—'}${note}${blocked}`;
+}
+
+function applyContactMetaEntry(conv, entry) {
+  if (!conv || !entry || isSelfConversation(conv)) return false;
+  let changed = false;
+  const legacy = Number(entry.updatedAtUnixMs) || 0;
+  const perField = (Number(entry.aliasUpdatedAtUnixMs) || 0) > 0 ||
+    (Number(entry.noteUpdatedAtUnixMs) || 0) > 0 ||
+    (Number(entry.favoriteUpdatedAtUnixMs) || 0) > 0 ||
+    (Number(entry.pinnedUpdatedAtUnixMs) || 0) > 0;
+  const mergeField = (incoming, incomingTsRaw, current, currentTsRaw) => {
+    const incomingTs = Number(incomingTsRaw) || 0;
+    const currentTs = Number(currentTsRaw) || 0;
+    let apply = incomingTs > currentTs;
+    if (!apply && incomingTs === 0 && currentTs === 0) {
+      const incomingEmpty = typeof incoming === 'string' ? !incoming.trim() : !incoming;
+      const currentEmpty = typeof current === 'string' ? !current.trim() : !current;
+      if (!incomingEmpty && currentEmpty) apply = true;
+    }
+    if (!apply) return { value: current, ts: currentTs, changed: false };
+    return { value: incoming === undefined ? current : incoming, ts: Math.max(currentTs, incomingTs), changed: true };
+  };
+  const aliasResult = mergeField(
+    String(entry.alias || '').trim().slice(0, 64),
+    perField ? entry.aliasUpdatedAtUnixMs : legacy,
+    conv.alias || '',
+    conv.aliasUpdatedAt || 0);
+  if ((conv.alias || '') !== aliasResult.value) { conv.alias = aliasResult.value; changed = true; }
+  if ((conv.aliasUpdatedAt || 0) !== aliasResult.ts) { conv.aliasUpdatedAt = aliasResult.ts; changed = true; }
+  const noteResult = mergeField(
+    String(entry.note || '').trim().slice(0, 500),
+    perField ? entry.noteUpdatedAtUnixMs : legacy,
+    conv.note || '',
+    conv.noteUpdatedAt || 0);
+  if ((conv.note || '') !== noteResult.value) { conv.note = noteResult.value; changed = true; }
+  if ((conv.noteUpdatedAt || 0) !== noteResult.ts) { conv.noteUpdatedAt = noteResult.ts; changed = true; }
+  const favoriteResult = mergeField(
+    !!entry.isFavorite,
+    perField ? entry.favoriteUpdatedAtUnixMs : legacy,
+    !!conv.favorite,
+    conv.favoriteUpdatedAt || 0);
+  if (!!conv.favorite !== !!favoriteResult.value) { conv.favorite = !!favoriteResult.value; changed = true; }
+  if ((conv.favoriteUpdatedAt || 0) !== favoriteResult.ts) { conv.favoriteUpdatedAt = favoriteResult.ts; changed = true; }
+  const pinnedResult = mergeField(
+    !!entry.isPinned,
+    perField ? entry.pinnedUpdatedAtUnixMs : legacy,
+    !!conv.pinned,
+    conv.pinnedUpdatedAt || 0);
+  if (!!conv.pinned !== !!pinnedResult.value) { conv.pinned = !!pinnedResult.value; changed = true; }
+  if ((conv.pinnedUpdatedAt || 0) !== pinnedResult.ts) { conv.pinnedUpdatedAt = pinnedResult.ts; changed = true; }
+  return changed;
+}
+
+function applyRemoteContactMeta(remote) {
+  if (!remote || typeof remote !== 'object' || !remote.contacts || typeof remote.contacts !== 'object') return false;
+  let changed = false;
+  for (const [username, entry] of Object.entries(remote.contacts)) {
+    const conv = state.conversations.get(keyOf(username));
+    if (!conv || isSelfConversation(conv)) continue;
+    if (applyContactMetaEntry(conv, entry)) changed = true;
+  }
+  if (changed) {
+    saveCacheSoon();
+    renderConversations();
+    if (state.activeKey) updateActiveChatHeader(state.conversations.get(state.activeKey));
+  }
+  return changed;
+}
+
+async function syncContactMetaFromServer() {
+  if (!state.token || !state.identity || !state.user) return;
+  try {
+    const data = await api('/api/users/me/contact-meta');
+    if (!data || typeof data !== 'object' || !data.payload) return;
+    const json = await SC.decryptSyncText(state.identity, state.user.username, data.payload);
+    const remote = JSON.parse(json);
+    applyRemoteContactMeta(remote);
+  } catch { /* ignore */ }
+}
+
+function scheduleContactMetaSync(delay = 900) {
+  clearTimeout(state.contactMetaSyncTimer);
+  state.contactMetaSyncTimer = setTimeout(() => {
+    syncContactMetaFromServer().catch(() => {});
+  }, delay);
+}
+
+function scheduleContactMetaUpload() {
+  clearTimeout(state.contactMetaTimer);
+  state.contactMetaTimer = setTimeout(() => {
+    uploadContactMeta().catch(() => {});
+  }, 800);
+}
+
+async function uploadContactMeta() {
+  if (!state.token || !state.identity || !state.user) return;
+  let remoteContacts = {};
+  try {
+    const data = await api('/api/users/me/contact-meta');
+    if (data && data.payload) {
+      const json = await SC.decryptSyncText(state.identity, state.user.username, data.payload);
+      const remote = JSON.parse(json);
+      if (remote && remote.contacts && typeof remote.contacts === 'object') remoteContacts = remote.contacts;
+    }
+  } catch { /* создадим новый пакет */ }
+  const remoteByLower = new Map();
+  const merged = {};
+  for (const [name, entry] of Object.entries(remoteContacts)) {
+    merged[name] = entry;
+    remoteByLower.set(keyOf(name), name);
+  }
+  let maxUpdated = 0;
+  for (const conv of state.conversations.values()) {
+    if (isSelfConversation(conv)) continue;
+    const hasLocal = !!(conv.alias || conv.note || conv.favorite || conv.pinned ||
+      conv.aliasUpdatedAt || conv.noteUpdatedAt || conv.favoriteUpdatedAt || conv.pinnedUpdatedAt);
+    if (!hasLocal) continue;
+    const remoteName = remoteByLower.get(conv.key);
+    const key = remoteName || conv.profile.username;
+    const remote = remoteName ? remoteContacts[remoteName] : {};
+    const legacy = Number(remote.updatedAtUnixMs) || 0;
+    const perField = (Number(remote.aliasUpdatedAtUnixMs) || 0) > 0 ||
+      (Number(remote.noteUpdatedAtUnixMs) || 0) > 0 ||
+      (Number(remote.favoriteUpdatedAtUnixMs) || 0) > 0 ||
+      (Number(remote.pinnedUpdatedAtUnixMs) || 0) > 0;
+    const choose = (localValue, localTsRaw, remoteValue, remoteTsRaw) => {
+      const localTs = Number(localTsRaw) || 0;
+      const remoteTs = Number(remoteTsRaw) || 0;
+      if (localTs > remoteTs) return [localValue, localTs];
+      if (remoteTs > localTs) return [remoteValue, remoteTs];
+      if (localTs === 0 && remoteTs === 0) {
+        const localNon = typeof localValue === 'string' ? !!localValue.trim() : !!localValue;
+        return localNon ? [localValue, 0] : [remoteValue, 0];
+      }
+      return [localValue, localTs];
+    };
+    const aliasPair = choose(conv.alias || '', conv.aliasUpdatedAt || 0,
+      String(remote.alias || '').trim().slice(0, 64),
+      perField ? Number(remote.aliasUpdatedAtUnixMs) || 0 : legacy);
+    const notePair = choose(conv.note || '', conv.noteUpdatedAt || 0,
+      String(remote.note || '').trim().slice(0, 500),
+      perField ? Number(remote.noteUpdatedAtUnixMs) || 0 : legacy);
+    const favoritePair = choose(!!conv.favorite, conv.favoriteUpdatedAt || 0,
+      !!remote.isFavorite,
+      perField ? Number(remote.favoriteUpdatedAtUnixMs) || 0 : legacy);
+    const pinnedPair = choose(!!conv.pinned, conv.pinnedUpdatedAt || 0,
+      !!remote.isPinned,
+      perField ? Number(remote.pinnedUpdatedAtUnixMs) || 0 : legacy);
+    conv.alias = String(aliasPair[0] || '');
+    conv.aliasUpdatedAt = Number(aliasPair[1]) || 0;
+    conv.note = String(notePair[0] || '');
+    conv.noteUpdatedAt = Number(notePair[1]) || 0;
+    conv.favorite = !!favoritePair[0];
+    conv.favoriteUpdatedAt = Number(favoritePair[1]) || 0;
+    conv.pinned = !!pinnedPair[0];
+    conv.pinnedUpdatedAt = Number(pinnedPair[1]) || 0;
+    const updatedAt = Math.max(conv.aliasUpdatedAt, conv.noteUpdatedAt, conv.favoriteUpdatedAt, conv.pinnedUpdatedAt);
+    maxUpdated = Math.max(maxUpdated, updatedAt);
+    merged[key] = {
+      alias: conv.alias,
+      note: conv.note,
+      isFavorite: !!conv.favorite,
+      updatedAtUnixMs: updatedAt,
+      aliasUpdatedAtUnixMs: conv.aliasUpdatedAt,
+      noteUpdatedAtUnixMs: conv.noteUpdatedAt,
+      favoriteUpdatedAtUnixMs: conv.favoriteUpdatedAt,
+      isPinned: !!conv.pinned,
+      pinnedUpdatedAtUnixMs: conv.pinnedUpdatedAt,
+    };
+  }
+  const payload = { version: 1, updatedAtUnixMs: maxUpdated, contacts: merged };
+  try {
+    const encrypted = await SC.encryptSyncText(state.identity, state.user.username, JSON.stringify(payload));
+    const fingerprint = state.user.fingerprint || await SC.fingerprintFromPublicKey(state.identity.signingPublicKey);
+    await api('/api/users/me/contact-meta', {
+      method: 'PUT',
+      body: { payload: encrypted },
+      headers: { 'X-Identity-Fingerprint': fingerprint },
+    });
+    saveCacheSoon();
+    renderConversations();
+    if (state.activeKey) updateActiveChatHeader(state.conversations.get(state.activeKey));
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось синхронизировать заметки контактов.', 'error', 4000);
+  }
+}
+
+function openContactMetaEditor(conv) {
+  if (!conv) return;
+  document.querySelectorAll('.contact-editor-overlay').forEach((node) => node.remove());
+  const overlay = makeElement('div', 'picker-overlay contact-editor-overlay');
+  const card = makeElement('div', 'picker-card');
+  const head = makeElement('div', 'picker-head');
+  head.appendChild(makeElement('h2', null, 'Контакт: ' + displayName(conv.profile)));
+  const close = makeElement('button', 'icon-btn', '✕');
+  close.type = 'button';
+  head.appendChild(close);
+  card.appendChild(head);
+  const aliasInput = document.createElement('input');
+  aliasInput.type = 'text';
+  aliasInput.maxLength = 64;
+  aliasInput.placeholder = 'Локальное имя (видно только вам)';
+  aliasInput.value = conv.alias || '';
+  card.appendChild(settingsField('Имя контакта', aliasInput));
+  const noteInput = document.createElement('textarea');
+  noteInput.rows = 3;
+  noteInput.maxLength = 500;
+  noteInput.placeholder = 'Заметка о контакте';
+  noteInput.value = conv.note || '';
+  card.appendChild(settingsField('Заметка', noteInput, 'Хранится в зашифрованном виде и синхронизируется между вашими устройствами.'));
+  const actions = makeElement('div', 'settings-actions');
+  const save = makeElement('button', 'primary-btn', 'Сохранить');
+  save.type = 'button';
+  const clear = makeElement('button', 'ghost-btn', 'Очистить');
+  clear.type = 'button';
+  const cancel = makeElement('button', 'ghost-btn', 'Отмена');
+  cancel.type = 'button';
+  const dismiss = () => overlay.remove();
+  close.addEventListener('click', dismiss);
+  cancel.addEventListener('click', dismiss);
+  overlay.addEventListener('click', (event) => { if (event.target === overlay) dismiss(); });
+  clear.addEventListener('click', () => { aliasInput.value = ''; noteInput.value = ''; });
+  save.addEventListener('click', () => {
+    const now = Date.now();
+    const nextAlias = aliasInput.value.trim().slice(0, 64);
+    const nextNote = noteInput.value.trim().slice(0, 500);
+    let changed = false;
+    if ((conv.alias || '') !== nextAlias) { conv.alias = nextAlias; conv.aliasUpdatedAt = now; changed = true; }
+    if ((conv.note || '') !== nextNote) { conv.note = nextNote; conv.noteUpdatedAt = now; changed = true; }
+    if (changed) {
+      saveCacheSoon();
+      scheduleContactMetaUpload();
+      renderConversations();
+      updateActiveChatHeader(conv);
+      showToast('Контакт сохранён', 'ok', 1600);
+    }
+    dismiss();
+  });
+  actions.appendChild(save);
+  actions.appendChild(clear);
+  actions.appendChild(cancel);
+  card.appendChild(actions);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  setTimeout(() => { try { aliasInput.focus(); } catch { /* ignore */ } }, 30);
+}
+
+// ---------- Скрытые чаты PIN, блокировки и доверенные устройства ----------
+function hasHiddenPin() {
+  try {
+    const raw = localStorage.getItem('scweb.hidden.pin');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return !!(parsed && parsed.salt && parsed.hash);
+  } catch {
+    return false;
+  }
+}
+
+async function derivePinHash(pin, saltBytes) {
+  const material = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: saltBytes, iterations: 150000, hash: 'SHA-256' },
+    material, 256);
+  return SC.b64(new Uint8Array(bits));
+}
+
+async function setHiddenPin(pin) {
+  const salt = SC.randomBytes(16);
+  const hash = await derivePinHash(pin, salt);
+  try {
+    localStorage.setItem('scweb.hidden.pin', JSON.stringify({ salt: SC.b64(salt), hash }));
+  } catch {
+    throw new Error('Не удалось сохранить PIN в браузере.');
+  }
+}
+
+async function verifyHiddenPin(pin) {
+  try {
+    const raw = JSON.parse(localStorage.getItem('scweb.hidden.pin') || 'null');
+    if (!raw || !raw.salt || !raw.hash) return false;
+    const hash = await derivePinHash(pin, SC.unb64(raw.salt));
+    return hash === raw.hash;
+  } catch {
+    return false;
+  }
+}
+
+function askPin(title, options = {}) {
+  return new Promise((resolve) => {
+    document.querySelectorAll('.pin-dialog-overlay').forEach((node) => node.remove());
+    const overlay = makeElement('div', 'picker-overlay pin-dialog-overlay');
+    const card = makeElement('div', 'picker-card');
+    const head = makeElement('div', 'picker-head');
+    head.appendChild(makeElement('h2', null, title));
+    card.appendChild(head);
+    const hint = options.confirm
+      ? 'PIN из 4–8 цифр. Он защитит скрытые чаты на этом устройстве.'
+      : 'Введите PIN скрытых чатов.';
+    card.appendChild(makeElement('p', 'settings-hint', hint));
+    const input = document.createElement('input');
+    input.type = 'password';
+    input.inputMode = 'numeric';
+    input.maxLength = 8;
+    input.autocomplete = 'off';
+    input.placeholder = options.confirm ? 'Новый PIN (4–8 цифр)' : 'PIN';
+    card.appendChild(input);
+    const confirmInput = options.confirm ? document.createElement('input') : null;
+    if (confirmInput) {
+      confirmInput.type = 'password';
+      confirmInput.inputMode = 'numeric';
+      confirmInput.maxLength = 8;
+      confirmInput.autocomplete = 'off';
+      confirmInput.placeholder = 'Повторите PIN';
+      const field = makeElement('label', 'settings-field');
+      field.appendChild(confirmInput);
+      card.appendChild(field);
+    }
+    const status = makeElement('div', 'settings-status');
+    card.appendChild(status);
+    const actions = makeElement('div', 'settings-actions');
+    const ok = makeElement('button', 'primary-btn', 'Подтвердить');
+    ok.type = 'button';
+    const cancel = makeElement('button', 'ghost-btn', 'Отмена');
+    cancel.type = 'button';
+    actions.appendChild(ok);
+    actions.appendChild(cancel);
+    card.appendChild(actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    let done = false;
+    const closeWith = (value) => {
+      if (done) return;
+      done = true;
+      state.pinResolver = null;
+      overlay.remove();
+      resolve(value);
+    };
+    state.pinResolver = () => closeWith(null);
+    cancel.addEventListener('click', () => closeWith(null));
+    overlay.addEventListener('click', (event) => { if (event.target === overlay) closeWith(null); });
+    const submit = async () => {
+      const pin = input.value.trim();
+      if (!/^\d{4,8}$/.test(pin)) {
+        status.className = 'settings-status error';
+        status.textContent = 'PIN должен состоять из 4–8 цифр.';
+        return;
+      }
+      if (confirmInput && confirmInput.value.trim() !== pin) {
+        status.className = 'settings-status error';
+        status.textContent = 'PIN-коды не совпадают.';
+        return;
+      }
+      ok.disabled = true;
+      status.textContent = 'Проверка…';
+      if (typeof options.verify === 'function') {
+        let valid = false;
+        try { valid = await options.verify(pin); } catch { valid = false; }
+        if (!valid) {
+          ok.disabled = false;
+          status.className = 'settings-status error';
+          status.textContent = 'Неверный PIN.';
+          input.value = '';
+          if (confirmInput) confirmInput.value = '';
+          try { input.focus(); } catch { /* ignore */ }
+          return;
+        }
+      }
+      closeWith(pin);
+    };
+    ok.addEventListener('click', () => { submit().catch(() => {}); });
+    for (const field of [input, confirmInput].filter(Boolean)) {
+      field.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); submit().catch(() => {}); }
+      });
+    }
+    setTimeout(() => { try { input.focus(); } catch { /* ignore */ } }, 30);
+  });
+}
+
+async function configureHiddenPin() {
+  if (hasHiddenPin()) {
+    const current = await askPin('Текущий PIN скрытых чатов', { verify: verifyHiddenPin });
+    if (current === null) return;
+  }
+  const pin = await askPin('Новый PIN скрытых чатов', { confirm: true });
+  if (pin === null) return;
+  try {
+    await setHiddenPin(pin);
+    state.hiddenUnlocked = false;
+    showToast('PIN скрытых чатов сохранён', 'ok', 1900);
+    renderSettingsBody();
+    renderFolderTabs();
+    renderConversations();
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось сохранить PIN.', 'error');
+  }
+}
+
+async function promptUnlockHiddenChats() {
+  if (!hasHiddenPin()) {
+    showToast('Сначала задайте PIN скрытых чатов в разделе «Безопасность».', 'error', 3200);
+    return false;
+  }
+  const pin = await askPin('Скрытые чаты', { verify: verifyHiddenPin });
+  return pin !== null;
+}
+
+function setConversationHidden(conv, hidden) {
+  if (!conv || isSelfConversation(conv)) {
+    showToast('«Избранное» нельзя скрыть.', 'error', 2000);
+    return;
+  }
+  if (hidden && !hasHiddenPin()) {
+    showToast('Сначала задайте PIN скрытых чатов в настройках → Безопасность.', 'error', 3200);
+    return;
+  }
+  conv.hidden = !!hidden;
+  saveCacheSoon();
+  if (hidden && state.activeKey === conv.key) {
+    closeConversationOnMobile();
+  }
+  if (!hidden && state.folderFilter === 'hidden') state.folderFilter = 'all';
+  renderFolderTabs();
+  renderConversations();
+  if (state.activeKey === conv.key) renderMessages();
+  showToast(hidden ? 'Чат скрыт. Открыть его можно через 🙈 в папках.' : 'Чат снова виден в списке', 'ok', 2200);
+}
+
+function toggleBlockedConversation(conv) {
+  if (!conv || isSelfConversation(conv)) return;
+  if (state.blocked.has(conv.key)) {
+    state.blocked.delete(conv.key);
+    showToast('Пользователь разблокирован', 'ok', 1700);
+  } else {
+    state.blocked.add(conv.key);
+    showToast('Пользователь заблокирован. Его сообщения не будут доставляться.', 'ok', 2400);
+  }
+  saveCacheSoon();
+  renderConversations();
+  renderForwardList($('forwardSearch').value || '');
+  if (state.activeKey === conv.key) {
+    updateActiveChatHeader(conv);
+    updateBlockedControls(conv);
+    renderMessages();
+  }
+  if (!$('settingsOverlay').hidden && state.settingsTab === 'security') renderSettingsBody();
+}
+
+function updateBlockedControls(conv) {
+  if (!conv || state.activeSpaceId) return;
+  const blocked = state.blocked.has(conv.key);
+  if (blocked) {
+    $('messageInput').disabled = true;
+    $('messageInput').placeholder = 'Пользователь заблокирован';
+    $('sendBtn').disabled = true;
+    $('attachBtn').disabled = true;
+    $('voiceBtn').disabled = true;
+    if ($('pollBtn')) $('pollBtn').disabled = true;
+  } else {
+    $('messageInput').disabled = false;
+    $('messageInput').placeholder = 'Сообщение…';
+    $('sendBtn').disabled = false;
+    $('attachBtn').disabled = false;
+    $('voiceBtn').disabled = false;
+    if ($('pollBtn')) $('pollBtn').disabled = false;
+  }
+}
+
+function loadTrustedSessions() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('scweb.trusted.sessions') || '[]');
+    return new Set(Array.isArray(raw) ? raw.filter((value) => typeof value === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveTrustedSessions(set) {
+  try { localStorage.setItem('scweb.trusted.sessions', JSON.stringify(Array.from(set))); } catch { /* ignore */ }
 }
 
 function bindUi() {
@@ -7896,6 +8586,14 @@ function bindUi() {
       return;
     }
     if (event.key === 'Escape') {
+      if (document.querySelector('.pin-dialog-overlay')) {
+        if (state.pinResolver) state.pinResolver();
+        return;
+      }
+      if (document.querySelector('.contact-editor-overlay')) {
+        document.querySelectorAll('.contact-editor-overlay').forEach((node) => node.remove());
+        return;
+      }
       if (!$('globalSearchOverlay').hidden) { closeGlobalSearch(); return; }
       if (state.selectionMode) { cancelSelectionMode(); return; }
       if (document.querySelector('.conv-menu')) { closeConversationMenu(); return; }
