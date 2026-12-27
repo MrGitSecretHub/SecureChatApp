@@ -3,7 +3,7 @@ import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.95';
+const APP_VERSION = 'web-3.20.97';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -11019,6 +11019,29 @@ function aiAllowedBaseUrl(baseUrl) {
   return AI_ALLOWED_ORIGINS.includes(parsed.origin);
 }
 
+function aiNormalizeApiKey(raw) {
+  return String(raw || '')
+    .replace(/[\uFEFF\u200B\u200C\u200D\u2060]/g, '')
+    .replace(/[\r\n\t]+/g, '')
+    .trim();
+}
+
+function aiApiKeyError(key) {
+  if (!key) return '';
+  if (/[^\x20-\x7E]/.test(key)) {
+    return 'API-ключ содержит недопустимые символы (не ASCII). Скопируйте ключ заново из кабинета провайдера без пробелов и лишних символов.';
+  }
+  return '';
+}
+
+function aiFetchErrorText(err) {
+  const raw = err && err.message ? err.message : '';
+  if (err && err.name === 'TypeError' && /ByteString|Failed to fetch/i.test(raw)) {
+    return 'Не удалось выполнить запрос: проверьте API-ключ (только ASCII) и настройки CORS у провайдера.';
+  }
+  return raw || 'Не удалось выполнить запрос к провайдеру.';
+}
+
 function aiEscapeHtml(text) {
   return String(text == null ? '' : text)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -11334,6 +11357,12 @@ async function aiGenerate(session, retry = false) {
     openAiSettings();
     return;
   }
+  const keyError = aiApiKeyError(settings.apiKey);
+  if (keyError) {
+    showToast('API-ключ содержит недопустимые символы. Обновите его в настройках ИИ.', 'error', 4200);
+    openAiSettings();
+    return;
+  }
   if (!retry) {
     session.messages.push({ role: 'user', content: text, reasoning: '', sentAt: Date.now() });
     input.value = '';
@@ -11424,7 +11453,7 @@ async function aiGenerate(session, retry = false) {
         aiTouchSession(session);
       }
     } else {
-      const message = err && err.message ? err.message : 'Не удалось получить ответ ИИ.';
+      const message = aiFetchErrorText(err);
       session.messages.push({
         role: 'assistant',
         content: '⚠ ' + message + '\n\nПроверьте адрес API, ключ, модель и доступ к провайдеру.',
@@ -11513,7 +11542,7 @@ function openAiSettings() {
   const settings = state.aiSettings;
   aiFillProviderSelect(settings.provider);
   $('aiBaseUrlInput').value = settings.baseUrl || '';
-  $('aiApiKeyInput').value = settings.apiKey || '';
+  $('aiApiKeyInput').value = aiNormalizeApiKey(settings.apiKey);
   $('aiApiKeyInput').type = 'password';
   $('aiKeyToggle').textContent = 'Показать';
   $('aiModelInput').value = settings.model || aiProviderByCode(settings.provider).defaultModel;
@@ -11539,11 +11568,17 @@ function saveAiSettings() {
     status.textContent = 'Этот адрес не разрешён CSP веб-клиента. Выберите доступный провайдер или локальный адрес.';
     return;
   }
-  const keyInput = $('aiApiKeyInput').value.trim();
+  const keyInput = aiNormalizeApiKey($('aiApiKeyInput').value);
+  const keyError = aiApiKeyError(keyInput);
+  if (keyError) {
+    status.className = 'settings-status error';
+    status.textContent = keyError;
+    return;
+  }
   state.aiSettings = {
     provider: provider.code,
     baseUrl,
-    apiKey: keyInput || state.aiSettings.apiKey,
+    apiKey: keyInput || aiNormalizeApiKey(state.aiSettings.apiKey),
     model,
     style: state.aiSettings.style || 'default',
   };
@@ -11569,11 +11604,17 @@ async function loadAiModels() {
     status.textContent = 'Адрес не разрешён CSP.';
     return;
   }
-  const key = $('aiApiKeyInput').value.trim() || state.aiSettings.apiKey;
+  const key = aiNormalizeApiKey($('aiApiKeyInput').value || state.aiSettings.apiKey);
   const provider = aiProviderByCode($('aiProviderSelect').value);
   if (provider.needsKey && !key) {
     status.className = 'settings-status error';
     status.textContent = 'Укажите API-ключ.';
+    return;
+  }
+  const keyError = aiApiKeyError(key);
+  if (keyError) {
+    status.className = 'settings-status error';
+    status.textContent = keyError;
     return;
   }
   status.className = 'settings-status';
@@ -11601,7 +11642,7 @@ async function loadAiModels() {
     status.textContent = models.length ? `Найдено моделей: ${models.length}` : 'Список моделей пуст.';
   } catch (err) {
     status.className = 'settings-status error';
-    status.textContent = err && err.message ? err.message : 'Не удалось загрузить модели.';
+    status.textContent = aiFetchErrorText(err);
   }
 }
 
