@@ -266,7 +266,11 @@ if (!app.Environment.IsDevelopment())
 // PWA-клиент /app: строгий CSP только для веб-клиента.
 const string WebCsp =
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
-    "connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    "connect-src 'self' ws: wss: https://api.openai.com https://api.deepseek.com https://openrouter.ai " +
+    "https://api.groq.com https://api.mistral.ai https://api.together.xyz https://open.bigmodel.cn " +
+    "https://dashscope.aliyuncs.com https://oai.endpoints.kepler.ai.cloud.ovh.net " +
+    "http://localhost:* https://localhost:* http://127.0.0.1:* https://127.0.0.1:*; " +
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 app.Use(async (context, next) =>
 {
