@@ -3,7 +3,7 @@ import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.91';
+const APP_VERSION = 'web-3.20.93';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -145,6 +145,14 @@ const state = {
   storyViewer: null,
   storyTimer: null,
   storyComposeImage: null,
+  storyComposeVideo: '',
+  storyComposeVideoContentType: '',
+  storyVideoUrl: null,
+  storyExcluded: [],
+  storyExcludedDraft: [],
+  storyInteractions: [],
+  storyHighlights: [],
+  storyPaused: false,
   storyPollTimer: null,
   autoLogoutTimer: null,
   outbox: [],
@@ -1494,6 +1502,22 @@ async function initCache(password) {
           replyToSender: item.replyToSender || '',
         }));
     }
+    if (Array.isArray(data.storyInteractions)) {
+      state.storyInteractions = data.storyInteractions.filter((item) =>
+        item && typeof item.storyId === 'string' && typeof item.kind === 'string')
+        .slice(-2000).map((item) => ({
+          storyId: String(item.storyId).slice(0, 120),
+          kind: String(item.kind).slice(0, 20),
+          value: String(item.value || '').slice(0, 2000),
+          author: String(item.author || '').slice(0, 80),
+          sentAt: Number(item.sentAt) || 0,
+          id: typeof item.id === 'string' ? item.id : '',
+        }));
+    }
+    if (Array.isArray(data.storyHighlights)) {
+      state.storyHighlights = data.storyHighlights.filter((item) => item && typeof item.id === 'string')
+        .map((item) => Object.assign({}, item));
+    }
     if (Array.isArray(data.customPacks)) {
       state.customPacks = data.customPacks.filter((pack) =>
         pack && typeof pack.id === 'string' && Array.isArray(pack.items) &&
@@ -1690,7 +1714,7 @@ function cacheSnapshot() {
     if (typeof value === 'string' && value.trim()) drafts[key] = value.slice(0, 4096);
   }
   return {
-    v: 6,
+    v: 7,
     conversations,
     drafts,
     folders: sanitizeFolders(state.folders),
@@ -1708,6 +1732,15 @@ function cacheSnapshot() {
         replyToText: item.replyToText || '',
         replyToSender: item.replyToSender || '',
       })),
+    storyInteractions: (state.storyInteractions || []).slice(-2000).map((item) => ({
+      storyId: String(item.storyId || '').slice(0, 120),
+      kind: String(item.kind || '').slice(0, 20),
+      value: String(item.value || '').slice(0, 2000),
+      author: String(item.author || '').slice(0, 80),
+      sentAt: Number(item.sentAt) || 0,
+      id: String(item.id || '').slice(0, 120),
+    })),
+    storyHighlights: (state.storyHighlights || []).slice(0, 60).map((item) => Object.assign({}, item)),
     customPacks: (state.customPacks || []).filter((pack) => pack && pack.id &&
       (pack.kind === 'gif' || pack.kind === 'sticker')).map((pack) => ({
         id: pack.id,
@@ -2270,7 +2303,10 @@ async function processOutgoingSyncEvent(evt) {
   if (!selfCopy || typeof selfCopy !== 'object') return;
   if (selfCopy.senderId !== state.user.id || selfCopy.recipientId !== state.user.id) return;
   const payload = await SC.decryptEnvelope(selfCopy, state.identity, state.identity.signingPublicKey);
-  if (isStoryProtocolText(payload && payload.text)) return;
+  if (isStoryProtocolText(payload && payload.text)) {
+    recordStoryProtocol(payload.text, state.user.username, selfCopy.id, selfCopy.sentAtUnixMs);
+    return;
+  }
   const peerUsername = String(payload.syncPeerUsername || '').trim();
   const peerUserId = String(payload.syncPeerUserId || '').trim();
   if (!peerUsername || !peerUserId ||
@@ -2422,6 +2458,7 @@ async function handleIncomingEnvelope(envelope) {
     return;
   }
   if (isStoryProtocolText(payload && payload.text)) {
+    recordStoryProtocol(payload.text, envelope.senderUsername, envelope.id, envelope.sentAtUnixMs);
     ackMessages([envelope.id]);
     return;
   }
@@ -5846,6 +5883,14 @@ async function resetForAuth() {
   state.stories = [];
   state.storyViewer = null;
   state.storyComposeImage = null;
+  state.storyComposeVideo = '';
+  state.storyComposeVideoContentType = '';
+  if (state.storyVideoUrl) { try { URL.revokeObjectURL(state.storyVideoUrl); } catch { /* ignore */ } state.storyVideoUrl = null; }
+  state.storyExcluded = [];
+  state.storyExcludedDraft = [];
+  state.storyInteractions = [];
+  state.storyHighlights = [];
+  state.storyPaused = false;
   document.title = 'SecureChat Web';
   $('forwardOverlay').hidden = true;
   $('scheduleMessageOverlay').hidden = true;
@@ -9735,6 +9780,253 @@ function serializeEnvelopePascal(envelope) {
   return JSON.stringify(out);
 }
 
+const STORY_PROTOCOL_MAP = {
+  'securechat:story-reply:': 'reply',
+  'securechat:story-react:': 'react',
+  'securechat:story-poll:': 'poll',
+  'securechat:story-answer:': 'answer',
+  'securechat:story-slider:': 'slider',
+};
+
+function parseStoryProtocolText(text) {
+  const value = String(text || '');
+  for (const [prefix, kind] of Object.entries(STORY_PROTOCOL_MAP)) {
+    if (!value.startsWith(prefix)) continue;
+    const rest = value.slice(prefix.length);
+    const separator = rest.indexOf(':');
+    if (separator <= 0) return null;
+    return {
+      kind,
+      storyId: rest.slice(0, separator),
+      value: rest.slice(separator + 1),
+    };
+  }
+  return null;
+}
+
+function recordStoryProtocol(text, author, messageId = '', sentAt = 0) {
+  const parsed = parseStoryProtocolText(text);
+  if (!parsed || !parsed.storyId) return;
+  const entry = {
+    id: String(messageId || SC.newId()),
+    storyId: parsed.storyId,
+    kind: parsed.kind,
+    value: parsed.value,
+    author: String(author || state.user?.username || ''),
+    sentAt: Number(sentAt) || Date.now(),
+  };
+  const duplicate = (state.storyInteractions || []).some((item) =>
+    (entry.id && item.id === entry.id) ||
+    (item.storyId === entry.storyId && item.kind === entry.kind &&
+     item.value === entry.value && item.author === entry.author &&
+     Math.abs((Number(item.sentAt) || 0) - entry.sentAt) < 1500));
+  if (duplicate) return;
+  state.storyInteractions.push(entry);
+  if (state.storyInteractions.length > 2000) {
+    state.storyInteractions = state.storyInteractions.slice(-2000);
+  }
+  saveCacheSoon();
+}
+
+function getStoryStats(storyId) {
+  const stats = {
+    reactions: new Map(),
+    replies: [],
+    pollVotes: new Map(),
+    answers: [],
+    sliders: [],
+  };
+  for (const item of (state.storyInteractions || [])) {
+    if (item.storyId !== storyId) continue;
+    if (item.kind === 'react') {
+      stats.reactions.set(item.value, (stats.reactions.get(item.value) || 0) + 1);
+    } else if (item.kind === 'reply') {
+      stats.replies.push(item);
+    } else if (item.kind === 'poll') {
+      const index = Number(item.value);
+      if (Number.isInteger(index) && index >= 0) {
+        stats.pollVotes.set(index, (stats.pollVotes.get(index) || 0) + 1);
+      }
+    } else if (item.kind === 'answer') {
+      stats.answers.push(item.value);
+    } else if (item.kind === 'slider') {
+      const number = Number(item.value);
+      if (Number.isFinite(number)) stats.sliders.push(Math.max(0, Math.min(100, number)));
+    }
+  }
+  stats.replies.sort((a, b) => (a.sentAt - b.sentAt));
+  return stats;
+}
+
+async function sendStoryProtocol(kind, story, value) {
+  if (!story || story.isMine) return false;
+  const prefixes = {
+    reply: 'securechat:story-reply:',
+    react: 'securechat:story-react:',
+    poll: 'securechat:story-poll:',
+    answer: 'securechat:story-answer:',
+    slider: 'securechat:story-slider:',
+  };
+  const prefix = prefixes[kind];
+  if (!prefix) return false;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return false;
+  }
+  const text = prefix + story.id + ':' + String(value);
+  let profile = story.ownerProfile;
+  if (!profile || !profile.id || !profile.encryptionPublicKey) {
+    try {
+      profile = await fetchProfile(story.ownerUsername);
+      story.ownerProfile = profile;
+    } catch {
+      showToast('Не удалось найти профиль автора истории.', 'error');
+      return false;
+    }
+  }
+  try {
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const payload = { text, kind: 'text', sentAtUnixMs };
+    const envelope = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+      { id, sentAtUnixMs, text, payload });
+    const selfPayload = Object.assign({}, payload, {
+      syncPeerUsername: profile.username,
+      syncPeerUserId: profile.id,
+    });
+    const selfCopy = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+      { id, sentAtUnixMs, text, payload: selfPayload });
+    const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+    if (!result || !result.accepted) throw new Error((result && result.error) || 'Сервер отклонил ответ.');
+    recordStoryProtocol(text, state.user.username, id, sentAtUnixMs);
+    return true;
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить ответ на историю.', 'error');
+    return false;
+  }
+}
+
+async function openStoryViewersOverlay(storyId) {
+  if (!storyId) return;
+  document.querySelectorAll('.story-viewers-overlay').forEach((node) => node.remove());
+  const overlay = makeElement('div', 'picker-overlay story-viewers-overlay');
+  const card = makeElement('div', 'picker-card story-viewers-card');
+  const head = makeElement('div', 'picker-head');
+  head.appendChild(makeElement('h2', null, 'Просмотрели'));
+  const close = makeElement('button', 'icon-btn', '✕');
+  close.type = 'button';
+  head.appendChild(close);
+  card.appendChild(head);
+  const body = makeElement('div', 'story-viewers-body');
+  body.appendChild(makeElement('p', 'settings-hint', 'Загрузка…'));
+  card.appendChild(body);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  const dismiss = () => overlay.remove();
+  close.addEventListener('click', dismiss);
+  overlay.addEventListener('click', (event) => { if (event.target === overlay) dismiss(); });
+  try {
+    const viewers = await api('/api/stories/' + encodeURIComponent(storyId) + '/viewers');
+    const names = Array.isArray(viewers) ? viewers.filter(Boolean) : [];
+    const story = state.storyViewer && state.storyViewer.items[state.storyViewer.index];
+    if (story && story.id === storyId) {
+      story.viewCount = Math.max(Number(story.viewCount) || 0, names.length);
+      $('storyViewsBtn').textContent = '👁 ' + story.viewCount;
+    }
+    head.querySelector('h2').textContent = names.length > 0 ? `Просмотрели (${names.length})` : 'Просмотров пока нет';
+    body.textContent = '';
+    if (names.length === 0) {
+      body.appendChild(makeElement('p', 'settings-hint', 'Пока никто не просмотрел историю.'));
+    } else {
+      for (const name of names) {
+        const row = makeElement('div', 'story-viewers-row');
+        row.appendChild(makeAvatar(name, null));
+        row.appendChild(makeElement('span', null, '@' + String(name).replace(/^@/, '')));
+        body.appendChild(row);
+      }
+    }
+  } catch {
+    body.textContent = '';
+    body.appendChild(makeElement('p', 'settings-hint error', 'Не удалось загрузить список просмотревших.'));
+  }
+}
+
+function renderStoryHighlightsBar() {
+  const bar = $('storyHighlightsBar');
+  if (!bar) return;
+  bar.textContent = '';
+  const list = (state.storyHighlights || []).slice().sort((a, b) => (b.savedAtUnixMs || 0) - (a.savedAtUnixMs || 0));
+  bar.hidden = list.length === 0;
+  if (list.length === 0) return;
+  const row = makeElement('div', 'story-highlight-row');
+  for (const item of list) {
+    const button = makeElement('button', 'story-highlight-chip');
+    button.type = 'button';
+    const ring = makeElement('div', 'story-ring');
+    const avatar = makeElement('div', 'avatar');
+    if (item.imageBase64) {
+      const img = document.createElement('img');
+      img.src = avatarDataUrl(item.imageBase64) || ('data:image/jpeg;base64,' + item.imageBase64);
+      img.alt = '';
+      avatar.appendChild(img);
+    } else {
+      avatar.textContent = item.videoBase64 ? '🎬' : '★';
+      avatar.style.background = item.backgroundHex || '#3B6FE8';
+    }
+    ring.appendChild(avatar);
+    button.appendChild(ring);
+    button.appendChild(makeElement('span', 'story-name', 'Избранное'));
+    button.title = 'Открыть избранные истории';
+    button.addEventListener('click', () => openHighlightViewer(item.id));
+    row.appendChild(button);
+  }
+  bar.appendChild(row);
+}
+
+function saveStoryHighlight(story) {
+  if (!story || !story.isMine) return;
+  const existing = (state.storyHighlights || []).find((item) => item.id === story.id);
+  if (existing) {
+    showToast('История уже в избранном.', 'ok', 1600);
+    return;
+  }
+  const highlight = {
+    id: String(story.id),
+    text: String(story.text || ''),
+    imageBase64: String(story.imageBase64 || ''),
+    videoBase64: String(story.videoBase64 || ''),
+    videoContentType: String(story.videoContentType || ''),
+    backgroundHex: String(story.backgroundHex || '#3B6FE8'),
+    textHex: story.textHex || null,
+    fontSize: Number(story.fontSize) || 18,
+    linkUrl: String(story.linkUrl || ''),
+    sticker: story.sticker || null,
+    savedAtUnixMs: Date.now(),
+  };
+  const candidate = state.storyHighlights.concat([highlight]);
+  if (JSON.stringify(candidate).length > 4.5 * 1024 * 1024) {
+    showToast('Недостаточно места в локальном кэше для этой избранной истории.', 'error', 3200);
+    return;
+  }
+  state.storyHighlights = candidate.slice(-60);
+  saveCacheSoon();
+  renderStoryHighlightsBar();
+  showToast('Добавлено в избранные истории', 'ok', 1900);
+}
+
+function deleteStoryHighlight(id) {
+  state.storyHighlights = (state.storyHighlights || []).filter((item) => item.id !== id);
+  saveCacheSoon();
+  renderStoryHighlightsBar();
+  showToast('Избранная история удалена', 'ok', 1600);
+}
+
 function parseStoryContent(text) {
   let raw = String(text || '');
   let object = null;
@@ -9884,22 +10176,53 @@ function renderStoriesBar() {
     bubble.addEventListener('click', () => openStoryGroup(group.key));
     bar.appendChild(bubble);
   }
+  renderStoryHighlightsBar();
 }
 
 function openStoryGroup(groupKey) {
   const wanted = String(groupKey || '');
-  const group = groupStories().find((item) =>
+  const groups = groupStories();
+  const group = groups.find((item) =>
     item.key === wanted ||
     (!wanted.includes(':') && keyOf(item.ownerUsername) === keyOf(wanted)))
-    || groupStories().find((item) => keyOf(item.ownerUsername) === keyOf(wanted));
+    || groups.find((item) => keyOf(item.ownerUsername) === keyOf(wanted));
   if (!group || group.items.length === 0) return;
   let start = group.items.findIndex((story) => !story.isMine && !story.viewedByMe);
   if (start < 0) start = 0;
+  state.storyPaused = false;
   state.storyViewer = {
     groupKey: group.key,
     ownerUsername: group.ownerUsername,
     items: group.items,
     index: start,
+    isHighlight: false,
+  };
+  $('storyViewer').hidden = false;
+  renderStoryViewer();
+}
+
+function openHighlightViewer(id) {
+  const highlight = (state.storyHighlights || []).find((item) => item.id === id);
+  if (!highlight) return;
+  const story = Object.assign({}, highlight, {
+    ownerId: state.user ? state.user.id : '',
+    ownerUsername: state.user ? state.user.username : '',
+    ownerProfile: state.user,
+    spaceId: null,
+    createdAtUnixMs: Number(highlight.savedAtUnixMs) || Date.now(),
+    expiresAtUnixMs: 0,
+    viewCount: 0,
+    viewedByMe: true,
+    isMine: true,
+    isHighlight: true,
+  });
+  state.storyPaused = false;
+  state.storyViewer = {
+    groupKey: 'highlight:' + id,
+    ownerUsername: story.ownerUsername,
+    items: [story],
+    index: 0,
+    isHighlight: true,
   };
   $('storyViewer').hidden = false;
   renderStoryViewer();
@@ -9912,8 +10235,13 @@ function closeStoryViewer() {
   if (video) { try { video.pause(); } catch { /* ignore */ } }
   $('storyViewer').hidden = true;
   $('storyContent').textContent = '';
+  revokeStoryVideoUrl();
+  $('storyInteractions').hidden = true;
+  $('storyReactions').hidden = true;
   state.storyViewer = null;
+  state.storyPaused = false;
   renderStoriesBar();
+  renderStoryHighlightsBar();
 }
 
 function stopStoryAutoAdvance() {
@@ -9924,6 +10252,10 @@ function stopStoryAutoAdvance() {
 function nextStory() {
   const viewer = state.storyViewer;
   if (!viewer) return;
+  if (viewer.isHighlight) {
+    closeStoryViewer();
+    return;
+  }
   if (viewer.index + 1 < viewer.items.length) {
     viewer.index += 1;
     renderStoryViewer();
@@ -9935,12 +10267,41 @@ function nextStory() {
 function prevStory() {
   const viewer = state.storyViewer;
   if (!viewer) return;
-  if (viewer.index > 0) {
-    viewer.index -= 1;
-    renderStoryViewer();
-  } else {
-    renderStoryViewer();
+  if (viewer.index > 0) viewer.index -= 1;
+  renderStoryViewer();
+}
+
+function revokeStoryVideoUrl() {
+  if (state.storyVideoUrl) {
+    try { URL.revokeObjectURL(state.storyVideoUrl); } catch { /* ignore */ }
+    state.storyVideoUrl = null;
   }
+}
+
+function storyBase64ToBlobUrl(base64, contentType) {
+  const binary = atob(String(base64 || ''));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return URL.createObjectURL(new Blob([bytes], { type: contentType || 'application/octet-stream' }));
+}
+
+function storyInteractionSummary(story, stats) {
+  const sticker = story.sticker;
+  if (sticker && sticker.type === 'poll' && stats.pollVotes.size > 0) {
+    return (sticker.options || []).map((option, index) =>
+      `${index + 1}. ${option}: ${stats.pollVotes.get(index) || 0}`).join('\n');
+  }
+  if (sticker && sticker.type === 'question') {
+    return stats.answers.length === 0
+      ? 'Ответов пока нет'
+      : 'Ответы:\n' + stats.answers.slice(-5).map((x) => '• ' + x).join('\n');
+  }
+  if (sticker && sticker.type === 'slider') {
+    return stats.sliders.length === 0
+      ? 'Оценок пока нет'
+      : `Средняя оценка: ${Math.round(stats.sliders.reduce((a, b) => a + b, 0) / stats.sliders.length)}`;
+  }
+  return '';
 }
 
 function renderStoryViewer() {
@@ -9956,21 +10317,38 @@ function renderStoryViewer() {
   viewer.items.forEach((item, index) => {
     const segment = makeElement('div', 'story-progress-seg');
     const fill = makeElement('div', 'story-progress-fill' + (index < viewer.index ? ' done' : index === viewer.index ? ' active' : ''));
-    if (index === viewer.index) fill.style.animationDuration = durationMs + 'ms';
+    if (index === viewer.index && !state.storyPaused) fill.style.animationDuration = durationMs + 'ms';
     segment.appendChild(fill);
     progress.appendChild(segment);
   });
   const profile = story.isMine ? state.user : story.ownerProfile;
   const space = story.spaceId ? state.spaces.get(story.spaceId) : null;
-  fillAvatar($('storyAvatar'), story.isMine ? 'Вы' : displayName(profile), profile);
-  $('storyOwner').textContent = story.spaceId
-    ? ((space && space.name) || 'Пространство')
-    : (story.isMine ? 'Вы' : displayName(profile));
+  fillAvatar($('storyAvatar'), viewer.isHighlight ? '★' : (story.isMine ? 'Вы' : displayName(profile)), profile);
+  $('storyOwner').textContent = viewer.isHighlight
+    ? 'Избранная история'
+    : (story.spaceId
+      ? ((space && space.name) || 'Пространство')
+      : (story.isMine ? 'Вы' : displayName(profile)));
   const metaParts = [formatDateTime(story.createdAtUnixMs)];
-  if (story.spaceId) metaParts.push(story.isMine ? 'Вы' : displayName(profile));
-  if (story.isMine) metaParts.push('👁 ' + (story.viewCount || 0));
+  if (viewer.isHighlight) metaParts.push('Без срока хранения');
+  else if (story.spaceId) metaParts.push(story.isMine ? 'Вы' : displayName(profile));
+  if (story.isMine && !viewer.isHighlight) metaParts.push('👁 ' + (story.viewCount || 0));
   else if (story.viewedByMe) metaParts.push('просмотрено');
   $('storyMeta').textContent = metaParts.join(' · ');
+
+  const viewsBtn = $('storyViewsBtn');
+  viewsBtn.hidden = !story.isMine || viewer.isHighlight;
+  viewsBtn.textContent = '👁 ' + (story.viewCount || 0);
+  viewsBtn.title = 'Просмотревшие';
+  const highlightBtn = $('storyHighlightBtn');
+  highlightBtn.hidden = !story.isMine || viewer.isHighlight;
+  highlightBtn.title = 'Добавить в избранные истории';
+  const saveBtn = $('storySaveBtn');
+  saveBtn.hidden = !story.imageBase64 && !story.videoBase64;
+  const pauseBtn = $('storyPauseBtn');
+  pauseBtn.hidden = false;
+  pauseBtn.textContent = state.storyPaused ? '▶' : '❚❚';
+  pauseBtn.title = state.storyPaused ? 'Продолжить' : 'Пауза';
   $('storyDelete').hidden = !story.isMine;
 
   const content = $('storyContent');
@@ -9982,14 +10360,16 @@ function renderStoryViewer() {
     hasVisual = true;
     content.classList.add('image');
     const video = document.createElement('video');
-    video.src = `data:${story.videoContentType || 'video/mp4'};base64,${story.videoBase64}`;
+    revokeStoryVideoUrl();
+    state.storyVideoUrl = storyBase64ToBlobUrl(story.videoBase64, story.videoContentType || 'video/mp4');
+    video.src = state.storyVideoUrl;
     video.playsInline = true;
-    video.autoplay = true;
+    video.autoplay = !state.storyPaused;
     video.muted = true;
     video.controls = true;
-    video.addEventListener('ended', nextStory);
+    video.addEventListener('ended', () => { if (!state.storyPaused) nextStory(); });
     content.appendChild(video);
-    try { video.play().catch(() => {}); } catch { /* ignore */ }
+    if (!state.storyPaused) { try { video.play().catch(() => {}); } catch { /* ignore */ } }
   } else if (story.imageBase64) {
     hasVisual = true;
     content.classList.add('image');
@@ -10001,13 +10381,14 @@ function renderStoryViewer() {
     content.style.background = story.backgroundHex || '#3B6FE8';
     const textEl = makeElement('div', 'story-text', story.text || '');
     if (story.textHex) textEl.style.color = story.textHex;
-    const fontSize = Math.min(38, Math.max(14, Number(story.fontSize) || 24));
+    const fontSize = Math.min(36, Math.max(12, Number(story.fontSize) || 18));
     textEl.style.setProperty('--story-font', fontSize + 'px');
     content.appendChild(textEl);
   }
   const caption = $('storyCaption');
   caption.textContent = hasVisual && story.text ? story.text : '';
   caption.hidden = !(hasVisual && story.text);
+  caption.style.bottom = '';
 
   const link = $('storyLink');
   if (story.linkUrl && /^https?:\/\//i.test(story.linkUrl)) {
@@ -10019,20 +10400,109 @@ function renderStoryViewer() {
     link.removeAttribute('href');
   }
 
+  const stats = getStoryStats(story.id);
   const stickerBox = $('storySticker');
   stickerBox.textContent = '';
-  if (story.sticker && (story.sticker.question || story.sticker.options.length > 0)) {
+  if (story.sticker && (story.sticker.question || (story.sticker.options || []).length > 0)) {
     stickerBox.hidden = false;
     stickerBox.appendChild(makeElement('div', null, '💬 ' + (story.sticker.question || 'Наклейка истории')));
-    if (story.sticker.options.length > 0) {
-      const options = makeElement('div', 'story-sticker-options');
-      for (const option of story.sticker.options.slice(0, 6)) {
-        options.appendChild(makeElement('span', 'story-sticker-option', option));
-      }
-      stickerBox.appendChild(options);
+    const stickerType = String(story.sticker.type || '');
+    if (story.isMine) {
+      const summary = storyInteractionSummary(story, stats);
+      if (summary) stickerBox.appendChild(makeElement('div', null, summary));
+    } else if (stickerType === 'poll' && (story.sticker.options || []).length > 0) {
+      const row = makeElement('div', 'story-sticker-options');
+      story.sticker.options.slice(0, 6).forEach((option, index) => {
+        const button = makeElement('button', 'story-sticker-action', `${index + 1}. ${option}`);
+        button.type = 'button';
+        button.addEventListener('click', async () => {
+          if (await sendStoryProtocol('poll', story, String(index))) showToast('Голос отправлен', 'ok', 1500);
+        });
+        row.appendChild(button);
+      });
+      stickerBox.appendChild(row);
+    } else if (stickerType === 'question') {
+      const row = makeElement('div', 'story-sticker-row');
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 240;
+      input.placeholder = 'Ваш ответ…';
+      const send = makeElement('button', 'story-sticker-action', '➤');
+      send.type = 'button';
+      const submit = async () => {
+        const value = input.value.trim();
+        if (!value) return;
+        if (await sendStoryProtocol('answer', story, value)) {
+          input.value = '';
+          showToast('Ответ отправлен', 'ok', 1500);
+        }
+      };
+      send.addEventListener('click', () => { submit().catch(() => {}); });
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') { event.preventDefault(); submit().catch(() => {}); }
+      });
+      row.appendChild(input);
+      row.appendChild(send);
+      stickerBox.appendChild(row);
+    } else if (stickerType === 'slider') {
+      const row = makeElement('div', 'story-sticker-row');
+      const slider = document.createElement('input');
+      slider.type = 'range';
+      slider.min = '0';
+      slider.max = '100';
+      slider.value = '50';
+      const send = makeElement('button', 'story-sticker-action', '➤');
+      send.type = 'button';
+      send.addEventListener('click', () => {
+        sendStoryProtocol('slider', story, slider.value).then((ok) => {
+          if (ok) showToast('Оценка отправлена', 'ok', 1500);
+        }).catch(() => {});
+      });
+      row.appendChild(slider);
+      row.appendChild(send);
+      stickerBox.appendChild(row);
     }
   } else {
     stickerBox.hidden = true;
+  }
+
+  const interactionsBox = $('storyInteractions');
+  interactionsBox.textContent = '';
+  const interactionLines = [];
+  if (story.isMine && !viewer.isHighlight) {
+    if (stats.reactions.size > 0) {
+      interactionLines.push('Реакции: ' + Array.from(stats.reactions.entries())
+        .map(([emoji, count]) => `${emoji} ×${count}`).join('  '));
+    }
+    for (const reply of stats.replies.slice(-5)) {
+      interactionLines.push(`@${reply.author}: ${reply.value}`);
+    }
+  }
+  if (interactionLines.length > 0) {
+    interactionsBox.textContent = interactionLines.join('\n');
+    interactionsBox.hidden = false;
+  } else {
+    interactionsBox.hidden = true;
+  }
+
+  const reactionsBar = $('storyReactions');
+  reactionsBar.textContent = '';
+  if (!story.isMine && !viewer.isHighlight) {
+    for (const emoji of ['❤️', '😂', '🔥', '👍', '😮']) {
+      const button = makeElement('button', 'story-reaction-choice', emoji);
+      button.type = 'button';
+      button.title = 'Отреагировать';
+      button.addEventListener('click', () => {
+        sendStoryProtocol('react', story, emoji).then((ok) => {
+          if (ok) showToast('Реакция отправлена', 'ok', 1400);
+        }).catch(() => {});
+      });
+      reactionsBar.appendChild(button);
+    }
+    reactionsBar.hidden = false;
+    if (caption.hidden === false) caption.style.bottom = story.sticker ? '140px' : '102px';
+  } else {
+    reactionsBar.hidden = true;
   }
 
   const replyInput = $('storyReplyInput');
@@ -10041,13 +10511,47 @@ function renderStoryViewer() {
   $('storyReplySend').hidden = story.isMine;
   replyInput.placeholder = story.isMine ? '' : 'Ответить ' + displayName(profile) + '…';
 
-  if (!story.isMine && !story.viewedByMe) {
+  if (!viewer.isHighlight && !story.isMine && !story.viewedByMe) {
     story.viewedByMe = true;
     story.viewCount = (story.viewCount || 0) + 1;
     api('/api/stories/' + encodeURIComponent(story.id) + '/view', { method: 'POST' }).catch(() => {});
   }
 
-  state.storyTimer = setTimeout(() => { nextStory(); }, durationMs);
+  if (!state.storyPaused) {
+    state.storyTimer = setTimeout(() => { nextStory(); }, durationMs);
+  }
+}
+
+function toggleStoryPause() {
+  const viewer = state.storyViewer;
+  if (!viewer) return;
+  const story = viewer.items[viewer.index];
+  if (!story) return;
+  state.storyPaused = !state.storyPaused;
+  const video = $('storyContent').querySelector('video');
+  try {
+    if (state.storyPaused) video && video.pause();
+    else if (video) video.play().catch(() => {});
+  } catch { /* ignore */ }
+  $('storyPauseBtn').textContent = state.storyPaused ? '▶' : '❚❚';
+  $('storyPauseBtn').title = state.storyPaused ? 'Продолжить' : 'Пауза';
+  if (state.storyPaused) stopStoryAutoAdvance();
+  else state.storyTimer = setTimeout(() => { nextStory(); }, story.videoBase64 ? 15000 : 6500);
+}
+
+function downloadStoryFile(story) {
+  const isVideo = !!story.videoBase64;
+  const base64 = isVideo ? story.videoBase64 : story.imageBase64;
+  if (!base64) return;
+  const contentType = isVideo ? (story.videoContentType || 'video/mp4') : 'image/jpeg';
+  const href = storyBase64ToBlobUrl(base64, contentType);
+  const anchor = document.createElement('a');
+  anchor.href = href;
+  anchor.download = `story-${story.id}.${isVideo ? 'mp4' : 'jpg'}`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(href); } catch { /* ignore */ } }, 10000);
 }
 
 async function deleteCurrentStory() {
@@ -10055,6 +10559,12 @@ async function deleteCurrentStory() {
   if (!viewer) return;
   const story = viewer.items[viewer.index];
   if (!story || !story.isMine) return;
+  if (viewer.isHighlight) {
+    if (!window.confirm('Удалить историю из избранного?')) return;
+    deleteStoryHighlight(story.id);
+    closeStoryViewer();
+    return;
+  }
   if (!window.confirm('Удалить эту историю?')) return;
   try {
     await api('/api/stories/' + encodeURIComponent(story.id), { method: 'DELETE' });
@@ -10074,59 +10584,101 @@ async function deleteCurrentStory() {
 
 async function sendStoryReply() {
   const viewer = state.storyViewer;
-  if (!viewer) return;
+  if (!viewer || viewer.isHighlight) return;
   const story = viewer.items[viewer.index];
   const input = $('storyReplyInput');
   const text = input.value.trim();
   if (!story || story.isMine || !text) return;
-  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
-    showToast('Нет подключения к серверу сообщений.', 'error');
-    return;
-  }
-  let profile = story.ownerProfile;
-  if (!profile || !profile.id || !profile.encryptionPublicKey) {
-    try {
-      profile = await fetchProfile(story.ownerUsername);
-      story.ownerProfile = profile;
-    } catch {
-      showToast('Не удалось найти профиль автора истории.', 'error');
-      return;
-    }
-  }
-  const protocolText = 'securechat:story-reply:' + story.id + ':' + text;
-  try {
-    const sentAtUnixMs = Date.now();
-    const id = SC.newId();
-    const payload = { text: protocolText, kind: 'text', sentAtUnixMs };
-    const envelope = await SC.encryptMessage(
-      state.identity,
-      { id: state.user.id, username: state.user.username },
-      { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
-      { id, sentAtUnixMs, text: protocolText, payload });
-    const selfPayload = Object.assign({}, payload, {
-      syncPeerUsername: profile.username,
-      syncPeerUserId: profile.id,
-    });
-    const selfCopy = await SC.encryptMessage(
-      state.identity,
-      { id: state.user.id, username: state.user.username },
-      { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
-      { id, sentAtUnixMs, text: protocolText, payload: selfPayload });
-    const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
-    if (!result || !result.accepted) throw new Error((result && result.error) || 'Сервер отклонил ответ.');
+  if (await sendStoryProtocol('reply', story, text)) {
     input.value = '';
     showToast('Ответ на историю отправлен', 'ok', 1800);
-  } catch (err) {
-    showToast(err && err.message ? err.message : 'Не удалось отправить ответ.', 'error');
   }
+}
+
+function storyExcludedButtonText() {
+  const count = (state.storyExcluded || []).length;
+  return count > 0 ? `🚫 Исключено: ${count}` : '🚫 Исключить людей';
+}
+
+function renderStoryExcludeList() {
+  const container = $('storyExcludeList');
+  if (!container) return;
+  const query = String($('storyExcludeSearch').value || '').trim().toLowerCase();
+  const candidates = [];
+  const seen = new Set();
+  const add = (profile) => {
+    if (!profile || !profile.username || keyOf(profile.username) === keyOf(state.user?.username)) return;
+    const key = keyOf(profile.username);
+    if (seen.has(key)) return;
+    seen.add(key);
+    const label = [displayName(profile), '@' + profile.username, profile.tag ? '@' + profile.tag : '']
+      .filter(Boolean).join(' · ');
+    if (query && !label.toLowerCase().includes(query)) return;
+    candidates.push({ username: profile.username, label });
+  };
+  for (const conv of state.conversations.values()) add(conv.profile);
+  for (const profile of state.profiles.values()) add(profile);
+  container.textContent = '';
+  if (candidates.length === 0) {
+    container.appendChild(makeElement('div', 'story-exclude-empty', 'Пользователи не найдены.'));
+    return;
+  }
+  for (const entry of candidates) {
+    const row = makeElement('label', 'story-exclude-item');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.checked = (state.storyExcludedDraft || []).some((name) => keyOf(name) === keyOf(entry.username));
+    check.addEventListener('change', () => {
+      const draft = new Set((state.storyExcludedDraft || []).map(keyOf));
+      if (check.checked) draft.add(keyOf(entry.username));
+      else draft.delete(keyOf(entry.username));
+      state.storyExcludedDraft = Array.from(draft);
+    });
+    row.appendChild(check);
+    row.appendChild(makeElement('span', null, entry.label));
+    container.appendChild(row);
+  }
+}
+
+function openStoryExcludeOverlay() {
+  state.storyExcludedDraft = (state.storyExcluded || []).slice();
+  $('storyExcludeSearch').value = '';
+  renderStoryExcludeList();
+  $('storyExcludeOverlay').hidden = false;
+}
+
+function closeStoryExcludeOverlay() {
+  $('storyExcludeOverlay').hidden = true;
+  state.storyExcludedDraft = [];
+}
+
+function applyStoryExclusions() {
+  state.storyExcluded = (state.storyExcludedDraft || []).slice();
+  $('storyExcludeBtn').textContent = storyExcludedButtonText();
+  closeStoryExcludeOverlay();
 }
 
 function openStoryCompose() {
   if (!state.user) return;
   state.storyComposeImage = null;
+  state.storyComposeVideo = '';
+  state.storyComposeVideoContentType = '';
+  state.storyExcluded = [];
+  state.storyExcludedDraft = [];
   $('storyComposeText').value = '';
-  $('storyImageName').textContent = 'Без фото';
+  $('storyImageInput').value = '';
+  $('storyVideoInput').value = '';
+  $('storyImageName').textContent = 'Без фото и видео';
+  $('storyExcludeBtn').textContent = storyExcludedButtonText();
   $('storyBgInput').value = '#3B6FE8';
+  $('storyTextColorInput').value = '#FFFFFF';
+  $('storyFontSizeInput').value = '18';
+  $('storyStickerTypeInput').value = '';
+  $('storyStickerQuestionInput').value = '';
+  $('storyStickerOptionsInput').value = '';
+  $('storyStickerFields').hidden = true;
+  $('storyStickerOptionsInput').hidden = true;
+  $('storyLinkInput').value = '';
   $('storyLifetimeInput').value = '24';
   const spaceSelect = $('storySpaceInput');
   spaceSelect.textContent = '';
@@ -10159,7 +10711,12 @@ function openStoryCompose() {
 function closeStoryCompose() {
   $('storyCompose').hidden = true;
   state.storyComposeImage = null;
+  state.storyComposeVideo = '';
+  state.storyComposeVideoContentType = '';
+  state.storyExcluded = [];
+  state.storyExcludedDraft = [];
   $('storyImageInput').value = '';
+  $('storyVideoInput').value = '';
 }
 
 async function publishStory() {
@@ -10168,10 +10725,12 @@ async function publishStory() {
   if (button.disabled) return;
   const text = $('storyComposeText').value.trim().slice(0, 512);
   const imageBase64 = state.storyComposeImage || '';
+  const videoBase64 = state.storyComposeVideo || '';
+  const videoContentType = state.storyComposeVideoContentType || 'video/mp4';
   const status = $('storyPublishStatus');
-  if (!text && !imageBase64) {
+  if (!text && !imageBase64 && !videoBase64) {
     status.className = 'settings-status error';
-    status.textContent = 'Добавьте текст или фото.';
+    status.textContent = 'Добавьте текст, фото или видео.';
     return;
   }
   const audience = $('storyAudienceInput').value || 'contacts';
@@ -10182,8 +10741,32 @@ async function publishStory() {
     status.textContent = 'Выберите пространство для истории.';
     return;
   }
+  const stickerType = $('storyStickerTypeInput').value || '';
+  const stickerQuestion = $('storyStickerQuestionInput').value.trim().slice(0, 180);
+  const stickerOptions = $('storyStickerOptionsInput').value
+    .split(',')
+    .map((item) => item.trim().slice(0, 60))
+    .filter(Boolean)
+    .slice(0, 6);
+  let sticker = null;
+  if (stickerType && stickerQuestion) {
+    if (stickerType === 'poll' && stickerOptions.length < 2) {
+      status.className = 'settings-status error';
+      status.textContent = 'Для опроса укажите минимум два варианта через запятую.';
+      return;
+    }
+    sticker = { Type: stickerType, Question: stickerQuestion, Options: stickerOptions };
+  }
+  const linkUrl = $('storyLinkInput').value.trim().slice(0, 300);
+  if (linkUrl && !/^https?:\/\//i.test(linkUrl)) {
+    status.className = 'settings-status error';
+    status.textContent = 'Ссылка должна начинаться с http:// или https://.';
+    return;
+  }
   const lifetimeHours = Math.max(1, Math.min(24, Number($('storyLifetimeInput').value) || 24));
   const backgroundHex = $('storyBgInput').value || '#3B6FE8';
+  const textHex = $('storyTextColorInput').value || '#FFFFFF';
+  const fontSize = Math.max(12, Math.min(36, Number($('storyFontSizeInput').value) || 18));
   button.disabled = true;
   status.className = 'settings-status';
   status.textContent = 'Публикация…';
@@ -10217,6 +10800,12 @@ async function publishStory() {
       const users = await api('/api/users');
       recipients = Array.isArray(users) ? users.slice() : [];
     }
+    const excluded = new Set((state.storyExcluded || []).map((name) => keyOf(String(name).replace(/^@/, ''))));
+    if (excluded.size > 0) {
+      recipients = recipients.filter((user) =>
+        user && !excluded.has(keyOf(user.username)) &&
+        (!user.tag || !excluded.has(keyOf(String(user.tag).replace(/^@/, '')))));
+    }
     const selfProfile = {
       id: state.user.id,
       username: state.user.username,
@@ -10230,21 +10819,27 @@ async function publishStory() {
       seen.add(user.id);
       return true;
     });
-    if (recipients.length > 300) recipients = recipients.slice(0, 300);
+    if (videoBase64) {
+      if (recipients.length > 7) recipients = recipients.slice(0, 7);
+    } else if (recipients.length > 300) {
+      recipients = recipients.slice(0, 300);
+    }
     const contentJson = JSON.stringify({
       Text: text,
       ImageBase64: imageBase64,
       BackgroundHex: backgroundHex,
-      TextHex: null,
-      FontSize: 18,
-      LinkUrl: '',
-      VideoBase64: '',
-      VideoContentType: '',
-      Sticker: null,
+      TextHex: textHex,
+      FontSize: fontSize,
+      LinkUrl: linkUrl,
+      VideoBase64: videoBase64,
+      VideoContentType: videoBase64 ? videoContentType : '',
+      Sticker: sticker,
     });
     const created = Date.now();
-    const envelopes = [];
+    const maxBytes = 30 * 1024 * 1024;
+    let envelopes = [];
     for (const recipient of recipients) {
+      if (JSON.stringify(envelopes).length * 2 + contentJson.length * 4 > maxBytes && envelopes.length > 1) break;
       const envelope = await SC.encryptMessage(
         state.identity,
         { id: state.user.id, username: state.user.username },
@@ -10255,8 +10850,8 @@ async function publishStory() {
         envelopeJson: serializeEnvelopePascal(envelope),
       });
     }
-    if (JSON.stringify(envelopes).length > 30 * 1024 * 1024) {
-      throw new Error('История слишком большая для публикации. Попробуйте фото меньшего размера.');
+    if (JSON.stringify(envelopes).length * 2 > 32 * 1024 * 1024) {
+      throw new Error('История слишком большая для публикации. Уменьшите видео или фото.');
     }
     await api('/api/stories', {
       method: 'POST',
@@ -10269,7 +10864,11 @@ async function publishStory() {
       },
     });
     closeStoryCompose();
-    showToast(audience === 'space' ? 'История пространства опубликована' : 'История опубликована', 'ok', 1900);
+    const reduced = envelopes.length < recipients.length;
+    showToast(reduced
+      ? `История опубликована (получателей ограничено размером файла: ${envelopes.length})`
+      : (audience === 'space' ? 'История пространства опубликована' : 'История опубликована'),
+    'ok', reduced ? 3200 : 1900);
     await loadStories();
     openStoryGroup(audience === 'space' ? 'space:' + space.id : 'owner:' + keyOf(state.user.username));
   } catch (err) {
@@ -13433,6 +14032,22 @@ function bindUi() {
   });
   $('storyClose').addEventListener('click', closeStoryViewer);
   $('storyDelete').addEventListener('click', () => { deleteCurrentStory().catch(() => {}); });
+  $('storyViewsBtn').addEventListener('click', () => {
+    const viewer = state.storyViewer;
+    const story = viewer && viewer.items[viewer.index];
+    if (story && story.isMine && !viewer.isHighlight) openStoryViewersOverlay(story.id).catch(() => {});
+  });
+  $('storyHighlightBtn').addEventListener('click', () => {
+    const viewer = state.storyViewer;
+    const story = viewer && viewer.items[viewer.index];
+    if (story && story.isMine && !viewer.isHighlight) saveStoryHighlight(story);
+  });
+  $('storySaveBtn').addEventListener('click', () => {
+    const viewer = state.storyViewer;
+    const story = viewer && viewer.items[viewer.index];
+    if (story) downloadStoryFile(story);
+  });
+  $('storyPauseBtn').addEventListener('click', toggleStoryPause);
   $('storyPrev').addEventListener('click', prevStory);
   $('storyNext').addEventListener('click', nextStory);
   $('storyReplySend').addEventListener('click', () => { sendStoryReply().catch(() => {}); });
@@ -13450,6 +14065,7 @@ function bindUi() {
     if (event.target === $('storyCompose')) closeStoryCompose();
   });
   $('storyPickImageBtn').addEventListener('click', () => $('storyImageInput').click());
+  $('storyPickVideoBtn').addEventListener('click', () => $('storyVideoInput').click());
   $('storyImageInput').addEventListener('change', async () => {
     const input = $('storyImageInput');
     const file = input.files && input.files[0];
@@ -13458,13 +14074,50 @@ function bindUi() {
     try {
       const base64 = await readImageFileAsBase64(file, 1080);
       state.storyComposeImage = base64;
-      $('storyImageName').textContent = file.name || 'Фото';
+      state.storyComposeVideo = '';
+      state.storyComposeVideoContentType = '';
+      $('storyVideoInput').value = '';
+      $('storyImageName').textContent = (file.name || 'Фото') + ' · ' + formatBytes(file.size);
     } catch (err) {
       state.storyComposeImage = null;
-      $('storyImageName').textContent = 'Без фото';
+      $('storyImageName').textContent = 'Без фото и видео';
       showToast(err && err.message ? err.message : 'Не удалось прочитать изображение.', 'error');
     }
   });
+  $('storyVideoInput').addEventListener('change', async () => {
+    const input = $('storyVideoInput');
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      showToast('Видео для истории: максимум 4 МБ.', 'error', 3200);
+      return;
+    }
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      state.storyComposeVideo = SC.b64(bytes);
+      state.storyComposeVideoContentType = file.type || 'video/mp4';
+      state.storyComposeImage = null;
+      $('storyImageInput').value = '';
+      $('storyImageName').textContent = '🎬 ' + (file.name || 'Видео') + ' · ' + formatBytes(file.size);
+    } catch {
+      state.storyComposeVideo = '';
+      $('storyImageName').textContent = 'Без фото и видео';
+      showToast('Не удалось прочитать видео.', 'error');
+    }
+  });
+  $('storyStickerTypeInput').addEventListener('change', () => {
+    const kind = $('storyStickerTypeInput').value;
+    $('storyStickerFields').hidden = !kind;
+    $('storyStickerOptionsInput').hidden = kind !== 'poll';
+  });
+  $('storyExcludeBtn').addEventListener('click', openStoryExcludeOverlay);
+  $('storyExcludeClose').addEventListener('click', closeStoryExcludeOverlay);
+  $('storyExcludeOverlay').addEventListener('click', (event) => {
+    if (event.target === $('storyExcludeOverlay')) closeStoryExcludeOverlay();
+  });
+  $('storyExcludeSearch').addEventListener('input', renderStoryExcludeList);
+  $('storyExcludeApply').addEventListener('click', applyStoryExclusions);
   $('storyPublishBtn').addEventListener('click', () => { publishStory().catch(() => {}); });
   $('pollBtn').addEventListener('click', openPollCreate);
   $('pollClose').addEventListener('click', closePollCreate);
@@ -13592,6 +14245,7 @@ function bindUi() {
       }
       if (!$('scheduleMessageOverlay').hidden) { closeScheduleMessageOverlay(); return; }
       if (!$('circleRecorderOverlay').hidden) { cancelCircleRecording(false); return; }
+      if (!$('storyExcludeOverlay').hidden) { closeStoryExcludeOverlay(); return; }
       if (!$('spaceCommentsOverlay').hidden) { closeSpaceComments(); return; }
       if (state.spaceMention.open) { closeSpaceMentionMenu(); return; }
       if (document.querySelector('.dossier-lightbox')) {
