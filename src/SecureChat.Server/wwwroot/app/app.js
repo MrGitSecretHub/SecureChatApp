@@ -2,7 +2,7 @@ import * as SC from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.75';
+const APP_VERSION = 'web-3.20.77';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -28,13 +28,24 @@ const FIXED_FOLDERS = [
 ];
 const DEFAULT_SETTINGS = {
   theme: 'dark',
+  accent: 'blue',
+  wallpaper: 'default',
   fontSize: 14,
   density: 'cozy',
+  reduceMotion: false,
   enterToSend: true,
   autoLoadMedia: true,
+  autoLoadMode: 'all',
+  draftsInList: true,
+  sendReadReceipts: true,
+  sendTyping: true,
   notify: true,
   sound: true,
   hidePresence: false,
+  hideNotificationPreview: false,
+  blurOnBlur: false,
+  autoLogoutMinutes: 0,
+  clearCacheOnLogout: false,
 };
 
 const state = {
@@ -115,12 +126,18 @@ const state = {
   storyTimer: null,
   storyComposeImage: null,
   storyPollTimer: null,
+  autoLogoutTimer: null,
 };
 
 function loadSettings() {
   try {
     const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
-    return Object.assign({}, DEFAULT_SETTINGS, raw && typeof raw === 'object' ? raw : {});
+    const merged = Object.assign({}, DEFAULT_SETTINGS, raw && typeof raw === 'object' ? raw : {});
+    if (!raw || raw.autoLoadMode === undefined) {
+      merged.autoLoadMode = raw && raw.autoLoadMedia === false ? 'off' : 'all';
+    }
+    merged.autoLoadMedia = merged.autoLoadMode !== 'off';
+    return merged;
   } catch {
     return Object.assign({}, DEFAULT_SETTINGS);
   }
@@ -135,6 +152,11 @@ function applySettings() {
   }
   document.documentElement.dataset.theme = theme === 'light' ? 'light' : 'dark';
   document.documentElement.dataset.density = s.density === 'compact' ? 'compact' : 'cozy';
+  const accents = ['blue', 'violet', 'emerald', 'amber', 'rose', 'cyan'];
+  document.documentElement.dataset.accent = accents.includes(s.accent) ? s.accent : 'blue';
+  const wallpapers = ['default', 'graphite', 'ocean', 'forest', 'sunset', 'none'];
+  document.documentElement.dataset.wallpaper = wallpapers.includes(s.wallpaper) ? s.wallpaper : 'default';
+  document.documentElement.dataset.reduceMotion = s.reduceMotion ? 'true' : 'false';
   const fontSize = Math.min(20, Math.max(12, Number(s.fontSize) || 14));
   document.documentElement.style.setProperty('--msg-font-size', fontSize + 'px');
 }
@@ -166,6 +188,45 @@ function formatDateTime(ts) {
 async function applyPresenceSetting() {
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
   try { await state.hub.invoke('SetPresenceHidden', !!state.settings.hidePresence); } catch { /* ignore */ }
+}
+
+function applyPrivacyBlur() {
+  const active = !!(state.token && state.settings.blurOnBlur && (document.hidden || !document.hasFocus()));
+  document.body.classList.toggle('privacy-blurred', active);
+}
+
+function resetAutoLogoutTimer() {
+  if (state.autoLogoutTimer) {
+    clearTimeout(state.autoLogoutTimer);
+    state.autoLogoutTimer = null;
+  }
+  const minutes = Number(state.settings.autoLogoutMinutes) || 0;
+  if (!state.token || minutes <= 0) return;
+  state.autoLogoutTimer = setTimeout(async () => {
+    state.autoLogoutTimer = null;
+    if (!state.token) return;
+    await handleLogout();
+    showAuthError('Сессия завершена из-за бездействия. Войдите снова.');
+  }, minutes * 60 * 1000);
+}
+
+function markUserActivity() {
+  if (!state.token) return;
+  resetAutoLogoutTimer();
+}
+
+async function backupIdentityNow() {
+  if (!state.identity || !state.user || !state.password) {
+    throw new Error('Ключи недоступны. Войдите заново.');
+  }
+  const backup = await SC.encryptIdentityBackup(state.identity, state.user.username, state.password);
+  const fingerprint = await SC.fingerprintFromPublicKey(state.identity.signingPublicKey);
+  await api('/api/users/me/identity', {
+    method: 'PUT',
+    rawBody: new TextEncoder().encode(backup),
+    contentType: 'application/octet-stream',
+    headers: { 'X-Identity-Fingerprint': fingerprint },
+  });
 }
 
 function keyOf(username) {
@@ -1459,7 +1520,7 @@ function renderConversations() {
     for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
       if (conv.messages[i].kind !== 'pollvote') { last = conv.messages[i]; break; }
     }
-    if (draft && draft.trim()) {
+    if (state.settings.draftsInList !== false && draft && draft.trim()) {
       preview.textContent = 'Черновик: ' + draft.replace(/\s+/g, ' ');
       preview.classList.add('draft-preview');
     } else if (last) {
@@ -1788,7 +1849,9 @@ function notifyIncoming(conv, msg) {
   if (state.settings.sound) playNotificationSound();
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   try {
-    const body = String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 180) || 'Новое сообщение';
+    const body = state.settings.hideNotificationPreview
+      ? 'Новое сообщение'
+      : (String(msg.text || '').replace(/\s+/g, ' ').trim().slice(0, 180) || 'Новое сообщение');
     const notification = new Notification(displayName(conv.profile), {
       body,
       tag: 'scweb-' + msg.id,
@@ -2125,7 +2188,8 @@ function renderMediaInto(container, msg, conv) {
 
 function scheduleAutoLoadImages() {
   clearTimeout(state.autoLoadTimer);
-  if (!state.settings.autoLoadMedia) return;
+  const autoMode = state.settings.autoLoadMode || (state.settings.autoLoadMedia === false ? 'off' : 'all');
+  if (autoMode === 'off' || !state.settings.autoLoadMedia) return;
   state.autoLoadTimer = setTimeout(() => {
     if (state.mediaLoading.size >= 2) {
       scheduleAutoLoadImages();
@@ -2144,6 +2208,7 @@ function scheduleAutoLoadImages() {
       const media = msg.media;
       if (!media || !media.id) continue;
       const isImage = msg.kind === 'image' || String(media.contentType || '').startsWith('image/');
+      if (autoMode === 'images' && !isImage) continue;
       const limit = isImage ? 15 * 1024 * 1024 : 20 * 1024 * 1024;
       if (state.mediaUrls.has(media.id) || state.mediaLoading.has(media.id) || state.mediaFailed.has(media.id)) continue;
       if (media.size > limit) continue;
@@ -3940,8 +4005,8 @@ function openConversation(key) {
   renderConversations();
   renderMessages();
   saveCacheSoon();
-  const readIds = conv.messages.filter((m) => !m.outgoing).map((m) => m.id);
-  if (readIds.length) {
+  const readIds = conv.messages.filter((m) => !m.outgoing && m.kind !== 'pollvote').map((m) => m.id);
+  if (readIds.length && state.settings.sendReadReceipts !== false) {
     if (state.hub && state.hub.state === signalR.HubConnectionState.Connected) {
       state.hub.invoke('ReadMessages', readIds).catch(() => {});
     }
@@ -4104,6 +4169,9 @@ async function sendActiveMessage() {
 // ---------- Session flow ----------
 async function resetForAuth() {
   clearTimeout(state.saveTimer);
+  clearTimeout(state.autoLogoutTimer);
+  state.autoLogoutTimer = null;
+  document.body.classList.remove('privacy-blurred');
   clearTimeout(state.typingTimer);
   clearTimeout(state.typingHideTimer);
   clearTimeout(state.historySyncTimer);
@@ -4261,6 +4329,8 @@ async function startSession(auth, identity, password) {
   state.syncPollTimer = setInterval(() => {
     if (state.token) syncEventsFromServer().catch(() => {});
   }, 20000);
+  resetAutoLogoutTimer();
+  applyPrivacyBlur();
   requestAnimationFrame(() => { $('messageInput').focus({ preventScroll: true }); });
 }
 
@@ -4356,7 +4426,11 @@ async function handleRegister(event) {
 }
 
 async function handleLogout() {
-  try { await saveCacheNow(); } catch { /* ignore */ }
+  if (state.settings.clearCacheOnLogout) {
+    try { if (state.cacheDataKey) localStorage.removeItem(state.cacheDataKey); } catch { /* ignore */ }
+  } else {
+    try { await saveCacheNow(); } catch { /* ignore */ }
+  }
   try {
     if (state.token) await api('/api/auth/logout', { method: 'POST' });
   } catch { /* ignore */ }
@@ -4962,7 +5036,9 @@ async function enqueueSpaceMessage(dto, isUpdate = false) {
       if (!document.hidden && 'Notification' in window && Notification.permission === 'granted') {
         try {
           const notification = new Notification(space ? space.name : 'Пространство', {
-            body: (message.senderUsername ? '@' + message.senderUsername + ': ' : '') + formatSpaceMessageText(message).slice(0, 160),
+            body: state.settings.hideNotificationPreview
+              ? 'Новое сообщение'
+              : (message.senderUsername ? '@' + message.senderUsername + ': ' : '') + formatSpaceMessageText(message).slice(0, 160),
             tag: 'scweb-space-' + message.id,
             icon: '/app/icons/icon-192.png',
             silent: true,
@@ -6225,21 +6301,48 @@ function buildChatsSettings(body) {
     (value) => updateSetting('enterToSend', value),
     'Если выключено, Enter переносит строку, а отправка — Ctrl+Enter.'
   ));
-  behavior.appendChild(settingsSwitch(
+  const autoMode = state.settings.autoLoadMode || (state.settings.autoLoadMedia === false ? 'off' : 'all');
+  behavior.appendChild(settingsControlRow(
     'Автозагрузка вложений',
-    state.settings.autoLoadMedia,
-    (value) => {
-      updateSetting('autoLoadMedia', value);
-      if (value) {
-        scheduleAutoLoadImages();
-      } else {
+    settingsSegmented([
+      { value: 'all', label: 'Все' },
+      { value: 'images', label: 'Только фото' },
+      { value: 'off', label: 'Выкл' },
+    ], autoMode, (value) => {
+      updateSetting('autoLoadMode', value);
+      state.settings.autoLoadMedia = value !== 'off';
+      saveSettings();
+      if (value === 'off') {
         clearTimeout(state.autoLoadTimer);
         state.autoLoadTimer = null;
+      } else {
+        scheduleAutoLoadImages();
       }
-    },
-    'Фото до 15 МБ и другие файлы до 20 МБ загружаются автоматически при открытии чата.'
+    }),
+    'Фото до 15 МБ и файлы до 20 МБ. «Только фото» отключает автозагрузку видео, аудио и документов.'
   ));
   body.appendChild(behavior);
+
+  const chatBehavior = settingsSection('Поведение чатов');
+  chatBehavior.appendChild(settingsSwitch(
+    'Черновики в списке чатов',
+    state.settings.draftsInList !== false,
+    (value) => { updateSetting('draftsInList', value); renderConversations(); },
+    'Показывать сохранённый черновик в превью диалога.'
+  ));
+  chatBehavior.appendChild(settingsSwitch(
+    'Отправлять отметки о прочтении',
+    state.settings.sendReadReceipts !== false,
+    (value) => updateSetting('sendReadReceipts', value),
+    'Если выключено, собеседник не получит статус «прочитано».'
+  ));
+  chatBehavior.appendChild(settingsSwitch(
+    'Отправлять статус «печатает…»',
+    state.settings.sendTyping !== false,
+    (value) => updateSetting('sendTyping', value),
+    'Если выключено, собеседник не увидит индикатор набора текста.'
+  ));
+  body.appendChild(chatBehavior);
 
   const draftsSection = settingsSection('Черновики');
   draftsSection.appendChild(makeElement('p', 'settings-hint', 'Неотправленный текст хранится только в зашифрованном локальном кэше этого браузера и отдельно для каждого чата.'));
@@ -6278,7 +6381,51 @@ function buildAppearanceSettings(body) {
   ));
   body.appendChild(themeSection);
 
-  const messagesSection = settingsSection('Сообщения');
+  const accentSection = settingsSection('Акцентный цвет');
+  const swatches = makeElement('div', 'accent-swatches');
+  for (const accent of [
+    { value: 'blue', label: 'Синий' },
+    { value: 'violet', label: 'Фиолетовый' },
+    { value: 'emerald', label: 'Изумрудный' },
+    { value: 'amber', label: 'Янтарный' },
+    { value: 'rose', label: 'Розовый' },
+    { value: 'cyan', label: 'Бирюзовый' },
+  ]) {
+    const button = makeElement('button', 'accent-swatch' + ((state.settings.accent || 'blue') === accent.value ? ' active' : ''));
+    button.type = 'button';
+    const dot = makeElement('span', 'accent-dot accent-' + accent.value);
+    button.appendChild(dot);
+    button.appendChild(makeElement('span', null, accent.label));
+    button.addEventListener('click', () => {
+      updateSetting('accent', accent.value);
+      applySettings();
+      for (const sibling of swatches.children) sibling.classList.toggle('active', sibling === button);
+    });
+    swatches.appendChild(button);
+  }
+  accentSection.appendChild(swatches);
+  body.appendChild(accentSection);
+
+  const wallpaperSection = settingsSection('Фон чата');
+  const previewSection = settingsSection('Предпросмотр');
+  const preview = makeElement('div', 'appearance-preview wallpaper-' + (state.settings.wallpaper || 'default'));
+  preview.appendChild(makeElement('div', 'preview-bubble in', 'Привет! Так выглядит сообщение в выбранной теме.'));
+  preview.appendChild(makeElement('div', 'preview-bubble out', 'Отлично, теперь интерфейс настроен под меня 👍'));
+  wallpaperSection.appendChild(settingsSegmented([
+    { value: 'default', label: 'Стандарт' },
+    { value: 'graphite', label: 'Графит' },
+    { value: 'ocean', label: 'Океан' },
+    { value: 'forest', label: 'Лес' },
+    { value: 'sunset', label: 'Закат' },
+    { value: 'none', label: 'Без обоев' },
+  ], state.settings.wallpaper || 'default', (value) => {
+    updateSetting('wallpaper', value);
+    applySettings();
+    preview.className = 'appearance-preview wallpaper-' + value;
+  }));
+  body.appendChild(wallpaperSection);
+
+  const messagesSection = settingsSection('Сообщения и анимации');
   const range = document.createElement('input');
   range.type = 'range';
   range.min = '12';
@@ -6302,7 +6449,16 @@ function buildAppearanceSettings(body) {
       applySettings();
     })
   ));
+  messagesSection.appendChild(settingsSwitch(
+    'Уменьшить анимации',
+    state.settings.reduceMotion,
+    (value) => { updateSetting('reduceMotion', value); applySettings(); },
+    'Отключает плавные переходы и анимации интерфейса.'
+  ));
   body.appendChild(messagesSection);
+
+  previewSection.appendChild(preview);
+  body.appendChild(previewSection);
 }
 
 function notificationStatusText() {
@@ -6484,7 +6640,82 @@ function buildSecuritySettings(body) {
     },
     'Другие пользователи не будут видеть ваш онлайн-статус.'
   ));
+  privacy.appendChild(settingsSwitch(
+    'Скрывать текст в уведомлениях',
+    state.settings.hideNotificationPreview,
+    (value) => updateSetting('hideNotificationPreview', value),
+    'В системных уведомлениях будет показываться только «Новое сообщение».'
+  ));
+  privacy.appendChild(settingsSwitch(
+    'Размывать чат при потере фокуса',
+    state.settings.blurOnBlur,
+    (value) => {
+      updateSetting('blurOnBlur', value);
+      applyPrivacyBlur();
+    },
+    'Содержимое скрывается, когда окно браузера неактивно.'
+  ));
+  const autoLogoutSelect = document.createElement('select');
+  for (const [value, label] of [
+    ['0', 'Никогда'],
+    ['5', 'Через 5 минут'],
+    ['15', 'Через 15 минут'],
+    ['30', 'Через 30 минут'],
+    ['60', 'Через 60 минут'],
+  ]) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    autoLogoutSelect.appendChild(option);
+  }
+  autoLogoutSelect.value = String(Number(state.settings.autoLogoutMinutes) || 0);
+  autoLogoutSelect.addEventListener('change', () => {
+    updateSetting('autoLogoutMinutes', Number(autoLogoutSelect.value) || 0);
+    resetAutoLogoutTimer();
+    showToast(Number(autoLogoutSelect.value) > 0 ? 'Автовыход по бездействию включён' : 'Автовыход отключён', 'ok', 1600);
+  });
+  privacy.appendChild(settingsField(
+    'Автовыход при бездействии',
+    autoLogoutSelect,
+    'Завершает сессию, если в браузере не было активности указанное время.'
+  ));
   body.appendChild(privacy);
+
+  const dataSection = settingsSection('Ключи и локальные данные');
+  dataSection.appendChild(makeElement('p', 'settings-hint', 'Отпечаток ключа: ' + ((state.user && state.user.fingerprint) || '—')));
+  const backupActions = makeElement('div', 'settings-actions');
+  const backupButton = makeElement('button', 'ghost-btn', 'Пересохранить копию ключей');
+  backupButton.type = 'button';
+  const backupStatus = makeElement('span', 'settings-status');
+  backupStatus.setAttribute('role', 'status');
+  backupButton.addEventListener('click', async () => {
+    if (backupButton.disabled) return;
+    backupButton.disabled = true;
+    backupStatus.className = 'settings-status';
+    backupStatus.textContent = 'Шифрование и сохранение…';
+    try {
+      await backupIdentityNow();
+      backupStatus.className = 'settings-status ok';
+      backupStatus.textContent = 'Копия ключей обновлена.';
+      showToast('Резервная копия ключей обновлена', 'ok', 1800);
+    } catch (err) {
+      backupStatus.className = 'settings-status error';
+      backupStatus.textContent = err && err.message ? err.message : 'Не удалось сохранить копию ключей.';
+    } finally {
+      backupButton.disabled = false;
+    }
+  });
+  backupActions.appendChild(backupButton);
+  backupActions.appendChild(backupStatus);
+  dataSection.appendChild(backupActions);
+  dataSection.appendChild(makeElement('p', 'settings-hint', 'Копия ключей шифруется вашим паролем и нужна для входа в Web на новом устройстве.'));
+  dataSection.appendChild(settingsSwitch(
+    'Очищать локальный кэш при выходе',
+    state.settings.clearCacheOnLogout,
+    (value) => updateSetting('clearCacheOnLogout', value),
+    'Удаляет зашифрованный кэш сообщений, папки и черновики из этого браузера при выходе.'
+  ));
+  body.appendChild(dataSection);
 
   const passwordSection = settingsSection('Сменить пароль');
   passwordSection.appendChild(makeElement('p', 'settings-hint', 'После смены пароля другие сессии завершаются, а локальный кэш и резервная копия ключей перешифровываются новым паролем.'));
@@ -7203,6 +7434,12 @@ function bindUi() {
   document.addEventListener('pointerdown', () => {
     if (state.audioCtx && state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(() => {});
   });
+  for (const eventName of ['pointerdown', 'keydown', 'input', 'wheel', 'touchstart']) {
+    document.addEventListener(eventName, markUserActivity, { passive: true, capture: true });
+  }
+  window.addEventListener('blur', applyPrivacyBlur);
+  window.addEventListener('focus', applyPrivacyBlur);
+  document.addEventListener('visibilitychange', applyPrivacyBlur);
   $('composer').addEventListener('submit', (event) => {
     event.preventDefault();
     sendActiveMessage();
@@ -7261,7 +7498,7 @@ function bindUi() {
         saveCacheSoon();
         const item = $('conversationList').querySelector('.conv-item.active .conv-preview');
         if (item) {
-          if (value.trim()) {
+          if (state.settings.draftsInList !== false && value.trim()) {
             item.textContent = 'Черновик: ' + value.replace(/\s+/g, ' ');
             item.classList.add('draft-preview');
           } else {
@@ -7274,7 +7511,7 @@ function bindUi() {
           }
         }
       }
-      if (state.hub && state.hub.state === signalR.HubConnectionState.Connected) {
+      if (state.settings.sendTyping !== false && state.hub && state.hub.state === signalR.HubConnectionState.Connected) {
         const now = Date.now();
         if (!state.typingTimer || now - state.typingTimer > 3000) {
           state.typingTimer = now;
