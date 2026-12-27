@@ -1,8 +1,9 @@
 import * as SC from './crypto.js';
+import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.82';
+const APP_VERSION = 'web-3.20.84';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -119,6 +120,7 @@ const state = {
   spaceMessages: new Map(),
   spaceUnread: new Map(),
   spaceMessagesLoading: new Set(),
+  spaceLoadSeq: new Map(),
   activeSpaceId: null,
   activeTopicId: null,
   stories: [],
@@ -138,6 +140,17 @@ const state = {
   pinResolver: null,
   contactMetaTimer: null,
   contactMetaSyncTimer: null,
+  spaceTopics: new Map(),
+  spaceTopicsOpen: false,
+  spaceMembers: new Map(),
+  spaceManageSpaceId: null,
+  spaceEditing: null,
+  spaceReply: null,
+  scheduledSpacePosts: [],
+  spaceScheduledTimer: null,
+  spaceScheduledDraft: '',
+  qr: null,
+  pendingInviteToken: null,
 };
 
 function loadSettings() {
@@ -423,6 +436,9 @@ async function initCache(password) {
   state.cacheSaltKey = saltKey;
   state.cacheDataKey = dataKey;
   state.cacheKey = null;
+  // Вход по QR не знает пароля аккаунта, поэтому локальный кэш не используем,
+  // чтобы не перезаписать кэш обычного входа другим ключом.
+  if (!password) return;
   let saltB64 = null;
   try {
     saltB64 = localStorage.getItem(saltKey);
@@ -479,6 +495,18 @@ async function initCache(password) {
     if (Array.isArray(data.outbox)) {
       state.outbox = data.outbox.filter((item) => item && typeof item.id === 'string' &&
         typeof item.conversationKey === 'string' && typeof item.text === 'string');
+    }
+    if (Array.isArray(data.scheduledSpacePosts)) {
+      state.scheduledSpacePosts = data.scheduledSpacePosts.filter((post) =>
+        post && typeof post.id === 'string' && typeof post.spaceId === 'string' &&
+        post.cipher && typeof post.cipher.ciphertext === 'string').map((post) => ({
+          id: post.id,
+          spaceId: post.spaceId,
+          topicId: post.topicId || null,
+          sendAtUnixMs: Number(post.sendAtUnixMs) || 0,
+          preview: String(post.preview || '').slice(0, 120),
+          cipher: post.cipher,
+        }));
     }
   } catch {
     try { localStorage.removeItem(dataKey); } catch { /* ignore */ }
@@ -650,11 +678,21 @@ function cacheSnapshot() {
     if (typeof value === 'string' && value.trim()) drafts[key] = value.slice(0, 4096);
   }
   return {
-    v: 4,
+    v: 5,
     conversations,
     drafts,
     folders: sanitizeFolders(state.folders),
     blocked: Array.from(state.blocked || []),
+    scheduledSpacePosts: (state.scheduledSpacePosts || []).filter((post) =>
+      post && typeof post.id === 'string' && typeof post.spaceId === 'string' &&
+      post.cipher && typeof post.cipher.ciphertext === 'string').slice(0, 200).map((post) => ({
+        id: post.id,
+        spaceId: post.spaceId,
+        topicId: post.topicId || null,
+        sendAtUnixMs: Number(post.sendAtUnixMs) || 0,
+        preview: String(post.preview || '').slice(0, 120),
+        cipher: post.cipher,
+      })),
     outbox: state.outbox.slice(-200).map((item) => ({
       id: item.id,
       conversationKey: item.conversationKey,
@@ -810,21 +848,88 @@ async function connectHub() {
   connection.on('SpaceMessage', (message) => { enqueueSpaceMessage(message).catch(() => {}); });
   connection.on('SpaceMessageUpdated', (message) => { enqueueSpaceMessage(message, true).catch(() => {}); });
   connection.on('SpaceMessageDeleted', (spaceId, messageId) => handleSpaceMessageDeleted(spaceId, messageId));
-  connection.on('SpaceUpdated', (space) => { if (space && space.id) { upsertSpace(space); renderSpaces(); } });
+  connection.on('SpaceUpdated', (space) => {
+    if (!space || !space.id) return;
+    upsertSpace(space);
+    renderSpaces();
+    renderStoriesBar();
+    if (state.activeSpaceId === space.id) {
+      fillSpaceHeader(state.spaces.get(space.id));
+      renderSpaceToolbar();
+      if (!$('spaceManageOverlay').hidden && state.spaceManageSpaceId === space.id) {
+        renderSpaceManageBody().catch(() => {});
+      }
+    }
+  });
   connection.on('SpaceAdded', (space) => {
     if (!space || !space.id) return;
     upsertSpace(space);
     state.spaceKeys.delete(space.id);
+    state.spaceTopics.delete(space.id);
     renderSpaces();
-    if (state.activeSpaceId === space.id) loadSpaceMessages(space.id).catch(() => {});
+    renderStoriesBar();
+    if (state.activeSpaceId === space.id) {
+      fillSpaceHeader(state.spaces.get(space.id));
+      loadSpaceMessages(space.id, state.activeTopicId || null).catch(() => {});
+      ensureSpaceTopics(space.id, true).catch(() => {});
+    }
   });
   connection.on('SpaceKeyRotated', (spaceId) => {
     if (!spaceId) return;
     state.spaceKeys.delete(spaceId);
-    if (state.activeSpaceId === spaceId) loadSpaceMessages(spaceId).catch(() => {});
+    if (state.activeSpaceId === spaceId) loadSpaceMessages(spaceId, state.activeTopicId || null).catch(() => {});
   });
   connection.on('SpaceMemberNeedKey', (spaceId, userId, username) => {
-    provideSpaceKey(spaceId, userId, username).catch(() => {});
+    if (!spaceId || !userId || userId === state.user.id) return;
+    if (state.spaceKeys.has(spaceId)) {
+      provideSpaceKey(spaceId, userId, username).catch(() => {});
+      return;
+    }
+    const targetSpace = state.spaces.get(spaceId);
+    if (!isSpaceAdmin(targetSpace)) return;
+    ensureSpaceKey(spaceId)
+      .then((key) => { if (key) return provideSpaceKey(spaceId, userId, username); })
+      .catch(() => {});
+  });
+  connection.on('TopicCreated', (topic) => {
+    const clean = upsertSpaceTopic(topic);
+    if (clean && state.activeSpaceId === clean.spaceId && state.spaceTopicsOpen) renderSpaceTopicsPanel();
+  });
+  connection.on('TopicUpdated', (topic) => {
+    const clean = upsertSpaceTopic(topic);
+    if (!clean) return;
+    if (state.activeSpaceId === clean.spaceId) {
+      if (state.activeTopicId === clean.id) {
+        fillSpaceHeader(state.spaces.get(clean.spaceId));
+        updateSpaceComposerState();
+        renderMessages();
+      }
+      if (state.spaceTopicsOpen) renderSpaceTopicsPanel();
+    }
+  });
+  connection.on('TopicDeleted', (spaceId, topicId) => {
+    if (!spaceId || !topicId) return;
+    upsertSpaceTopic({ id: topicId, spaceId }, true);
+    if (state.activeSpaceId === spaceId) {
+      if (state.activeTopicId === topicId) selectSpaceTopic(spaceId, null).catch(() => {});
+      else if (state.spaceTopicsOpen) renderSpaceTopicsPanel();
+    }
+  });
+  connection.on('JoinRequestReceived', (spaceId) => {
+    showToast('Новая заявка на вступление в пространство', 'ok', 2400);
+    if (!$('spaceManageOverlay').hidden && state.spaceManageSpaceId === spaceId) {
+      renderSpaceManageBody().catch(() => {});
+    }
+  });
+  connection.on('JoinRequestResolved', (spaceId, approved, spaceName) => {
+    const label = spaceName || 'Пространство';
+    showToast(approved
+      ? `Заявка принята: «${label}»`
+      : `Заявка отклонена: «${label}»`, approved ? 'ok' : 'error', 2900);
+    loadSpaces().catch(() => {});
+    if (approved && spaceId) {
+      setTimeout(() => { distributeSpaceKeys(spaceId).catch(() => {}); }, 900);
+    }
   });
   connection.on('MessagesRead', (ids) => updateMessageStatus(ids, 'прочитано'));
   connection.on('MessagesDelivered', (ids) => updateMessageStatus(ids, 'доставлено'));
@@ -836,6 +941,8 @@ async function connectHub() {
     try { await connection.invoke('SyncSpaceGroups'); await loadSpaces(); } catch { /* ignore */ }
     applyPresenceSetting();
     flushOutbox().catch(() => {});
+    flushScheduledSpacePosts().catch(() => {});
+    if (state.activeSpaceId) loadSpaceMessages(state.activeSpaceId, state.activeTopicId || null).catch(() => {});
     scheduleContactMetaSync(700);
     scheduleHistorySync(300);
     scheduleSyncEvents(200);
@@ -2336,6 +2443,7 @@ function startReply(conv, msg) {
 
 function cancelReply() {
   state.replyTo = null;
+  state.spaceReply = null;
   $('replyBar').hidden = true;
   $('replyPreview').textContent = '';
 }
@@ -2546,10 +2654,15 @@ function startEdit(conv, msg) {
 
 function cancelEdit(clearInput = true) {
   state.editing = null;
+  state.spaceEditing = null;
   $('editBar').hidden = true;
   $('editPreview').textContent = '';
-  $('attachBtn').disabled = false;
-  $('voiceBtn').disabled = false;
+  if (state.activeSpaceId) {
+    updateSpaceComposerState();
+  } else {
+    $('attachBtn').disabled = false;
+    $('voiceBtn').disabled = false;
+  }
   if (clearInput) {
     $('messageInput').value = '';
     autoResizeInput();
@@ -4108,8 +4221,15 @@ function openConversation(key) {
   cancelEdit(true);
   state.activeSpaceId = null;
   state.activeTopicId = null;
+  state.spaceTopicsOpen = false;
+  state.spaceEditing = null;
+  state.spaceReply = null;
+  state.spaceManageSpaceId = null;
   state.activeKey = key;
   state.focusSpaceMessageId = null;
+  $('spaceToolbar').hidden = true;
+  $('spaceTopicsPanel').hidden = true;
+  if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
   renderSpaces();
   if ($('multiSelectBtn')) $('multiSelectBtn').disabled = false;
   conv.unread = 0;
@@ -4161,6 +4281,14 @@ function closeConversationOnMobile() {
   state.activeSpaceId = null;
   state.activeTopicId = null;
   state.activeKey = null;
+  state.spaceEditing = null;
+  state.spaceReply = null;
+  state.spaceTopicsOpen = false;
+  state.spaceManageSpaceId = null;
+  $('spaceToolbar').hidden = true;
+  $('spaceTopicsPanel').hidden = true;
+  $('spaceManageOverlay').hidden = true;
+  if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
   document.body.classList.remove('chat-open');
   $('chatView').hidden = true;
   $('emptyState').hidden = false;
@@ -4347,6 +4475,9 @@ async function resetForAuth() {
   clearTimeout(state.contactMetaSyncTimer);
   state.contactMetaTimer = null;
   state.contactMetaSyncTimer = null;
+  clearInterval(state.spaceScheduledTimer);
+  state.spaceScheduledTimer = null;
+  cancelQrPairing();
   if (state.pinResolver) {
     try { state.pinResolver(); } catch { /* ignore */ }
     state.pinResolver = null;
@@ -4446,6 +4577,15 @@ async function resetForAuth() {
   state.blocked.clear();
   state.hiddenUnlocked = false;
   state.folders = [];
+  state.spaceTopics = new Map();
+  state.spaceTopicsOpen = false;
+  state.spaceMembers = new Map();
+  state.spaceManageSpaceId = null;
+  state.spaceEditing = null;
+  state.spaceReply = null;
+  state.scheduledSpacePosts = [];
+  state.activeTopicId = null;
+  state.qr = null;
   state.folderEditing = null;
   state.archiveVersion = 0;
   state.spaces.clear();
@@ -4482,6 +4622,284 @@ async function resetForAuth() {
   $('regPassword2').value = '';
 }
 
+// ---------- QR-привязка нового устройства ----------
+function propCI(object, ...names) {
+  if (!object || typeof object !== 'object') return undefined;
+  for (const name of names) {
+    if (object[name] !== undefined && object[name] !== null) return object[name];
+  }
+  const wanted = names.map((name) => name.toLowerCase());
+  for (const [key, value] of Object.entries(object)) {
+    if (wanted.includes(key.toLowerCase()) && value !== undefined && value !== null) return value;
+  }
+  return undefined;
+}
+
+function normalizePairingIdentity(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const encryptionPublicKey = String(propCI(raw, 'encryptionPublicKey') || '').trim();
+  const encryptionPrivateKey = String(propCI(raw, 'encryptionPrivateKey') || '').trim();
+  const signingPublicKey = String(propCI(raw, 'signingPublicKey') || '').trim();
+  const signingPrivateKey = String(propCI(raw, 'signingPrivateKey') || '').trim();
+  if (!encryptionPublicKey || !encryptionPrivateKey || !signingPublicKey || !signingPrivateKey) return null;
+  return { encryptionPublicKey, encryptionPrivateKey, signingPublicKey, signingPrivateKey };
+}
+
+function delayMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function validatePairingToken(token, userId, sessionId) {
+  const parts = String(token || '').split('.');
+  if (parts.length < 2) throw new Error('Некорректный токен привязки.');
+  let raw = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+  while (raw.length % 4 !== 0) raw += '=';
+  let payload;
+  try {
+    const binary = atob(raw);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    payload = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    throw new Error('Некорректный токен привязки.');
+  }
+  if (String(payload.sub || '') !== String(userId || '') ||
+      String(payload.sid || '') !== String(sessionId || '')) {
+    throw new Error('Токен привязки не соответствует сессии.');
+  }
+  if (payload.exp && Number(payload.exp) * 1000 <= Date.now()) {
+    throw new Error('Срок действия привязки истёк.');
+  }
+}
+
+function cancelQrPairing(deleteRemote = true) {
+  state.qrSeq = (Number(state.qrSeq) || 0) + 1;
+  const current = state.qr;
+  state.qr = null;
+  if (!current) return;
+  clearInterval(current.countdownTimer);
+  if (deleteRemote && current.session && current.session.pairingId && current.session.pollSecret) {
+    try {
+      fetch('/api/device-pairing/requests/' + encodeURIComponent(current.session.pairingId), {
+        method: 'DELETE',
+        headers: { 'X-Pairing-Secret': current.session.pollSecret },
+        keepalive: true,
+        credentials: 'omit',
+      }).catch(() => {});
+    } catch { /* ignore */ }
+  }
+}
+
+function closeQrOverlay(cancelRemote = true) {
+  cancelQrPairing(cancelRemote === true);
+  $('qrOverlay').hidden = true;
+}
+
+function setQrStatus(message, kind = '') {
+  const status = $('qrStatus');
+  status.className = 'settings-status' + (kind ? ' ' + kind : '');
+  status.textContent = message || '';
+}
+
+function updateQrCountdown(expiresAtUnixMs) {
+  const remaining = Math.max(0, Math.ceil((Number(expiresAtUnixMs) - Date.now()) / 1000));
+  $('qrCountdown').textContent = remaining > 0 ? `QR действует ещё ${remaining} с` : 'QR-код истёк';
+  return remaining;
+}
+
+function showQrExpired() {
+  if (!state.qr) return;
+  setQrStatus('Срок действия QR истёк. Создайте новый код.', 'error');
+  $('qrCountdown').textContent = '';
+  $('qrCanvas').hidden = true;
+  $('qrPlaceholder').hidden = false;
+  $('qrPlaceholder').textContent = 'Срок действия QR истёк';
+  $('qrRetry').hidden = false;
+  $('qrCopy').hidden = true;
+  $('qrSas').hidden = true;
+  $('qrSasConfirm').hidden = true;
+}
+
+async function startQrPairing() {
+  cancelQrPairing(true);
+  $('qrCanvas').hidden = true;
+  $('qrPlaceholder').hidden = false;
+  $('qrPlaceholder').textContent = 'Создание QR-кода…';
+  $('qrRetry').hidden = true;
+  $('qrCopy').hidden = true;
+  $('qrSas').hidden = true;
+  $('qrSasConfirm').hidden = true;
+  $('qrCountdown').textContent = '';
+  setQrStatus('Создание QR-кода…', '');
+  const generation = (Number(state.qrSeq) || 0) + 1;
+  state.qrSeq = generation;
+  try {
+    const ephemeral = await SC.createPairingEphemeralKey();
+    const pollSecret = SC.b64(SC.randomBytes(32));
+    const pollSecretHash = await SC.sha256Base64(SC.unb64(pollSecret));
+    const created = await api('/api/device-pairing/requests', {
+      method: 'POST',
+      auth: false,
+      body: {
+        ephemeralPublicKey: ephemeral.publicKey,
+        pollSecretHash,
+        device: deviceInfo(),
+      },
+    });
+    if (!created || !created.pairingId) throw new Error('Сервер не создал запрос привязки.');
+    if (state.qrSeq !== generation || $('qrOverlay').hidden) {
+      try {
+        fetch('/api/device-pairing/requests/' + encodeURIComponent(created.pairingId), {
+          method: 'DELETE', headers: { 'X-Pairing-Secret': pollSecret }, keepalive: true, credentials: 'omit',
+        }).catch(() => {});
+      } catch { /* ignore */ }
+      return;
+    }
+    const session = {
+      pairingId: String(created.pairingId),
+      expiresAtUnixMs: Number(created.expiresAtUnixMs) || (Date.now() + 180000),
+      pollIntervalMs: Math.max(1000, Number(created.pollIntervalMs) || 1000),
+      privateKey: ephemeral.keyPair.privateKey,
+      publicKey: ephemeral.publicKey,
+      pollSecret,
+    };
+    const qrText = SC.buildPairingQrText(SERVER_ORIGIN, session.pairingId, session.publicKey);
+    const qrState = { generation, session, qrText, pending: null, countdownTimer: null };
+    state.qr = qrState;
+    qrState.countdownTimer = setInterval(() => {
+      if (state.qr === qrState) updateQrCountdown(session.expiresAtUnixMs);
+    }, 500);
+    const canvas = $('qrCanvas');
+    renderQrToCanvas(canvas, qrText, { scale: 6, quiet: 4 });
+    canvas.hidden = false;
+    $('qrPlaceholder').hidden = true;
+    $('qrCopy').hidden = false;
+    updateQrCountdown(session.expiresAtUnixMs);
+    setQrStatus('Ожидание подтверждения на доверенном устройстве…', '');
+    await pollQrPairing(qrState);
+  } catch (err) {
+    if (state.qr && state.qr.generation === generation) state.qr = null;
+    $('qrCanvas').hidden = true;
+    $('qrPlaceholder').hidden = false;
+    $('qrPlaceholder').textContent = 'Не удалось создать QR';
+    $('qrRetry').hidden = false;
+    setQrStatus(err && err.message ? err.message : 'Не удалось создать QR-код привязки.', 'error');
+  }
+}
+
+async function pollQrPairing(qrState) {
+  const session = qrState.session;
+  while (state.qr === qrState && !qrState.pending) {
+    if (Date.now() >= session.expiresAtUnixMs) {
+      showQrExpired();
+      return;
+    }
+    await delayMs(session.pollIntervalMs);
+    if (state.qr !== qrState || qrState.pending) return;
+    if (Date.now() >= session.expiresAtUnixMs) {
+      showQrExpired();
+      return;
+    }
+    let response;
+    try {
+      response = await fetch('/api/device-pairing/requests/' + encodeURIComponent(session.pairingId), {
+        method: 'GET',
+        headers: { 'X-Pairing-Secret': session.pollSecret },
+        cache: 'no-store',
+        credentials: 'omit',
+      });
+    } catch {
+      setQrStatus('Нет соединения. Повторная проверка…', '');
+      continue;
+    }
+    if (response.status === 404 || response.status === 410) {
+      showQrExpired();
+      return;
+    }
+    if (!response.ok) {
+      setQrStatus('Повторная проверка…', '');
+      continue;
+    }
+    let data = null;
+    try { data = await response.json(); } catch { data = null; }
+    if (!data || !data.status) continue;
+    if (data.status === 'pending') {
+      setQrStatus('Ожидание подтверждения на доверенном устройстве…', '');
+      continue;
+    }
+    if (data.status === 'approved') {
+      setQrStatus('Запрос подтверждён, ожидаем зашифрованные ключи…', '');
+      continue;
+    }
+    if (data.status === 'ready' && data.bundle) {
+      setQrStatus('Подтверждение получено. Расшифровка…', '');
+      try {
+        const json = await SC.decryptPairingBundle(
+          session.privateKey, session.publicKey, data.bundle, session.pairingId);
+        const bundle = JSON.parse(json);
+        const identity = normalizePairingIdentity(propCI(bundle, 'identity'));
+        if (!identity) throw new Error('Данные привязки не содержат ключей идентичности.');
+        const token = String(propCI(bundle, 'token') || '');
+        const userId = String(propCI(bundle, 'userId') || '');
+        const sessionId = String(propCI(bundle, 'sessionId') || '');
+        if (!token || !userId || !sessionId) throw new Error('Данные привязки неполные.');
+        validatePairingToken(token, userId, sessionId);
+        const sas = await SC.derivePairingSas(
+          session.privateKey, session.publicKey, data.bundle.ephemeralPublicKey, session.pairingId);
+        qrState.pending = { bundle, identity, token, userId, sessionId, sas };
+        clearInterval(qrState.countdownTimer);
+        qrState.countdownTimer = null;
+        $('qrCountdown').textContent = '';
+        $('qrSas').textContent = 'Код сверки: ' + sas;
+        $('qrSas').hidden = false;
+        $('qrSasConfirm').hidden = false;
+        $('qrRetry').hidden = false;
+        $('qrCopy').hidden = true;
+        setQrStatus('Сравните код сверки с кодом на доверенном устройстве и подтвердите вход.', 'ok');
+        return;
+      } catch (err) {
+        setQrStatus(err && err.message ? err.message : 'Не удалось расшифровать данные привязки.', 'error');
+        $('qrRetry').hidden = false;
+        return;
+      }
+    }
+  }
+}
+
+async function completeQrPairingLogin() {
+  const qrState = state.qr;
+  const pending = qrState && qrState.pending;
+  if (!pending) return;
+  const button = $('qrSasConfirm');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    setQrStatus('Проверка профиля на сервере…', '');
+    const profile = await api('/api/users/me', { token: pending.token, auth: false });
+    if (!profile || String(profile.id) !== pending.userId ||
+        keyOf(profile.username) !== keyOf(propCI(pending.bundle, 'username'))) {
+      throw new Error('Профиль на сервере не совпадает с данными привязки.');
+    }
+    if (String(profile.encryptionPublicKey) !== pending.identity.encryptionPublicKey ||
+        String(profile.signingPublicKey) !== pending.identity.signingPublicKey) {
+      throw new Error('Ключи на сервере не совпадают с переданными ключами. Привязка отклонена.');
+    }
+    const fingerprint = await SC.fingerprintFromPublicKey(pending.identity.signingPublicKey);
+    if (profile.fingerprint && String(profile.fingerprint).toUpperCase() !== fingerprint.toUpperCase()) {
+      throw new Error('Отпечаток ключа не совпадает с профилем.');
+    }
+    const auth = { token: pending.token, user: profile, sessionId: pending.sessionId };
+    closeQrOverlay(false);
+    await startSession(auth, pending.identity, null);
+    showToast('Устройство привязано. Код сверки подтверждён.', 'ok', 3200);
+  } catch (err) {
+    setQrStatus(err && err.message ? err.message : 'Не удалось завершить привязку.', 'error');
+    $('qrRetry').hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function startSession(auth, identity, password) {
   state.token = auth.token;
   state.user = auth.user;
@@ -4515,6 +4933,9 @@ async function startSession(auth, identity, password) {
   }
   await loadSpaces();
   await loadStories();
+  await processPendingInvite().catch(() => {});
+  startScheduledSpacePostTimer();
+  flushScheduledSpacePosts().catch(() => {});
   clearInterval(state.storyPollTimer);
   state.storyPollTimer = setInterval(() => {
     if (state.token) loadStories().catch(() => {});
@@ -4691,7 +5112,17 @@ function upsertSpace(space) {
   const clean = normalizeSpace(space);
   if (!clean) return null;
   const existing = state.spaces.get(clean.id) || {};
+  const hadMembership = !!existing.myRole;
   const merged = Object.assign({}, existing, clean);
+  // ?????? ????????? SpaceUpdated ??? ??????? (MyRole ????) ? ?? ?????? ???? ????????.
+  if (hadMembership && !clean.myRole) {
+    merged.myRole = existing.myRole;
+    merged.canPost = existing.canPost;
+  }
+  if (!clean.lastMessageAtUnixMs && existing.lastMessageAtUnixMs) {
+    merged.lastMessageAtUnixMs = existing.lastMessageAtUnixMs;
+    merged.lastMessageText = existing.lastMessageText || '';
+  }
   state.spaces.set(clean.id, merged);
   return merged;
 }
@@ -4725,6 +5156,7 @@ async function loadSpaces() {
     for (const space of (spaces || [])) upsertSpace(space);
   } catch { /* ignore */ }
   renderSpaces();
+  renderStoriesBar();
 }
 
 function renderSpaces() {
@@ -4761,11 +5193,12 @@ function renderSpaces() {
       const unread = state.spaceUnread.get(space.id) || 0;
       if (unread > 0) item.appendChild(makeElement('span', 'space-badge', String(Math.min(unread, 99))));
     } else {
-      item.appendChild(makeElement('span', 'space-join', 'Вступить'));
+      item.appendChild(makeElement('span', 'space-join', space.isPublic ? 'Вступить' : 'Заявка'));
     }
     item.addEventListener('click', () => {
       if (member) openSpace(space.id).catch(() => {});
-      else joinSpace(space.id).catch(() => {});
+      else if (space.isPublic) joinSpace(space.id).catch(() => {});
+      else requestJoinSpace(space.id).catch(() => {});
     });
     list.appendChild(item);
   }
@@ -4828,6 +5261,1162 @@ async function distributeSpaceKeys(spaceId) {
   } catch { /* ignore */ }
 }
 
+function isSpaceAdmin(space) {
+  return !!space && (space.myRole === 'owner' || space.myRole === 'admin');
+}
+
+function spaceSupportsTopics(space) {
+  return !!space && (space.type === 'forum' || space.type === 'community' || space.type === 'channel');
+}
+
+function askTextDialog(title, options = {}) {
+  return new Promise((resolve) => {
+    document.querySelectorAll('.text-dialog-overlay').forEach((node) => node.remove());
+    const overlay = makeElement('div', 'picker-overlay text-dialog-overlay');
+    const card = makeElement('div', 'picker-card');
+    const head = makeElement('div', 'picker-head');
+    head.appendChild(makeElement('h2', null, title));
+    const close = makeElement('button', 'icon-btn', '✕');
+    close.type = 'button';
+    head.appendChild(close);
+    card.appendChild(head);
+    if (options.hint) card.appendChild(makeElement('p', 'settings-hint', options.hint));
+    const input = options.multiline ? document.createElement('textarea') : document.createElement('input');
+    if (options.multiline) {
+      input.rows = 3;
+    } else {
+      input.type = 'text';
+    }
+    input.maxLength = Number(options.maxLength) || 200;
+    input.value = options.value || '';
+    input.placeholder = options.placeholder || '';
+    input.autocomplete = 'off';
+    card.appendChild(input);
+    const status = makeElement('div', 'settings-status');
+    card.appendChild(status);
+    const actions = makeElement('div', 'settings-actions');
+    const ok = makeElement('button', 'primary-btn', options.confirmText || 'Сохранить');
+    ok.type = 'button';
+    const cancel = makeElement('button', 'ghost-btn text-dialog-cancel', 'Отмена');
+    cancel.type = 'button';
+    actions.appendChild(ok);
+    actions.appendChild(cancel);
+    card.appendChild(actions);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      overlay.remove();
+      resolve(value);
+    };
+    close.addEventListener('click', () => finish(null));
+    cancel.addEventListener('click', () => finish(null));
+    overlay.addEventListener('click', (event) => { if (event.target === overlay) finish(null); });
+    const submit = () => {
+      const value = input.value.trim();
+      if (!value && !options.allowEmpty) {
+        status.className = 'settings-status error';
+        status.textContent = options.requiredMessage || 'Введите значение.';
+        return;
+      }
+      finish(value);
+    };
+    ok.addEventListener('click', submit);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(null); return; }
+      if (event.key === 'Enter' && !options.multiline && !event.shiftKey) {
+        event.preventDefault();
+        event.stopPropagation();
+        submit();
+      }
+    });
+    setTimeout(() => {
+      try {
+        input.focus();
+        if (options.selectAll !== false && typeof input.select === 'function') input.select();
+      } catch { /* ignore */ }
+    }, 30);
+  });
+}
+
+function openSimpleActionSheet(title, entries) {
+  return new Promise((resolve) => {
+    document.querySelectorAll('.action-sheet-overlay').forEach((node) => node.remove());
+    const overlay = makeElement('div', 'picker-overlay action-sheet-overlay');
+    const card = makeElement('div', 'picker-card action-sheet-card');
+    const head = makeElement('div', 'picker-head');
+    head.appendChild(makeElement('h2', null, title || 'Действие'));
+    const close = makeElement('button', 'icon-btn', '✕');
+    close.type = 'button';
+    head.appendChild(close);
+    card.appendChild(head);
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      overlay.remove();
+      resolve(value);
+    };
+    for (const entry of (entries || [])) {
+      const label = typeof entry === 'string' ? entry : String(entry.label || entry.value || '');
+      const value = typeof entry === 'string' ? entry : (entry.value !== undefined ? entry.value : label);
+      const button = makeElement('button', 'ghost-btn action-sheet-btn', label);
+      button.type = 'button';
+      button.addEventListener('click', () => finish(value));
+      card.appendChild(button);
+    }
+    const cancel = makeElement('button', 'ghost-btn action-sheet-btn action-sheet-cancel', 'Отмена');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => finish(null));
+    card.appendChild(cancel);
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    close.addEventListener('click', () => finish(null));
+    overlay.addEventListener('click', (event) => { if (event.target === overlay) finish(null); });
+  });
+}
+
+// ----- Темы форумов/сообществ -----
+function normalizeTopic(topic) {
+  if (!topic || !topic.id || !topic.spaceId) return null;
+  return {
+    id: String(topic.id),
+    spaceId: String(topic.spaceId),
+    title: String(topic.title || 'Тема'),
+    createdBy: String(topic.createdBy || ''),
+    createdByUsername: String(topic.createdByUsername || ''),
+    createdAtUnixMs: Number(topic.createdAtUnixMs) || 0,
+    messageCount: Number(topic.messageCount) || 0,
+    lastMessageAtUnixMs: Number(topic.lastMessageAtUnixMs) || 0,
+    isClosed: !!topic.isClosed,
+    position: Number(topic.position) || 0,
+    isPinned: !!topic.isPinned,
+  };
+}
+
+function getSpaceTopics(spaceId) {
+  return state.spaceTopics.get(spaceId) || [];
+}
+
+function sortSpaceTopics(list) {
+  return list.slice().sort((a, b) => {
+    if (!!b.isPinned !== !!a.isPinned) return (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
+    if ((a.position || 0) !== (b.position || 0)) return (a.position || 0) - (b.position || 0);
+    return (a.createdAtUnixMs || 0) - (b.createdAtUnixMs || 0);
+  });
+}
+
+function upsertSpaceTopic(topic, remove = false) {
+  const clean = remove && topic ? { id: String(topic.id || topic), spaceId: String(topic.spaceId || '') } : normalizeTopic(topic);
+  if (!clean || !clean.spaceId) return null;
+  let list = (state.spaceTopics.get(clean.spaceId) || []).slice();
+  const index = list.findIndex((item) => item.id === clean.id);
+  if (remove) {
+    if (index >= 0) list.splice(index, 1);
+  } else if (index >= 0) {
+    list[index] = Object.assign({}, list[index], clean);
+  } else {
+    list.push(clean);
+  }
+  list = sortSpaceTopics(list);
+  state.spaceTopics.set(clean.spaceId, list);
+  const space = state.spaces.get(clean.spaceId);
+  if (space) space.topicCount = list.length;
+  if (state.activeSpaceId === clean.spaceId) {
+    renderSpaceToolbar();
+    renderSpaceTopicsPanel();
+  }
+  return clean;
+}
+
+async function ensureSpaceTopics(spaceId, force = false) {
+  if (!force && state.spaceTopics.has(spaceId)) return getSpaceTopics(spaceId);
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return getSpaceTopics(spaceId);
+  try {
+    const topics = await state.hub.invoke('GetTopics', spaceId);
+    const list = (Array.isArray(topics) ? topics : []).map(normalizeTopic).filter(Boolean);
+    state.spaceTopics.set(spaceId, sortSpaceTopics(list));
+    const space = state.spaces.get(spaceId);
+    if (space) space.topicCount = list.length;
+  } catch { /* оставляем прежний список */ }
+  if (state.activeSpaceId === spaceId) {
+    renderSpaceToolbar();
+    renderSpaceTopicsPanel();
+  }
+  return getSpaceTopics(spaceId);
+}
+
+function renderSpaceTopicsPanel() {
+  const panel = $('spaceTopicsPanel');
+  if (!panel) return;
+  const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+  if (!space || !state.spaceTopicsOpen || !spaceSupportsTopics(space)) {
+    panel.hidden = true;
+    panel.textContent = '';
+    return;
+  }
+  panel.hidden = false;
+  panel.textContent = '';
+  const topics = getSpaceTopics(space.id);
+  const head = makeElement('div', 'space-topics-head');
+  head.appendChild(makeElement('h3', null, 'Темы · ' + topics.length));
+  const headActions = makeElement('div', 'space-join-actions');
+  if (space.canPost) {
+    const add = makeElement('button', 'ghost-btn space-tool-btn', '＋ Новая тема');
+    add.type = 'button';
+    add.addEventListener('click', () => { createSpaceTopic().catch(() => {}); });
+    headActions.appendChild(add);
+  }
+  const refresh = makeElement('button', 'ghost-btn space-tool-btn', '↻');
+  refresh.type = 'button';
+  refresh.title = 'Обновить темы';
+  refresh.addEventListener('click', () => { ensureSpaceTopics(space.id, true).catch(() => {}); });
+  headActions.appendChild(refresh);
+  head.appendChild(headActions);
+  panel.appendChild(head);
+  const addRow = (label, topicId, active, topic, metaText) => {
+    const row = makeElement('div', 'space-topic-row');
+    const button = makeElement('button', 'space-topic-btn' + (active ? ' active' : ''));
+    button.type = 'button';
+    button.appendChild(makeElement('span', 'space-topic-title', label));
+    if (metaText) button.appendChild(makeElement('span', 'space-topic-meta', metaText));
+    button.addEventListener('click', () => { selectSpaceTopic(space.id, topicId).catch(() => {}); });
+    row.appendChild(button);
+    if (topic && isSpaceAdmin(space)) {
+      const menu = makeElement('button', 'ghost-btn space-topic-menu-btn', '⋯');
+      menu.type = 'button';
+      menu.title = 'Действия с темой';
+      menu.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openTopicActions(topic).catch(() => {});
+      });
+      row.appendChild(menu);
+    }
+    panel.appendChild(row);
+  };
+  addRow('Общая лента', null, !state.activeTopicId, null, space.type === 'forum' ? 'без темы' : 'все темы');
+  for (const topic of topics) {
+    const prefix = (topic.isPinned ? '📌 ' : '') + (topic.isClosed ? '🔒 ' : '');
+    addRow(prefix + topic.title, topic.id, state.activeTopicId === topic.id, topic, String(topic.messageCount || 0));
+  }
+  if (topics.length === 0) {
+    panel.appendChild(makeElement('p', 'settings-hint', space.canPost
+      ? 'Тем пока нет. Создайте первую тему для обсуждений.'
+      : 'Тем пока нет.'));
+  }
+}
+
+async function selectSpaceTopic(spaceId, topicId) {
+  if (state.activeSpaceId !== spaceId) return;
+  if (state.spaceEditing) cancelEdit(true);
+  cancelReply();
+  state.activeTopicId = topicId || null;
+  const space = state.spaces.get(spaceId);
+  if (space) fillSpaceHeader(space);
+  renderSpaceTopicsPanel();
+  renderSpaceToolbar();
+  updateSpaceComposerState();
+  await loadSpaceMessages(spaceId, state.activeTopicId);
+}
+
+async function createSpaceTopic() {
+  const space = state.spaces.get(state.activeSpaceId);
+  if (!space || !space.canPost) {
+    showToast('В этом пространстве нельзя создавать темы.', 'error', 2600);
+    return;
+  }
+  const title = await askTextDialog('Новая тема', {
+    placeholder: 'Название темы',
+    maxLength: 120,
+    confirmText: 'Создать',
+  });
+  if (title === null) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  try {
+    const topic = await state.hub.invoke('CreateTopic', { spaceId: space.id, title, text: null });
+    if (!topic) throw new Error('Сервер не создал тему.');
+    upsertSpaceTopic(topic);
+    state.spaceTopicsOpen = true;
+    await selectSpaceTopic(space.id, topic.id);
+    showToast('Тема создана', 'ok', 1700);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось создать тему.', 'error');
+  }
+}
+
+async function openTopicActions(topic) {
+  const space = state.spaces.get(topic.spaceId);
+  if (!space || !isSpaceAdmin(space)) return;
+  const action = await openSimpleActionSheet('Тема: ' + topic.title, [
+    { label: '✎ Переименовать', value: 'rename' },
+    { label: topic.isClosed ? '🔓 Открыть тему' : '🔒 Закрыть тему', value: 'closed' },
+    { label: topic.isPinned ? '📌 Открепить тему' : '📌 Закрепить тему', value: 'pinned' },
+    { label: '⬆ Переместить выше', value: 'up' },
+    { label: '⬇ Переместить ниже', value: 'down' },
+    { label: '🗑 Удалить тему', value: 'delete' },
+  ]);
+  if (!action) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  try {
+    if (action === 'rename') {
+      const title = await askTextDialog('Переименовать тему', {
+        value: topic.title, maxLength: 120, confirmText: 'Переименовать',
+      });
+      if (title === null) return;
+      const updated = await state.hub.invoke('RenameTopic', space.id, topic.id, title);
+      if (!updated) throw new Error('Не удалось переименовать тему.');
+      upsertSpaceTopic(updated);
+      showToast('Тема переименована', 'ok', 1600);
+    } else if (action === 'closed') {
+      const updated = await state.hub.invoke('SetTopicClosed', space.id, topic.id, !topic.isClosed);
+      if (!updated) throw new Error('Не удалось изменить состояние темы.');
+      upsertSpaceTopic(updated);
+      if (state.activeTopicId === topic.id) {
+        updateSpaceComposerState();
+        renderMessages();
+      }
+      showToast(updated.isClosed ? 'Тема закрыта' : 'Тема открыта', 'ok', 1600);
+    } else if (action === 'pinned') {
+      const updated = await state.hub.invoke('SetTopicPinned', space.id, topic.id, !topic.isPinned);
+      if (!updated) throw new Error('Не удалось закрепить тему.');
+      upsertSpaceTopic(updated);
+      showToast(updated.isPinned ? 'Тема закреплена' : 'Тема откреплена', 'ok', 1600);
+    } else if (action === 'up' || action === 'down') {
+      const delta = action === 'up' ? -1 : 1;
+      const position = Math.max(0, (Number(topic.position) || 0) + delta);
+      const updated = await state.hub.invoke('SetTopicPosition', space.id, topic.id, position);
+      if (!updated) throw new Error('Не удалось переместить тему.');
+      upsertSpaceTopic(updated);
+      showToast('Порядок тем обновлён', 'ok', 1500);
+    } else if (action === 'delete') {
+      if (!window.confirm('Удалить тему «' + topic.title + '»? Все её сообщения будут удалены.')) return;
+      const ok = await state.hub.invoke('DeleteTopic', space.id, topic.id);
+      if (!ok) throw new Error('Не удалось удалить тему.');
+      upsertSpaceTopic({ id: topic.id, spaceId: space.id }, true);
+      if (state.activeTopicId === topic.id) await selectSpaceTopic(space.id, null);
+      else renderSpaceTopicsPanel();
+      showToast('Тема удалена', 'ok', 1700);
+    }
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Действие с темой не выполнено.', 'error');
+  }
+}
+
+// ----- Участники, роли, приглашения, настройки -----
+function closeSpaceManage() {
+  $('spaceManageOverlay').hidden = true;
+  state.spaceManageSpaceId = null;
+  state.spaceAvatarBase64Draft = undefined;
+  state.spaceSettingsControls = null;
+  $('spaceManageBody').textContent = '';
+}
+
+async function openSpaceManage(spaceId, focusSection = '') {
+  const space = state.spaces.get(spaceId || state.activeSpaceId);
+  if (!space || !isSpaceMember(space)) {
+    showToast('Управление доступно участникам пространства.', 'error');
+    return;
+  }
+  state.spaceManageSpaceId = space.id;
+  state.spaceAvatarBase64Draft = undefined;
+  state.spaceManageFocus = focusSection || '';
+  $('spaceManageOverlay').hidden = false;
+  await renderSpaceManageBody();
+}
+
+function inviteLinkForToken(token) {
+  return SERVER_ORIGIN.replace(/\/+$/, '') + '/invite/' + encodeURIComponent(token);
+}
+
+function inviteErrorText(code) {
+  switch (code) {
+    case 'user_not_found': return 'Пользователь с таким логином не найден.';
+    case 'already_member': return 'Этот пользователь уже состоит в пространстве.';
+    case 'no_rights': return 'Приглашать участников может только владелец или администратор.';
+    case 'space_not_found': return 'Пространство недоступно.';
+    case 'key_unavailable': return 'Не удалось получить ключ пространства для приглашения.';
+    case 'key_save_failed': return 'Участник добавлен, но ключ ему не передан. Попробуйте ещё раз.';
+    default: return 'Не удалось пригласить участника.';
+  }
+}
+
+async function inviteSpaceMemberByUsername(spaceId, rawUsername) {
+  const username = String(rawUsername || '').trim().replace(/^@/, '');
+  if (!username) throw new Error('Введите логин пользователя.');
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) throw new Error('Некорректный логин пользователя.');
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    throw new Error('Нет подключения к серверу сообщений.');
+  }
+  const profile = await fetchProfile(username);
+  if (!profile || !profile.id) throw new Error('Пользователь не найден.');
+  if (profile.id === state.user.id) throw new Error('Это ваш профиль.');
+  if (!profile.encryptionPublicKey) throw new Error('У пользователя нет ключа шифрования.');
+  const key = await ensureSpaceKey(spaceId);
+  if (!key) throw new Error('Нет ключа шифрования пространства.');
+  const result = await state.hub.invoke('InviteSpaceMember', spaceId, profile.id);
+  if (!result || !result.success) throw new Error(inviteErrorText(result && result.error));
+  const envelope = await SC.encryptSpaceKeyEnvelope(key, spaceId, profile.id, profile.encryptionPublicKey);
+  const saved = await state.hub.invoke('SaveSpaceMemberKey', spaceId, profile.id, JSON.stringify(envelope));
+  if (!saved) throw new Error(inviteErrorText('key_save_failed'));
+  showToast('Участник @' + profile.username + ' приглашён', 'ok', 2000);
+  await loadSpaces();
+  if (state.spaceManageSpaceId === spaceId) await renderSpaceManageBody();
+}
+
+async function updateSpaceMemberRole(spaceId, member, role, canPost) {
+  const ok = await state.hub.invoke('UpdateSpaceMember', spaceId, member.userId, role, canPost);
+  if (!ok) throw new Error('Недостаточно прав или роль нельзя изменить.');
+  showToast('Участник обновлён', 'ok', 1600);
+  await loadSpaces();
+  await renderSpaceManageBody();
+}
+
+async function openMemberActions(space, member) {
+  if (!isSpaceAdmin(space) || member.userId === state.user.id || member.role === 'owner') return;
+  const entries = [];
+  if (member.role !== 'admin') entries.push({ label: '👑 Назначить администратором', value: 'role:admin' });
+  if (member.role !== 'member') entries.push({ label: '👤 Сделать участником', value: 'role:member' });
+  if (member.role !== 'guest') entries.push({ label: '👁 Сделать гостем (только чтение)', value: 'role:guest' });
+  entries.push({ label: member.canPost ? '🚫 Запретить писать' : '✅ Разрешить писать', value: 'canpost' });
+  entries.push({ label: member.mutedUntilUnixMs > Date.now() ? '🔊 Снять мут' : '🔇 Замутить…', value: 'mute' });
+  entries.push({ label: '🗑 Удалить из пространства', value: 'remove' });
+  const action = await openSimpleActionSheet(member.username, entries);
+  if (!action) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  try {
+    if (action.startsWith('role:')) {
+      const role = action.slice(5);
+      await updateSpaceMemberRole(space.id, member, role, role !== 'guest');
+    } else if (action === 'canpost') {
+      await updateSpaceMemberRole(space.id, member, null, !member.canPost);
+    } else if (action === 'mute') {
+      if (member.mutedUntilUnixMs > Date.now()) {
+        const ok = await state.hub.invoke('UnmuteSpaceMember', space.id, member.userId);
+        if (!ok) throw new Error('Не удалось снять мут.');
+        showToast('Мут снят', 'ok', 1600);
+      } else {
+        if (member.role === 'owner' || member.userId === space.ownerId) throw new Error('Владельца нельзя замутить.');
+        const duration = await openSimpleActionSheet('Замутить @' + member.username, [
+          { label: '1 час', value: '1' },
+          { label: '1 день', value: '24' },
+          { label: '1 неделя', value: '168' },
+        ]);
+        if (!duration) return;
+        const until = Date.now() + Number(duration) * 3600000;
+        const ok = await state.hub.invoke('MuteSpaceMember', space.id, member.userId, until);
+        if (!ok) throw new Error('Не удалось замутить участника.');
+        showToast('Участник замучен', 'ok', 1600);
+      }
+      await loadSpaces();
+      await renderSpaceManageBody();
+    } else if (action === 'remove') {
+      if (!window.confirm('Удалить @' + member.username + ' из пространства?')) return;
+      const ok = await state.hub.invoke('RemoveSpaceMember', space.id, member.userId);
+      if (!ok) throw new Error('Не удалось удалить участника.');
+      showToast('Участник удалён', 'ok', 1700);
+      await loadSpaces();
+      await renderSpaceManageBody();
+    }
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Действие не выполнено.', 'error');
+  }
+}
+
+async function resolveSpaceJoinRequest(spaceId, request, approved) {
+  try {
+    const ok = await state.hub.invoke('ResolveJoinRequest', request.id, approved);
+    if (!ok) throw new Error('Заявка уже обработана или недостаточно прав.');
+    if (approved) {
+      const key = await ensureSpaceKey(spaceId);
+      if (key) await distributeSpaceKeys(spaceId);
+    }
+    showToast(approved ? 'Заявка принята' : 'Заявка отклонена', 'ok', 1800);
+    await loadSpaces();
+    await renderSpaceManageBody();
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось обработать заявку.', 'error');
+  }
+}
+
+async function saveSpaceSettingsFromManage(spaceId) {
+  const space = state.spaces.get(spaceId);
+  if (!space || !isSpaceAdmin(space)) return;
+  const controls = state.spaceSettingsControls || {};
+  const name = (controls.nameInput ? controls.nameInput.value : '').trim();
+  const description = controls.descInput ? controls.descInput.value.trim() : '';
+  if (!name || name.length > 80) {
+    showToast('Введите название пространства (до 80 символов).', 'error');
+    return;
+  }
+  const request = {
+    spaceId,
+    name,
+    description: description.slice(0, 300),
+    isPublic: !!(controls.publicInput && controls.publicInput.checked),
+    isHidden: !!(controls.hiddenInput && controls.hiddenInput.checked),
+    signMessages: space.type === 'channel' && controls.signInput ? !!controls.signInput.checked : null,
+    callsEnabled: controls.callsInput ? !!controls.callsInput.checked : space.callsEnabled,
+    avatarBase64: state.spaceAvatarBase64Draft === undefined ? null : state.spaceAvatarBase64Draft,
+  };
+  try {
+    if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+      throw new Error('Нет подключения к серверу сообщений.');
+    }
+    const updated = await state.hub.invoke('UpdateSpace', request);
+    if (!updated) throw new Error('Недостаточно прав для изменения настроек.');
+    state.spaceAvatarBase64Draft = undefined;
+    upsertSpace(updated);
+    if (state.activeSpaceId === spaceId) fillSpaceHeader(state.spaces.get(spaceId));
+    renderSpaces();
+    renderSpaceToolbar();
+    showToast('Настройки пространства сохранены', 'ok', 1800);
+    await renderSpaceManageBody();
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось сохранить настройки.', 'error');
+  }
+}
+
+async function leaveOrDeleteSpace(spaceId, isOwnerAction) {
+  const space = state.spaces.get(spaceId);
+  if (!space) return;
+  const message = isOwnerAction
+    ? 'Удалить пространство «' + space.name + '»? Все сообщения, темы и участники будут удалены.'
+    : 'Покинуть пространство «' + space.name + '»? Вы перестанете получать его сообщения.';
+  if (!window.confirm(message)) return;
+  try {
+    const ok = await state.hub.invoke(isOwnerAction ? 'DeleteSpace' : 'LeaveSpace', spaceId);
+    if (!ok) throw new Error(isOwnerAction ? 'Удалить пространство может только владелец.' : 'Владелец не может покинуть пространство без удаления.');
+    state.spaces.delete(spaceId);
+    state.spaceKeys.delete(spaceId);
+    state.spaceMessages.delete(spaceId);
+    state.spaceTopics.delete(spaceId);
+    state.spaceMembers.delete(spaceId);
+    closeSpaceManage();
+    if (state.activeSpaceId === spaceId) closeSpaceView();
+    renderSpaces();
+    await loadSpaces();
+    showToast(isOwnerAction ? 'Пространство удалено' : 'Вы покинули пространство', 'ok', 1900);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Действие не выполнено.', 'error');
+  }
+}
+
+function closeSpaceView() {
+  state.activeSpaceId = null;
+  state.activeTopicId = null;
+  state.spaceTopicsOpen = false;
+  state.spaceEditing = null;
+  state.spaceReply = null;
+  state.spaceManageSpaceId = null;
+  $('spaceManageOverlay').hidden = true;
+  $('spaceToolbar').hidden = true;
+  $('spaceTopicsPanel').hidden = true;
+  if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
+  $('chatView').hidden = true;
+  $('emptyState').hidden = false;
+  document.body.classList.remove('chat-open');
+  renderSpaces();
+}
+
+async function renderSpaceManageBody() {
+  const overlay = $('spaceManageOverlay');
+  if (overlay.hidden) return;
+  const spaceId = state.spaceManageSpaceId;
+  const body = $('spaceManageBody');
+  const space = spaceId ? state.spaces.get(spaceId) : null;
+  if (!space || !isSpaceMember(space)) {
+    closeSpaceManage();
+    return;
+  }
+  $('spaceManageTitle').textContent = space.name;
+  if (!body.childElementCount) body.appendChild(makeElement('p', 'settings-hint', 'Загрузка…'));
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    body.textContent = '';
+    body.appendChild(makeElement('p', 'settings-hint', 'Нет подключения к серверу сообщений.'));
+    return;
+  }
+  let members = [];
+  let requests = [];
+  let invite = null;
+  try {
+    const result = await state.hub.invoke('GetSpaceMembers', spaceId);
+    members = Array.isArray(result) ? result : [];
+    state.spaceMembers.set(spaceId, members);
+  } catch { members = state.spaceMembers.get(spaceId) || []; }
+  if (isSpaceAdmin(space)) {
+    try {
+      const result = await state.hub.invoke('GetJoinRequests', spaceId);
+      requests = Array.isArray(result) ? result : [];
+    } catch { requests = []; }
+  }
+  try { invite = await state.hub.invoke('GetSpaceInvite', spaceId); } catch { invite = null; }
+  if (overlay.hidden || state.spaceManageSpaceId !== spaceId) return;
+  body.textContent = '';
+  state.spaceSettingsControls = null;
+
+  // Ссылка-приглашение
+  const inviteSection = makeElement('div', 'space-manage-section');
+  inviteSection.appendChild(makeElement('h3', null, 'Ссылка-приглашение'));
+  const hasInvite = !!(invite && invite.token && !(Number(invite.revokedAtUnixMs) > 0));
+  if (hasInvite) {
+    const linkRow = makeElement('div', 'space-manage-row');
+    const linkInput = document.createElement('input');
+    linkInput.type = 'text';
+    linkInput.readOnly = true;
+    linkInput.className = 'space-invite-link';
+    linkInput.value = inviteLinkForToken(invite.token);
+    linkRow.appendChild(linkInput);
+    const copy = makeElement('button', 'ghost-btn', 'Копировать');
+    copy.type = 'button';
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(linkInput.value);
+        showToast('Ссылка скопирована', 'ok', 1600);
+      } catch {
+        try { linkInput.select(); document.execCommand('copy'); } catch { /* ignore */ }
+        showToast('Ссылка выделена — скопируйте вручную.', 'ok', 2000);
+      }
+    });
+    linkRow.appendChild(copy);
+    if (isSpaceAdmin(space)) {
+      const revoke = makeElement('button', 'ghost-btn danger-btn', 'Отозвать');
+      revoke.type = 'button';
+      revoke.addEventListener('click', async () => {
+        if (!window.confirm('Отозвать ссылку-приглашение? Все активные ссылки перестанут работать.')) return;
+        try {
+          const ok = await state.hub.invoke('RevokeSpaceInvite', spaceId);
+          if (!ok) throw new Error('Не удалось отозвать ссылку.');
+          showToast('Ссылка отозвана', 'ok', 1700);
+          await renderSpaceManageBody();
+        } catch (err) {
+          showToast(err && err.message ? err.message : 'Не удалось отозвать ссылку.', 'error');
+        }
+      });
+      linkRow.appendChild(revoke);
+    }
+    inviteSection.appendChild(linkRow);
+    inviteSection.appendChild(makeElement('p', 'settings-hint', 'Ссылка работает для вступления в пространство в приложении и Web-клиенте.'));
+  } else {
+    const create = makeElement('button', 'ghost-btn', 'Создать ссылку-приглашение');
+    create.type = 'button';
+    create.addEventListener('click', async () => {
+      try {
+        const created = await state.hub.invoke('CreateSpaceInvite', spaceId);
+        if (!created || !created.token) throw new Error('Не удалось создать ссылку.');
+        await renderSpaceManageBody();
+      } catch (err) {
+        showToast(err && err.message ? err.message : 'Не удалось создать ссылку.', 'error');
+      }
+    });
+    inviteSection.appendChild(create);
+  }
+  body.appendChild(inviteSection);
+
+  // Участники
+  const membersSection = makeElement('div', 'space-manage-section');
+  membersSection.appendChild(makeElement('h3', null, `Участники · ${members.length}`));
+  if (isSpaceAdmin(space)) {
+    const inviteRow = makeElement('div', 'space-manage-row');
+    const usernameInput = document.createElement('input');
+    usernameInput.type = 'text';
+    usernameInput.placeholder = 'Логин участника (@username)';
+    usernameInput.maxLength = 32;
+    usernameInput.autocomplete = 'off';
+    const inviteBtn = makeElement('button', 'primary-btn', 'Пригласить');
+    inviteBtn.type = 'button';
+    inviteBtn.addEventListener('click', async () => {
+      if (inviteBtn.disabled) return;
+      inviteBtn.disabled = true;
+      try {
+        await inviteSpaceMemberByUsername(spaceId, usernameInput.value);
+        usernameInput.value = '';
+      } catch (err) {
+        showToast(err && err.message ? err.message : 'Не удалось пригласить участника.', 'error');
+      } finally {
+        inviteBtn.disabled = false;
+      }
+    });
+    usernameInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') { event.preventDefault(); inviteBtn.click(); }
+    });
+    inviteRow.appendChild(usernameInput);
+    inviteRow.appendChild(inviteBtn);
+    membersSection.appendChild(inviteRow);
+  }
+  const roleWeight = { owner: 0, admin: 1, member: 2, guest: 3 };
+  const sortedMembers = members.slice().sort((a, b) => {
+    const diff = (roleWeight[a.role] ?? 9) - (roleWeight[b.role] ?? 9);
+    if (diff !== 0) return diff;
+    return String(a.username || '').localeCompare(String(b.username || ''));
+  });
+  if (sortedMembers.length === 0) {
+    membersSection.appendChild(makeElement('p', 'settings-hint', 'Участники не загружены.'));
+  }
+  for (const member of sortedMembers) {
+    const row = makeElement('div', 'space-member-row');
+    const main = makeElement('div', 'space-member-main');
+    const nameLine = makeElement('div', 'space-member-name');
+    nameLine.appendChild(document.createTextNode((member.displayName || member.username || 'Участник') +
+      (member.userId === state.user.id ? ' (вы)' : '')));
+    const roleBadge = makeElement('span', 'space-role-badge ' + (member.role || ''),
+      member.role === 'owner' ? 'Владелец' : member.role === 'admin' ? 'Администратор' :
+      member.role === 'guest' ? 'Гость' : 'Участник');
+    nameLine.appendChild(roleBadge);
+    main.appendChild(nameLine);
+    const subParts = ['@' + (member.username || '')];
+    if (member.tag) subParts.push('@' + member.tag);
+    subParts.push(member.canPost ? '✍ пишет' : '👁 только чтение');
+    if (member.mutedUntilUnixMs > Date.now()) subParts.push('🔇 до ' + formatDateTime(member.mutedUntilUnixMs));
+    if (member.onlineStatus) subParts.push(member.onlineStatus);
+    main.appendChild(makeElement('div', 'space-member-sub', subParts.join(' · ')));
+    row.appendChild(main);
+    if (isSpaceAdmin(space) && member.userId !== state.user.id && member.role !== 'owner') {
+      const menu = makeElement('button', 'ghost-btn', '⋯');
+      menu.type = 'button';
+      menu.title = 'Управление участником';
+      menu.addEventListener('click', () => { openMemberActions(space, member).catch(() => {}); });
+      row.appendChild(menu);
+    }
+    membersSection.appendChild(row);
+  }
+  body.appendChild(membersSection);
+
+  // Заявки на вступление
+  if (isSpaceAdmin(space)) {
+    const reqSection = makeElement('div', 'space-manage-section');
+    reqSection.appendChild(makeElement('h3', null, `Заявки на вступление · ${requests.length}`));
+    if (requests.length === 0) {
+      reqSection.appendChild(makeElement('p', 'settings-hint', 'Новых заявок нет.'));
+    } else {
+      for (const request of requests) {
+        const row = makeElement('div', 'space-join-request');
+        const title = makeElement('div', 'space-member-name', '@' + (request.username || '') + ' → ' + space.name);
+        row.appendChild(title);
+        if (request.message) row.appendChild(makeElement('div', 'space-member-sub', String(request.message).slice(0, 300)));
+        const actions = makeElement('div', 'space-join-actions');
+        const accept = makeElement('button', 'primary-btn', 'Принять');
+        accept.type = 'button';
+        accept.addEventListener('click', () => { resolveSpaceJoinRequest(spaceId, request, true).catch(() => {}); });
+        const reject = makeElement('button', 'ghost-btn', 'Отклонить');
+        reject.type = 'button';
+        reject.addEventListener('click', () => { resolveSpaceJoinRequest(spaceId, request, false).catch(() => {}); });
+        actions.appendChild(accept);
+        actions.appendChild(reject);
+        row.appendChild(actions);
+        reqSection.appendChild(row);
+      }
+    }
+    body.appendChild(reqSection);
+  }
+
+  // Настройки пространства
+  if (isSpaceAdmin(space)) {
+    const settingsSection = makeElement('div', 'space-manage-section');
+    settingsSection.appendChild(makeElement('h3', null, 'Настройки пространства'));
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.maxLength = 80;
+    nameInput.value = space.name;
+    nameInput.placeholder = 'Название';
+    settingsSection.appendChild(nameInput);
+    const descInput = document.createElement('textarea');
+    descInput.rows = 2;
+    descInput.maxLength = 300;
+    descInput.placeholder = 'Описание';
+    descInput.value = space.description || '';
+    settingsSection.appendChild(descInput);
+    const publicLabel = makeElement('label', 'switch');
+    const publicInput = document.createElement('input');
+    publicInput.type = 'checkbox';
+    publicInput.checked = !!space.isPublic;
+    publicLabel.appendChild(publicInput);
+    publicLabel.appendChild(document.createTextNode(' Открытое — можно вступить из списка'));
+    settingsSection.appendChild(publicLabel);
+    const hiddenLabel = makeElement('label', 'switch');
+    const hiddenInput = document.createElement('input');
+    hiddenInput.type = 'checkbox';
+    hiddenInput.checked = !!space.isHidden;
+    hiddenLabel.appendChild(hiddenInput);
+    hiddenLabel.appendChild(document.createTextNode(' Скрыть из списка доступных пространств'));
+    settingsSection.appendChild(hiddenLabel);
+    let signInput = null;
+    if (space.type === 'channel') {
+      const signLabel = makeElement('label', 'switch');
+      signInput = document.createElement('input');
+      signInput.type = 'checkbox';
+      signInput.checked = !!space.signMessages;
+      signLabel.appendChild(signInput);
+      signLabel.appendChild(document.createTextNode(' Подписывать посты именем автора'));
+      settingsSection.appendChild(signLabel);
+    }
+    const callsLabel = makeElement('label', 'switch');
+    const callsInput = document.createElement('input');
+    callsInput.type = 'checkbox';
+    callsInput.checked = space.callsEnabled !== false;
+    callsLabel.appendChild(callsInput);
+    callsLabel.appendChild(document.createTextNode(' Разрешить звонки в пространстве'));
+    settingsSection.appendChild(callsLabel);
+    state.spaceSettingsControls = { nameInput, descInput, publicInput, hiddenInput, signInput, callsInput };
+    const avatarRow = makeElement('div', 'space-manage-row');
+    const avatarInput = document.createElement('input');
+    avatarInput.type = 'file';
+    avatarInput.accept = 'image/*';
+    avatarInput.hidden = true;
+    const avatarBtn = makeElement('button', 'ghost-btn', '🖼 Изменить фото');
+    avatarBtn.type = 'button';
+    const avatarRemove = makeElement('button', 'ghost-btn', 'Убрать фото');
+    avatarRemove.type = 'button';
+    const avatarHint = makeElement('span', 'settings-hint', space.avatarBase64 ? 'Фото задано' : 'Без фото');
+    avatarBtn.addEventListener('click', () => avatarInput.click());
+    avatarInput.addEventListener('change', async () => {
+      const file = avatarInput.files && avatarInput.files[0];
+      avatarInput.value = '';
+      if (!file) return;
+      try {
+        const base64 = await readImageFileAsBase64(file, 256);
+        state.spaceAvatarBase64Draft = base64;
+        avatarHint.textContent = 'Новое фото готово к сохранению';
+      } catch (err) {
+        showToast(err && err.message ? err.message : 'Не удалось прочитать изображение.', 'error');
+      }
+    });
+    avatarRemove.addEventListener('click', () => {
+      state.spaceAvatarBase64Draft = '';
+      avatarHint.textContent = 'Фото будет удалено после сохранения';
+    });
+    avatarRow.appendChild(avatarBtn);
+    avatarRow.appendChild(avatarRemove);
+    avatarRow.appendChild(avatarHint);
+    avatarRow.appendChild(avatarInput);
+    settingsSection.appendChild(avatarRow);
+    const saveBtn = makeElement('button', 'primary-btn', 'Сохранить настройки');
+    saveBtn.type = 'button';
+    saveBtn.addEventListener('click', () => { saveSpaceSettingsFromManage(spaceId).catch(() => {}); });
+    settingsSection.appendChild(saveBtn);
+    body.appendChild(settingsSection);
+  }
+
+  // Выход / удаление
+  const dangerSection = makeElement('div', 'space-manage-section');
+  dangerSection.appendChild(makeElement('h3', null, 'Действия с пространством'));
+  if (space.myRole === 'owner') {
+    const deleteBtn = makeElement('button', 'ghost-btn danger-btn', 'Удалить пространство');
+    deleteBtn.type = 'button';
+    deleteBtn.addEventListener('click', () => { leaveOrDeleteSpace(spaceId, true).catch(() => {}); });
+    dangerSection.appendChild(deleteBtn);
+  } else {
+    const leaveBtn = makeElement('button', 'ghost-btn danger-btn', 'Покинуть пространство');
+    leaveBtn.type = 'button';
+    leaveBtn.addEventListener('click', () => { leaveOrDeleteSpace(spaceId, false).catch(() => {}); });
+    dangerSection.appendChild(leaveBtn);
+  }
+  body.appendChild(dangerSection);
+
+  if (state.spaceManageFocus) {
+    const focus = state.spaceManageFocus;
+    state.spaceManageFocus = '';
+    setTimeout(() => {
+      try {
+        if (focus === 'invite' && inviteSection) inviteSection.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        else if (focus === 'members' && membersSection) membersSection.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        else if (focus === 'settings' && body.lastElementChild) body.lastElementChild.scrollIntoView({ block: 'end' });
+      } catch { /* ignore */ }
+    }, 30);
+  }
+}
+
+// ----- Приглашения по ссылке -----
+function captureInviteFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    let token = '';
+    for (const name of ['invite', 'inviteToken', 'join']) {
+      const value = url.searchParams.get(name);
+      if (value) { token = value; break; }
+    }
+    if (!token) {
+      const hash = url.hash || '';
+      const match = hash.match(/(?:^#?|&)(?:invite|inviteToken|join)=([^&]+)/);
+      if (match) token = decodeURIComponent(match[1]);
+    }
+    if (!token) {
+      const pathMatch = url.pathname.match(/^\/invite\/([^/]+)$/);
+      if (pathMatch) token = decodeURIComponent(pathMatch[1]);
+    }
+    token = String(token || '').trim();
+    if (!/^[A-Za-z0-9_-]{8,96}$/.test(token)) return;
+    state.pendingInviteToken = token;
+    url.searchParams.delete('invite');
+    url.searchParams.delete('inviteToken');
+    url.searchParams.delete('join');
+    if (/^#?.*(?:invite|inviteToken|join)=/.test(url.hash || '')) url.hash = '';
+    if (url.pathname !== '/app/' && url.pathname !== '/app/index.html' && url.pathname === '/app') url.pathname = '/app/';
+    window.history.replaceState({}, '', url.pathname + (url.search || '') + (url.hash || ''));
+  } catch { /* ignore */ }
+}
+
+async function processPendingInvite() {
+  const token = state.pendingInviteToken;
+  if (!token) return;
+  if (!state.token || !state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
+  state.pendingInviteToken = null;
+  try {
+    const info = await api('/api/invites/' + encodeURIComponent(token), { auth: false });
+    if (!info || Number(info.revokedAtUnixMs) > 0) throw new Error('Приглашение недействительно или отозвано.');
+    const confirmed = window.confirm(`Вступить в пространство «${info.spaceName || 'Пространство'}»?`);
+    if (!confirmed) return;
+    const result = await state.hub.invoke('JoinSpaceByInvite', token);
+    if (!result || !result.success) {
+      throw new Error(result && result.error === 'banned'
+        ? 'Ваш аккаунт заблокирован.' : 'Приглашение недействительно или отозвано.');
+    }
+    if (result.space) upsertSpace(result.space);
+    await loadSpaces();
+    const space = result.space || Array.from(state.spaces.values()).find((item) => item.id === info.spaceId);
+    showToast(space ? `Вы вступили в «${space.name}»` : 'Вы вступили в пространство', 'ok', 2200);
+    if (space) await openSpace(space.id);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось вступить по приглашению.', 'error', 3600);
+  }
+}
+
+// ----- Отложенные посты пространств -----
+function formatDateTimeLocalInput(ts) {
+  const d = new Date(ts);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function getScheduledSpacePostsFor(spaceId) {
+  return (state.scheduledSpacePosts || [])
+    .filter((post) => post.spaceId === spaceId)
+    .slice()
+    .sort((a, b) => (a.sendAtUnixMs || 0) - (b.sendAtUnixMs || 0));
+}
+
+function renderScheduledPostsList(spaceId) {
+  const container = $('spaceScheduledList');
+  if (!container) return;
+  container.textContent = '';
+  const posts = getScheduledSpacePostsFor(spaceId);
+  if (posts.length === 0) {
+    container.appendChild(makeElement('p', 'settings-hint', 'В этом пространстве нет отложенных постов.'));
+    return;
+  }
+  for (const post of posts) {
+    const item = makeElement('div', 'scheduled-item');
+    const main = makeElement('div', 'scheduled-main');
+    main.appendChild(makeElement('div', 'scheduled-time', formatDateTime(post.sendAtUnixMs)));
+    main.appendChild(makeElement('div', 'scheduled-preview', post.preview || 'Без текста'));
+    item.appendChild(main);
+    const cancel = makeElement('button', 'ghost-btn danger-btn', 'Отменить');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => {
+      state.scheduledSpacePosts = state.scheduledSpacePosts.filter((entry) => entry.id !== post.id);
+      saveCacheSoon();
+      renderScheduledPostsList(spaceId);
+      renderSpaceToolbar();
+      showToast('Отложенный пост отменён', 'ok', 1600);
+    });
+    item.appendChild(cancel);
+    container.appendChild(item);
+  }
+}
+
+function openSpaceScheduleOverlay() {
+  const space = state.spaces.get(state.activeSpaceId);
+  if (!space) return;
+  const text = $('messageInput').value.trim();
+  state.spaceScheduledDraft = text;
+  $('spaceSchedulePreview').textContent = text
+    ? 'К публикации: ' + text.slice(0, 200)
+    : 'Напишите текст в поле сообщения, затем нажмите «Отложить».';
+  const defaultAt = Date.now() + 10 * 60 * 1000;
+  $('spaceScheduleAt').value = formatDateTimeLocalInput(defaultAt);
+  $('spaceScheduleAt').min = formatDateTimeLocalInput(Date.now() + 60000);
+  $('spaceScheduleStatus').textContent = '';
+  $('spaceScheduleStatus').className = 'settings-status';
+  $('spaceScheduleSubmit').disabled = !text || !space.canPost || isActiveSpaceTopicClosed();
+  renderScheduledPostsList(space.id);
+  $('spaceScheduleOverlay').hidden = false;
+}
+
+function closeSpaceScheduleOverlay() {
+  $('spaceScheduleOverlay').hidden = true;
+  state.spaceScheduledDraft = '';
+}
+
+async function submitScheduledSpacePost() {
+  const space = state.spaces.get(state.activeSpaceId);
+  const status = $('spaceScheduleStatus');
+  const button = $('spaceScheduleSubmit');
+  if (!space || button.disabled) return;
+  const text = String(state.spaceScheduledDraft || '').trim();
+  if (!text) {
+    status.className = 'settings-status error';
+    status.textContent = 'Напишите текст сообщения в поле ввода.';
+    return;
+  }
+  if (!space.canPost || isActiveSpaceTopicClosed()) {
+    status.className = 'settings-status error';
+    status.textContent = 'В этой теме/пространстве отправка недоступна.';
+    return;
+  }
+  const sendAtUnixMs = new Date($('spaceScheduleAt').value).getTime();
+  if (!Number.isFinite(sendAtUnixMs) || sendAtUnixMs <= Date.now() + 2000) {
+    status.className = 'settings-status error';
+    status.textContent = 'Укажите будущее время отправки.';
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    status.className = 'settings-status error';
+    status.textContent = 'Нет подключения к серверу сообщений.';
+    return;
+  }
+  button.disabled = true;
+  status.className = 'settings-status';
+  status.textContent = 'Шифрование и сохранение…';
+  try {
+    const key = await ensureSpaceKey(space.id);
+    if (!key) throw new Error('Нет ключа шифрования пространства.');
+    const messageId = SC.newGuid();
+    const payload = { kind: 'text', text: text.slice(0, 4096) };
+    if (state.spaceReply) Object.assign(payload, spaceReplyPayloadFields());
+    const cipher = await SC.encryptSpaceMessage(
+      key, space.id, messageId, state.user.id, encodeSpacePayload(payload), state.identity);
+    const post = {
+      id: messageId,
+      spaceId: space.id,
+      topicId: state.activeTopicId || null,
+      sendAtUnixMs,
+      preview: text.slice(0, 120),
+      cipher,
+    };
+    state.scheduledSpacePosts.push(post);
+    state.scheduledSpacePosts.sort((a, b) => (a.sendAtUnixMs || 0) - (b.sendAtUnixMs || 0));
+    $('messageInput').value = '';
+    delete state.drafts['space:' + space.id];
+    autoResizeInput();
+    cancelReply();
+    saveCacheSoon();
+    status.textContent = '';
+    closeSpaceScheduleOverlay();
+    renderSpaceToolbar();
+    renderScheduledPostsList(space.id);
+    showToast('Пост отложен до ' + formatDateTime(sendAtUnixMs), 'ok', 2200);
+    flushScheduledSpacePosts().catch(() => {});
+  } catch (err) {
+    status.className = 'settings-status error';
+    status.textContent = err && err.message ? err.message : 'Не удалось отложить пост.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function startScheduledSpacePostTimer() {
+  clearInterval(state.spaceScheduledTimer);
+  state.spaceScheduledTimer = setInterval(() => {
+    if (state.token) flushScheduledSpacePosts().catch(() => {});
+  }, 15000);
+}
+
+async function flushScheduledSpacePosts() {
+  if (state.flushingScheduled || !state.token || !state.user) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
+  if (!Array.isArray(state.scheduledSpacePosts) || state.scheduledSpacePosts.length === 0) return;
+  state.flushingScheduled = true;
+  try {
+    const now = Date.now();
+    const due = state.scheduledSpacePosts
+      .filter((post) => post && post.cipher && Number(post.sendAtUnixMs) <= now)
+      .sort((a, b) => (a.sendAtUnixMs || 0) - (b.sendAtUnixMs || 0));
+    for (const post of due) {
+      if (state.hub.state !== signalR.HubConnectionState.Connected) break;
+      try {
+        const sent = await state.hub.invoke('SendSpaceMessage', {
+          spaceId: post.spaceId,
+          topicId: post.topicId || null,
+          cipher: post.cipher,
+        });
+        state.scheduledSpacePosts = state.scheduledSpacePosts.filter((entry) => entry.id !== post.id);
+        saveCacheSoon();
+        if (sent) {
+          await enqueueSpaceMessage(sent);
+          showToast('Отложенный пост опубликован', 'ok', 1900);
+        } else {
+          showToast('Отложенный пост не опубликован: нет прав или пространство недоступно.', 'error', 4200);
+        }
+        if (!$('spaceScheduleOverlay').hidden) renderScheduledPostsList(state.activeSpaceId);
+        renderSpaceToolbar();
+      } catch {
+        break;
+      }
+    }
+  } finally {
+    state.flushingScheduled = false;
+  }
+}
+
+// ----- Закреплённые сообщения -----
+function getSpacePinnedMessages(spaceId) {
+  return (state.spaceMessages.get(spaceId) || []).filter((msg) => msg && msg.isPinned && msg.kind !== 'pollvote');
+}
+
+function openSpacePinnedOverlay() {
+  const space = state.spaces.get(state.activeSpaceId);
+  if (!space) return;
+  const pinned = getSpacePinnedMessages(space.id);
+  const overlay = makeElement('div', 'picker-overlay');
+  const card = makeElement('div', 'picker-card');
+  const head = makeElement('div', 'picker-head');
+  head.appendChild(makeElement('h2', null, 'Закреплённые сообщения'));
+  const close = makeElement('button', 'icon-btn', '✕');
+  close.type = 'button';
+  head.appendChild(close);
+  card.appendChild(head);
+  const dismiss = () => overlay.remove();
+  close.addEventListener('click', dismiss);
+  overlay.addEventListener('click', (event) => { if (event.target === overlay) dismiss(); });
+  if (pinned.length === 0) {
+    card.appendChild(makeElement('p', 'settings-hint', 'В загруженной ленте нет закреплённых сообщений. Закрепить сообщение могут владелец или администратор.'));
+  } else {
+    for (const msg of pinned) {
+      const button = makeElement('button', 'ghost-btn action-sheet-btn');
+      button.type = 'button';
+      const author = msg.isMine ? 'Вы' : (msg.senderUsername ? '@' + msg.senderUsername : 'Участник');
+      button.textContent = '📌 ' + author + ': ' + formatSpaceMessageText(msg).replace(/\s+/g, ' ').slice(0, 180);
+      button.addEventListener('click', async () => {
+        dismiss();
+        if ((msg.topicId || null) !== (state.activeTopicId || null)) {
+          await selectSpaceTopic(space.id, msg.topicId || null);
+        }
+        requestAnimationFrame(() => {
+          const hit = $('messages').querySelector(`[data-message-id="${String(msg.id).replace(/"/g, '\\"')}"]`);
+          if (hit) {
+            try { hit.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch { /* ignore */ }
+            hit.classList.add('search-current');
+            setTimeout(() => hit.classList.remove('search-current'), 2200);
+          }
+        });
+      });
+      card.appendChild(button);
+    }
+  }
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+}
+
 function spaceProp(object, ...names) {
   for (const name of names) {
     if (object && object[name] !== undefined && object[name] !== null) return object[name];
@@ -4862,6 +6451,14 @@ function encodeSpacePayload(payload) {
         : (Array.isArray(poll.CorrectOptionIndexes) ? poll.CorrectOptionIndexes.slice() : []),
       RevealAfterVote: (poll.revealAfterVote ?? poll.RevealAfterVote) !== false,
     };
+  }
+  if (payload.replyToMessageId) out.ReplyToMessageId = String(payload.replyToMessageId);
+  if (payload.replyToText) out.ReplyToText = String(payload.replyToText);
+  if (payload.replyToSender) out.ReplyToSender = String(payload.replyToSender);
+  if (payload.commentToMessageId) out.CommentToMessageId = String(payload.commentToMessageId);
+  if (payload.silent) out.Silent = true;
+  if (Array.isArray(payload.mentions) && payload.mentions.length > 0) {
+    out.Mentions = payload.mentions.map((value) => String(value));
   }
   if (payload.pollVote) {
     const indexes = normalizePollIndexes(payload.pollVote.indexes || []);
@@ -4904,18 +6501,23 @@ function decodeSpacePayload(plaintext) {
       const pollVote = rawPollVote
         ? parsePollVote(rawPollVote)
         : (kind === 'pollvote' && text ? parsePollVote(text) : null);
+      const mentionsRaw = spaceProp(obj, 'Mentions', 'mentions');
       return {
         kind,
         text,
+        replyToMessageId: spaceProp(obj, 'ReplyToMessageId', 'replyToMessageId') || null,
         replyToText: spaceProp(obj, 'ReplyToText', 'replyToText') || null,
         replyToSender: spaceProp(obj, 'ReplyToSender', 'replyToSender') || null,
+        commentToMessageId: spaceProp(obj, 'CommentToMessageId', 'commentToMessageId') || null,
+        silent: !!(spaceProp(obj, 'Silent', 'silent')),
+        mentions: Array.isArray(mentionsRaw) ? mentionsRaw.map((value) => String(value)) : [],
         media,
         poll,
         pollVote,
       };
     }
   } catch { /* старый текстовый формат */ }
-  return { kind: 'text', text: raw, replyToText: null, replyToSender: null, media: null, poll: null, pollVote: null };
+  return { kind: 'text', text: raw, replyToMessageId: null, replyToText: null, replyToSender: null, commentToMessageId: null, silent: false, mentions: [], media: null, poll: null, pollVote: null };
 }
 
 function formatSpaceMessageText(msg) {
@@ -4966,6 +6568,7 @@ function computeSpacePollTally(spaceId, poll) {
 async function sendSpacePoll(spaceId, pollData) {
   const space = state.spaces.get(spaceId);
   if (!space || !space.canPost) throw new Error('В этом пространстве нельзя создавать опросы.');
+  if (isActiveSpaceTopicClosed()) throw new Error('Тема закрыта — создать опрос нельзя.');
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
     throw new Error('Нет подключения к серверу сообщений.');
   }
@@ -5054,7 +6657,7 @@ async function decodeSpaceMessage(dto, key) {
     editedAt: Number(dto.editedAtUnixMs) || 0,
     isPinned: !!dto.isPinned,
     viewCount: Number(dto.viewCount) || 0,
-    reactions: Array.isArray(dto.reactions) ? dto.reactions : [],
+    reactions: normalizeReactions(dto.reactions || []),
     isMine: !!state.user && dto.senderId === state.user.id,
   };
   base.outgoing = base.isMine;
@@ -5077,16 +6680,87 @@ async function decodeSpaceMessage(dto, key) {
     return Object.assign(base, {
       kind: payload.kind || 'text',
       text: payload.text || '',
+      replyToMessageId: payload.replyToMessageId || null,
       replyToText: payload.replyToText || null,
       replyToSender: payload.replyToSender || null,
+      commentToMessageId: payload.commentToMessageId || null,
+      silent: !!payload.silent,
+      mentions: payload.mentions || [],
       media: payload.media || null,
       poll: payload.poll || null,
       pollVote: payload.pollVote || null,
       decryptError: false,
     });
   } catch {
-    return Object.assign(base, { kind: 'text', text: '', replyToText: null, replyToSender: null, media: null, poll: null, pollVote: null, decryptError: true });
+    return Object.assign(base, { kind: 'text', text: '', replyToMessageId: null, replyToText: null, replyToSender: null, commentToMessageId: null, silent: false, mentions: [], media: null, poll: null, pollVote: null, decryptError: true });
   }
+}
+
+function isActiveSpaceTopicClosed() {
+  if (!state.activeSpaceId || !state.activeTopicId) return false;
+  const topic = getSpaceTopics(state.activeSpaceId).find((item) => item.id === state.activeTopicId);
+  return !!(topic && topic.isClosed);
+}
+
+function renderSpaceToolbar() {
+  const toolbar = $('spaceToolbar');
+  const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+  if (!toolbar) return;
+  if (!space) {
+    toolbar.hidden = true;
+    if ($('spaceTopicsBtn')) $('spaceTopicsBtn').hidden = true;
+    if ($('spaceManageBtn')) $('spaceManageBtn').hidden = true;
+    if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
+    return;
+  }
+  toolbar.hidden = false;
+  const topicsSupported = spaceSupportsTopics(space);
+  const topicsCount = getSpaceTopics(space.id).length || Number(space.topicCount) || 0;
+  const topicsBtn = $('spaceTopicsToggle');
+  topicsBtn.hidden = !topicsSupported;
+  topicsBtn.textContent = '🧵 Темы' + (topicsCount > 0 ? ' · ' + topicsCount : '');
+  const headerTopics = $('spaceTopicsBtn');
+  headerTopics.hidden = !topicsSupported;
+  headerTopics.textContent = state.spaceTopicsOpen ? '🧵' : '🧵';
+  headerTopics.classList.toggle('active', state.spaceTopicsOpen);
+  $('spaceManageBtn').hidden = false;
+  const pinnedCount = getSpacePinnedMessages(space.id).length;
+  const pinnedBtn = $('spacePinnedBtn');
+  pinnedBtn.hidden = pinnedCount === 0;
+  pinnedBtn.textContent = '📌 Закреплённые' + (pinnedCount > 0 ? ' · ' + pinnedCount : '');
+  const scheduledCount = getScheduledSpacePostsFor(space.id).length;
+  const scheduledBtn = $('spaceScheduledBtn');
+  scheduledBtn.hidden = scheduledCount === 0 && !space.canPost;
+  scheduledBtn.textContent = '⏰ Отложенные' + (scheduledCount > 0 ? ' · ' + scheduledCount : '');
+  $('spaceSettingsBtn').hidden = !isSpaceAdmin(space);
+  const composerSchedule = $('spaceScheduleBtn');
+  if (composerSchedule) composerSchedule.hidden = false;
+}
+
+function updateSpaceComposerState() {
+  if (!state.activeSpaceId) return;
+  const space = state.spaces.get(state.activeSpaceId);
+  if (!space) return;
+  const topicClosed = isActiveSpaceTopicClosed();
+  const canPost = !!space.canPost && !topicClosed;
+  const editing = !!state.spaceEditing;
+  const input = $('messageInput');
+  if (!editing) {
+    input.disabled = !canPost;
+    input.placeholder = !space.canPost
+      ? (topicClosed ? 'Тема закрыта' : 'Только чтение')
+      : (topicClosed ? 'Тема закрыта — новые сообщения недоступны' : 'Сообщение в пространство…');
+  } else {
+    input.disabled = false;
+    input.placeholder = 'Изменение сообщения…';
+  }
+  $('sendBtn').disabled = editing ? state.busy : (!canPost || state.busy);
+  $('attachBtn').disabled = editing || !canPost || state.busy;
+  $('voiceBtn').disabled = editing || !canPost || state.busy;
+  if ($('pollBtn')) $('pollBtn').disabled = editing || !canPost || state.busy;
+  if ($('spaceScheduleBtn')) $('spaceScheduleBtn').disabled = editing || !canPost || state.busy;
+  if ($('multiSelectBtn')) $('multiSelectBtn').disabled = true;
+  renderSpaceToolbar();
 }
 
 function fillSpaceHeader(space) {
@@ -5098,8 +6772,15 @@ function fillSpaceHeader(space) {
   const typeLabel = SPACE_TYPE_LABELS[space.type] || 'Пространство';
   const parts = [typeLabel, space.memberCount + ' участн.'];
   if (space.ownerUsername) parts.push('@' + space.ownerUsername);
+  if (state.activeSpaceId === space.id && state.activeTopicId) {
+    const topic = getSpaceTopics(space.id).find((item) => item.id === state.activeTopicId);
+    if (topic) parts.push('тема: ' + topic.title);
+  }
   if (space.description) parts.push(space.description.slice(0, 80));
   $('chatSub').textContent = parts.join(' · ');
+  if (state.activeSpaceId === space.id) {
+    updateSpaceComposerState();
+  }
 }
 
 async function openSpace(spaceId) {
@@ -5118,6 +6799,9 @@ async function openSpace(spaceId) {
   state.activeKey = null;
   state.activeSpaceId = spaceId;
   state.activeTopicId = null;
+  state.spaceEditing = null;
+  state.spaceReply = null;
+  state.spaceTopicsOpen = space.type === 'forum';
   state.spaceUnread.set(spaceId, 0);
   closeChatSearch(true);
   closeEmojiPanel();
@@ -5125,28 +6809,35 @@ async function openSpace(spaceId) {
   cancelReply();
   cancelEdit(true);
   state.focusMessageId = null;
+  state.focusSpaceMessageId = null;
   $('emptyState').hidden = true;
   $('chatView').hidden = false;
   $('typingIndicator').hidden = true;
   fillSpaceHeader(space);
   $('e2eePill').textContent = '🔒 E2EE';
   $('messageInput').value = '';
-  $('messageInput').placeholder = space.canPost ? 'Сообщение в пространство…' : 'Только чтение';
-  $('messageInput').disabled = !space.canPost;
-  $('sendBtn').disabled = !space.canPost;
-  $('attachBtn').disabled = !space.canPost;
-  $('voiceBtn').disabled = !space.canPost;
-  if ($('pollBtn')) $('pollBtn').disabled = !space.canPost;
-  if ($('multiSelectBtn')) $('multiSelectBtn').disabled = true;
   autoResizeInput();
   document.body.classList.add('chat-open');
   renderSpaces();
   renderConversations();
   renderMessages();
   updateDocumentBadge();
+  if (spaceSupportsTopics(space)) {
+    await ensureSpaceTopics(spaceId, true);
+    if (space.type === 'forum') state.spaceTopicsOpen = true;
+  }
+  renderSpaceToolbar();
+  renderSpaceTopicsPanel();
+  fillSpaceHeader(state.spaces.get(spaceId) || space);
+  updateSpaceComposerState();
   await loadSpaceMessages(spaceId, null);
   if (space.myRole === 'owner' || space.myRole === 'admin') distributeSpaceKeys(spaceId).catch(() => {});
-  setTimeout(() => { if (state.activeSpaceId === spaceId && space.canPost) { try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ } } }, 50);
+  setTimeout(() => {
+    const active = state.spaces.get(spaceId);
+    if (state.activeSpaceId === spaceId && active && active.canPost && !isActiveSpaceTopicClosed()) {
+      try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
+  }, 50);
 }
 
 async function joinSpace(spaceId) {
@@ -5169,35 +6860,72 @@ async function joinSpace(spaceId) {
   }
 }
 
+async function requestJoinSpace(spaceId) {
+  const space = state.spaces.get(spaceId);
+  if (!space) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  const message = await askTextDialog('Заявка на вступление', {
+    hint: `Пространство «${space.name}» приватное. Напишите короткое сообщение администратору (необязательно).`,
+    placeholder: 'Почему вы хотите вступить?',
+    multiline: true,
+    allowEmpty: true,
+    maxLength: 200,
+    confirmText: 'Отправить заявку',
+  });
+  if (message === null) return;
+  try {
+    const ok = await state.hub.invoke('RequestToJoinSpace', spaceId, message || '');
+    if (!ok) throw new Error('Не удалось отправить заявку.');
+    showToast('Заявка отправлена. Когда её примут, пространство появится в списке.', 'ok', 3000);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить заявку.', 'error');
+  }
+}
+
 async function loadSpaceMessages(spaceId, topicId = null) {
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
-  if (state.spaceMessagesLoading.has(spaceId)) return;
+  const seq = (state.spaceLoadSeq.get(spaceId) || 0) + 1;
+  state.spaceLoadSeq.set(spaceId, seq);
   state.spaceMessagesLoading.add(spaceId);
   if (state.activeSpaceId === spaceId) renderMessages();
   try {
     const key = await ensureSpaceKey(spaceId);
-    if (!key) return;
+    if (!key || state.spaceLoadSeq.get(spaceId) !== seq) return;
     const dtos = await state.hub.invoke('GetSpaceMessages', spaceId, topicId || null);
+    if (state.spaceLoadSeq.get(spaceId) !== seq) return;
     const list = Array.isArray(dtos) ? dtos : [];
     const decoded = [];
     for (const dto of list) {
       const message = await decodeSpaceMessage(dto, key);
       if (message && message.id) decoded.push(message);
     }
+    if (state.spaceLoadSeq.get(spaceId) !== seq) return;
     decoded.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
     state.spaceMessages.set(spaceId, decoded);
     const space = state.spaces.get(spaceId);
     if (space && decoded.length > 0) {
       const last = decoded[decoded.length - 1];
-      space.lastMessageAtUnixMs = last.sentAt || space.lastMessageAtUnixMs;
-      space.lastMessageText = formatSpaceMessageText(last).slice(0, 160);
-      renderSpaces();
+      if (last.sentAt >= (space.lastMessageAtUnixMs || 0)) {
+        space.lastMessageAtUnixMs = last.sentAt || space.lastMessageAtUnixMs;
+        space.lastMessageText = formatSpaceMessageText(last).slice(0, 160);
+        renderSpaces();
+      }
     }
   } catch {
-    if (state.activeSpaceId === spaceId) showToast('Не удалось загрузить сообщения пространства.', 'error');
+    if (state.activeSpaceId === spaceId && state.spaceLoadSeq.get(spaceId) === seq) {
+      showToast('Не удалось загрузить сообщения пространства.', 'error');
+    }
   } finally {
-    state.spaceMessagesLoading.delete(spaceId);
-    if (state.activeSpaceId === spaceId) renderMessages();
+    if (state.spaceLoadSeq.get(spaceId) === seq) {
+      state.spaceMessagesLoading.delete(spaceId);
+      if (state.activeSpaceId === spaceId) {
+        renderMessages();
+        if (state.activeSpaceId === spaceId) renderSpaceToolbar();
+      }
+    }
   }
 }
 
@@ -5208,51 +6936,78 @@ async function enqueueSpaceMessage(dto, isUpdate = false) {
   if (!key) return;
   const message = await decodeSpaceMessage(dto, key);
   if (!message || !message.id) return;
-  const list = (state.spaceMessages.get(spaceId) || []).slice();
-  const index = list.findIndex((item) => item.id === message.id);
-  let isNew = false;
-  if (index >= 0) {
-    list[index] = Object.assign({}, list[index], message);
-  } else {
-    isNew = true;
-    list.push(message);
-    list.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
-  }
-  state.spaceMessages.set(spaceId, list);
+  const messageTopic = message.topicId || null;
+  const activeSameSpace = state.activeSpaceId === spaceId;
+  const matchesActiveTopic = activeSameSpace && (state.activeTopicId || null) === messageTopic;
+  const activeOtherTopic = activeSameSpace && !matchesActiveTopic;
   const space = state.spaces.get(spaceId);
   if (space && message.kind !== 'pollvote' && message.sentAt >= (space.lastMessageAtUnixMs || 0)) {
     space.lastMessageAtUnixMs = message.sentAt;
     space.lastMessageText = formatSpaceMessageText(message).slice(0, 160);
   }
-  if (state.activeSpaceId === spaceId) {
-    state.spaceUnread.set(spaceId, 0);
-    if (!isUpdate) renderMessages();
-  } else if (isNew && !message.isMine && message.kind !== 'pollvote') {
-    state.spaceUnread.set(spaceId, (state.spaceUnread.get(spaceId) || 0) + 1);
-    if (state.settings.notify) {
-      if (state.settings.sound) playNotificationSound();
-      if (!document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        try {
-          const notification = new Notification(space ? space.name : 'Пространство', {
-            body: state.settings.hideNotificationPreview
-              ? 'Новое сообщение'
-              : (message.senderUsername ? '@' + message.senderUsername + ': ' : '') + formatSpaceMessageText(message).slice(0, 160),
-            tag: 'scweb-space-' + message.id,
-            icon: '/app/icons/icon-192.png',
-            silent: true,
-          });
-          notification.onclick = () => {
-            try { window.focus(); } catch { /* ignore */ }
-            notification.close();
-            openSpace(spaceId).catch(() => {});
-          };
-        } catch { /* ignore */ }
-      }
+  if (message.topicId && message.kind !== 'pollvote') {
+    const topics = getSpaceTopics(spaceId).slice();
+    const topic = topics.find((item) => item.id === message.topicId);
+    if (topic) {
+      if (isUpdate === false) topic.messageCount = (Number(topic.messageCount) || 0) + 1;
+      if (message.sentAt >= (topic.lastMessageAtUnixMs || 0)) topic.lastMessageAtUnixMs = message.sentAt;
+      state.spaceTopics.set(spaceId, topics);
     }
   }
+  let isNew = false;
+  if (!activeOtherTopic || isUpdate) {
+    const list = (state.spaceMessages.get(spaceId) || []).slice();
+    const index = list.findIndex((item) => item.id === message.id);
+    if (index >= 0) {
+      list[index] = Object.assign({}, list[index], message);
+    } else {
+      isNew = true;
+      list.push(message);
+      list.sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+    }
+    state.spaceMessages.set(spaceId, list);
+  } else {
+    isNew = true;
+  }
+  if (matchesActiveTopic) {
+    state.spaceUnread.set(spaceId, 0);
+    renderMessages();
+    renderSpaceTopicsPanel();
+  } else {
+    if (isNew && !message.isMine && message.kind !== 'pollvote') {
+      state.spaceUnread.set(spaceId, (state.spaceUnread.get(spaceId) || 0) + 1);
+      if (state.settings.notify) {
+        if (state.settings.sound) playNotificationSound();
+        if (!document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+          try {
+            const notification = new Notification(space ? space.name : 'Пространство', {
+              body: state.settings.hideNotificationPreview
+                ? 'Новое сообщение'
+                : (message.senderUsername ? '@' + message.senderUsername + ': ' : '') + formatSpaceMessageText(message).slice(0, 160),
+              tag: 'scweb-space-' + message.id,
+              icon: '/app/icons/icon-192.png',
+              silent: true,
+            });
+            notification.onclick = () => {
+              try { window.focus(); } catch { /* ignore */ }
+              notification.close();
+              openSpace(spaceId).catch(() => {});
+            };
+          } catch { /* ignore */ }
+        }
+      }
+    }
+    if (activeOtherTopic) {
+      // Обновляем только счётчики и список; лента другой темы не меняется.
+      renderSpaces();
+      updateDocumentBadge();
+      return;
+    }
+  }
+  if (isUpdate && matchesActiveTopic && !isNew) renderMessages();
   renderSpaces();
   updateDocumentBadge();
-  if (state.activeSpaceId === spaceId && isUpdate) renderMessages();
+  if (activeSameSpace) renderSpaceToolbar();
 }
 
 function handleSpaceMessageDeleted(spaceId, messageId) {
@@ -5353,25 +7108,44 @@ function renderSpaceMessages() {
     const loading = state.spaceMessagesLoading.has(space.id);
     const empty = makeElement('div', 'messages-empty');
     empty.appendChild(makeElement('div', 'empty-mark', '🔐'));
-    empty.appendChild(makeElement('p', null, loading ? 'Получение ключа шифрования пространства…' : 'Ключ шифрования пространства ещё не получен. Его выдаёт любой участник, находящийся онлайн.'));
+    empty.appendChild(makeElement('p', null, loading
+      ? 'Получение ключа шифрования пространства…'
+      : 'Ключ шифрования пространства ещё не получен. Его выдаёт любой участник, находящийся онлайн.'));
     const retry = makeElement('button', 'ghost-btn', 'Запросить ключ');
     retry.type = 'button';
     retry.addEventListener('click', async () => {
       try { await state.hub.invoke('RequestSpaceKey', space.id); } catch { /* ignore */ }
-      await loadSpaceMessages(space.id);
+      await loadSpaceMessages(space.id, state.activeTopicId || null);
     });
     empty.appendChild(retry);
     container.appendChild(empty);
     return;
   }
-  const list = (state.spaceMessages.get(space.id) || []).filter((item) => item.kind !== 'pollvote');
+  const list = (state.spaceMessages.get(space.id) || []).filter((item) =>
+    item.kind !== 'pollvote' && !item.commentToMessageId &&
+    (item.topicId || null) === (state.activeTopicId || null));
   if (state.spaceMessagesLoading.has(space.id) && list.length === 0) {
     container.appendChild(makeElement('div', 'messages-empty', 'Загрузка сообщений пространства…'));
     return;
   }
+  const pinned = getSpacePinnedMessages(space.id).filter((item) =>
+    (item.topicId || null) === (state.activeTopicId || null));
+  if (pinned.length > 0) {
+    const banner = makeElement('button', 'space-pinned-banner',
+      '📌 Закреплено: ' + pinned.length + ' — открыть список');
+    banner.type = 'button';
+    banner.addEventListener('click', openSpacePinnedOverlay);
+    container.appendChild(banner);
+  }
+  if (isActiveSpaceTopicClosed()) {
+    container.appendChild(makeElement('div', 'blocked-banner',
+      '🔒 Тема закрыта — новые сообщения недоступны, история и реакции сохранены.'));
+  }
   if (list.length === 0) {
-    const empty = makeElement('div', 'messages-empty', 'Сообщений пока нет. Напишите первое сообщение — оно будет зашифровано общим ключом пространства.');
-    container.appendChild(empty);
+    const emptyText = state.activeTopicId
+      ? 'В этой теме пока нет сообщений.'
+      : 'Сообщений пока нет. Напишите первое сообщение — оно будет зашифровано общим ключом пространства.';
+    container.appendChild(makeElement('div', 'messages-empty', emptyText));
     return;
   }
   let currentDay = null;
@@ -5406,16 +7180,62 @@ function renderSpaceMessages() {
     } else {
       bubble.appendChild(makeElement('div', 'msg-text', msg.text || ''));
     }
+    const reactions = normalizeReactions(msg.reactions || []);
+    if (reactions.length > 0) {
+      const groups = new Map();
+      for (const reaction of reactions) {
+        if (!groups.has(reaction.emoji)) groups.set(reaction.emoji, { count: 0, mine: false });
+        const group = groups.get(reaction.emoji);
+        group.count += 1;
+        if (reaction.userId === state.user.id) group.mine = true;
+      }
+      const box = makeElement('div', 'msg-reactions');
+      for (const [emoji, group] of groups) {
+        const chip = makeElement('button', 'msg-reaction-btn' + (group.mine ? ' mine' : ''), `${emoji} ${group.count}`);
+        chip.type = 'button';
+        chip.title = group.mine ? 'Убрать реакцию' : 'Поставить реакцию';
+        chip.addEventListener('click', (event) => {
+          event.stopPropagation();
+          toggleSpaceReaction(space.id, msg, emoji).catch(() => {});
+        });
+        box.appendChild(chip);
+      }
+      bubble.appendChild(box);
+    }
     const foot = makeElement('div', 'msg-foot');
-    const time = makeElement('div', 'msg-time', formatMsgTime(msg.sentAt) + (msg.editedAt ? ' · изм.' : '') + (msg.viewCount > 0 ? ' · 👁 ' + msg.viewCount : ''));
+    const time = makeElement('div', 'msg-time', formatMsgTime(msg.sentAt) +
+      (msg.editedAt ? ' · изм.' : '') +
+      (msg.viewCount > 0 ? ' · 👁 ' + msg.viewCount : '') +
+      (msg.isPinned ? ' · 📌' : ''));
     foot.appendChild(time);
     const tools = makeElement('div', 'msg-tools');
-    if (!msg.decryptError && msg.text && !msg.media) {
-      const copy = makeElement('button', 'msg-tool-btn', '⧉');
-      copy.type = 'button';
-      copy.title = 'Копировать';
-      copy.addEventListener('click', () => copyMessageText(msg));
-      tools.appendChild(copy);
+    const addTool = (label, title, handler) => {
+      const button = makeElement('button', 'msg-tool-btn', label);
+      button.type = 'button';
+      button.title = title;
+      button.addEventListener('click', (event) => {
+        event.stopPropagation();
+        handler();
+      });
+      tools.appendChild(button);
+    };
+    if (!msg.decryptError) {
+      if (space.canPost && !isActiveSpaceTopicClosed()) {
+        addTool('↩', 'Ответить', () => startSpaceReply(msg));
+      }
+      addTool('☺', 'Реакция', () => openSpaceReactionPicker(bubble, space.id, msg));
+      if (msg.text && !msg.media) addTool('⧉', 'Копировать', () => copyMessageText(msg));
+      if (msg.isMine && msg.kind === 'text' && !msg.media && space.canPost && !isActiveSpaceTopicClosed()) {
+        addTool('✎', 'Редактировать', () => startSpaceEdit(msg));
+      }
+      if (isSpaceAdmin(space)) {
+        addTool(msg.isPinned ? '📍' : '📌', msg.isPinned ? 'Открепить' : 'Закрепить', () => {
+          pinSpaceMessage(space.id, msg).catch(() => {});
+        });
+      }
+      if (msg.isMine || isSpaceAdmin(space)) {
+        addTool('🗑', 'Удалить', () => { deleteSpaceMessage(space.id, msg).catch(() => {}); });
+      }
     }
     foot.appendChild(tools);
     bubble.appendChild(foot);
@@ -5427,6 +7247,7 @@ function renderSpaceMessages() {
       if (hit) {
         try { hit.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
         catch { container.scrollTop = Math.max(0, hit.offsetTop - container.clientHeight / 2); }
+        state.focusSpaceMessageId = null;
         return;
       }
     }
@@ -5435,30 +7256,217 @@ function renderSpaceMessages() {
   scheduleAutoLoadImages();
 }
 
-async function sendActiveSpaceMessage() {
-  const spaceId = state.activeSpaceId;
-  const space = state.spaces.get(spaceId);
-  const input = $('messageInput');
-  const text = input.value.trim();
-  if (!space || !text || state.busy) return;
-  if (!space.canPost) {
-    showToast('В этом пространстве нельзя отправлять сообщения.', 'error');
+function startSpaceReply(msg) {
+  if (!msg) return;
+  if (state.spaceEditing) cancelEdit(true);
+  let preview = msg.text || '';
+  if (msg.media) preview = msg.text || msg.media.fileName || preview || 'Вложение';
+  preview = String(preview).replace(/\s+/g, ' ').trim().slice(0, 240);
+  const sender = msg.isMine ? state.user.username : (msg.senderUsername || 'Участник');
+  state.spaceReply = { messageId: msg.id, text: preview, sender };
+  state.replyTo = null;
+  $('replyPreview').textContent = `${sender}: ${preview}`;
+  $('replyBar').hidden = false;
+  try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+function spaceReplyPayloadFields() {
+  if (!state.spaceReply) return {};
+  return {
+    replyToMessageId: state.spaceReply.messageId,
+    replyToText: state.spaceReply.text,
+    replyToSender: state.spaceReply.sender,
+  };
+}
+
+function openSpaceReactionPicker(bubble, spaceId, msg) {
+  document.querySelectorAll('.reaction-picker').forEach((node) => node.remove());
+  const picker = makeElement('div', 'reaction-picker');
+  for (const emoji of ['👍', '❤️', '😂', '🔥', '😮', '😢', '🙏', '👏']) {
+    const button = makeElement('button', 'reaction-choice', emoji);
+    button.type = 'button';
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      picker.remove();
+      toggleSpaceReaction(spaceId, msg, emoji).catch(() => {});
+    });
+    picker.appendChild(button);
+  }
+  bubble.appendChild(picker);
+}
+
+async function toggleSpaceReaction(spaceId, msg, emoji) {
+  if (!msg || state.busy) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
     return;
   }
+  const current = normalizeReactions(msg.reactions || []);
+  const hasMine = current.some((reaction) => reaction.emoji === emoji && reaction.userId === state.user.id);
+  state.busy = true;
+  try {
+    const updated = await state.hub.invoke('SetSpaceReaction', spaceId, msg.id, emoji, !hasMine);
+    if (!updated) {
+      // Оптимистично обновляем локально, если сервер не вернул DTO, но событие уже прошло.
+      showToast('Не удалось изменить реакцию.', 'error');
+      return;
+    }
+    await enqueueSpaceMessage(updated, true);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось изменить реакцию.', 'error');
+  } finally {
+    state.busy = false;
+    resetComposerActionButtons();
+  }
+}
+
+function startSpaceEdit(msg) {
+  if (!msg || !msg.isMine || msg.kind !== 'text' || msg.media) return;
+  cancelReply();
+  state.spaceEditing = {
+    spaceId: state.activeSpaceId,
+    messageId: msg.id,
+    original: msg.text || '',
+  };
+  state.editing = null;
+  $('editPreview').textContent = state.spaceEditing.original.slice(0, 240);
+  $('editBar').hidden = false;
+  $('messageInput').value = state.spaceEditing.original;
+  autoResizeInput();
+  updateSpaceComposerState();
+  try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+async function submitSpaceEdit() {
+  const edit = state.spaceEditing;
+  if (!edit || edit.spaceId !== state.activeSpaceId) {
+    cancelEdit(true);
+    return;
+  }
+  const space = state.spaces.get(edit.spaceId);
+  const list = state.spaceMessages.get(edit.spaceId) || [];
+  const msg = list.find((item) => item.id === edit.messageId);
+  if (!space || !msg) {
+    cancelEdit(true);
+    return;
+  }
+  if (!space.canPost || isActiveSpaceTopicClosed()) {
+    showToast('Редактирование недоступно: тема закрыта или нет прав писать.', 'error', 2800);
+    return;
+  }
+  const text = $('messageInput').value.trim();
+  if (!text) {
+    showToast('Текст сообщения не может быть пустым.', 'error', 2200);
+    return;
+  }
+  if (state.busy) return;
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
     showToast('Нет подключения к серверу сообщений.', 'error');
     return;
   }
   state.busy = true;
-  $('sendBtn').disabled = true;
-  $('attachBtn').disabled = true;
-  $('voiceBtn').disabled = true;
+  updateSpaceComposerState();
+  try {
+    const key = await ensureSpaceKey(edit.spaceId);
+    if (!key) throw new Error('Нет ключа шифрования пространства.');
+    const payload = { kind: 'text', text };
+    if (msg.replyToText) {
+      payload.replyToMessageId = msg.replyToMessageId || '';
+      payload.replyToText = msg.replyToText;
+      payload.replyToSender = msg.replyToSender || '';
+    }
+    const cipher = await SC.encryptSpaceMessage(
+      key, edit.spaceId, msg.id, state.user.id, encodeSpacePayload(payload), state.identity);
+    const updated = await state.hub.invoke('EditSpaceMessage', edit.spaceId, cipher);
+    if (!updated) throw new Error('Сервер не разрешил изменить сообщение.');
+    cancelEdit(true);
+    cancelReply();
+    await enqueueSpaceMessage(updated, true);
+    showToast('Сообщение изменено', 'ok', 1600);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось изменить сообщение.', 'error');
+  } finally {
+    state.busy = false;
+    resetComposerActionButtons();
+  }
+}
+
+async function deleteSpaceMessage(spaceId, msg) {
+  if (!msg) return;
+  if (!window.confirm('Удалить сообщение в пространстве?')) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  try {
+    const ok = await state.hub.invoke('DeleteSpaceMessage', spaceId, msg.id);
+    if (!ok) throw new Error('Не удалось удалить сообщение.');
+    if (state.spaceReply && state.spaceReply.messageId === msg.id) cancelReply();
+    if (state.spaceEditing && state.spaceEditing.messageId === msg.id) cancelEdit(true);
+    handleSpaceMessageDeleted(spaceId, msg.id);
+    showToast('Сообщение удалено', 'ok', 1600);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось удалить сообщение.', 'error');
+  }
+}
+
+async function pinSpaceMessage(spaceId, msg) {
+  if (!msg) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  try {
+    const next = !msg.isPinned;
+    const ok = await state.hub.invoke('SetSpacePinned', spaceId, msg.id, next);
+    if (!ok) throw new Error('Недостаточно прав для закрепления.');
+    msg.isPinned = next;
+    const list = state.spaceMessages.get(spaceId) || [];
+    const target = list.find((item) => item.id === msg.id);
+    if (target) target.isPinned = next;
+    if (state.activeSpaceId === spaceId) {
+      renderMessages();
+      renderSpaceToolbar();
+    }
+    showToast(next ? 'Сообщение закреплено' : 'Сообщение откреплено', 'ok', 1600);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось изменить закрепление.', 'error');
+  }
+}
+
+async function sendActiveSpaceMessage() {
+  const spaceId = state.activeSpaceId;
+  const space = state.spaces.get(spaceId);
+  const input = $('messageInput');
+  if (!space || state.busy) return;
+  if (state.spaceEditing) {
+    await submitSpaceEdit();
+    return;
+  }
+  if (!space.canPost) {
+    showToast('В этом пространстве нельзя отправлять сообщения.', 'error');
+    return;
+  }
+  if (isActiveSpaceTopicClosed()) {
+    showToast('Тема закрыта — новые сообщения недоступны.', 'error', 2600);
+    return;
+  }
+  const text = input.value.trim();
+  if (!text) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  state.busy = true;
+  updateSpaceComposerState();
   try {
     const key = await ensureSpaceKey(spaceId);
     if (!key) throw new Error('Нет ключа шифрования пространства. Запросите ключ у участников.');
     const messageId = SC.newGuid();
+    const payload = { kind: 'text', text };
+    Object.assign(payload, spaceReplyPayloadFields());
     const cipher = await SC.encryptSpaceMessage(
-      key, spaceId, messageId, state.user.id, encodeSpacePayload({ kind: 'text', text }), state.identity);
+      key, spaceId, messageId, state.user.id, encodeSpacePayload(payload), state.identity);
     const sent = await state.hub.invoke('SendSpaceMessage', {
       spaceId,
       topicId: state.activeTopicId || null,
@@ -5467,18 +7475,17 @@ async function sendActiveSpaceMessage() {
     if (!sent) throw new Error('Сервер отклонил сообщение.');
     input.value = '';
     autoResizeInput();
+    cancelReply();
     await enqueueSpaceMessage(sent);
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось отправить сообщение в пространство.', 'error');
   } finally {
     state.busy = false;
+    resetComposerActionButtons();
     const active = state.spaces.get(state.activeSpaceId);
-    const canPost = !!(active && active.canPost);
-    $('sendBtn').disabled = !canPost;
-    $('attachBtn').disabled = !canPost;
-    $('voiceBtn').disabled = !canPost;
-    $('messageInput').disabled = !canPost;
-    if (state.activeSpaceId) $('messageInput').focus({ preventScroll: true });
+    if (state.activeSpaceId === spaceId && active && active.canPost && !isActiveSpaceTopicClosed()) {
+      try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
   }
 }
 
@@ -5492,6 +7499,10 @@ async function sendSpaceFile(file, options = {}) {
   }
   if (!space.canPost) {
     showToast('В этом пространстве нельзя отправлять сообщения.', 'error');
+    return;
+  }
+  if (isActiveSpaceTopicClosed()) {
+    showToast('Тема закрыта — вложения отправлять нельзя.', 'error', 2600);
     return;
   }
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
@@ -5538,9 +7549,11 @@ async function sendSpaceFile(file, options = {}) {
       durationMs: isVoice ? (Number(options.durationMs) || 0) : 0,
     };
     const messageId = SC.newGuid();
+    const payload = { kind, text: caption, media };
+    Object.assign(payload, spaceReplyPayloadFields());
     const cipher = await SC.encryptSpaceMessage(
       key, spaceId, messageId, state.user.id,
-      encodeSpacePayload({ kind, text: caption, media }), state.identity);
+      encodeSpacePayload(payload), state.identity);
     const sent = await state.hub.invoke('SendSpaceMessage', {
       spaceId,
       topicId: state.activeTopicId || null,
@@ -5550,6 +7563,7 @@ async function sendSpaceFile(file, options = {}) {
     state.mediaUrls.set(mediaId, URL.createObjectURL(file));
     $('messageInput').value = '';
     autoResizeInput();
+    cancelReply();
     await enqueueSpaceMessage(sent);
     showToast('Вложение опубликовано', 'ok', 1800);
   } catch (err) {
@@ -5557,12 +7571,7 @@ async function sendSpaceFile(file, options = {}) {
   } finally {
     state.busy = false;
     hideUploadStatus();
-    const active = state.spaces.get(state.activeSpaceId);
-    const canPost = !!(active && active.canPost);
-    $('sendBtn').disabled = !canPost;
-    $('attachBtn').disabled = !canPost;
-    $('voiceBtn').disabled = !canPost;
-    $('messageInput').disabled = !canPost;
+    resetComposerActionButtons();
   }
 }
 
@@ -5656,6 +7665,7 @@ async function submitCreateSpace() {
       localSpace.ownerId = localSpace.ownerId || state.user.id;
       localSpace.ownerUsername = localSpace.ownerUsername || state.user.username;
     }
+    status.textContent = '';
     closeSpaceCreate();
     renderSpaces();
     showToast('Пространство создано', 'ok', 1800);
@@ -5769,17 +7779,28 @@ function parseStoryContent(text) {
   };
 }
 
+function storyGroupKey(story) {
+  return story && story.spaceId ? 'space:' + story.spaceId : 'owner:' + keyOf(story && story.ownerUsername);
+}
+
 function groupStories() {
   const groups = new Map();
   for (const story of state.stories) {
-    const key = keyOf(story.ownerUsername);
+    const key = storyGroupKey(story);
+    const isSpace = !!story.spaceId;
     if (!groups.has(key)) {
       groups.set(key, {
-        ownerUsername: story.ownerUsername,
+        key,
+        isSpace,
+        spaceId: story.spaceId || null,
+        space: isSpace ? state.spaces.get(story.spaceId) : null,
+        ownerUsername: isSpace ? '' : story.ownerUsername,
         ownerProfile: story.ownerProfile,
-        isMine: story.isMine,
+        isMine: isSpace ? false : story.isMine,
         items: [],
       });
+    } else if (isSpace && !groups.get(key).space) {
+      groups.get(key).space = state.spaces.get(story.spaceId) || null;
     }
     groups.get(key).items.push(story);
   }
@@ -5855,24 +7876,37 @@ function renderStoriesBar() {
     bubble.type = 'button';
     const viewed = group.items.every((story) => story.isMine || story.viewedByMe);
     const ring = makeElement('div', 'story-ring' + (viewed ? ' viewed' : ''));
-    const profile = group.isMine ? state.user : group.ownerProfile;
     const avatar = makeElement('div', 'avatar');
-    fillAvatar(avatar, group.isMine ? 'Вы' : displayName(profile), profile);
+    if (group.isSpace) {
+      fillSpaceAvatar(avatar, group.space || { type: 'group', avatarBase64: '' });
+      avatar.classList.add('space-avatar');
+    } else {
+      const profile = group.isMine ? state.user : group.ownerProfile;
+      fillAvatar(avatar, group.isMine ? 'Вы' : displayName(profile), profile);
+    }
     ring.appendChild(avatar);
     bubble.appendChild(ring);
-    bubble.appendChild(makeElement('span', 'story-name', group.isMine ? 'Вы' : displayName(profile)));
-    bubble.title = group.items.length + ' истор.';
-    bubble.addEventListener('click', () => openStoryGroup(group.ownerUsername));
+    const label = group.isSpace
+      ? ((group.space && group.space.name) || 'Пространство')
+      : (group.isMine ? 'Вы' : displayName(group.ownerProfile));
+    bubble.appendChild(makeElement('span', 'story-name', label));
+    bubble.title = group.items.length + ' истор.' + (group.isSpace ? ' · ' + label : '');
+    bubble.addEventListener('click', () => openStoryGroup(group.key));
     bar.appendChild(bubble);
   }
 }
 
-function openStoryGroup(ownerUsername) {
-  const group = groupStories().find((item) => keyOf(item.ownerUsername) === keyOf(ownerUsername));
+function openStoryGroup(groupKey) {
+  const wanted = String(groupKey || '');
+  const group = groupStories().find((item) =>
+    item.key === wanted ||
+    (!wanted.includes(':') && keyOf(item.ownerUsername) === keyOf(wanted)))
+    || groupStories().find((item) => keyOf(item.ownerUsername) === keyOf(wanted));
   if (!group || group.items.length === 0) return;
   let start = group.items.findIndex((story) => !story.isMine && !story.viewedByMe);
   if (start < 0) start = 0;
   state.storyViewer = {
+    groupKey: group.key,
     ownerUsername: group.ownerUsername,
     items: group.items,
     index: start,
@@ -5937,13 +7971,13 @@ function renderStoryViewer() {
     progress.appendChild(segment);
   });
   const profile = story.isMine ? state.user : story.ownerProfile;
+  const space = story.spaceId ? state.spaces.get(story.spaceId) : null;
   fillAvatar($('storyAvatar'), story.isMine ? 'Вы' : displayName(profile), profile);
-  $('storyOwner').textContent = story.isMine ? 'Вы' : displayName(profile);
+  $('storyOwner').textContent = story.spaceId
+    ? ((space && space.name) || 'Пространство')
+    : (story.isMine ? 'Вы' : displayName(profile));
   const metaParts = [formatDateTime(story.createdAtUnixMs)];
-  if (story.spaceId) {
-    const space = state.spaces.get(story.spaceId);
-    if (space) metaParts.push(space.name);
-  }
+  if (story.spaceId) metaParts.push(story.isMine ? 'Вы' : displayName(profile));
   if (story.isMine) metaParts.push('👁 ' + (story.viewCount || 0));
   else if (story.viewedByMe) metaParts.push('просмотрено');
   $('storyMeta').textContent = metaParts.join(' · ');
@@ -6104,7 +8138,28 @@ function openStoryCompose() {
   $('storyImageName').textContent = 'Без фото';
   $('storyBgInput').value = '#3B6FE8';
   $('storyLifetimeInput').value = '24';
-  $('storyContactsOnly').checked = true;
+  const spaceSelect = $('storySpaceInput');
+  spaceSelect.textContent = '';
+  const spaces = Array.from(state.spaces.values())
+    .filter((space) => isSpaceMember(space))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const space of spaces) {
+    const option = document.createElement('option');
+    option.value = space.id;
+    option.textContent = space.name;
+    spaceSelect.appendChild(option);
+  }
+  const activeSpace = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+  let audience = 'contacts';
+  if (activeSpace && isSpaceMember(activeSpace) && spaces.some((space) => space.id === activeSpace.id)) {
+    audience = 'space';
+    spaceSelect.value = activeSpace.id;
+  } else if (spaces.length > 0) {
+    spaceSelect.value = spaces[0].id;
+  }
+  if (audience === 'space' && spaces.length === 0) audience = 'contacts';
+  $('storyAudienceInput').value = audience;
+  $('storySpaceField').hidden = audience !== 'space';
   $('storyPublishStatus').textContent = '';
   $('storyPublishStatus').className = 'settings-status';
   $('storyCompose').hidden = false;
@@ -6129,7 +8184,14 @@ async function publishStory() {
     status.textContent = 'Добавьте текст или фото.';
     return;
   }
-  const contactsOnly = !!$('storyContactsOnly').checked;
+  const audience = $('storyAudienceInput').value || 'contacts';
+  const audienceSpaceId = audience === 'space' ? $('storySpaceInput').value : '';
+  const space = audienceSpaceId ? state.spaces.get(audienceSpaceId) : null;
+  if (audience === 'space' && (!space || !isSpaceMember(space))) {
+    status.className = 'settings-status error';
+    status.textContent = 'Выберите пространство для истории.';
+    return;
+  }
   const lifetimeHours = Math.max(1, Math.min(24, Number($('storyLifetimeInput').value) || 24));
   const backgroundHex = $('storyBgInput').value || '#3B6FE8';
   button.disabled = true;
@@ -6137,7 +8199,28 @@ async function publishStory() {
   status.textContent = 'Публикация…';
   try {
     let recipients = [];
-    if (contactsOnly) {
+    if (audience === 'space') {
+      if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+        throw new Error('Нет подключения к серверу сообщений.');
+      }
+      const members = await state.hub.invoke('GetSpaceMembers', space.id);
+      let users = [];
+      try { users = await api('/api/users') || []; } catch { users = []; }
+      const byId = new Map();
+      const byName = new Map();
+      for (const user of users) {
+        if (user && user.id) byId.set(user.id, user);
+        if (user && user.username) byName.set(keyOf(user.username), user);
+      }
+      for (const member of (Array.isArray(members) ? members : [])) {
+        if (!member || !member.userId || member.userId === state.user.id) continue;
+        let profile = byId.get(member.userId) || byName.get(keyOf(member.username));
+        if (!profile || !profile.encryptionPublicKey) {
+          try { profile = await ensureProfile(member.username); } catch { profile = null; }
+        }
+        if (profile && profile.id && profile.encryptionPublicKey) recipients.push(profile);
+      }
+    } else if (audience === 'contacts') {
       const contacts = await api('/api/users/contacts');
       recipients = Array.isArray(contacts) ? contacts.slice() : [];
     } else {
@@ -6188,17 +8271,17 @@ async function publishStory() {
     await api('/api/stories', {
       method: 'POST',
       body: {
-        visibility: contactsOnly ? 'contacts' : 'all',
-        spaceId: null,
+        visibility: audience === 'space' ? 'space:' + space.id : (audience === 'all' ? 'all' : 'contacts'),
+        spaceId: audience === 'space' ? space.id : null,
         createdAtUnixMs: created,
         lifetimeHours,
         envelopes,
       },
     });
     closeStoryCompose();
-    showToast('История опубликована', 'ok', 1800);
+    showToast(audience === 'space' ? 'История пространства опубликована' : 'История опубликована', 'ok', 1900);
     await loadStories();
-    openStoryGroup(state.user.username);
+    openStoryGroup(audience === 'space' ? 'space:' + space.id : 'owner:' + keyOf(state.user.username));
   } catch (err) {
     status.className = 'settings-status error';
     status.textContent = err && err.message ? err.message : 'Не удалось опубликовать историю.';
@@ -7143,14 +9226,17 @@ function buildAboutSettings(body) {
 
 // ---------- Опросы, стикеры и эмодзи ----------
 function resetComposerActionButtons() {
-  const canPost = !!state.activeSpaceId
-    ? !!(state.spaces.get(state.activeSpaceId) || {}).canPost
-    : !!state.activeKey;
+  if (state.activeSpaceId) {
+    updateSpaceComposerState();
+    return;
+  }
+  const canPost = !!state.activeKey;
   $('sendBtn').disabled = !canPost;
   $('attachBtn').disabled = !canPost;
   $('voiceBtn').disabled = !canPost;
-  if ($('pollBtn')) $('pollBtn').disabled = state.activeSpaceId ? !canPost : !state.activeKey;
-  if ($('messageInput')) $('messageInput').disabled = state.activeSpaceId ? !canPost : false;
+  if ($('pollBtn')) $('pollBtn').disabled = !canPost;
+  if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
+  if ($('messageInput')) $('messageInput').disabled = false;
 }
 
 async function flushOutbox() {
@@ -7575,6 +9661,10 @@ function openPollCreate() {
     const conv = state.conversations.get(state.activeKey);
     if (conv && state.blocked.has(conv.key)) {
       showToast('Пользователь заблокирован — создание опроса недоступно.', 'error', 2600);
+      return;
+    }
+    if (isActiveSpaceTopicClosed()) {
+      showToast('Тема закрыта — создание опроса недоступно.', 'error', 2600);
       return;
     }
   }
@@ -8448,6 +10538,57 @@ function bindUi() {
     if (event.target === $('spaceCreateOverlay')) closeSpaceCreate();
   });
   $('spaceCreateSubmit').addEventListener('click', () => { submitCreateSpace().catch(() => {}); });
+  $('qrLoginOpen').addEventListener('click', () => {
+    $('qrOverlay').hidden = false;
+    startQrPairing().catch(() => {});
+  });
+  $('qrClose').addEventListener('click', () => closeQrOverlay());
+  $('qrOverlay').addEventListener('click', (event) => {
+    if (event.target === $('qrOverlay')) closeQrOverlay();
+  });
+  $('qrRetry').addEventListener('click', () => { startQrPairing().catch(() => {}); });
+  $('qrCopy').addEventListener('click', async () => {
+    const qrText = state.qr && state.qr.qrText;
+    if (!qrText) return;
+    try {
+      await navigator.clipboard.writeText(qrText);
+      showToast('QR-код скопирован текстом', 'ok', 1800);
+    } catch {
+      showToast('Буфер обмена недоступен.', 'error', 2200);
+    }
+  });
+  $('qrSasConfirm').addEventListener('click', () => { completeQrPairingLogin().catch(() => {}); });
+  const toggleSpaceTopicsPanel = async () => {
+    const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+    if (!space || !spaceSupportsTopics(space)) return;
+    state.spaceTopicsOpen = !state.spaceTopicsOpen;
+    if (state.spaceTopicsOpen) await ensureSpaceTopics(space.id, true);
+    renderSpaceTopicsPanel();
+    renderSpaceToolbar();
+    renderMessages();
+  };
+  $('spaceTopicsBtn').addEventListener('click', () => { toggleSpaceTopicsPanel().catch(() => {}); });
+  $('spaceTopicsToggle').addEventListener('click', () => { toggleSpaceTopicsPanel().catch(() => {}); });
+  $('spacePinnedBtn').addEventListener('click', openSpacePinnedOverlay);
+  $('spaceScheduledBtn').addEventListener('click', openSpaceScheduleOverlay);
+  $('spaceScheduleBtn').addEventListener('click', openSpaceScheduleOverlay);
+  $('spaceMembersBtn').addEventListener('click', () => { openSpaceManage(state.activeSpaceId, 'members').catch(() => {}); });
+  $('spaceManageBtn').addEventListener('click', () => { openSpaceManage(state.activeSpaceId, '').catch(() => {}); });
+  $('spaceInviteBtn').addEventListener('click', () => { openSpaceManage(state.activeSpaceId, 'invite').catch(() => {}); });
+  $('spaceSettingsBtn').addEventListener('click', () => { openSpaceManage(state.activeSpaceId, 'settings').catch(() => {}); });
+  $('spaceManageClose').addEventListener('click', closeSpaceManage);
+  $('spaceManageOverlay').addEventListener('click', (event) => {
+    if (event.target === $('spaceManageOverlay')) closeSpaceManage();
+  });
+  $('spaceScheduleClose').addEventListener('click', closeSpaceScheduleOverlay);
+  $('spaceScheduleOverlay').addEventListener('click', (event) => {
+    if (event.target === $('spaceScheduleOverlay')) closeSpaceScheduleOverlay();
+  });
+  $('spaceScheduleSubmit').addEventListener('click', () => { submitScheduledSpacePost().catch(() => {}); });
+  $('storyAudienceInput').addEventListener('change', () => {
+    const isSpace = $('storyAudienceInput').value === 'space';
+    $('storySpaceField').hidden = !isSpace;
+  });
   $('folderClose').addEventListener('click', closeFolderManager);
   $('folderOverlay').addEventListener('click', (event) => {
     if (event.target === $('folderOverlay')) closeFolderManager();
@@ -8594,6 +10735,19 @@ function bindUi() {
         document.querySelectorAll('.contact-editor-overlay').forEach((node) => node.remove());
         return;
       }
+      if (document.querySelector('.action-sheet-overlay')) {
+        const cancel = document.querySelector('.action-sheet-overlay .action-sheet-cancel');
+        if (cancel) cancel.click();
+        return;
+      }
+      if (document.querySelector('.text-dialog-overlay')) {
+        const cancel = document.querySelector('.text-dialog-overlay .text-dialog-cancel');
+        if (cancel) cancel.click();
+        return;
+      }
+      if (!$('qrOverlay').hidden) { closeQrOverlay(); return; }
+      if (!$('spaceManageOverlay').hidden) { closeSpaceManage(); return; }
+      if (!$('spaceScheduleOverlay').hidden) { closeSpaceScheduleOverlay(); return; }
       if (!$('globalSearchOverlay').hidden) { closeGlobalSearch(); return; }
       if (state.selectionMode) { cancelSelectionMode(); return; }
       if (document.querySelector('.conv-menu')) { closeConversationMenu(); return; }
@@ -8612,7 +10766,10 @@ function bindUi() {
       else if (event.key === 'ArrowRight') { event.preventDefault(); nextStory(); }
     }
   });
-  document.addEventListener('click', () => closeConversationMenu());
+  document.addEventListener('click', () => {
+    closeConversationMenu();
+    document.querySelectorAll('.reaction-picker').forEach((node) => node.remove());
+  });
   document.addEventListener('pointerdown', () => {
     if (state.audioCtx && state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(() => {});
   });
@@ -8732,6 +10889,7 @@ async function registerServiceWorker() {
 
 async function init() {
   applySettings();
+  captureInviteFromUrl();
   try {
     const savedFilter = localStorage.getItem('scweb.folder.filter');
     if (savedFilter) state.folderFilter = savedFilter;
