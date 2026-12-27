@@ -1031,3 +1031,10 @@ body.privacy-blurred .app-view { filter: blur(18px); pointer-events: none; user-
 .sticker-msg.selectable:not(.out) { padding-left: 32px !important; }
 .sticker-msg.out.selectable { padding-right: 32px !important; }
 .msg-status-queued { color: var(--warn) !important; }
+.blocked-banner {
+  margin: 4px 2px 8px; padding: 8px 11px; border-radius: 10px;
+  border: 1px solid rgba(248, 113, 113, .35); background: rgba(248, 113, 113, .12);
+  color: #fecaca; font-size: 12px; line-height: 1.4; text-align: center;
+}
+[data-theme="light"] .blocked-banner { color: #b91c1c; }
+.session-item .ghost-btn { padding: 5px 8px; font-size: 11px; }
