@@ -254,6 +254,7 @@
               <div id="chatSub" class="chat-sub"></div>
             </div>
             <div id="e2eePill" class="e2ee-pill" title="Сквозное шифрование">🔒 E2EE</div>
+            <button id="chatDossierBtn" class="ghost-btn dossier-open-btn" type="button" title="Досье: профиль, медиа и файлы" aria-label="Досье: профиль, медиа и файлы" hidden>🗂 <span>Досье</span></button>
             <button id="spaceTopicsBtn" class="ghost-btn icon-btn" type="button" title="Темы пространства" aria-label="Темы пространства" hidden>🧵</button>
             <button id="spaceManageBtn" class="ghost-btn icon-btn" type="button" title="Участники и настройки пространства" aria-label="Участники и настройки пространства" hidden>👥</button>
             <button id="chatSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск в чате" aria-label="Поиск в чате">🔍</button>
@@ -370,6 +371,22 @@
         </div>
       </div>
     </div>
+
+    <div id="dossierScrim" class="dossier-scrim" hidden></div>
+    <aside id="dossierPanel" class="dossier-panel" role="dialog" aria-modal="true" aria-labelledby="dossierTitle" hidden>
+      <div class="dossier-head">
+        <div class="dossier-head-text">
+          <h2 id="dossierTitle">Досье</h2>
+          <div id="dossierSubtitle" class="dossier-subtitle"></div>
+        </div>
+        <button id="dossierClose" class="icon-btn" type="button" aria-label="Закрыть досье">✕</button>
+      </div>
+      <div class="dossier-tabs" role="tablist" aria-label="Разделы досье">
+        <button id="dossierTabProfile" class="dossier-tab active" type="button" data-dossier-tab="profile" role="tab" aria-selected="true">Профиль</button>
+        <button id="dossierTabMedia" class="dossier-tab" type="button" data-dossier-tab="media" role="tab" aria-selected="false">Медиа и файлы</button>
+      </div>
+      <div id="dossierBody" class="dossier-body"></div>
+    </aside>
 
     <div id="forwardOverlay" class="picker-overlay" hidden>
       <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="forwardTitle">
