@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
@@ -47,8 +48,13 @@ public sealed class ChatRepository
     /// <summary>Строка подключения к SQLite (для репозиториев, живущих в той же БД).</summary>
     public string ConnectionString => _connectionString;
 
-    public string GetMediaPath(string mediaId) =>
-        Path.Combine(_mediaDirectory, mediaId + ".bin");
+    public string GetMediaPath(string mediaId)
+    {
+        var canonical = Guid.TryParse(mediaId, out var guid)
+            ? guid.ToString("N")
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(mediaId ?? string.Empty)))[..32].ToLowerInvariant();
+        return Path.Combine(_mediaDirectory, canonical + ".bin");
+    }
 
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {

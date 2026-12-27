@@ -50,7 +50,7 @@ public sealed class MediaController : ControllerBase
             return Unauthorized();
         }
 
-        if (!Guid.TryParse(mediaId, out _))
+        if (!TryCanonicalMediaId(mediaId, out mediaId))
         {
             return BadRequest(new ApiError { Error = "Некорректный идентификатор вложения." });
         }
@@ -155,7 +155,11 @@ public sealed class MediaController : ControllerBase
     {
         var senderId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(senderId)) return Unauthorized();
-        if (!Guid.TryParse(mediaId, out _) || request is null ||
+        if (!TryCanonicalMediaId(mediaId, out mediaId))
+        {
+            return BadRequest(new ApiError { Error = "Некорректный идентификатор вложения." });
+        }
+        if (request is null ||
             request.Size <= 0 || request.Size > MediaLimits.MaxBytes ||
             request.TotalChunks <= 0 || request.TotalChunks > 16_384 ||
             string.IsNullOrWhiteSpace(request.Hash))
@@ -215,6 +219,8 @@ public sealed class MediaController : ControllerBase
         int index,
         CancellationToken cancellationToken)
     {
+        if (!TryCanonicalMediaId(mediaId, out mediaId)) return NotFound();
+        if (!TryCanonicalMediaId(mediaId, out mediaId)) return NotFound();
         var meta = await LoadUploadMetaAsync(mediaId, cancellationToken);
         if (meta is null) return NotFound();
         var senderId = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -259,6 +265,7 @@ public sealed class MediaController : ControllerBase
         string mediaId,
         CancellationToken cancellationToken)
     {
+        if (!TryCanonicalMediaId(mediaId, out mediaId)) return NotFound();
         var meta = await LoadUploadMetaAsync(mediaId, cancellationToken);
         if (meta is null) return NotFound();
         var senderId = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -281,6 +288,7 @@ public sealed class MediaController : ControllerBase
         string mediaId,
         CancellationToken cancellationToken)
     {
+        if (!TryCanonicalMediaId(mediaId, out mediaId)) return NotFound();
         var meta = await LoadUploadMetaAsync(mediaId, cancellationToken);
         if (meta is null) return NotFound();
         var senderId = User.FindFirstValue(ClaimTypes.NameIdentifier);
@@ -378,7 +386,7 @@ public sealed class MediaController : ControllerBase
             return Unauthorized();
         }
 
-        if (!Guid.TryParse(mediaId, out _))
+        if (!TryCanonicalMediaId(mediaId, out mediaId))
         {
             _logger.LogWarning("Скачивание вложения {MediaId}: некорректный идентификатор", mediaId);
             return NotFound();
@@ -423,7 +431,7 @@ public sealed class MediaController : ControllerBase
             return Unauthorized();
         }
 
-        if (!Guid.TryParse(mediaId, out _))
+        if (!TryCanonicalMediaId(mediaId, out mediaId))
         {
             return NotFound();
         }
@@ -448,8 +456,25 @@ public sealed class MediaController : ControllerBase
         return NoContent();
     }
 
-    private string UploadDirectory(string mediaId) =>
-        Path.Combine(_repository.MediaRoot, ".uploads", mediaId);
+    private static bool TryCanonicalMediaId(string? raw, out string canonical)
+    {
+        if (Guid.TryParse(raw, out var guid))
+        {
+            canonical = guid.ToString("N");
+            return true;
+        }
+        canonical = string.Empty;
+        return false;
+    }
+
+    private string UploadDirectory(string mediaId)
+    {
+        if (!TryCanonicalMediaId(mediaId, out var canonical))
+        {
+            throw new ArgumentException("Некорректный идентификатор вложения.", nameof(mediaId));
+        }
+        return Path.Combine(_repository.MediaRoot, ".uploads", canonical);
+    }
 
     /// <summary>Удаляет брошенные и просроченные директории докачки.</summary>
     private void CleanupExpiredUploads()
