@@ -3,6 +3,21 @@ import * as SC from './crypto.js';
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
 const APP_VERSION = 'web-3.20.76';
+
+// Никогда не храним пароль в адресной строке/истории браузера.
+try {
+  const cleanUrl = new URL(window.location.href);
+  let stripped = false;
+  for (const name of ['password', 'pass', 'pwd', 'authSecret', 'auth_secret', 'password2']) {
+    if (cleanUrl.searchParams.has(name)) {
+      cleanUrl.searchParams.delete(name);
+      stripped = true;
+    }
+  }
+  if (stripped) {
+    window.history.replaceState({}, '', cleanUrl.pathname + (cleanUrl.search || '') + cleanUrl.hash);
+  }
+} catch { /* ignore */ }
 const SETTINGS_KEY = 'scweb.settings';
 const SELF_CHAT_USERNAME = 'Избранное';
 const FIXED_FOLDERS = [
