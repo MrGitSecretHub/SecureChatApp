@@ -3,7 +3,7 @@ import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.83';
+const APP_VERSION = 'web-3.20.85';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -362,10 +362,137 @@ async function readError(response) {
   }
 }
 
+const REMEMBERED_USERNAME_KEY = 'scweb.lastUsername';
+
 function showAuthError(message) {
   const box = $('authError');
+  if (!box) return;
   box.textContent = message || '';
   box.hidden = !message;
+  box.classList.remove('auth-shake');
+  if (message) {
+    void box.offsetWidth;
+    box.classList.add('auth-shake');
+  }
+}
+
+function effectiveTheme() {
+  const pref = state.settings.theme;
+  if (pref === 'light' || pref === 'dark') return pref;
+  try {
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function syncAuthThemeToggle() {
+  const button = $('authThemeToggle');
+  if (!button) return;
+  const current = effectiveTheme();
+  button.textContent = current === 'dark' ? '☀' : '☾';
+  const label = current === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+}
+
+function toggleAuthTheme() {
+  const next = effectiveTheme() === 'dark' ? 'light' : 'dark';
+  updateSetting('theme', next);
+  syncAuthThemeToggle();
+}
+
+function persistRememberedUsername(username) {
+  const remember = $('rememberUsername') ? $('rememberUsername').checked : true;
+  try {
+    if (remember && username) localStorage.setItem(REMEMBERED_USERNAME_KEY, String(username).trim());
+    else localStorage.removeItem(REMEMBERED_USERNAME_KEY);
+  } catch { /* ignore */ }
+}
+
+function restoreRememberedUsername(clearIfMissing = false) {
+  try {
+    const saved = localStorage.getItem(REMEMBERED_USERNAME_KEY) || '';
+    const input = $('loginUsername');
+    const remember = $('rememberUsername');
+    if (saved) {
+      if (input) input.value = saved;
+      if (remember) remember.checked = true;
+    } else if (clearIfMissing && input) {
+      input.value = '';
+    }
+  } catch { /* ignore */ }
+}
+
+function switchAuthTab(mode, options = {}) {
+  const register = mode === 'register';
+  const tabLogin = $('tabLogin');
+  const tabRegister = $('tabRegister');
+  if (!tabLogin || !tabRegister) return;
+  tabLogin.classList.toggle('active', !register);
+  tabRegister.classList.toggle('active', register);
+  tabLogin.setAttribute('aria-selected', String(!register));
+  tabRegister.setAttribute('aria-selected', String(register));
+  $('loginForm').hidden = register;
+  $('registerForm').hidden = !register;
+  const heading = $('authHeading');
+  const subheading = $('authSubheading');
+  if (heading) heading.textContent = register ? 'Создайте аккаунт' : 'С возвращением';
+  if (subheading) {
+    subheading.textContent = register
+      ? 'Ключи шифрования создаются прямо в браузере.'
+      : 'Войдите, чтобы продолжить защищённую переписку.';
+  }
+  const qrArea = $('authQrArea');
+  if (qrArea) qrArea.hidden = register;
+  if (options.clearError !== false) showAuthError('');
+  if (options.focus !== false) {
+    const target = register
+      ? $('regUsername')
+      : (($('loginUsername') && $('loginUsername').value) ? $('loginPassword') : $('loginUsername'));
+    if (target) {
+      try { target.focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
+  }
+}
+
+function updatePasswordStrength() {
+  const input = $('regPassword');
+  const box = $('passwordStrength');
+  const label = $('passwordStrengthLabel');
+  if (!input || !box || !label) return;
+  const value = input.value || '';
+  let score = 0;
+  if (value.length >= 8) {
+    score = 1;
+    if (value.length >= 12) score += 1;
+    if (/[A-Za-zА-Яа-я]/.test(value) && /\d/.test(value)) score += 1;
+    if (/[^0-9A-Za-zА-Яа-я]/.test(value) || value.length >= 16) score += 1;
+    score = Math.min(4, score);
+  }
+  box.dataset.score = String(score);
+  if (value.length === 0) label.textContent = 'Минимум 8 символов';
+  else if (value.length < 8) label.textContent = 'Слишком короткий — минимум 8 символов';
+  else label.textContent = ['', 'Слабый пароль', 'Средний пароль', 'Хороший пароль', 'Надёжный пароль'][score] || 'Пароль';
+}
+
+function resetAuthFormUi() {
+  for (const inputId of ['loginPassword', 'regPassword', 'regPassword2']) {
+    const input = $(inputId);
+    if (!input) continue;
+    input.type = 'password';
+    input.value = '';
+    const toggle = document.querySelector(`[data-password-toggle="${inputId}"]`);
+    if (toggle) {
+      toggle.textContent = 'Показать';
+      toggle.setAttribute('aria-label', 'Показать пароль');
+      toggle.title = 'Показать пароль';
+    }
+  }
+  document.querySelectorAll('.auth-caps').forEach((node) => { node.hidden = true; });
+  showAuthError('');
+  updatePasswordStrength();
+  setAuthBusy(false);
 }
 
 let toastTimer = null;
@@ -380,9 +507,22 @@ function showToast(message, kind = '', duration = 3600) {
 
 function setAuthBusy(busy) {
   state.busy = busy;
+  const isRegister = $('registerForm') ? !$('registerForm').hidden : false;
   for (const id of ['loginSubmit', 'registerSubmit']) {
     const button = $(id);
-    if (button) button.disabled = busy;
+    if (!button) continue;
+    button.disabled = busy;
+    const active = (id === 'registerSubmit') === isRegister;
+    button.classList.toggle('is-loading', busy && active);
+    const label = button.querySelector('.auth-btn-label');
+    if (label) {
+      if (id === 'loginSubmit') label.textContent = busy && active ? 'Вход…' : 'Войти';
+      else label.textContent = busy && active ? 'Создание аккаунта…' : 'Создать аккаунт';
+    }
+  }
+  for (const id of ['tabLogin', 'tabRegister', 'qrLoginOpen', 'rememberUsername']) {
+    const element = $(id);
+    if (element) element.disabled = busy;
   }
 }
 
@@ -4617,9 +4757,9 @@ async function resetForAuth() {
   $('emptyState').hidden = false;
   $('appView').hidden = true;
   $('authView').hidden = false;
-  $('loginPassword').value = '';
-  $('regPassword').value = '';
-  $('regPassword2').value = '';
+  switchAuthTab('login', { focus: false });
+  resetAuthFormUi();
+  restoreRememberedUsername(true);
 }
 
 // ---------- QR-привязка нового устройства ----------
@@ -4979,6 +5119,7 @@ async function handleLogin(event) {
         identity.encryptionPublicKey !== auth.user.encryptionPublicKey) {
       throw new Error('Ключи в резервной копии не совпадают с ключами аккаунта.');
     }
+    persistRememberedUsername(auth.user.username);
     await startSession(auth, identity, password);
   } catch (err) {
     showAuthError(err && err.message ? err.message : 'Не удалось войти.');
@@ -5033,6 +5174,7 @@ async function handleRegister(event) {
     if (auth.recoveryCode) {
       await showRecoveryModal(auth.recoveryCode);
     }
+    persistRememberedUsername(auth.user.username);
     await startSession(auth, identity, password);
   } catch (err) {
     showAuthError(err && err.message ? err.message : 'Не удалось зарегистрироваться.');
@@ -10495,20 +10637,8 @@ function saveTrustedSessions(set) {
 }
 
 function bindUi() {
-  $('tabLogin').addEventListener('click', () => {
-    $('tabLogin').classList.add('active');
-    $('tabRegister').classList.remove('active');
-    $('loginForm').hidden = false;
-    $('registerForm').hidden = true;
-    showAuthError('');
-  });
-  $('tabRegister').addEventListener('click', () => {
-    $('tabRegister').classList.add('active');
-    $('tabLogin').classList.remove('active');
-    $('registerForm').hidden = false;
-    $('loginForm').hidden = true;
-    showAuthError('');
-  });
+  $('tabLogin').addEventListener('click', () => switchAuthTab('login', { focus: true }));
+  $('tabRegister').addEventListener('click', () => switchAuthTab('register', { focus: true }));
   $('loginForm').addEventListener('submit', handleLogin);
   $('registerForm').addEventListener('submit', handleRegister);
   $('logoutBtn').addEventListener('click', handleLogout);
@@ -10558,6 +10688,41 @@ function bindUi() {
     }
   });
   $('qrSasConfirm').addEventListener('click', () => { completeQrPairingLogin().catch(() => {}); });
+  document.querySelectorAll('[data-password-toggle]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.getAttribute('data-password-toggle');
+      const input = id ? $(id) : null;
+      if (!input) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      button.textContent = show ? 'Скрыть' : 'Показать';
+      const label = show ? 'Скрыть пароль' : 'Показать пароль';
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      try { input.focus({ preventScroll: true }); } catch { /* ignore */ }
+    });
+  });
+  document.querySelectorAll('.auth-password').forEach((input) => {
+    const capsHint = () => {
+      const field = input.closest('.auth-field');
+      return field ? field.querySelector('.auth-caps') : null;
+    };
+    const updateCaps = (event) => {
+      const hint = capsHint();
+      if (!hint) return;
+      let on = false;
+      try { on = !!(event.getModifierState && event.getModifierState('CapsLock')); } catch { on = false; }
+      hint.hidden = !on;
+    };
+    input.addEventListener('keydown', updateCaps);
+    input.addEventListener('keyup', updateCaps);
+    input.addEventListener('blur', () => {
+      const hint = capsHint();
+      if (hint) hint.hidden = true;
+    });
+  });
+  $('regPassword').addEventListener('input', updatePasswordStrength);
+  $('authThemeToggle').addEventListener('click', toggleAuthTheme);
   const toggleSpaceTopicsPanel = async () => {
     const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
     if (!space || !spaceSupportsTopics(space)) return;
@@ -10896,10 +11061,17 @@ async function init() {
   } catch { /* ignore */ }
   try {
     window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
-      if (state.settings.theme === 'system') applySettings();
+      if (state.settings.theme === 'system') {
+        applySettings();
+        syncAuthThemeToggle();
+      }
     });
   } catch { /* ignore */ }
   bindUi();
+  switchAuthTab('login', { focus: false, clearError: false });
+  restoreRememberedUsername(false);
+  syncAuthThemeToggle();
+  updatePasswordStrength();
   initDetachedPlayerBridge();
   initMiniPlayer();
   initVideoPlayer();
