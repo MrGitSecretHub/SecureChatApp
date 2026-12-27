@@ -236,6 +236,26 @@ app.Use(async (context, next) =>
     await next();
 });
 
+// Учётные данные никогда не должны передаваться в URL (журналы, история, referer).
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path;
+    if (path.StartsWithSegments("/app") || path.StartsWithSegments("/api/auth"))
+    {
+        var query = context.Request.Query;
+        if (query.ContainsKey("password") || query.ContainsKey("pass") || query.ContainsKey("pwd") ||
+            query.ContainsKey("authSecret") || query.ContainsKey("auth_secret") || query.ContainsKey("password2"))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.Headers["Cache-Control"] = "no-store";
+            await context.Response.WriteAsync("{\"error\":\"Учётные данные нельзя передавать в URL.\"}");
+            return;
+        }
+    }
+    await next();
+});
+
 app.UseRateLimiter();
 
 if (!app.Environment.IsDevelopment())
