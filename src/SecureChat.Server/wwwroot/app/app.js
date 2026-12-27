@@ -3,7 +3,7 @@ import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.85';
+const APP_VERSION = 'web-3.20.87';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -85,6 +85,7 @@ const state = {
   video: null,
   videoElement: null,
   detachedPopup: null,
+  videoOpening: null,
   recorder: null,
   recordStream: null,
   recordChunks: [],
@@ -151,6 +152,8 @@ const state = {
   spaceScheduledDraft: '',
   qr: null,
   pendingInviteToken: null,
+  dossier: { tab: 'profile', filter: 'all', query: '', grid: false, open: false, photoQueueRunning: false, conversationKey: '' },
+  dossierRefreshTimer: null,
 };
 
 function loadSettings() {
@@ -274,6 +277,11 @@ function sanitizeProfile(profile) {
     signingPublicKey: profile.signingPublicKey || '',
     fingerprint: profile.fingerprint || '',
     avatarBase64: avatar,
+    bio: typeof profile.bio === 'string' ? profile.bio.slice(0, 500) : '',
+    statusMessage: typeof profile.statusMessage === 'string' ? profile.statusMessage.slice(0, 120) : '',
+    statusText: typeof profile.statusText === 'string' ? profile.statusText.slice(0, 200) : '',
+    lastSeenUnixMs: Number(profile.lastSeenUnixMs) || 0,
+    createdAt: typeof profile.createdAt === 'string' ? profile.createdAt : '',
   };
 }
 
@@ -1792,6 +1800,7 @@ function renderFolderTabs() {
 }
 
 function renderConversations() {
+  if (state.dossier && state.dossier.open) scheduleDossierRefresh();
   const list = $('conversationList');
   const empty = $('sidebarEmpty');
   if (!list) return;
@@ -3094,9 +3103,9 @@ function openDetachedVideoWindow() {
 function sendToDetachedPlayer(payload, mediaId = '') {
   const entry = state.detachedPopup;
   if (!entry || !entry.window || entry.window.closed) return false;
-  entry.payload = payload;
   entry.mediaId = mediaId;
   if (entry.ready) {
+    entry.payload = null;
     try {
       entry.window.postMessage({ type: 'sc-player-load', ...payload }, window.location.origin);
       entry.window.focus();
@@ -3105,7 +3114,8 @@ function sendToDetachedPlayer(payload, mediaId = '') {
       return false;
     }
   }
-  try { entry.window.postMessage({ type: 'sc-player-ping' }, window.location.origin); } catch { /* ignore */ }
+  entry.payload = payload;
+  try { entry.window.postMessage({ type: 'sc-player-ping' }, window.location.origin); } catch { /* окно ещё загружается */ }
   return true;
 }
 
@@ -3118,8 +3128,10 @@ function initDetachedPlayerBridge() {
     if (data.type === 'sc-player-ready') {
       entry.ready = true;
       if (entry.payload) {
+        const payload = entry.payload;
+        entry.payload = null;
         try {
-          entry.window.postMessage({ type: 'sc-player-load', ...entry.payload }, window.location.origin);
+          entry.window.postMessage({ type: 'sc-player-load', ...payload }, window.location.origin);
         } catch { /* ignore */ }
       }
     }
@@ -3129,37 +3141,45 @@ function initDetachedPlayerBridge() {
 async function openVideoPlayer(conv, msg, options = {}) {
   const media = msg && msg.media;
   if (!media || !media.id) return;
+  if (state.videoOpening === media.id) return;
   const allowDetached = options.detached !== false;
   const existing = state.detachedPopup;
   if (allowDetached && existing && existing.window && !existing.window.closed && existing.mediaId === media.id) {
     try { existing.window.focus(); return; } catch { /* ignore */ }
   }
-  let popup = null;
-  if (allowDetached) popup = openDetachedVideoWindow();
-  let url = state.mediaUrls.get(media.id);
-  if (!url) url = await ensureMediaLoaded(msg);
-  if (!url) {
-    if (popup && state.detachedPopup && !state.detachedPopup.ready) {
+  state.videoOpening = media.id;
+  try {
+    let popup = null;
+    if (allowDetached) popup = openDetachedVideoWindow();
+    if (popup && state.detachedPopup) state.detachedPopup.mediaId = media.id;
+    let url = state.mediaUrls.get(media.id);
+    if (!url) url = await ensureMediaLoaded(msg);
+    if (!url) {
+      if (popup && state.detachedPopup && !state.detachedPopup.ready) {
+        try { popup.close(); } catch { /* ignore */ }
+        state.detachedPopup = null;
+      }
+      return;
+    }
+    if (popup) {
+      const payload = {
+        url,
+        title: media.fileName || 'Видео',
+        brand: 'SecureChat',
+        startTime: 0,
+        autoplay: true,
+      };
+      if (sendToDetachedPlayer(payload, media.id)) {
+        if (state.video) closeVideoPlayer();
+        if (state.miniElement) { try { state.miniElement.pause(); } catch { /* ignore */ } }
+        renderMessages();
+        return;
+      }
       try { popup.close(); } catch { /* ignore */ }
       state.detachedPopup = null;
     }
-    return;
-  }
-  if (popup) {
-    const payload = {
-      url,
-      title: media.fileName || 'Видео',
-      brand: 'SecureChat',
-      startTime: 0,
-      autoplay: true,
-    };
-    if (sendToDetachedPlayer(payload, media.id)) {
-      renderMessages();
-      return;
-    }
-  }
-  if (state.miniElement) { try { state.miniElement.pause(); } catch { /* ignore */ } }
-  const video = $('webVideoPlayer');
+    if (state.miniElement) { try { state.miniElement.pause(); } catch { /* ignore */ } }
+    const video = $('webVideoPlayer');
   try { video.pause(); } catch { /* ignore */ }
   video.removeAttribute('src');
   state.video = {
@@ -3177,6 +3197,9 @@ async function openVideoPlayer(conv, msg, options = {}) {
   renderMessages();
   try { await video.play(); } catch { /* ignore */ }
   updateVideoUi();
+  } finally {
+    if (state.videoOpening === media.id) state.videoOpening = null;
+  }
 }
 
 function closeVideoPlayer() {
@@ -4347,6 +4370,7 @@ function renderMessages() {
 function openConversation(key) {
   const conv = state.conversations.get(key);
   if (!conv) return;
+  closeDossierPanel();
   const previousKey = state.activeKey;
   if (previousKey && !state.editing) {
     const previousValue = $('messageInput').value;
@@ -4370,6 +4394,9 @@ function openConversation(key) {
   $('spaceToolbar').hidden = true;
   $('spaceTopicsPanel').hidden = true;
   if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
+  if ($('chatDossierBtn')) $('chatDossierBtn').hidden = false;
+  $('chatAvatar').classList.add('clickable');
+  $('chatName').classList.add('clickable');
   renderSpaces();
   if ($('multiSelectBtn')) $('multiSelectBtn').disabled = false;
   conv.unread = 0;
@@ -4410,6 +4437,7 @@ function openConversation(key) {
 }
 
 function closeConversationOnMobile() {
+  closeDossierPanel();
   if (state.activeKey && !state.editing) {
     const value = $('messageInput').value;
     if (value.trim()) state.drafts[state.activeKey] = value.slice(0, 4096);
@@ -4637,12 +4665,15 @@ async function resetForAuth() {
   state.syncingEvents = false;
   state.syncEventsAgain = false;
   closeVideoPlayer();
+  state.videoOpening = null;
   closeMiniPlayer();
   if (state.detachedPopup) {
     try { if (!state.detachedPopup.window.closed) state.detachedPopup.window.close(); } catch { /* ignore */ }
     state.detachedPopup = null;
   }
   closeForwardPicker();
+  closeDossierPanel();
+  if ($('chatDossierBtn')) $('chatDossierBtn').hidden = true;
   closeSettings();
   closeChatSearch(true);
   closePollCreate();
@@ -4726,6 +4757,16 @@ async function resetForAuth() {
   state.scheduledSpacePosts = [];
   state.activeTopicId = null;
   state.qr = null;
+  state.videoOpening = null;
+  state.dossier.tab = 'profile';
+  state.dossier.filter = 'all';
+  state.dossier.query = '';
+  state.dossier.grid = false;
+  state.dossier.open = false;
+  state.dossier.photoQueueRunning = false;
+  state.dossier.conversationKey = '';
+  clearTimeout(state.dossierRefreshTimer);
+  state.dossierRefreshTimer = null;
   state.folderEditing = null;
   state.archiveVersion = 0;
   state.spaces.clear();
@@ -6932,6 +6973,10 @@ async function openSpace(spaceId) {
     await joinSpace(spaceId);
     return;
   }
+  closeDossierPanel();
+  if ($('chatDossierBtn')) $('chatDossierBtn').hidden = true;
+  $('chatAvatar').classList.remove('clickable');
+  $('chatName').classList.remove('clickable');
   if (state.recorder) cancelVoiceRecording();
   if (state.activeKey && state.activeKey !== null && !state.editing) {
     const value = $('messageInput').value;
@@ -10636,6 +10681,626 @@ function saveTrustedSessions(set) {
   try { localStorage.setItem('scweb.trusted.sessions', JSON.stringify(Array.from(set))); } catch { /* ignore */ }
 }
 
+// ---------- Досье: профиль, медиа и файлы ----------
+function dossierMediaCategory(msg) {
+  if (!msg || !msg.media || !msg.media.id || msg.decryptError) return null;
+  const contentType = String(msg.media.contentType || '').toLowerCase();
+  const kind = String(msg.kind || '').toLowerCase();
+  if (kind === 'image' || contentType.startsWith('image/')) return 'photo';
+  if (kind === 'video' || kind === 'videocircle' || contentType.startsWith('video/')) return 'video';
+  if (kind === 'voice' || contentType.startsWith('audio/')) return 'audio';
+  return 'file';
+}
+
+function extractDossierUrls(text) {
+  const out = [];
+  const value = String(text || '');
+  const re = /https?:\/\/[^\s<>"']+/gi;
+  let match;
+  while ((match = re.exec(value))) {
+    const url = match[0].replace(/[),.;:!?]+$/, '');
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out;
+}
+
+function dossierItemTitle(msg, category) {
+  const media = msg.media || {};
+  if (category === 'audio') {
+    return String(msg.kind || '').toLowerCase() === 'voice'
+      ? 'Голосовое сообщение'
+      : (media.fileName || 'Аудиофайл');
+  }
+  if (category === 'photo') return media.fileName || 'Фото';
+  if (category === 'video') {
+    return String(msg.kind || '').toLowerCase() === 'videocircle'
+      ? 'Видеосообщение'
+      : (media.fileName || 'Видео');
+  }
+  if (category === 'file') return media.fileName || 'Файл';
+  return media.fileName || 'Файл';
+}
+
+function getDossierItems(conv) {
+  const items = [];
+  if (!conv || !Array.isArray(conv.messages)) return items;
+  for (let i = conv.messages.length - 1; i >= 0; i -= 1) {
+    const msg = conv.messages[i];
+    if (!msg || msg.kind === 'pollvote' || msg.decryptError) continue;
+    const date = Number(msg.sentAt) || 0;
+    const category = dossierMediaCategory(msg);
+    const text = String(msg.text || msg.rawText || '');
+    if (category) {
+      const media = msg.media || {};
+      const durationMs = Number(media.durationMs) || 0;
+      items.push({
+        key: String(msg.id || ''),
+        category,
+        msg,
+        date,
+        durationMs,
+        size: Number(media.size) || 0,
+        title: dossierItemTitle(msg, category),
+        subtitle: '',
+        urls: extractDossierUrls(text),
+        searchText: [media.fileName, media.contentType, text, msg.caption, category, dossierItemTitle(msg, category)]
+          .filter(Boolean).join(' ').toLowerCase(),
+      });
+    } else {
+      const urls = extractDossierUrls(text);
+      if (urls.length > 0) {
+        items.push({
+          key: String(msg.id || ''),
+          category: 'link',
+          msg,
+          date,
+          durationMs: 0,
+          size: 0,
+          title: urls[0],
+          subtitle: text,
+          urls,
+          searchText: [text, urls.join(' '), 'ссылка'].join(' ').toLowerCase(),
+        });
+      }
+    }
+  }
+  items.sort((a, b) => (b.date - a.date) || String(b.key).localeCompare(String(a.key)));
+  return items;
+}
+
+function dossierCounts(items) {
+  const counts = { all: items.length, photo: 0, video: 0, audio: 0, file: 0, link: 0 };
+  for (const item of items) {
+    if (Object.prototype.hasOwnProperty.call(counts, item.category)) counts[item.category] += 1;
+  }
+  return counts;
+}
+
+function dossierPlural(n, one, few, many) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
+
+function dossierSummary(counts) {
+  return [
+    `${counts.photo} фото`,
+    `${counts.video} видео`,
+    `${counts.audio} аудио`,
+    `${counts.file} ${dossierPlural(counts.file, 'файл', 'файла', 'файлов')}`,
+    `${counts.link} ${dossierPlural(counts.link, 'ссылка', 'ссылки', 'ссылок')}`,
+  ].join(' · ');
+}
+
+function dossierItemMeta(item) {
+  const time = formatMsgTime(item.date);
+  if (item.category === 'link') {
+    const text = String(item.subtitle || item.title || '').replace(/\s+/g, ' ').trim();
+    return time + (text ? ' · ' + text.slice(0, 140) : '');
+  }
+  const media = item.msg.media || {};
+  const parts = [time];
+  if (item.durationMs > 0) parts.push(formatPlaybackTime(item.durationMs / 1000));
+  if (item.size > 0) parts.push(formatBytes(item.size));
+  const fileName = String(media.fileName || '');
+  const ext = fileName.includes('.') ? fileName.split('.').pop() : '';
+  if (ext && ext.length <= 5) parts.push(ext.toUpperCase());
+  return parts.join(' · ');
+}
+
+function getDossierFilteredItems(conv) {
+  const filter = state.dossier.filter || 'all';
+  const query = String(state.dossier.query || '').trim().toLowerCase();
+  return getDossierItems(conv).filter((item) =>
+    (filter === 'all' || item.category === filter) &&
+    (!query || item.searchText.includes(query)));
+}
+
+async function copyDossierValue(value, label = '') {
+  if (!value || value === '—') return;
+  try {
+    await navigator.clipboard.writeText(String(value));
+    showToast(label ? `${label} скопирован` : 'Скопировано', 'ok', 1500);
+  } catch {
+    showToast('Не удалось скопировать в буфер обмена.', 'error');
+  }
+}
+
+function addDossierInfoRow(parent, label, value, options = {}) {
+  const row = makeElement('div', 'dossier-info-row');
+  row.appendChild(makeElement('div', 'dossier-info-label', label));
+  const val = makeElement('div', 'dossier-info-value' + (options.plain ? ' plain' : ''), value || '—');
+  row.appendChild(val);
+  if (options.copy && value && value !== '—') {
+    const button = makeElement('button', 'dossier-copy-btn', '⧉');
+    button.type = 'button';
+    button.title = 'Копировать';
+    button.setAttribute('aria-label', 'Копировать: ' + label);
+    button.addEventListener('click', () => copyDossierValue(value, label));
+    row.appendChild(button);
+  }
+  parent.appendChild(row);
+}
+
+function showDossierLightbox(url, title) {
+  document.querySelectorAll('.dossier-lightbox').forEach((node) => node.remove());
+  const box = makeElement('div', 'dossier-lightbox');
+  const bar = makeElement('div', 'dossier-lightbox-bar');
+  bar.appendChild(makeElement('div', 'dossier-lightbox-title', title || 'Фото'));
+  const actions = makeElement('div', 'dossier-lightbox-actions');
+  const download = document.createElement('a');
+  download.href = url;
+  download.download = title || 'photo';
+  download.textContent = 'Скачать';
+  actions.appendChild(download);
+  const close = makeElement('button', null, 'Закрыть');
+  close.type = 'button';
+  close.addEventListener('click', () => box.remove());
+  actions.appendChild(close);
+  bar.appendChild(actions);
+  box.appendChild(bar);
+  const img = document.createElement('img');
+  img.src = url;
+  img.alt = title || 'Фото';
+  box.appendChild(img);
+  box.addEventListener('click', (event) => { if (event.target === box) box.remove(); });
+  document.body.appendChild(box);
+}
+
+async function openDossierPhoto(item) {
+  if (!item || !item.msg || !item.msg.media) return;
+  const media = item.msg.media;
+  let url = state.mediaUrls.get(media.id);
+  if (!url) url = await ensureMediaLoaded(item.msg);
+  if (!url) return;
+  showDossierLightbox(url, media.fileName || 'Фото');
+}
+
+function openDossierLink(url) {
+  if (!url) return;
+  try {
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  } catch {
+    showToast('Не удалось открыть ссылку.', 'error');
+  }
+}
+
+function openDossierItem(item, conv) {
+  if (!item) return;
+  if (item.category === 'photo') {
+    openDossierPhoto(item).catch(() => {});
+  } else if (item.category === 'video') {
+    closeDossierPanel();
+    openVideoPlayer(conv, item.msg).catch(() => {});
+  } else if (item.category === 'audio') {
+    closeDossierPanel();
+    openMiniPlayer(conv, item.msg).catch(() => {});
+  } else if (item.category === 'file') {
+    ensureMediaLoaded(item.msg, true).catch(() => {});
+  } else if (item.category === 'link') {
+    openDossierLink(item.urls && item.urls[0]);
+  }
+}
+
+function createDossierItemElement(item, conv) {
+  const row = makeElement('div', 'dossier-item');
+  row.dataset.category = item.category;
+  row.dataset.messageId = item.msg.id || '';
+  const thumb = makeElement('button', 'dossier-thumb');
+  thumb.type = 'button';
+  const media = item.msg.media || {};
+  const url = item.category === 'photo' ? (state.mediaUrls.get(media.id) || mediaThumbUrl(media)) : null;
+  if (url) {
+    const img = document.createElement('img');
+    img.src = url;
+    img.alt = '';
+    img.loading = 'lazy';
+    thumb.appendChild(img);
+  } else {
+    const icons = { photo: '🖼', video: '🎬', audio: item.msg.kind === 'voice' ? '🎤' : '🎵', file: '📎', link: '🔗' };
+    thumb.textContent = icons[item.category] || '📎';
+    if (state.mediaLoading.has(media.id)) thumb.title = 'Загрузка…';
+  }
+  thumb.addEventListener('click', (event) => { event.stopPropagation(); openDossierItem(item, conv); });
+  row.appendChild(thumb);
+
+  const main = makeElement('button', 'dossier-item-main');
+  main.type = 'button';
+  main.appendChild(makeElement('div', 'dossier-item-title', item.title));
+  main.appendChild(makeElement('div', 'dossier-item-sub', dossierItemMeta(item)));
+  main.addEventListener('click', () => openDossierItem(item, conv));
+  row.appendChild(main);
+
+  const tools = makeElement('div', 'dossier-item-tools');
+  if (item.category === 'link') {
+    const copy = makeElement('button', 'dossier-tool', '⧉');
+    copy.type = 'button';
+    copy.title = 'Копировать ссылку';
+    copy.setAttribute('aria-label', 'Копировать ссылку');
+    copy.addEventListener('click', (event) => {
+      event.stopPropagation();
+      copyDossierValue(item.urls && item.urls[0], 'Ссылка');
+    });
+    tools.appendChild(copy);
+  } else {
+    const download = makeElement('button', 'dossier-tool', '⇩');
+    download.type = 'button';
+    download.title = 'Скачать';
+    download.setAttribute('aria-label', 'Скачать ' + item.title);
+    download.addEventListener('click', (event) => {
+      event.stopPropagation();
+      ensureMediaLoaded(item.msg, true).catch(() => {});
+    });
+    tools.appendChild(download);
+  }
+  const jump = makeElement('button', 'dossier-tool', '↗');
+  jump.type = 'button';
+  jump.title = 'Показать в чате';
+  jump.setAttribute('aria-label', 'Показать в чате');
+  jump.addEventListener('click', (event) => {
+    event.stopPropagation();
+    closeDossierPanel();
+    jumpToMessage(conv.key, item.msg.id);
+  });
+  tools.appendChild(jump);
+  row.appendChild(tools);
+  return row;
+}
+
+function fillDossierMediaList(list, conv) {
+  if (!list) return;
+  list.textContent = '';
+  const items = getDossierFilteredItems(conv);
+  if (items.length === 0) {
+    const empty = makeElement('div', 'dossier-empty');
+    empty.appendChild(makeElement('div', 'empty-mark', state.dossier.query ? '🔎' : '📂'));
+    const message = state.dossier.query
+      ? 'Ничего не найдено. Попробуйте изменить запрос.'
+      : 'В этой категории пока нет файлов и ссылок.';
+    empty.appendChild(document.createTextNode(message));
+    list.appendChild(empty);
+    return;
+  }
+  let lastDay = null;
+  for (const item of items) {
+    const day = formatDay(item.date);
+    if (day !== lastDay) {
+      lastDay = day;
+      list.appendChild(makeElement('div', 'dossier-date', day));
+    }
+    list.appendChild(createDossierItemElement(item, conv));
+  }
+}
+
+function scheduleDossierPhotoLoads(conv) {
+  if (!state.dossier.open || state.dossier.tab !== 'media' || state.dossier.photoQueueRunning) return;
+  const items = getDossierFilteredItems(conv).filter((item) => {
+    if (item.category !== 'photo' || !item.msg.media) return false;
+    const id = item.msg.media.id;
+    return !state.mediaUrls.has(id) && !state.mediaFailed.has(id) && !state.mediaLoading.has(id) &&
+      (Number(item.msg.media.size) || 0) <= 15 * 1024 * 1024;
+  }).slice(0, 10);
+  if (items.length === 0) return;
+  state.dossier.photoQueueRunning = true;
+  let index = 0;
+  const next = () => {
+    if (!state.dossier.open || state.dossier.tab !== 'media') {
+      state.dossier.photoQueueRunning = false;
+      return;
+    }
+    if (index >= items.length) {
+      state.dossier.photoQueueRunning = false;
+      const currentList = document.getElementById('dossierMediaList');
+      if (currentList) fillDossierMediaList(currentList, conv);
+      return;
+    }
+    const item = items[index++];
+    const id = item.msg.media.id;
+    if (state.mediaUrls.has(id) || state.mediaFailed.has(id) || state.mediaLoading.has(id)) {
+      next();
+      return;
+    }
+    ensureMediaLoaded(item.msg).catch(() => {}).finally(() => {
+      if (state.dossier.open && state.dossier.tab === 'media') {
+        const currentList = document.getElementById('dossierMediaList');
+        if (currentList) fillDossierMediaList(currentList, conv);
+      }
+      setTimeout(next, 70);
+    });
+  };
+  next();
+}
+
+function renderDossierProfile(container, conv, counts) {
+  const wrap = makeElement('div', 'dossier-profile');
+  const name = conversationName(conv);
+  const self = isSelfConversation(conv);
+  const hero = makeElement('div', 'dossier-hero');
+  const avatar = makeAvatar(name, conv.profile);
+  avatar.classList.add('dossier-avatar');
+  hero.appendChild(avatar);
+  hero.appendChild(makeElement('div', 'dossier-name', name));
+  hero.appendChild(makeElement('div', 'dossier-tag', self
+    ? 'Сохранённые сообщения и вложения'
+    : '@' + (conv.profile.tag || conv.profile.username)));
+  if (self) {
+    hero.appendChild(makeElement('div', 'dossier-self-note', 'Локально в этом браузере'));
+  } else {
+    const statusParts = [];
+    if (conv.profile.statusText) statusParts.push(conv.profile.statusText);
+    if (conv.profile.statusMessage && conv.profile.statusMessage !== 'Онлайн') statusParts.push(conv.profile.statusMessage);
+    if (statusParts.length) hero.appendChild(makeElement('div', 'dossier-tag', statusParts.join(' · ').slice(0, 220)));
+    if (conv.profile.bio) hero.appendChild(makeElement('div', 'dossier-tag', conv.profile.bio.slice(0, 300)));
+  }
+  wrap.appendChild(hero);
+  if (conv.note) {
+    const note = makeElement('div', 'dossier-note');
+    note.appendChild(makeElement('strong', null, 'Заметка'));
+    note.appendChild(document.createTextNode(conv.note));
+    wrap.appendChild(note);
+  }
+
+  const actions = makeElement('div', 'dossier-actions');
+  const addAction = (label, icon, handler, options = {}) => {
+    const button = makeElement('button', 'dossier-action-btn' + (options.active ? ' active' : '') + (options.danger ? ' danger' : ''));
+    button.type = 'button';
+    button.textContent = `${icon} ${label}`;
+    button.addEventListener('click', handler);
+    actions.appendChild(button);
+  };
+  addAction('Написать', '💬', () => {
+    closeDossierPanel();
+    if (state.blocked.has(conv.key)) {
+      showToast('Пользователь заблокирован. Разблокируйте его в меню чата.', 'error', 2600);
+      return;
+    }
+    try { $('messageInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+  });
+  addAction('Поиск в чате', '🔍', () => {
+    closeDossierPanel();
+    openChatSearch();
+  });
+  if (!isSelfConversation(conv)) {
+    addAction(conv.muted ? 'Включить звук' : 'Без звука', conv.muted ? '🔔' : '🔕', () => {
+      setConversationFlag(conv, 'muted', !conv.muted);
+      renderDossier();
+    }, { active: conv.muted });
+    addAction(conv.favorite ? 'Убрать из избранного' : 'В избранное', conv.favorite ? '★' : '☆', () => {
+      setConversationFlag(conv, 'favorite', !conv.favorite);
+      renderDossier();
+    }, { active: conv.favorite });
+    addAction('Заметка и имя', '📝', () => {
+      closeDossierPanel();
+      openContactMetaEditor(conv);
+    });
+    const blocked = state.blocked.has(conv.key);
+    addAction(blocked ? 'Разблокировать' : 'Заблокировать', blocked ? '✅' : '🚫', () => {
+      toggleBlockedConversation(conv);
+      renderDossier();
+    }, { danger: !blocked });
+  }
+  wrap.appendChild(actions);
+
+  const stats = makeElement('div', 'dossier-stats');
+  const statDefs = [
+    ['photo', 'Фото'],
+    ['video', 'Видео'],
+    ['audio', 'Голосовые'],
+    ['file', 'Файлы'],
+    ['link', 'Ссылки'],
+  ];
+  for (const [key, label] of statDefs) {
+    const button = makeElement('button', 'dossier-stat');
+    button.type = 'button';
+    button.appendChild(makeElement('strong', null, String(counts[key] || 0)));
+    button.appendChild(makeElement('span', null, label));
+    button.addEventListener('click', () => {
+      state.dossier.tab = 'media';
+      state.dossier.filter = key;
+      state.dossier.query = '';
+      $('dossierBody').scrollTop = 0;
+      renderDossier();
+    });
+    stats.appendChild(button);
+  }
+  wrap.appendChild(stats);
+
+  const info = makeElement('div', 'dossier-info');
+  const infoUser = self ? state.user.username : conv.profile.username;
+  const infoTag = self ? (state.user.tag || state.user.username) : (conv.profile.tag || conv.profile.username);
+  const infoFingerprint = (self ? state.user.fingerprint : conv.profile.fingerprint) || '—';
+  const infoId = (self ? state.user.id : conv.profile.id) || '—';
+  addDossierInfoRow(info, self ? 'Аккаунт' : 'Пользователь', '@' + infoUser, { plain: true, copy: true });
+  addDossierInfoRow(info, 'Тег', '@' + infoTag, { plain: true, copy: true });
+  addDossierInfoRow(info, 'Отпечаток ключа', infoFingerprint, { copy: true });
+  addDossierInfoRow(info, 'ID', infoId, {});
+  wrap.appendChild(info);
+  container.appendChild(wrap);
+}
+
+function renderDossierMedia(container, conv, counts) {
+  const wrap = makeElement('div', 'dossier-media');
+  wrap.appendChild(makeElement('div', 'dossier-media-summary', dossierSummary(counts)));
+  const filters = makeElement('div', 'dossier-filters');
+  const filterDefs = [
+    ['all', 'Все'],
+    ['photo', 'Фото'],
+    ['video', 'Видео'],
+    ['audio', 'Голосовые'],
+    ['file', 'Файлы'],
+    ['link', 'Ссылки'],
+  ];
+  for (const [key, label] of filterDefs) {
+    const button = makeElement('button', 'dossier-filter' + (state.dossier.filter === key ? ' active' : ''),
+      `${label} · ${counts[key] || 0}`);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      state.dossier.filter = key;
+      $('dossierBody').scrollTop = 0;
+      renderDossier();
+    });
+    filters.appendChild(button);
+  }
+  wrap.appendChild(filters);
+
+  const searchRow = makeElement('div', 'dossier-search-row');
+  const search = document.createElement('input');
+  search.type = 'search';
+  search.placeholder = 'Поиск по файлам и подписям…';
+  search.maxLength = 200;
+  search.autocomplete = 'off';
+  search.value = state.dossier.query || '';
+  const list = makeElement('div', 'dossier-media-list' + (state.dossier.grid ? ' grid' : ''));
+  list.id = 'dossierMediaList';
+  const layout = makeElement('button', 'ghost-btn dossier-layout-btn', state.dossier.grid ? '☰' : '▦');
+  layout.type = 'button';
+  layout.title = state.dossier.grid ? 'Показать списком' : 'Показать сеткой';
+  layout.setAttribute('aria-label', layout.title);
+  layout.addEventListener('click', () => {
+    state.dossier.grid = !state.dossier.grid;
+    renderDossier();
+  });
+  search.addEventListener('input', () => {
+    state.dossier.query = search.value;
+    fillDossierMediaList(list, conv);
+    scheduleDossierPhotoLoads(conv);
+  });
+  searchRow.appendChild(search);
+  searchRow.appendChild(layout);
+  wrap.appendChild(searchRow);
+  wrap.appendChild(list);
+  fillDossierMediaList(list, conv);
+  container.appendChild(wrap);
+  scheduleDossierPhotoLoads(conv);
+}
+
+function renderDossier() {
+  if (!state.dossier.open) return;
+  const panel = $('dossierPanel');
+  if (!panel || panel.hidden) return;
+  const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || state.activeSpaceId) {
+    closeDossierPanel();
+    return;
+  }
+  const tab = state.dossier.tab === 'media' ? 'media' : 'profile';
+  state.dossier.tab = tab;
+  const items = getDossierItems(conv);
+  const counts = dossierCounts(items);
+  $('dossierTitle').textContent = tab === 'media' ? 'Медиа и файлы' : 'Досье';
+  $('dossierSubtitle').textContent = tab === 'media'
+    ? dossierSummary(counts)
+    : (isSelfConversation(conv)
+      ? 'Локально в этом браузере'
+      : '@' + (conv.profile.tag || conv.profile.username));
+  for (const [btnId, key] of [['dossierTabProfile', 'profile'], ['dossierTabMedia', 'media']]) {
+    const button = $(btnId);
+    if (!button) continue;
+    const active = key === tab;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+  }
+  const body = $('dossierBody');
+  const scrollTop = body.scrollTop;
+  body.textContent = '';
+  if (tab === 'media') renderDossierMedia(body, conv, counts);
+  else renderDossierProfile(body, conv, counts);
+  body.scrollTop = scrollTop;
+  if (tab === 'media') scheduleDossierPhotoLoads(conv);
+}
+
+async function refreshDossierProfile(conv) {
+  if (!conv || isSelfConversation(conv) || !conv.profile || !conv.profile.username) return;
+  try {
+    const fresh = await fetchProfile(conv.profile.username);
+    if (!fresh || !fresh.id) return;
+    conv.profile = ensureProfileCache(mergeProfileFields(conv.profile, fresh));
+    if (state.activeKey === conv.key) updateActiveChatHeader(conv);
+    scheduleDossierRefresh();
+  } catch { /* оставляем сохранённый профиль */ }
+}
+
+function switchDossierTab(tab) {
+  const next = tab === 'media' ? 'media' : 'profile';
+  if (state.dossier.tab === next) { renderDossier(); return; }
+  state.dossier.tab = next;
+  const body = $('dossierBody');
+  if (body) body.scrollTop = 0;
+  renderDossier();
+}
+
+function openDossierPanel(tab = 'profile') {
+  if (!state.activeKey || state.activeSpaceId) return;
+  const conv = state.conversations.get(state.activeKey);
+  if (!conv) return;
+  if (state.dossier.conversationKey !== conv.key) {
+    state.dossier.conversationKey = conv.key;
+    state.dossier.filter = 'all';
+    state.dossier.query = '';
+    state.dossier.grid = false;
+  }
+  state.dossier.tab = tab === 'media' ? 'media' : 'profile';
+  state.dossier.open = true;
+  const panel = $('dossierPanel');
+  const scrim = $('dossierScrim');
+  panel.hidden = false;
+  scrim.hidden = false;
+  const body = $('dossierBody');
+  if (body) body.scrollTop = 0;
+  renderDossier();
+  refreshDossierProfile(conv).catch(() => {});
+  try { $('dossierClose').focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+function closeDossierPanel() {
+  const panel = $('dossierPanel');
+  const scrim = $('dossierScrim');
+  if (panel) panel.hidden = true;
+  if (scrim) scrim.hidden = true;
+  state.dossier.open = false;
+  state.dossier.photoQueueRunning = false;
+  clearTimeout(state.dossierRefreshTimer);
+  state.dossierRefreshTimer = null;
+  document.querySelectorAll('.dossier-lightbox').forEach((node) => node.remove());
+}
+
+function scheduleDossierRefresh() {
+  if (!state.dossier.open) return;
+  clearTimeout(state.dossierRefreshTimer);
+  state.dossierRefreshTimer = setTimeout(() => {
+    state.dossierRefreshTimer = null;
+    if (state.dossier.open) renderDossier();
+  }, 90);
+}
+
 function bindUi() {
   $('tabLogin').addEventListener('click', () => switchAuthTab('login', { focus: true }));
   $('tabRegister').addEventListener('click', () => switchAuthTab('register', { focus: true }));
@@ -10688,6 +11353,17 @@ function bindUi() {
     }
   });
   $('qrSasConfirm').addEventListener('click', () => { completeQrPairingLogin().catch(() => {}); });
+  $('chatDossierBtn').addEventListener('click', () => openDossierPanel('profile'));
+  $('dossierClose').addEventListener('click', closeDossierPanel);
+  $('dossierScrim').addEventListener('click', closeDossierPanel);
+  $('dossierTabProfile').addEventListener('click', () => switchDossierTab('profile'));
+  $('dossierTabMedia').addEventListener('click', () => switchDossierTab('media'));
+  $('chatAvatar').addEventListener('click', () => {
+    if (state.activeKey && !state.activeSpaceId) openDossierPanel('profile');
+  });
+  $('chatName').addEventListener('click', () => {
+    if (state.activeKey && !state.activeSpaceId) openDossierPanel('profile');
+  });
   document.querySelectorAll('[data-password-toggle]').forEach((button) => {
     button.addEventListener('click', () => {
       const id = button.getAttribute('data-password-toggle');
@@ -10910,6 +11586,11 @@ function bindUi() {
         if (cancel) cancel.click();
         return;
       }
+      if (document.querySelector('.dossier-lightbox')) {
+        document.querySelectorAll('.dossier-lightbox').forEach((node) => node.remove());
+        return;
+      }
+      if (state.dossier.open) { closeDossierPanel(); return; }
       if (!$('qrOverlay').hidden) { closeQrOverlay(); return; }
       if (!$('spaceManageOverlay').hidden) { closeSpaceManage(); return; }
       if (!$('spaceScheduleOverlay').hidden) { closeSpaceScheduleOverlay(); return; }
