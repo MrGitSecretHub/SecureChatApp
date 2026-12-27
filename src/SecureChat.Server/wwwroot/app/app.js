@@ -2,7 +2,7 @@ import * as SC from './crypto.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.73';
+const APP_VERSION = 'web-3.20.75';
 const SETTINGS_KEY = 'scweb.settings';
 const SELF_CHAT_USERNAME = 'Избранное';
 const FIXED_FOLDERS = [
@@ -3514,6 +3514,7 @@ function pollField(object, ...names) {
 }
 
 function parseJsonFlexible(value) {
+  if (value && typeof value === 'object') return value;
   if (typeof value !== 'string' || !value.trim()) return null;
   try {
     let parsed = JSON.parse(value);
@@ -3647,11 +3648,14 @@ function gradeQuiz(poll, selectedIndexes) {
     ? 'correct' : 'incorrect';
 }
 
-function renderPollInto(bubble, conv, pollMessage, poll) {
+function renderPollInto(bubble, conv, pollMessage, poll, options = {}) {
   bubble.classList.add('poll-msg');
   const card = makeElement('div', 'poll-card-inner');
-  const isCreator = !!pollMessage.outgoing;
-  const tally = computePollTally(conv, poll);
+  const isCreator = options.isCreator !== undefined ? !!options.isCreator : !!pollMessage.outgoing;
+  const tally = options.tally || computePollTally(conv, poll);
+  const vote = typeof options.onVote === 'function'
+    ? options.onVote
+    : (indexes) => { sendPollVote(conv, pollMessage, poll, indexes).catch(() => {}); };
   const revealed = isCreator || (tally.hasVoted && poll.revealAfterVote !== false);
   if (poll.isQuiz || poll.allowMultiple) {
     const badge = poll.isQuiz
@@ -3697,7 +3701,7 @@ function renderPollInto(bubble, conv, pollMessage, poll) {
         state.pollPicks.set(pollMessage.id, picks);
         renderMessages();
       } else {
-        sendPollVote(conv, pollMessage, poll, [index]).catch(() => {});
+        vote([index]);
       }
     });
     optionsWrap.appendChild(option);
@@ -3720,7 +3724,7 @@ function renderPollInto(bubble, conv, pollMessage, poll) {
       event.stopPropagation();
       if (picks.size === 0) return;
       const values = Array.from(picks).sort((a, b) => a - b);
-      sendPollVote(conv, pollMessage, poll, values).catch(() => {});
+      vote(values);
     });
     footer.appendChild(submit);
   }
@@ -4561,6 +4565,28 @@ function encodeSpacePayload(payload) {
       DurationMs: Number(payload.media.durationMs) || 0,
     };
   }
+  if (payload.poll) {
+    const poll = payload.poll;
+    out.Poll = {
+      Id: poll.id || poll.Id || '',
+      Question: poll.question || poll.Question || '',
+      Options: Array.isArray(poll.options) ? poll.options.slice() : (Array.isArray(poll.Options) ? poll.Options.slice() : []),
+      IsQuiz: !!(poll.isQuiz ?? poll.IsQuiz),
+      AllowMultiple: !!(poll.allowMultiple ?? poll.AllowMultiple),
+      CorrectOptionIndexes: Array.isArray(poll.correctIndexes)
+        ? poll.correctIndexes.slice()
+        : (Array.isArray(poll.CorrectOptionIndexes) ? poll.CorrectOptionIndexes.slice() : []),
+      RevealAfterVote: (poll.revealAfterVote ?? poll.RevealAfterVote) !== false,
+    };
+  }
+  if (payload.pollVote) {
+    const indexes = normalizePollIndexes(payload.pollVote.indexes || []);
+    out.PollVote = {
+      PollId: payload.pollVote.pollId || '',
+      OptionIndex: indexes.length > 0 ? indexes[0] : -1,
+      OptionIndexes: indexes,
+    };
+  }
   return '\u0001sp1:' + JSON.stringify(out);
 }
 
@@ -4584,19 +4610,35 @@ function decodeSpacePayload(plaintext) {
           durationMs: Number(spaceProp(mediaRaw, 'DurationMs', 'durationMs')) || 0,
         };
       }
+      const kind = String(spaceProp(obj, 'Kind', 'kind') || 'text');
+      const text = String(spaceProp(obj, 'Text', 'text') || '');
+      const rawPoll = spaceProp(obj, 'Poll', 'poll');
+      const rawPollVote = spaceProp(obj, 'PollVote', 'pollVote');
+      const poll = rawPoll
+        ? parsePollData(rawPoll)
+        : (kind === 'poll' && text ? parsePollData(text) : null);
+      const pollVote = rawPollVote
+        ? parsePollVote(rawPollVote)
+        : (kind === 'pollvote' && text ? parsePollVote(text) : null);
       return {
-        kind: String(spaceProp(obj, 'Kind', 'kind') || 'text'),
-        text: String(spaceProp(obj, 'Text', 'text') || ''),
+        kind,
+        text,
         replyToText: spaceProp(obj, 'ReplyToText', 'replyToText') || null,
         replyToSender: spaceProp(obj, 'ReplyToSender', 'replyToSender') || null,
         media,
+        poll,
+        pollVote,
       };
     }
   } catch { /* старый текстовый формат */ }
-  return { kind: 'text', text: raw, replyToText: null, replyToSender: null, media: null };
+  return { kind: 'text', text: raw, replyToText: null, replyToSender: null, media: null, poll: null, pollVote: null };
 }
 
 function formatSpaceMessageText(msg) {
+  if (msg.kind === 'pollvote') return 'Голос в опросе';
+  if (msg.kind === 'poll' && msg.poll) {
+    return (msg.poll.isQuiz ? '🧠 Викторина: ' : '📊 Опрос: ') + msg.poll.question;
+  }
   if (msg.media && msg.media.id) {
     const kind = msg.kind || 'file';
     let text = kind === 'image' ? '📷 Фото'
@@ -4607,6 +4649,114 @@ function formatSpaceMessageText(msg) {
     return text;
   }
   return msg.text || '';
+}
+
+function computeSpacePollTally(spaceId, poll) {
+  const votes = new Map();
+  const voteMessages = (state.spaceMessages.get(spaceId) || [])
+    .filter((message) => !message.decryptError && message.kind === 'pollvote' && message.pollVote)
+    .slice()
+    .sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+  for (const message of voteMessages) {
+    const vote = message.pollVote;
+    if (keyOf(vote.pollId) !== keyOf(poll.id)) continue;
+    const voterKey = keyOf(message.senderUsername || message.senderId || '?');
+    const indexes = normalizePollIndexes(vote.indexes, poll.options.length);
+    if (indexes.length === 0) votes.delete(voterKey);
+    else votes.set(voterKey, indexes);
+  }
+  const counts = new Array(poll.options.length).fill(0);
+  let voterCount = 0;
+  for (const indexes of votes.values()) {
+    if (indexes.length === 0) continue;
+    voterCount += 1;
+    for (const index of indexes) {
+      if (index >= 0 && index < counts.length) counts[index] += 1;
+    }
+  }
+  const percents = counts.map((count) => voterCount > 0 ? Math.round(count * 1000 / voterCount) / 10 : 0);
+  const mySelection = votes.get(keyOf(state.user.username)) || [];
+  return { votes, counts, percents, voterCount, mySelection, hasVoted: mySelection.length > 0 };
+}
+
+async function sendSpacePoll(spaceId, pollData) {
+  const space = state.spaces.get(spaceId);
+  if (!space || !space.canPost) throw new Error('В этом пространстве нельзя создавать опросы.');
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    throw new Error('Нет подключения к серверу сообщений.');
+  }
+  if (state.busy) throw new Error('Дождитесь завершения текущей отправки.');
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  if ($('pollBtn')) $('pollBtn').disabled = true;
+  try {
+    const key = await ensureSpaceKey(spaceId);
+    if (!key) throw new Error('Нет ключа шифрования пространства.');
+    const messageId = SC.newGuid();
+    const cipher = await SC.encryptSpaceMessage(
+      key,
+      spaceId,
+      messageId,
+      state.user.id,
+      encodeSpacePayload({ kind: 'poll', text: '', poll: pollData }),
+      state.identity);
+    const sent = await state.hub.invoke('SendSpaceMessage', {
+      spaceId,
+      topicId: state.activeTopicId || null,
+      cipher,
+    });
+    if (!sent) throw new Error('Сервер отклонил опрос.');
+    await enqueueSpaceMessage(sent);
+  } finally {
+    state.busy = false;
+    resetComposerActionButtons();
+  }
+}
+
+async function sendSpacePollVote(spaceId, pollMessage, poll, indexes) {
+  const space = state.spaces.get(spaceId);
+  if (!space || !poll || state.busy) return;
+  const normalized = normalizePollIndexes(indexes, poll.options.length);
+  if (normalized.length === 0) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  state.busy = true;
+  $('sendBtn').disabled = true;
+  $('attachBtn').disabled = true;
+  $('voiceBtn').disabled = true;
+  try {
+    const key = await ensureSpaceKey(spaceId);
+    if (!key) throw new Error('Нет ключа шифрования пространства.');
+    const messageId = SC.newGuid();
+    const cipher = await SC.encryptSpaceMessage(
+      key,
+      spaceId,
+      messageId,
+      state.user.id,
+      encodeSpacePayload({
+        kind: 'pollvote',
+        text: '',
+        pollVote: { pollId: poll.id, indexes: normalized },
+      }),
+      state.identity);
+    const sent = await state.hub.invoke('SendSpaceMessage', {
+      spaceId,
+      topicId: state.activeTopicId || null,
+      cipher,
+    });
+    if (!sent) throw new Error('Сервер отклонил голос.');
+    await enqueueSpaceMessage(sent);
+    if (pollMessage) state.pollPicks.delete(pollMessage.id);
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить голос.', 'error');
+  } finally {
+    state.busy = false;
+    resetComposerActionButtons();
+  }
 }
 
 async function decodeSpaceMessage(dto, key) {
@@ -4646,10 +4796,12 @@ async function decodeSpaceMessage(dto, key) {
       replyToText: payload.replyToText || null,
       replyToSender: payload.replyToSender || null,
       media: payload.media || null,
+      poll: payload.poll || null,
+      pollVote: payload.pollVote || null,
       decryptError: false,
     });
   } catch {
-    return Object.assign(base, { kind: 'text', text: '', replyToText: null, replyToSender: null, media: null, decryptError: true });
+    return Object.assign(base, { kind: 'text', text: '', replyToText: null, replyToSender: null, media: null, poll: null, pollVote: null, decryptError: true });
   }
 }
 
@@ -4698,7 +4850,7 @@ async function openSpace(spaceId) {
   $('sendBtn').disabled = !space.canPost;
   $('attachBtn').disabled = !space.canPost;
   $('voiceBtn').disabled = !space.canPost;
-  if ($('pollBtn')) $('pollBtn').disabled = true;
+  if ($('pollBtn')) $('pollBtn').disabled = !space.canPost;
   autoResizeInput();
   document.body.classList.add('chat-open');
   renderSpaces();
@@ -4781,14 +4933,14 @@ async function enqueueSpaceMessage(dto, isUpdate = false) {
   }
   state.spaceMessages.set(spaceId, list);
   const space = state.spaces.get(spaceId);
-  if (space && message.sentAt >= (space.lastMessageAtUnixMs || 0)) {
+  if (space && message.kind !== 'pollvote' && message.sentAt >= (space.lastMessageAtUnixMs || 0)) {
     space.lastMessageAtUnixMs = message.sentAt;
     space.lastMessageText = formatSpaceMessageText(message).slice(0, 160);
   }
   if (state.activeSpaceId === spaceId) {
     state.spaceUnread.set(spaceId, 0);
     if (!isUpdate) renderMessages();
-  } else if (isNew && !message.isMine) {
+  } else if (isNew && !message.isMine && message.kind !== 'pollvote') {
     state.spaceUnread.set(spaceId, (state.spaceUnread.get(spaceId) || 0) + 1);
     if (state.settings.notify) {
       if (state.settings.sound) playNotificationSound();
@@ -4923,7 +5075,7 @@ function renderSpaceMessages() {
     container.appendChild(empty);
     return;
   }
-  const list = state.spaceMessages.get(space.id) || [];
+  const list = (state.spaceMessages.get(space.id) || []).filter((item) => item.kind !== 'pollvote');
   if (state.spaceMessagesLoading.has(space.id) && list.length === 0) {
     container.appendChild(makeElement('div', 'messages-empty', 'Загрузка сообщений пространства…'));
     return;
@@ -4952,6 +5104,12 @@ function renderSpaceMessages() {
     }
     if (msg.decryptError) {
       bubble.appendChild(makeElement('div', 'msg-text', '🔒 Не удалось проверить подпись или расшифровать сообщение.'));
+    } else if (msg.kind === 'poll' && msg.poll) {
+      renderPollInto(bubble, null, msg, msg.poll, {
+        isCreator: msg.isMine,
+        tally: computeSpacePollTally(space.id, msg.poll),
+        onVote: (indexes) => { sendSpacePollVote(space.id, msg, msg.poll, indexes).catch(() => {}); },
+      });
     } else if (msg.media && msg.media.id) {
       renderSpaceMediaInto(bubble, msg);
       if (msg.text) bubble.appendChild(makeElement('div', 'msg-caption', msg.text));
@@ -6467,7 +6625,7 @@ function resetComposerActionButtons() {
   $('sendBtn').disabled = !canPost;
   $('attachBtn').disabled = !canPost;
   $('voiceBtn').disabled = !canPost;
-  if ($('pollBtn')) $('pollBtn').disabled = !state.activeKey;
+  if ($('pollBtn')) $('pollBtn').disabled = state.activeSpaceId ? !canPost : !state.activeKey;
   if ($('messageInput')) $('messageInput').disabled = state.activeSpaceId ? !canPost : false;
 }
 
@@ -6802,8 +6960,13 @@ function addPollOptionRow(value = '') {
 }
 
 function openPollCreate() {
-  if (state.activeSpaceId || !state.activeKey) {
-    showToast('Опросы доступны в личных чатах и «Избранном».', 'error', 2500);
+  if (state.activeSpaceId) {
+    const space = state.spaces.get(state.activeSpaceId);
+    if (!space || !space.canPost) {
+      showToast('Создавать опросы могут авторы и администраторы пространства.', 'error', 3000);
+      return;
+    }
+  } else if (!state.activeKey) {
     return;
   }
   $('pollQuestionInput').value = '';
@@ -6829,7 +6992,12 @@ function closePollCreate() {
 
 async function submitPollCreate() {
   const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
-  if (!conv || state.busy) return;
+  const activeSpace = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+  if ((!conv && !activeSpace) || state.busy) return;
+  if (activeSpace && !activeSpace.canPost) {
+    showToast('В этом пространстве нельзя создавать опросы.', 'error');
+    return;
+  }
   const question = $('pollQuestionInput').value.trim();
   const options = state.pollOptionRows.map((entry) => entry.input.value.trim());
   const quiz = !!$('pollQuizInput').checked;
@@ -6864,7 +7032,8 @@ async function submitPollCreate() {
   status.className = 'settings-status';
   status.textContent = 'Публикация опроса…';
   try {
-    await sendPollMessage(conv, poll);
+    if (activeSpace) await sendSpacePoll(activeSpace.id, poll);
+    else await sendPollMessage(conv, poll);
     closePollCreate();
     showToast('Опрос опубликован', 'ok', 1700);
   } catch (err) {
