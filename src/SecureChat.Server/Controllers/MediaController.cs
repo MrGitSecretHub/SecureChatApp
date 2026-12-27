@@ -374,11 +374,13 @@ public sealed class MediaController : ControllerBase
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrEmpty(userId))
         {
+            _logger.LogWarning("Скачивание вложения {MediaId}: запрос без авторизации", mediaId);
             return Unauthorized();
         }
 
         if (!Guid.TryParse(mediaId, out _))
         {
+            _logger.LogWarning("Скачивание вложения {MediaId}: некорректный идентификатор", mediaId);
             return NotFound();
         }
 
@@ -386,15 +388,22 @@ public sealed class MediaController : ControllerBase
         if (media is null || !await CanReadAsync(media, userId, cancellationToken))
         {
             // Не раскрываем существование чужого вложения.
+            _logger.LogWarning("Скачивание вложения {MediaId}: нет доступа у {UserId}", mediaId, userId);
             return NotFound();
         }
 
         var path = _repository.GetMediaPath(mediaId);
         if (!System.IO.File.Exists(path))
         {
+            _logger.LogWarning("Скачивание вложения {MediaId}: файл отсутствует", mediaId);
             return NotFound();
         }
 
+        _logger.LogInformation(
+            "Скачивание вложения {MediaId} пользователем {UserId}, размер {Size} байт",
+            mediaId,
+            userId,
+            media.Size);
         Response.Headers.CacheControl = "no-store";
         return PhysicalFile(path, "application/octet-stream", enableRangeProcessing: true);
     }
