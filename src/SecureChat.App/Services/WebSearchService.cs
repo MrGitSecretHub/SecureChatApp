@@ -7,6 +7,8 @@ namespace SecureChat.App.Services;
 
 public sealed record WebSearchResult(string Title, string Url, string Snippet);
 
+public sealed record AiArticle(string Title, string Text, string Url);
+
 /// <summary>
 /// Поиск для ИИ-ассистента в российском сегменте: сначала Яндекс,
 /// при недоступности/отсутствии результатов — Википедия (ru.wikipedia.org).
@@ -194,5 +196,55 @@ public sealed class WebSearchService
         decoded = TagRegex.Replace(decoded, string.Empty);
         decoded = decoded.Replace("\r", " ").Replace("\n", " ").Trim();
         return decoded.Length > 320 ? decoded[..320] + "." : decoded;
+    }
+
+    /// <summary>Загружает текст статьи по ссылке и очищает HTML для передачи модели.</summary>
+    public async Task<AiArticle?> FetchArticleAsync(
+        string url,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var response = await Http.GetAsync(uri, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return null;
+            }
+            var html = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (html.Length > 4 * 1024 * 1024) html = html[..(4 * 1024 * 1024)];
+
+            var titleMatch = Regex.Match(html, @"<title[^>]*>(?<title>.*?)</title>",
+                RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            var title = CleanArticle(titleMatch.Success ? titleMatch.Groups["title"].Value : uri.Host);
+            if (title.Length > 160) title = title[..160] + "…";
+
+            var text = Regex.Replace(html, @"<(script|style|noscript|svg)[^>]*>[\s\S]*?</\1>",
+                " ", RegexOptions.IgnoreCase);
+            text = Regex.Replace(text, @"<br\s*/?>|</(p|div|h[1-6]|li|tr|section|article|blockquote)>",
+                "\n", RegexOptions.IgnoreCase);
+            text = CleanArticle(text);
+            if (text.Length > 24_000) text = text[..24_000] + "…";
+            return string.IsNullOrWhiteSpace(text) ? null : new AiArticle(title, text, uri.ToString());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string CleanArticle(string value)
+    {
+        var decoded = WebUtility.HtmlDecode(value);
+        decoded = Regex.Replace(decoded, @"<[^>]+>", " ");
+        var lines = decoded.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n')
+            .Select(line => Regex.Replace(line, "[ \t\u00A0]+", " ").Trim())
+            .Where(line => line.Length > 0);
+        return string.Join("\n", lines);
     }
 }

@@ -25,12 +25,27 @@ public sealed class AiChatPage : ContentPage
     private readonly VerticalStackLayout _bubbles = new() { Spacing = 6, Padding = new Thickness(10, 12) };
     private readonly ScrollView _chatsScroll;
     private readonly ScrollView _messagesScroll;
-    private readonly Entry _entry = new()
+    private readonly Editor _entry = new()
     {
         Placeholder = Loc.T("ai_input_placeholder", "Спросите ассистента…"),
         Keyboard = Keyboard.Default,
-        ReturnType = ReturnType.Send
+        AutoSize = EditorAutoSizeOption.TextChanges,
+        MinimumHeightRequest = 42,
+        MaximumHeightRequest = 160
     };
+    private readonly HorizontalStackLayout _markupBar = new()
+    {
+        Spacing = 6,
+        Padding = new Thickness(8, 0, 8, 0)
+    };
+    private readonly Border _attachmentChip = new()
+    {
+        IsVisible = false,
+        StrokeThickness = 0,
+        Padding = new Thickness(10, 4),
+        HorizontalOptions = LayoutOptions.Start
+    };
+    private AiChatAttachment? _pendingAttachment;
     private readonly Button _send = new()
     {
         ImageSource = "icon_send_white.png",
@@ -139,14 +154,6 @@ public sealed class AiChatPage : ContentPage
         _chatTitle.SetDynamicResource(Label.TextColorProperty, "TextPrimary");
         _modelInfo.SetDynamicResource(Label.TextColorProperty, "TextMuted");
         _send.SetDynamicResource(Button.BackgroundColorProperty, "Accent");
-        _entry.Completed += async (_, _) =>
-        {
-            if (!_busy)
-            {
-                await SendTextAsync(_entry.Text?.Trim() ?? string.Empty);
-            }
-        };
-
         var screenWidth = DeviceDisplay.MainDisplayInfo.Width /
                           DeviceDisplay.MainDisplayInfo.Density;
         _chatWidth = _isMobile ? Math.Max(280, screenWidth - 24) : 820;
@@ -167,6 +174,9 @@ public sealed class AiChatPage : ContentPage
         Grid.SetColumn(_entry, 0);
         Grid.SetColumn(_send, 1);
         _send.Clicked += OnSendClicked;
+        BuildMarkupBar();
+        _attachmentChip.StrokeShape = new RoundRectangle { CornerRadius = 12 };
+        _attachmentChip.SetDynamicResource(Border.BackgroundColorProperty, "AccentSoft");
 
         if (_isMobile)
         {
@@ -384,6 +394,13 @@ public sealed class AiChatPage : ContentPage
             Padding = new Thickness(8, 4, 8, 14),
             Children =
             {
+                _attachmentChip,
+                new ScrollView
+                {
+                    Orientation = ScrollOrientation.Horizontal,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Never,
+                    Content = _markupBar
+                },
                 _statusStrip,
                 new Border
                 {
@@ -449,6 +466,126 @@ public sealed class AiChatPage : ContentPage
         }
 
         _ = InitializeAsync();
+    }
+
+    private void BuildMarkupBar()
+    {
+        AddMarkupButton(Loc.T("ai_markup_attach", "📎 Вложение"), () => OpenAttachmentAsync());
+        AddMarkupButton(Loc.T("ai_markup_code", "</> Код"), () => OpenAttachmentAsync("code"));
+        AddMarkupButton(Loc.T("ai_markup_article", "📄 Статья"), () => OpenAttachmentAsync("article"));
+        AddMarkupButton(Loc.T("ai_markup_quote", "❝ Цитата"), () => OpenAttachmentAsync("quote"));
+        AddMarkupButton(Loc.T("ai_markup_url", "🔗 Ссылка"), () => OpenAttachmentAsync("url"));
+        AddMarkupButton("**B**", () => WrapSelection("**", "**"));
+        AddMarkupButton("*I*", () => WrapSelection("*", "*"));
+        AddMarkupButton("`код`", () => WrapSelection("`", "`"));
+        AddMarkupButton("≡ Список", () => PrefixSelectionLines("- "));
+        AddMarkupButton("» Цитата", () => PrefixSelectionLines("> "));
+    }
+
+    private void AddMarkupButton(string text, Action action) =>
+        AddMarkupButton(text, () => { action(); return Task.CompletedTask; });
+
+    private void AddMarkupButton(string text, Func<Task> action)
+    {
+        var button = new Button
+        {
+            Text = text,
+            FontSize = 11,
+            HeightRequest = 26,
+            Padding = new Thickness(8, 2),
+            CornerRadius = 13,
+            BackgroundColor = (Color)Application.Current!.Resources["SurfaceAlt"]
+        };
+        button.SetDynamicResource(Button.TextColorProperty, "TextMuted");
+        button.Clicked += async (_, _) =>
+        {
+            if (_busy) return;
+            try { await action(); }
+            catch (Exception ex) { await DisplayAlert(Loc.T("common_error", "Ошибка"), ex.Message, "OK"); }
+        };
+        _markupBar.Children.Add(button);
+    }
+
+    private void ReplaceSelection(string replacement, int selectionStart = 0, int selectionLength = 0)
+    {
+        var text = _entry.Text ?? string.Empty;
+        var start = Math.Clamp(_entry.CursorPosition, 0, text.Length);
+        var length = Math.Clamp(_entry.SelectionLength, 0, text.Length - start);
+        _entry.Text = text[..start] + replacement + text[(start + length)..];
+        _entry.CursorPosition = Math.Clamp(start + selectionStart, 0, _entry.Text.Length);
+        _entry.SelectionLength = Math.Clamp(selectionLength, 0, _entry.Text.Length - _entry.CursorPosition);
+        _entry.Focus();
+    }
+
+    private void WrapSelection(string prefix, string suffix)
+    {
+        var text = _entry.Text ?? string.Empty;
+        var start = Math.Clamp(_entry.CursorPosition, 0, text.Length);
+        var length = Math.Clamp(_entry.SelectionLength, 0, text.Length - start);
+        var selected = text.Substring(start, length);
+        ReplaceSelection(prefix + selected + suffix, prefix.Length, selected.Length);
+    }
+
+    private void PrefixSelectionLines(string prefix)
+    {
+        var text = _entry.Text ?? string.Empty;
+        var start = Math.Clamp(_entry.CursorPosition, 0, text.Length);
+        var length = Math.Clamp(_entry.SelectionLength, 0, text.Length - start);
+        var selected = text.Substring(start, length);
+        var lines = selected.Split('\n').Select(line => prefix + line);
+        ReplaceSelection(string.Join("\n", lines), 0, 0);
+    }
+
+    private void UpdateAttachmentChip()
+    {
+        if (_pendingAttachment is null)
+        {
+            _attachmentChip.IsVisible = false;
+            return;
+        }
+        _attachmentChip.Content = new HorizontalStackLayout
+        {
+            Spacing = 8,
+            VerticalOptions = LayoutOptions.Center,
+            Children =
+            {
+                new Label
+                {
+                    Text = (_pendingAttachment.Kind == "image" ? "🖼 " : "📕 ") + _pendingAttachment.Name,
+                    FontSize = 11,
+                    LineBreakMode = LineBreakMode.TailTruncation,
+                    MaximumWidthRequest = 240
+                },
+                new Button { Text = "✕", FontSize = 11, Padding = new Thickness(4, 0), WidthRequest = 24 }
+            }
+        };
+        var remove = ((HorizontalStackLayout)_attachmentChip.Content).Children.Last() as Button;
+        if (remove is not null)
+        {
+            remove.Clicked += (_, _) =>
+            {
+                _pendingAttachment = null;
+                UpdateAttachmentChip();
+            };
+        }
+        _attachmentChip.IsVisible = true;
+    }
+
+    private async Task OpenAttachmentAsync(string? kind = null)
+    {
+        if (_busy) return;
+        var page = new AiAttachmentPage(kind);
+        await Navigation.PushAsync(page);
+        var result = await page.WaitForResultAsync();
+        if (result is null) return;
+        _pendingAttachment = result.Attachment;
+        UpdateAttachmentChip();
+        if (!string.IsNullOrEmpty(result.Text))
+        {
+            var text = _entry.Text ?? string.Empty;
+            var spacer = text.Length > 0 && !text.EndsWith("\n") ? "\n" : string.Empty;
+            ReplaceSelection(spacer + result.Text + "\n", 0, 0);
+        }
     }
 
     protected override void OnAppearing()
@@ -814,6 +951,7 @@ public sealed class AiChatPage : ContentPage
                 message.Content,
                 mine: message.Role == "user",
                 reasoning: message.Reasoning,
+                attachment: message.Attachment,
                 messageIndex: i);
         }
         // Один скролл на всю отрисованную историю, а не на каждый пузырь.
@@ -822,7 +960,8 @@ public sealed class AiChatPage : ContentPage
 
     private void AddBubble(string text, bool mine, bool error = false,
         bool animate = false, bool scroll = false,
-        string? reasoning = null, int messageIndex = -1)
+        string? reasoning = null, int messageIndex = -1,
+        AiChatAttachment? attachment = null)
     {
         var normalColor = error
             ? (Color)Application.Current!.Resources["Danger"]
@@ -839,7 +978,35 @@ public sealed class AiChatPage : ContentPage
         label.SetDynamicResource(Label.TextColorProperty, error ? "Danger" : "TextPrimary");
 
         View bubbleContent = label;
-        if (!mine && !error && !string.IsNullOrWhiteSpace(reasoning))
+        if (attachment is not null && !string.IsNullOrWhiteSpace(attachment.Base64))
+        {
+            var stack = new VerticalStackLayout { Spacing = 8 };
+            var chip = new Label
+            {
+                Text = (attachment.Kind == "image" ? "🖼 " : "📕 ") + attachment.Name,
+                FontSize = 12,
+                FontAttributes = FontAttributes.Bold,
+                TextColor = (Color)Application.Current!.Resources["Accent"]
+            };
+            stack.Children.Add(chip);
+            if (attachment.Kind == "image")
+            {
+                try
+                {
+                    var bytes = Convert.FromBase64String(attachment.Base64);
+                    stack.Children.Add(new Image
+                    {
+                        Source = ImageSource.FromStream(() => new MemoryStream(bytes)),
+                        HeightRequest = 150,
+                        Aspect = Aspect.AspectFit
+                    });
+                }
+                catch { }
+            }
+            stack.Children.Add(label);
+            bubbleContent = stack;
+        }
+        else if (!mine && !error && !string.IsNullOrWhiteSpace(reasoning))
         {
             var charsText = string.Format(
                 Loc.T("ai_reasoning_chars", "{0} символов"),
@@ -1181,9 +1348,13 @@ public sealed class AiChatPage : ContentPage
         await SendTextAsync(_entry.Text?.Trim() ?? string.Empty);
     }
 
-    private async Task SendTextAsync(string text, bool appendUserMessage = true)
+    private async Task SendTextAsync(string text, bool appendUserMessage = true,
+        AiChatAttachment? attachment = null)
     {
         if (string.IsNullOrWhiteSpace(text) || _busy || _current is null) return;
+        var mediaAttachment = attachment ?? _pendingAttachment;
+        _pendingAttachment = null;
+        UpdateAttachmentChip();
 
         // Фиксируем сессию: пользователь может переключить диалог,
         // пока стримится ответ, и он не должен попасть в чужую историю.
@@ -1206,14 +1377,14 @@ public sealed class AiChatPage : ContentPage
         _send.IsEnabled = true;
         if (appendUserMessage)
         {
-            session.Messages.Add(new AiChatMessage("user", text));
+            session.Messages.Add(new AiChatMessage("user", text, Attachment: mediaAttachment));
             if (session.Messages.Count(item => item.Role == "user") == 1)
             {
                 session.Title = text.Length > 28 ? text[..28] + "…" : text;
             }
             await _store.TouchAsync(session);
             _entry.Text = string.Empty;
-            AddBubble(text, mine: true, animate: true, scroll: true);
+            AddBubble(text, mine: true, animate: true, scroll: true, attachment: mediaAttachment);
             RefreshChatList();
         }
 
@@ -1281,7 +1452,8 @@ public sealed class AiChatPage : ContentPage
                         }
                     });
                 }, onReasoning, styleInstruction, token,
-                    string.IsNullOrWhiteSpace(session.Model) ? null : session.Model);
+                    string.IsNullOrWhiteSpace(session.Model) ? null : session.Model,
+                    mediaAttachment);
             }
             catch (OperationCanceledException)
             {
@@ -1291,7 +1463,8 @@ public sealed class AiChatPage : ContentPage
             {
                 // Ошибка стриминга — пробуем обычный запрос.
                 streamed = await _ai.SendAsync(prompt, history, onReasoning, styleInstruction, token,
-                    string.IsNullOrWhiteSpace(session.Model) ? null : session.Model);
+                    string.IsNullOrWhiteSpace(session.Model) ? null : session.Model,
+                    mediaAttachment);
             }
 
             if (string.IsNullOrWhiteSpace(streamed))

@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace SecureChat.App.Services;
 
-public sealed record AiChatMessage(string Role, string Content, string? Reasoning = null);
+public sealed record AiChatMessage(string Role, string Content, string? Reasoning = null, AiChatAttachment? Attachment = null);
 
 /// <summary>Запросы к OpenAI-совместимому chat/completions API.</summary>
 public sealed class AiService
@@ -264,13 +264,45 @@ public sealed class AiService
         CancellationToken cancellationToken = default) =>
         SendAsync(text, history, null, null, cancellationToken);
 
+    /// <summary>Формирует содержимое сообщения: строка или мультимодальные части.</summary>
+    private static object BuildMessageContent(string? text, AiChatAttachment? attachment)
+    {
+        if (attachment is null || string.IsNullOrWhiteSpace(attachment.Base64) ||
+            (attachment.Kind != "image" && attachment.Kind != "pdf"))
+        {
+            return text ?? string.Empty;
+        }
+
+        var parts = new List<object>();
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            parts.Add(new { type = "text", text });
+        }
+
+        var dataUrl = $"data:{attachment.ContentType};base64,{attachment.Base64}";
+        if (attachment.Kind == "image")
+        {
+            parts.Add(new { type = "image_url", image_url = new { url = dataUrl } });
+        }
+        else
+        {
+            parts.Add(new
+            {
+                type = "file",
+                file = new { filename = attachment.Name, file_data = dataUrl }
+            });
+        }
+        return parts;
+    }
+
     public async Task<string> SendAsync(
         string text,
         IReadOnlyList<AiChatMessage> history,
         Action<string>? onReasoningChunk,
         string? styleInstruction,
         CancellationToken cancellationToken = default,
-        string? modelOverride = null)
+        string? modelOverride = null,
+        AiChatAttachment? attachment = null)
     {
         var apiKey = await GetAccessTokenAsync(cancellationToken);
 
@@ -282,9 +314,9 @@ public sealed class AiService
         var messages = new List<object> { new { role = "system", content = systemPrompt } };
         foreach (var item in history)
         {
-            messages.Add(new { role = item.Role, content = item.Content });
+            messages.Add(new { role = item.Role, content = BuildMessageContent(item.Content, item.Attachment) });
         }
-        messages.Add(new { role = "user", content = text });
+        messages.Add(new { role = "user", content = BuildMessageContent(text, attachment) });
 
         var payload = new
         {
@@ -366,7 +398,8 @@ public sealed class AiService
         Action<string>? onReasoningChunk,
         string? styleInstruction,
         CancellationToken cancellationToken = default,
-        string? modelOverride = null)
+        string? modelOverride = null,
+        AiChatAttachment? attachment = null)
     {
         var apiKey = await GetAccessTokenAsync(cancellationToken);
 
@@ -378,9 +411,9 @@ public sealed class AiService
         var messages = new List<object> { new { role = "system", content = systemPrompt } };
         foreach (var item in history)
         {
-            messages.Add(new { role = item.Role, content = item.Content });
+            messages.Add(new { role = item.Role, content = BuildMessageContent(item.Content, item.Attachment) });
         }
-        messages.Add(new { role = "user", content = text });
+        messages.Add(new { role = "user", content = BuildMessageContent(text, attachment) });
 
         var payload = new
         {
