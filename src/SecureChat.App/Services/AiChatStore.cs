@@ -2,6 +2,13 @@ using System.Text.Json;
 
 namespace SecureChat.App.Services;
 
+/// <summary>Мультимодальное вложение сообщения ИИ-чата (изображение или PDF).</summary>
+public sealed record AiChatAttachment(
+    string Kind,
+    string Name,
+    string ContentType,
+    string? Base64 = null);
+
 /// <summary>Локально сохранённый диалог с ассистентом.</summary>
 public sealed class AiChatSession
 {
