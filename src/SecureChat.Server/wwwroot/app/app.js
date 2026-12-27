@@ -3,7 +3,7 @@ import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.88';
+const APP_VERSION = 'web-3.20.90';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -154,6 +154,9 @@ const state = {
   pendingInviteToken: null,
   dossier: { tab: 'profile', filter: 'all', query: '', grid: false, open: false, photoQueueRunning: false, conversationKey: '' },
   dossierRefreshTimer: null,
+  spaceComments: { spaceId: null, postId: null, replyTo: null, sending: false },
+  spaceMention: { open: false, items: [], index: 0, start: 0, end: 0 },
+  spaceSeenViewers: new Set(),
 };
 
 function loadSettings() {
@@ -1068,6 +1071,21 @@ async function connectHub() {
     if (!$('spaceManageOverlay').hidden && state.spaceManageSpaceId === spaceId) {
       renderSpaceManageBody().catch(() => {});
     }
+  });
+  connection.on('SpaceMessagesViewed', (spaceId, viewerId, ids) => {
+    if (!spaceId || !viewerId || viewerId === state.user.id || !Array.isArray(ids) || ids.length === 0) return;
+    const list = state.spaceMessages.get(spaceId);
+    if (!list) return;
+    let changed = false;
+    for (const msg of list) {
+      if (!msg || !ids.includes(msg.id)) continue;
+      const dedupeKey = `${spaceId}|${viewerId}|${msg.id}`;
+      if (state.spaceSeenViewers.has(dedupeKey)) continue;
+      state.spaceSeenViewers.add(dedupeKey);
+      msg.viewCount = (Number(msg.viewCount) || 0) + 1;
+      changed = true;
+    }
+    if (changed && state.activeSpaceId === spaceId) renderMessages();
   });
   connection.on('JoinRequestResolved', (spaceId, approved, spaceName) => {
     const label = spaceName || 'Пространство';
@@ -4371,6 +4389,8 @@ function openConversation(key) {
   const conv = state.conversations.get(key);
   if (!conv) return;
   closeDossierPanel();
+  closeSpaceComments();
+  closeSpaceMentionMenu();
   const previousKey = state.activeKey;
   if (previousKey && !state.editing) {
     const previousValue = $('messageInput').value;
@@ -4673,6 +4693,11 @@ async function resetForAuth() {
   }
   closeForwardPicker();
   closeDossierPanel();
+  closeSpaceComments();
+  closeSpaceMentionMenu();
+  state.spaceSeenViewers.clear();
+  closeSpaceComments();
+  closeSpaceMentionMenu();
   if ($('chatDossierBtn')) $('chatDossierBtn').hidden = true;
   closeSettings();
   closeChatSearch(true);
@@ -5693,6 +5718,8 @@ function renderSpaceTopicsPanel() {
 
 async function selectSpaceTopic(spaceId, topicId) {
   if (state.activeSpaceId !== spaceId) return;
+  closeSpaceComments();
+  closeSpaceMentionMenu();
   if (state.spaceEditing) cancelEdit(true);
   cancelReply();
   state.activeTopicId = topicId || null;
@@ -5996,6 +6023,8 @@ async function leaveOrDeleteSpace(spaceId, isOwnerAction) {
 }
 
 function closeSpaceView() {
+  closeSpaceComments();
+  closeSpaceMentionMenu();
   state.activeSpaceId = null;
   state.activeTopicId = null;
   state.spaceTopicsOpen = false;
@@ -6473,8 +6502,13 @@ async function submitScheduledSpacePost() {
   try {
     const key = await ensureSpaceKey(space.id);
     if (!key) throw new Error('Нет ключа шифрования пространства.');
+    const members = await ensureSpaceMembers(space.id).catch(() => state.spaceMembers.get(space.id) || []);
     const messageId = SC.newGuid();
-    const payload = { kind: 'text', text: text.slice(0, 4096) };
+    const payload = {
+      kind: 'text',
+      text: text.slice(0, 4096),
+      mentions: parseSpaceMentions(text.slice(0, 4096), members, isSpaceAdmin(space)),
+    };
     if (state.spaceReply) Object.assign(payload, spaceReplyPayloadFields());
     const cipher = await SC.encryptSpaceMessage(
       key, space.id, messageId, state.user.id, encodeSpacePayload(payload), state.identity);
@@ -6600,6 +6634,579 @@ function openSpacePinnedOverlay() {
   document.body.appendChild(overlay);
 }
 
+async function ensureSpaceMembers(spaceId, force = false) {
+  if (!spaceId) return [];
+  if (!force && state.spaceMembers.has(spaceId)) return state.spaceMembers.get(spaceId) || [];
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    return state.spaceMembers.get(spaceId) || [];
+  }
+  try {
+    const result = await state.hub.invoke('GetSpaceMembers', spaceId);
+    const members = Array.isArray(result) ? result : [];
+    state.spaceMembers.set(spaceId, members);
+    return members;
+  } catch {
+    return state.spaceMembers.get(spaceId) || [];
+  }
+}
+
+function spaceMemberLookup(spaceId) {
+  const lookup = new Map();
+  for (const member of (state.spaceMembers.get(spaceId) || [])) {
+    if (!member) continue;
+    const username = String(member.username || '').trim().toLowerCase();
+    const tag = String(member.tag || '').replace(/^@/, '').trim().toLowerCase();
+    if (username) lookup.set(username, member);
+    if (tag) lookup.set(tag, member);
+  }
+  return lookup;
+}
+
+function findSpaceMember(spaceId, usernameOrTag) {
+  const key = String(usernameOrTag || '').replace(/^@/, '').trim().toLowerCase();
+  if (!key) return null;
+  return spaceMemberLookup(spaceId).get(key) || null;
+}
+
+function parseSpaceMentions(text, members, allowAll = false) {
+  const canonical = new Map();
+  for (const member of (members || [])) {
+    if (!member) continue;
+    const username = String(member.username || '').trim();
+    const tag = String(member.tag || '').replace(/^@/, '').trim();
+    const target = tag || username;
+    if (!target) continue;
+    if (username) canonical.set(username.toLowerCase(), target);
+    if (tag) canonical.set(tag.toLowerCase(), target);
+  }
+  const out = [];
+  const seen = new Set();
+  let allSeen = false;
+  const re = /(?<![A-Za-z0-9_@])@([A-Za-z0-9_]{1,32})/g;
+  let match;
+  while ((match = re.exec(String(text || '')))) {
+    const lower = match[1].toLowerCase();
+    if (lower === 'all') { allSeen = true; continue; }
+    const target = canonical.get(lower);
+    if (!target) continue;
+    const targetLower = target.toLowerCase();
+    if (!seen.has(targetLower) && out.length < 16) {
+      seen.add(targetLower);
+      out.push(target);
+    }
+  }
+  if (allowAll && allSeen && !seen.has('all')) out.push('all');
+  return out.slice(0, 16);
+}
+
+function spaceMessageMentionInfo(msg, spaceId) {
+  const meUsername = keyOf(state.user && state.user.username);
+  const meTag = keyOf(state.user && state.user.tag);
+  const tokens = new Set();
+  for (const value of (Array.isArray(msg && msg.mentions) ? msg.mentions : [])) {
+    tokens.add(String(value || '').replace(/^@/, '').trim().toLowerCase());
+  }
+  const text = String((msg && msg.text) || '');
+  const re = /(?<![A-Za-z0-9_@])@([A-Za-z0-9_]{1,32})/g;
+  let match;
+  while ((match = re.exec(text))) tokens.add(match[1].toLowerCase());
+  const matchesMe = (token) => token && (token === meUsername || (meTag && token === meTag));
+  let me = false;
+  let all = false;
+  for (const token of tokens) {
+    if (matchesMe(token)) me = true;
+    if (token === 'all' && (Array.isArray(msg.mentions) && msg.mentions.some((v) => keyOf(v) === 'all'))) {
+      all = true;
+    }
+  }
+  const replySender = keyOf(msg && msg.replyToSender);
+  const replyMe = !!(replySender && (replySender === meUsername || (meTag && replySender === meTag)));
+  return { me, all, replyMe };
+}
+
+function appendSpaceRichText(container, text, spaceId) {
+  const value = String(text || '');
+  if (!value) return;
+  const lookup = spaceMemberLookup(spaceId);
+  const re = /(?<![A-Za-z0-9_@])@([A-Za-z0-9_]{1,32})/g;
+  let last = 0;
+  let match;
+  while ((match = re.exec(value))) {
+    const token = match[1];
+    const lower = token.toLowerCase();
+    const known = lower === 'all' || lookup.has(lower);
+    if (match.index > last) container.appendChild(document.createTextNode(value.slice(last, match.index)));
+    if (known) {
+      container.appendChild(makeElement('span', 'space-mention' + (lower === 'all' ? ' all' : ''), '@' + token));
+    } else {
+      container.appendChild(document.createTextNode(match[0]));
+    }
+    last = match.index + match[0].length;
+  }
+  if (last < value.length) container.appendChild(document.createTextNode(value.slice(last)));
+}
+
+function getSpaceMentionMessages(spaceId) {
+  if (!spaceId) return [];
+  return (state.spaceMessages.get(spaceId) || []).filter((msg) => {
+    if (!msg || msg.decryptError || msg.isMine || msg.commentToMessageId) return false;
+    if ((msg.topicId || null) !== (state.activeTopicId || null)) return false;
+    const info = spaceMessageMentionInfo(msg, spaceId);
+    return info.me || info.all || info.replyMe;
+  });
+}
+
+function jumpToNextSpaceMention() {
+  const spaceId = state.activeSpaceId;
+  if (!spaceId) return;
+  const list = getSpaceMentionMessages(spaceId);
+  if (list.length === 0) {
+    showToast('Непрочитанных упоминаний нет.', 'ok', 1600);
+    return;
+  }
+  const index = Number(state.spaceMentionJumpIndex) || 0;
+  const target = list[index % list.length];
+  state.spaceMentionJumpIndex = (index + 1) % list.length;
+  const container = $('messages');
+  const bubble = container ? container.querySelector(`[data-message-id="${String(target.id).replace(/"/g, '\\"')}"]`) : null;
+  if (bubble) {
+    try { bubble.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    catch { container.scrollTop = Math.max(0, bubble.offsetTop - container.clientHeight / 2); }
+    bubble.classList.add('search-current');
+    setTimeout(() => bubble.classList.remove('search-current'), 2000);
+  } else {
+    showToast('Сообщение с упоминанием не найдено в текущей ленте.', 'error', 2200);
+  }
+}
+
+function closeSpaceMentionMenu() {
+  state.spaceMention.open = false;
+  state.spaceMention.items = [];
+  state.spaceMention.index = 0;
+  const menu = $('spaceMentionMenu');
+  if (menu) {
+    menu.hidden = true;
+    menu.textContent = '';
+  }
+}
+
+function spaceMentionCandidates(spaceId, query) {
+  const space = state.spaces.get(spaceId);
+  if (!space) return [];
+  const q = String(query || '').toLowerCase();
+  const out = [];
+  if (isSpaceAdmin(space) && 'all'.includes(q)) {
+    out.push({ token: 'all', label: '@all', sub: 'Уведомить всех участников', all: true });
+  }
+  const members = (state.spaceMembers.get(spaceId) || []).slice().sort((a, b) =>
+    String(a.displayName || a.username || '').localeCompare(String(b.displayName || b.username || '')));
+  const seen = new Set();
+  for (const member of members) {
+    if (!member || !member.username) continue;
+    const tag = String(member.tag || '').replace(/^@/, '').trim() || String(member.username);
+    const lower = tag.toLowerCase();
+    if (seen.has(lower)) continue;
+    const display = String(member.displayName || member.username);
+    if (q && !lower.includes(q) && !String(member.username).toLowerCase().includes(q) && !display.toLowerCase().includes(q)) continue;
+    seen.add(lower);
+    out.push({
+      token: tag,
+      label: '@' + tag,
+      sub: display + (keyOf(member.username) !== keyOf(tag) ? ' · @' + member.username : ''),
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function renderSpaceMentionMenu() {
+  const menu = $('spaceMentionMenu');
+  if (!menu) return;
+  menu.textContent = '';
+  if (!state.spaceMention.open || state.spaceMention.items.length === 0) {
+    menu.hidden = true;
+    return;
+  }
+  menu.hidden = false;
+  state.spaceMention.items.forEach((item, index) => {
+    const button = makeElement('button', 'space-mention-item' + (index === state.spaceMention.index ? ' active' : ''));
+    button.type = 'button';
+    button.appendChild(makeElement('span', null, item.label));
+    button.appendChild(makeElement('small', null, item.sub || ''));
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    button.addEventListener('click', () => insertSpaceMention(item.token));
+    menu.appendChild(button);
+  });
+}
+
+function updateSpaceMentionSuggestions() {
+  if (!state.activeSpaceId) { closeSpaceMentionMenu(); return; }
+  const input = $('messageInput');
+  if (!input || input.disabled || state.spaceEditing || $('chatView').hidden) {
+    closeSpaceMentionMenu();
+    return;
+  }
+  const value = input.value || '';
+  const caret = input.selectionStart === null || input.selectionStart === undefined ? value.length : input.selectionStart;
+  const before = value.slice(0, caret);
+  const match = before.match(/(?:^|[\s(])@([A-Za-z0-9_]*)$/);
+  if (!match) { closeSpaceMentionMenu(); return; }
+  const query = match[1];
+  const items = spaceMentionCandidates(state.activeSpaceId, query);
+  if (items.length === 0) { closeSpaceMentionMenu(); return; }
+  state.spaceMention.open = true;
+  state.spaceMention.items = items;
+  state.spaceMention.index = Math.min(state.spaceMention.index || 0, items.length - 1);
+  state.spaceMention.start = caret - query.length - 1;
+  state.spaceMention.end = caret;
+  renderSpaceMentionMenu();
+}
+
+function insertSpaceMention(token) {
+  const input = $('messageInput');
+  if (!input || !token) return;
+  const start = Number(state.spaceMention.start) || 0;
+  const end = Number(state.spaceMention.end) || start;
+  const value = input.value || '';
+  const insert = '@' + token + ' ';
+  input.value = value.slice(0, start) + insert + value.slice(end);
+  const pos = start + insert.length;
+  closeSpaceMentionMenu();
+  try { input.setSelectionRange(pos, pos); input.focus({ preventScroll: true }); } catch { /* ignore */ }
+  autoResizeInput();
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function handleSpaceMentionKeydown(event) {
+  if (!state.spaceMention.open || !$('spaceMentionMenu') || $('spaceMentionMenu').hidden) return false;
+  const items = state.spaceMention.items || [];
+  if (items.length === 0) return false;
+  if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    state.spaceMention.index = (state.spaceMention.index + 1) % items.length;
+    renderSpaceMentionMenu();
+    return true;
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    state.spaceMention.index = (state.spaceMention.index - 1 + items.length) % items.length;
+    renderSpaceMentionMenu();
+    return true;
+  }
+  if (event.key === 'Enter' || event.key === 'Tab') {
+    event.preventDefault();
+    const item = items[state.spaceMention.index] || items[0];
+    if (item) insertSpaceMention(item.token);
+    return true;
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    closeSpaceMentionMenu();
+    return true;
+  }
+  return false;
+}
+
+function spaceCommentsForPost(spaceId, postId) {
+  return (state.spaceMessages.get(spaceId) || [])
+    .filter((msg) => msg && msg.commentToMessageId === postId && !msg.decryptError)
+    .slice()
+    .sort((a, b) => (a.sentAt - b.sentAt) || String(a.id).localeCompare(String(b.id)));
+}
+
+function getSpaceCommentCounts(spaceId) {
+  const counts = new Map();
+  for (const msg of (state.spaceMessages.get(spaceId) || [])) {
+    if (!msg || !msg.commentToMessageId) continue;
+    counts.set(msg.commentToMessageId, (counts.get(msg.commentToMessageId) || 0) + 1);
+  }
+  return counts;
+}
+
+function renderSpaceCommentsIfOpen(spaceId = null) {
+  if (!state.spaceComments.spaceId || $('spaceCommentsOverlay').hidden) return;
+  if (spaceId && state.spaceComments.spaceId !== spaceId) return;
+  renderSpaceComments();
+}
+
+async function openSpaceComments(post) {
+  const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+  if (!space || space.type !== 'channel' || !post || !post.id) return;
+  state.spaceComments = { spaceId: space.id, postId: post.id, replyTo: null, sending: false };
+  $('spaceCommentsReply').hidden = true;
+  $('spaceCommentsReply').textContent = '';
+  $('spaceCommentsStatus').textContent = '';
+  $('spaceCommentsStatus').className = 'settings-status';
+  $('spaceCommentsInput').value = '';
+  $('spaceCommentsOverlay').hidden = false;
+  await ensureSpaceMembers(space.id).catch(() => []);
+  renderSpaceComments();
+  setTimeout(() => { try { $('spaceCommentsInput').focus({ preventScroll: true }); } catch { /* ignore */ } }, 40);
+}
+
+function closeSpaceComments() {
+  const overlay = $('spaceCommentsOverlay');
+  if (overlay) overlay.hidden = true;
+  state.spaceComments = { spaceId: null, postId: null, replyTo: null, sending: false };
+}
+
+function setSpaceCommentReply(comment) {
+  if (!comment) return;
+  state.spaceComments.replyTo = comment;
+  const box = $('spaceCommentsReply');
+  const author = comment.senderUsername ? '@' + comment.senderUsername : 'комментарию';
+  box.textContent = '';
+  const text = makeElement('span', null, 'Ответ ' + author + ': ' + String(comment.text || 'Комментарий').replace(/\s+/g, ' ').slice(0, 120));
+  const cancel = makeElement('button', null, '✕');
+  cancel.type = 'button';
+  cancel.title = 'Отменить ответ';
+  cancel.setAttribute('aria-label', 'Отменить ответ');
+  cancel.addEventListener('click', () => {
+    state.spaceComments.replyTo = null;
+    box.hidden = true;
+    box.textContent = '';
+  });
+  box.appendChild(text);
+  box.appendChild(cancel);
+  box.hidden = false;
+  try { $('spaceCommentsInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+function renderSpaceComments() {
+  const stateComments = state.spaceComments;
+  if (!stateComments.spaceId || !stateComments.postId) return;
+  const overlay = $('spaceCommentsOverlay');
+  if (overlay.hidden) return;
+  const space = state.spaces.get(stateComments.spaceId);
+  const list = state.spaceMessages.get(stateComments.spaceId) || [];
+  const post = list.find((item) => item.id === stateComments.postId) || null;
+  const postBox = $('spaceCommentsPost');
+  postBox.textContent = '';
+  if (post) {
+    const head = makeElement('div', 'space-comments-post-head');
+    head.appendChild(makeElement('strong', null, '@' + (post.senderUsername || 'Участник')));
+    head.appendChild(makeElement('span', null, formatDateTime(post.sentAt)));
+    if (post.isPinned) head.appendChild(makeElement('span', null, '📌'));
+    postBox.appendChild(head);
+    const body = makeElement('div', null);
+    appendSpaceRichText(body, formatSpaceMessageText(post), stateComments.spaceId);
+    postBox.appendChild(body);
+  } else {
+    postBox.appendChild(makeElement('span', 'settings-hint', 'Сообщение недоступно.'));
+  }
+  const comments = spaceCommentsForPost(stateComments.spaceId, stateComments.postId);
+  const commentsList = $('spaceCommentsList');
+  commentsList.textContent = '';
+  if (comments.length === 0) {
+    commentsList.appendChild(makeElement('div', 'space-comments-empty', 'Комментариев пока нет. Напишите первый.'));
+  } else {
+    const lookup = spaceMemberLookup(stateComments.spaceId);
+    const canModerate = isSpaceAdmin(space);
+    for (const comment of comments) {
+      const box = makeElement('div', 'space-comment');
+      box.dataset.messageId = comment.id;
+      const member = lookup.get(keyOf(comment.senderUsername)) || findSpaceMember(stateComments.spaceId, comment.senderUsername);
+      const authorName = (member && (member.displayName || member.username)) || comment.senderUsername || 'Участник';
+      const head = makeElement('div', 'space-comment-head');
+      head.appendChild(makeElement('span', 'space-comment-author', '@' + (comment.senderUsername || 'unknown')));
+      if (member && member.displayName && keyOf(member.displayName) !== keyOf(comment.senderUsername)) {
+        head.appendChild(makeElement('span', null, '· ' + member.displayName));
+      }
+      box.appendChild(head);
+      if (comment.replyToText) {
+        const quote = makeElement('div', 'space-comment-quote',
+          (comment.replyToSender ? '@' + comment.replyToSender + ': ' : '') + comment.replyToText);
+        box.appendChild(quote);
+      }
+      const text = makeElement('div', 'space-comment-text');
+      appendSpaceRichText(text, comment.text || '', stateComments.spaceId);
+      box.appendChild(text);
+      const reactions = normalizeReactions(comment.reactions || []);
+      if (reactions.length > 0) {
+        const groups = new Map();
+        for (const reaction of reactions) {
+          if (!groups.has(reaction.emoji)) groups.set(reaction.emoji, { count: 0, mine: false });
+          const group = groups.get(reaction.emoji);
+          group.count += 1;
+          if (reaction.userId === state.user.id) group.mine = true;
+        }
+        const reactionBox = makeElement('div', 'space-comment-reactions');
+        for (const [emoji, group] of groups) {
+          const chip = makeElement('button', 'msg-reaction-btn' + (group.mine ? ' mine' : ''), `${emoji} ${group.count}`);
+          chip.type = 'button';
+          chip.addEventListener('click', (event) => {
+            event.stopPropagation();
+            toggleSpaceReaction(stateComments.spaceId, comment, emoji).catch(() => {});
+          });
+          reactionBox.appendChild(chip);
+        }
+        box.appendChild(reactionBox);
+      }
+      const foot = makeElement('div', 'space-comment-foot');
+      foot.appendChild(makeElement('span', 'space-comment-time', formatMsgTime(comment.sentAt) + (comment.editedAt ? ' · изм.' : '')));
+      const tools = makeElement('div', 'space-comment-tools');
+      const addTool = (label, handler) => {
+        const button = makeElement('button', 'space-comment-tool', label);
+        button.type = 'button';
+        button.addEventListener('click', (event) => { event.stopPropagation(); handler(); });
+        tools.appendChild(button);
+      };
+      addTool('Ответить', () => setSpaceCommentReply(comment));
+      addTool('☺', () => openSpaceReactionPicker(box, stateComments.spaceId, comment));
+      if (comment.isMine || canModerate) {
+        addTool('🗑', () => { deleteSpaceMessage(stateComments.spaceId, comment).catch(() => {}); });
+      }
+      foot.appendChild(tools);
+      box.appendChild(foot);
+      commentsList.appendChild(box);
+    }
+  }
+  $('spaceCommentsSend').disabled = !space || !space.canPost || stateComments.sending;
+  $('spaceCommentsInput').disabled = !space || !space.canPost || stateComments.sending;
+  $('spaceCommentsInput').placeholder = space && space.canPost ? 'Написать комментарий…' : 'Комментирование недоступно';
+}
+
+async function sendSpaceComment() {
+  const c = state.spaceComments;
+  if (!c.spaceId || !c.postId || c.sending) return;
+  const input = $('spaceCommentsInput');
+  const text = input.value.trim();
+  if (!text) return;
+  const space = state.spaces.get(c.spaceId);
+  if (!space || !space.canPost) {
+    showToast('В этом пространстве нельзя оставлять комментарии.', 'error', 2400);
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  c.sending = true;
+  const status = $('spaceCommentsStatus');
+  status.className = 'settings-status';
+  status.textContent = 'Отправка…';
+  $('spaceCommentsSend').disabled = true;
+  $('spaceCommentsInput').disabled = true;
+  try {
+    const key = await ensureSpaceKey(c.spaceId);
+    if (!key) throw new Error('Нет ключа шифрования пространства.');
+    const members = await ensureSpaceMembers(c.spaceId).catch(() => state.spaceMembers.get(c.spaceId) || []);
+    const post = (state.spaceMessages.get(c.spaceId) || []).find((item) => item.id === c.postId);
+    const payload = {
+      kind: 'text',
+      text,
+      commentToMessageId: c.postId,
+      mentions: parseSpaceMentions(text, members, false),
+    };
+    if (c.replyTo) {
+      payload.replyToMessageId = c.replyTo.id;
+      payload.replyToText = String(c.replyTo.text || '').slice(0, 240);
+      payload.replyToSender = c.replyTo.senderUsername || '';
+    }
+    const messageId = SC.newGuid();
+    const cipher = await SC.encryptSpaceMessage(
+      key, c.spaceId, messageId, state.user.id, encodeSpacePayload(payload), state.identity);
+    const sent = await state.hub.invoke('SendSpaceMessage', {
+      spaceId: c.spaceId,
+      topicId: post ? (post.topicId || null) : (state.activeTopicId || null),
+      cipher,
+    });
+    if (!sent) throw new Error('Сервер отклонил комментарий.');
+    input.value = '';
+    c.replyTo = null;
+    $('spaceCommentsReply').hidden = true;
+    $('spaceCommentsReply').textContent = '';
+    status.textContent = '';
+    await enqueueSpaceMessage(sent);
+    renderSpaceComments();
+  } catch (err) {
+    status.className = 'settings-status error';
+    status.textContent = err && err.message ? err.message : 'Не удалось отправить комментарий.';
+  } finally {
+    c.sending = false;
+    $('spaceCommentsInput').disabled = !space.canPost;
+    $('spaceCommentsSend').disabled = !space.canPost;
+    try { $('spaceCommentsInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+  }
+}
+
+async function openSpaceViewersOverlay(spaceId, msg) {
+  if (!msg) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  document.querySelectorAll('.space-viewers-overlay').forEach((node) => node.remove());
+  const overlay = makeElement('div', 'picker-overlay space-viewers-overlay');
+  const card = makeElement('div', 'picker-card space-viewers-card');
+  const head = makeElement('div', 'picker-head');
+  head.appendChild(makeElement('h2', null, 'Просмотрели'));
+  const close = makeElement('button', 'icon-btn', '✕');
+  close.type = 'button';
+  head.appendChild(close);
+  card.appendChild(head);
+  const body = makeElement('div', 'space-viewers-body');
+  body.appendChild(makeElement('p', 'settings-hint', 'Загрузка…'));
+  card.appendChild(body);
+  overlay.appendChild(card);
+  document.body.appendChild(overlay);
+  const dismiss = () => overlay.remove();
+  close.addEventListener('click', dismiss);
+  overlay.addEventListener('click', (event) => { if (event.target === overlay) dismiss(); });
+  try {
+    const viewers = await state.hub.invoke('GetSpaceMessageViewers', spaceId, msg.id);
+    const names = Array.isArray(viewers) ? viewers.filter(Boolean) : [];
+    body.textContent = '';
+    card.querySelector('h2').textContent = names.length > 0 ? `Просмотрели (${names.length})` : 'Просмотров пока нет';
+    const preview = makeElement('div', 'space-viewers-preview', formatSpaceMessageText(msg).slice(0, 180));
+    body.appendChild(preview);
+    if (names.length === 0) {
+      body.appendChild(makeElement('div', 'space-comments-empty', 'Пока никто не просмотрел.'));
+    } else {
+      for (const name of names) {
+        const row = makeElement('div', 'space-viewers-item');
+        row.appendChild(makeAvatar(name, null));
+        row.appendChild(makeElement('span', null, '@' + String(name).replace(/^@/, '')));
+        body.appendChild(row);
+      }
+    }
+  } catch {
+    body.textContent = '';
+    body.appendChild(makeElement('p', 'settings-hint error', 'Не удалось получить список просмотревших.'));
+  }
+}
+
+async function recordSpaceViews(spaceId) {
+  if (!spaceId || !state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return;
+  const space = state.spaces.get(spaceId);
+  if (!space || space.type !== 'channel') return;
+  const ids = (state.spaceMessages.get(spaceId) || [])
+    .filter((msg) => msg && !msg.commentToMessageId && !msg.decryptError && msg.id)
+    .map((msg) => msg.id)
+    .slice(-200);
+  if (ids.length === 0) return;
+  let counts = null;
+  try {
+    counts = await state.hub.invoke('RecordSpaceMessageViewsWithCounts', spaceId, ids);
+  } catch {
+    try { await state.hub.invoke('RecordSpaceMessageViews', spaceId, ids); } catch { /* ignore */ }
+    return;
+  }
+  if (!counts || typeof counts !== 'object') return;
+  let changed = false;
+  const list = state.spaceMessages.get(spaceId) || [];
+  for (const msg of list) {
+    if (!msg || msg.commentToMessageId) continue;
+    if (!Object.prototype.hasOwnProperty.call(counts, msg.id)) continue;
+    const next = Number(counts[msg.id]) || 0;
+    if ((Number(msg.viewCount) || 0) !== next) {
+      msg.viewCount = next;
+      changed = true;
+    }
+  }
+  if (changed && state.activeSpaceId === spaceId) renderMessages();
+}
+
 function spaceProp(object, ...names) {
   for (const name of names) {
     if (object && object[name] !== undefined && object[name] !== null) return object[name];
@@ -6704,6 +7311,7 @@ function decodeSpacePayload(plaintext) {
 }
 
 function formatSpaceMessageText(msg) {
+  if (msg.commentToMessageId) return '💬 ' + (msg.text || 'Комментарий');
   if (msg.kind === 'pollvote') return 'Голос в опросе';
   if (msg.kind === 'poll' && msg.poll) {
     return (msg.poll.isQuiz ? '🧠 Викторина: ' : '📊 Опрос: ') + msg.poll.question;
@@ -6894,6 +7502,7 @@ function renderSpaceToolbar() {
     if ($('spaceTopicsBtn')) $('spaceTopicsBtn').hidden = true;
     if ($('spaceManageBtn')) $('spaceManageBtn').hidden = true;
     if ($('spaceScheduleBtn')) $('spaceScheduleBtn').hidden = true;
+    if ($('spaceMentionsBtn')) $('spaceMentionsBtn').hidden = true;
     return;
   }
   toolbar.hidden = false;
@@ -6907,6 +7516,12 @@ function renderSpaceToolbar() {
   headerTopics.textContent = state.spaceTopicsOpen ? '🧵' : '🧵';
   headerTopics.classList.toggle('active', state.spaceTopicsOpen);
   $('spaceManageBtn').hidden = false;
+  const mentionCount = getSpaceMentionMessages(space.id).length;
+  const mentionsBtn = $('spaceMentionsBtn');
+  if (mentionsBtn) {
+    mentionsBtn.hidden = mentionCount === 0;
+    mentionsBtn.textContent = '🔔 Упоминания · ' + mentionCount;
+  }
   const pinnedCount = getSpacePinnedMessages(space.id).length;
   const pinnedBtn = $('spacePinnedBtn');
   pinnedBtn.hidden = pinnedCount === 0;
@@ -6997,6 +7612,7 @@ async function openSpace(spaceId) {
   cancelEdit(true);
   state.focusMessageId = null;
   state.focusSpaceMessageId = null;
+  state.spaceMentionJumpIndex = 0;
   $('emptyState').hidden = true;
   $('chatView').hidden = false;
   $('typingIndicator').hidden = true;
@@ -7013,6 +7629,7 @@ async function openSpace(spaceId) {
     await ensureSpaceTopics(spaceId, true);
     if (space.type === 'forum') state.spaceTopicsOpen = true;
   }
+  await ensureSpaceMembers(spaceId).catch(() => []);
   renderSpaceToolbar();
   renderSpaceTopicsPanel();
   fillSpaceHeader(state.spaces.get(spaceId) || space);
@@ -7111,6 +7728,7 @@ async function loadSpaceMessages(spaceId, topicId = null) {
       if (state.activeSpaceId === spaceId) {
         renderMessages();
         if (state.activeSpaceId === spaceId) renderSpaceToolbar();
+        recordSpaceViews(spaceId).catch(() => {});
       }
     }
   }
@@ -7160,17 +7778,24 @@ async function enqueueSpaceMessage(dto, isUpdate = false) {
     state.spaceUnread.set(spaceId, 0);
     renderMessages();
     renderSpaceTopicsPanel();
+    renderSpaceCommentsIfOpen(spaceId);
   } else {
     if (isNew && !message.isMine && message.kind !== 'pollvote') {
       state.spaceUnread.set(spaceId, (state.spaceUnread.get(spaceId) || 0) + 1);
       if (state.settings.notify) {
+        const mentionInfo = spaceMessageMentionInfo(message, spaceId);
+        let prefix = '';
+        if (mentionInfo.me) prefix = '🔔 Вас упомянули: ';
+        else if (mentionInfo.all) prefix = '📣 @all: ';
+        else if (mentionInfo.replyMe) prefix = '↩ Ответ вам: ';
+        if (message.commentToMessageId) prefix = '💬 ' + (prefix || 'Комментарий: ');
         if (state.settings.sound) playNotificationSound();
         if (!document.hidden && 'Notification' in window && Notification.permission === 'granted') {
           try {
             const notification = new Notification(space ? space.name : 'Пространство', {
               body: state.settings.hideNotificationPreview
-                ? 'Новое сообщение'
-                : (message.senderUsername ? '@' + message.senderUsername + ': ' : '') + formatSpaceMessageText(message).slice(0, 160),
+                ? (prefix ? prefix.trim() : 'Новое сообщение')
+                : prefix + (message.senderUsername ? '@' + message.senderUsername + ': ' : '') + formatSpaceMessageText(message).slice(0, 160),
               tag: 'scweb-space-' + message.id,
               icon: '/app/icons/icon-192.png',
               silent: true,
@@ -7194,7 +7819,10 @@ async function enqueueSpaceMessage(dto, isUpdate = false) {
   if (isUpdate && matchesActiveTopic && !isNew) renderMessages();
   renderSpaces();
   updateDocumentBadge();
-  if (activeSameSpace) renderSpaceToolbar();
+  if (activeSameSpace) {
+    renderSpaceToolbar();
+    renderSpaceCommentsIfOpen(spaceId);
+  }
 }
 
 function handleSpaceMessageDeleted(spaceId, messageId) {
@@ -7204,7 +7832,11 @@ function handleSpaceMessageDeleted(spaceId, messageId) {
   const next = list.filter((item) => item.id !== messageId);
   if (next.length === list.length) return;
   state.spaceMessages.set(spaceId, next);
-  if (state.activeSpaceId === spaceId) renderMessages();
+  if (state.activeSpaceId === spaceId) {
+    renderMessages();
+    renderSpaceToolbar();
+    renderSpaceCommentsIfOpen(spaceId);
+  }
 }
 
 function renderSpaceMediaInto(container, msg) {
@@ -7311,6 +7943,7 @@ function renderSpaceMessages() {
   const list = (state.spaceMessages.get(space.id) || []).filter((item) =>
     item.kind !== 'pollvote' && !item.commentToMessageId &&
     (item.topicId || null) === (state.activeTopicId || null));
+  const commentCounts = getSpaceCommentCounts(space.id);
   if (state.spaceMessagesLoading.has(space.id) && list.length === 0) {
     container.appendChild(makeElement('div', 'messages-empty', 'Загрузка сообщений пространства…'));
     return;
@@ -7343,10 +7976,20 @@ function renderSpaceMessages() {
       currentDay = day;
       container.appendChild(makeElement('div', 'day-sep', day));
     }
-    const bubble = makeElement('div', 'msg ' + (msg.isMine ? 'out' : 'in') + (focusId && msg.id === focusId ? ' search-current' : ''));
+    const mentionInfo = spaceMessageMentionInfo(msg, space.id);
+    const mentionActive = !msg.isMine && (mentionInfo.me || mentionInfo.all || mentionInfo.replyMe);
+    const bubble = makeElement('div', 'msg ' + (msg.isMine ? 'out' : 'in') +
+      (mentionActive ? ' mention-me' : '') +
+      (focusId && msg.id === focusId ? ' search-current' : ''));
     bubble.dataset.messageId = msg.id;
     if (!msg.isMine && msg.senderUsername) {
       bubble.appendChild(makeElement('div', 'space-sender', '@' + msg.senderUsername));
+    }
+    if (mentionActive) {
+      const badgeText = mentionInfo.me ? 'Вас упомянули' : (mentionInfo.all ? 'Упоминание @all' : 'Ответ вам');
+      const badgeIcon = mentionInfo.me ? '🔔 ' : (mentionInfo.all ? '📣 ' : '↩ ');
+      bubble.appendChild(makeElement('div', 'space-mention-badge' + (mentionInfo.all && !mentionInfo.me ? ' all' : ''),
+        badgeIcon + badgeText));
     }
     if (msg.replyToText) {
       const quote = makeElement('div', 'msg-reply');
@@ -7363,9 +8006,15 @@ function renderSpaceMessages() {
       });
     } else if (msg.media && msg.media.id) {
       renderSpaceMediaInto(bubble, msg);
-      if (msg.text) bubble.appendChild(makeElement('div', 'msg-caption', msg.text));
+      if (msg.text) {
+        const caption = makeElement('div', 'msg-caption');
+        appendSpaceRichText(caption, msg.text, space.id);
+        bubble.appendChild(caption);
+      }
     } else {
-      bubble.appendChild(makeElement('div', 'msg-text', msg.text || ''));
+      const textBox = makeElement('div', 'msg-text');
+      appendSpaceRichText(textBox, msg.text || '', space.id);
+      bubble.appendChild(textBox);
     }
     const reactions = normalizeReactions(msg.reactions || []);
     if (reactions.length > 0) {
@@ -7389,13 +8038,35 @@ function renderSpaceMessages() {
       }
       bubble.appendChild(box);
     }
+    if (space.type === 'channel') {
+      const commentsCount = commentCounts.get(msg.id) || 0;
+      const commentsButton = makeElement('button', 'space-comments-btn',
+        commentsCount > 0 ? '💬 Комментарии: ' + commentsCount : '💬 Комментировать');
+      commentsButton.type = 'button';
+      commentsButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openSpaceComments(msg).catch(() => {});
+      });
+      bubble.appendChild(commentsButton);
+    }
     const foot = makeElement('div', 'msg-foot');
     const time = makeElement('div', 'msg-time', formatMsgTime(msg.sentAt) +
       (msg.editedAt ? ' · изм.' : '') +
-      (msg.viewCount > 0 ? ' · 👁 ' + msg.viewCount : '') +
+      (space.type !== 'channel' && msg.viewCount > 0 ? ' · 👁 ' + msg.viewCount : '') +
       (msg.isPinned ? ' · 📌' : ''));
     foot.appendChild(time);
     const tools = makeElement('div', 'msg-tools');
+    if (space.type === 'channel' && msg.viewCount > 0) {
+      const statsButton = makeElement('button', 'space-stats-btn', '👁 ' + msg.viewCount);
+      statsButton.type = 'button';
+      statsButton.title = 'Посмотреть, кто просмотрел';
+      statsButton.setAttribute('aria-label', 'Просмотры: ' + msg.viewCount);
+      statsButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        openSpaceViewersOverlay(space.id, msg).catch(() => {});
+      });
+      tools.appendChild(statsButton);
+    }
     const addTool = (label, title, handler) => {
       const button = makeElement('button', 'msg-tool-btn', label);
       button.type = 'button';
@@ -7556,7 +8227,12 @@ async function submitSpaceEdit() {
   try {
     const key = await ensureSpaceKey(edit.spaceId);
     if (!key) throw new Error('Нет ключа шифрования пространства.');
-    const payload = { kind: 'text', text };
+    const members = await ensureSpaceMembers(edit.spaceId).catch(() => state.spaceMembers.get(edit.spaceId) || []);
+    const payload = {
+      kind: 'text',
+      text,
+      mentions: parseSpaceMentions(text, members, isSpaceAdmin(space)),
+    };
     if (msg.replyToText) {
       payload.replyToMessageId = msg.replyToMessageId || '';
       payload.replyToText = msg.replyToText;
@@ -7566,6 +8242,7 @@ async function submitSpaceEdit() {
       key, edit.spaceId, msg.id, state.user.id, encodeSpacePayload(payload), state.identity);
     const updated = await state.hub.invoke('EditSpaceMessage', edit.spaceId, cipher);
     if (!updated) throw new Error('Сервер не разрешил изменить сообщение.');
+    closeSpaceMentionMenu();
     cancelEdit(true);
     cancelReply();
     await enqueueSpaceMessage(updated, true);
@@ -7649,8 +8326,13 @@ async function sendActiveSpaceMessage() {
   try {
     const key = await ensureSpaceKey(spaceId);
     if (!key) throw new Error('Нет ключа шифрования пространства. Запросите ключ у участников.');
+    const members = await ensureSpaceMembers(spaceId).catch(() => state.spaceMembers.get(spaceId) || []);
     const messageId = SC.newGuid();
-    const payload = { kind: 'text', text };
+    const payload = {
+      kind: 'text',
+      text,
+      mentions: parseSpaceMentions(text, members, isSpaceAdmin(space)),
+    };
     Object.assign(payload, spaceReplyPayloadFields());
     const cipher = await SC.encryptSpaceMessage(
       key, spaceId, messageId, state.user.id, encodeSpacePayload(payload), state.identity);
@@ -7661,6 +8343,7 @@ async function sendActiveSpaceMessage() {
     });
     if (!sent) throw new Error('Сервер отклонил сообщение.');
     input.value = '';
+    closeSpaceMentionMenu();
     autoResizeInput();
     cancelReply();
     await enqueueSpaceMessage(sent);
@@ -7736,7 +8419,15 @@ async function sendSpaceFile(file, options = {}) {
       durationMs: isVoice ? (Number(options.durationMs) || 0) : 0,
     };
     const messageId = SC.newGuid();
-    const payload = { kind, text: caption, media };
+    const members = caption
+      ? await ensureSpaceMembers(spaceId).catch(() => state.spaceMembers.get(spaceId) || [])
+      : (state.spaceMembers.get(spaceId) || []);
+    const payload = {
+      kind,
+      text: caption,
+      media,
+      mentions: caption ? parseSpaceMentions(caption, members, isSpaceAdmin(space)) : [],
+    };
     Object.assign(payload, spaceReplyPayloadFields());
     const cipher = await SC.encryptSpaceMessage(
       key, spaceId, messageId, state.user.id,
@@ -11426,6 +12117,18 @@ function bindUi() {
     if (event.target === $('spaceScheduleOverlay')) closeSpaceScheduleOverlay();
   });
   $('spaceScheduleSubmit').addEventListener('click', () => { submitScheduledSpacePost().catch(() => {}); });
+  $('spaceMentionsBtn').addEventListener('click', jumpToNextSpaceMention);
+  $('spaceCommentsClose').addEventListener('click', closeSpaceComments);
+  $('spaceCommentsOverlay').addEventListener('click', (event) => {
+    if (event.target === $('spaceCommentsOverlay')) closeSpaceComments();
+  });
+  $('spaceCommentsSend').addEventListener('click', () => { sendSpaceComment().catch(() => {}); });
+  $('spaceCommentsInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      sendSpaceComment().catch(() => {});
+    }
+  });
   $('storyAudienceInput').addEventListener('change', () => {
     const isSpace = $('storyAudienceInput').value === 'space';
     $('storySpaceField').hidden = !isSpace;
@@ -11586,6 +12289,8 @@ function bindUi() {
         if (cancel) cancel.click();
         return;
       }
+      if (!$('spaceCommentsOverlay').hidden) { closeSpaceComments(); return; }
+      if (state.spaceMention.open) { closeSpaceMentionMenu(); return; }
       if (document.querySelector('.dossier-lightbox')) {
         document.querySelectorAll('.dossier-lightbox').forEach((node) => node.remove());
         return;
@@ -11615,6 +12320,7 @@ function bindUi() {
   document.addEventListener('click', () => {
     closeConversationMenu();
     document.querySelectorAll('.reaction-picker').forEach((node) => node.remove());
+    if (state.spaceMention.open) closeSpaceMentionMenu();
   });
   document.addEventListener('pointerdown', () => {
     if (state.audioCtx && state.audioCtx.state === 'suspended') state.audioCtx.resume().catch(() => {});
@@ -11674,6 +12380,7 @@ function bindUi() {
   });
   $('messageInput').addEventListener('input', () => {
     autoResizeInput();
+    if (state.activeSpaceId) updateSpaceMentionSuggestions();
     const conv = state.activeKey ? state.conversations.get(state.activeKey) : null;
     if (conv) {
       if (!state.editing) {
@@ -11706,6 +12413,7 @@ function bindUi() {
     }
   });
   $('messageInput').addEventListener('keydown', (event) => {
+    if (state.activeSpaceId && handleSpaceMentionKeydown(event)) return;
     if (event.key !== 'Enter') return;
     const wantsSend = state.settings.enterToSend
       ? !event.shiftKey

@@ -288,6 +288,35 @@ public sealed class SpaceRepository
         return result;
     }
 
+    public async Task<Dictionary<string, int>> GetViewCountsAsync(
+        IEnumerable<string> messageIds,
+        CancellationToken cancellationToken = default)
+    {
+        var ids = messageIds
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Distinct(StringComparer.Ordinal)
+            .Take(200)
+            .ToList();
+        var result = new Dictionary<string, int>(StringComparer.Ordinal);
+        if (ids.Count == 0) return result;
+        await using var connection = new SqliteConnection(_connectionString);
+        await connection.OpenAsync(cancellationToken);
+        await EnsureViewTableAsync(connection, cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT MessageId, COUNT(*) FROM SpaceMessageViews
+            WHERE MessageId IN (SELECT value FROM json_each($ids))
+            GROUP BY MessageId;
+            """;
+        command.Parameters.AddWithValue("$ids", JsonSerializer.Serialize(ids));
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result[reader.GetString(0)] = Convert.ToInt32(reader.GetInt64(1));
+        }
+        return result;
+    }
+
     private async Task FillViewCountsAsync(
         List<SpaceMessageDto> messages,
         CancellationToken cancellationToken)

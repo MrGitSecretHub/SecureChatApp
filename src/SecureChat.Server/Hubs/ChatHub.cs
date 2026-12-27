@@ -626,6 +626,11 @@ public sealed class ChatHub : Hub
             return result;
         }
 
+        foreach (var connectionId in _presence.GetConnections(invited.Id))
+        {
+            await Groups.AddToGroupAsync(connectionId, $"space:{spaceId}");
+        }
+
         result.Success = true;
         result.UserId = invited.Id;
         result.Username = invited.Username;
@@ -634,7 +639,8 @@ public sealed class ChatHub : Hub
         // чтобы его клиент подтянул участие в SignalR-группе.
         try
         {
-            await Clients.User(invited.Id).SendAsync("SpaceAdded", space);
+            var invitedSpace = await _spaces.GetAsync(spaceId, invited.Id) ?? space;
+            await Clients.User(invited.Id).SendAsync("SpaceAdded", invitedSpace);
         }
         catch (Exception ex)
         {
@@ -951,7 +957,8 @@ public sealed class ChatHub : Hub
 
             if (space is not null)
             {
-                await Clients.User(request.UserId).SendAsync("SpaceAdded", space);
+                var applicantSpace = await _spaces.GetAsync(request.SpaceId, request.UserId) ?? space;
+                await Clients.User(request.UserId).SendAsync("SpaceAdded", applicantSpace);
             }
 
             await Clients.Group($"space:{request.SpaceId}").SendAsync(
@@ -1629,6 +1636,30 @@ public sealed class ChatHub : Hub
         await _spaces.RecordViewsAsync(spaceId, ids, userId);
         await Clients.Group($"space:{spaceId}")
             .SendAsync("SpaceMessagesViewed", spaceId, userId, ids);
+    }
+
+    /// <summary>Отмечает просмотры и возвращает актуальные счётчики для Web-клиента.</summary>
+    public async Task<Dictionary<string, int>> RecordSpaceMessageViewsWithCounts(string spaceId, IEnumerable<string> messageIds)
+    {
+        var userId = Context.UserIdentifier;
+        if (string.IsNullOrEmpty(userId) || string.IsNullOrWhiteSpace(spaceId))
+        {
+            return new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+        if (await FindMemberAsync(spaceId, userId) is null)
+        {
+            return new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+        var ids = messageIds.Where(id => !string.IsNullOrWhiteSpace(id)).Take(200).ToList();
+        if (ids.Count == 0)
+        {
+            return new Dictionary<string, int>(StringComparer.Ordinal);
+        }
+        await _spaces.RecordViewsAsync(spaceId, ids, userId);
+        var counts = await _spaces.GetViewCountsAsync(ids);
+        await Clients.Group($"space:{spaceId}")
+            .SendAsync("SpaceMessagesViewed", spaceId, userId, ids);
+        return counts;
     }
 
     /// <summary>Список логинов, просмотревших пост канала.</summary>

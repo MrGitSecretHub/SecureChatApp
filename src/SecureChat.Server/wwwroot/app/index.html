@@ -270,6 +270,7 @@
           </div>
           <div id="spaceToolbar" class="space-toolbar" hidden>
             <button id="spaceTopicsToggle" class="ghost-btn space-tool-btn" type="button">🧵 Темы</button>
+            <button id="spaceMentionsBtn" class="ghost-btn space-tool-btn" type="button" hidden>🔔 Упоминания</button>
             <button id="spacePinnedBtn" class="ghost-btn space-tool-btn" type="button">📌 Закреплённые</button>
             <button id="spaceMembersBtn" class="ghost-btn space-tool-btn" type="button">👥 Участники</button>
             <button id="spaceInviteBtn" class="ghost-btn space-tool-btn" type="button">🔗 Приглашение</button>
@@ -315,6 +316,7 @@
             <button id="multiSelectCancel" class="ghost-btn" type="button">Отмена</button>
           </div>
           <div id="emojiPanel" class="emoji-panel" hidden></div>
+          <div id="spaceMentionMenu" class="space-mention-menu" hidden></div>
           <form id="composer" class="composer">
             <button id="attachBtn" class="attach-btn" type="button" aria-label="Прикрепить файлы" title="Прикрепить файлы">📎</button>
             <button id="pollBtn" class="attach-btn" type="button" aria-label="Создать опрос" title="Создать опрос">📊</button>
@@ -615,6 +617,23 @@
           <span id="spaceScheduleStatus" class="settings-status" role="status"></span>
         </div>
         <div id="spaceScheduledList" class="scheduled-list"></div>
+      </div>
+    </div>
+
+    <div id="spaceCommentsOverlay" class="picker-overlay space-comments-overlay" hidden>
+      <div class="picker-card space-comments-card" role="dialog" aria-modal="true" aria-labelledby="spaceCommentsTitle">
+        <div class="picker-head">
+          <h2 id="spaceCommentsTitle">Комментарии</h2>
+          <button id="spaceCommentsClose" class="icon-btn" type="button" aria-label="Закрыть комментарии">✕</button>
+        </div>
+        <div id="spaceCommentsPost" class="space-comments-post"></div>
+        <div id="spaceCommentsList" class="space-comments-list"></div>
+        <div id="spaceCommentsReply" class="space-comments-reply" hidden></div>
+        <div class="space-comments-compose">
+          <input id="spaceCommentsInput" type="text" maxlength="2000" placeholder="Написать комментарий…" autocomplete="off" aria-label="Текст комментария">
+          <button id="spaceCommentsSend" class="primary-btn" type="button">Отправить</button>
+        </div>
+        <div id="spaceCommentsStatus" class="settings-status" role="status"></div>
       </div>
     </div>
 
