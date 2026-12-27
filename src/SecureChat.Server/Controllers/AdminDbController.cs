@@ -105,29 +105,21 @@ public sealed class AdminDbController : ControllerBase
             return Unauthorized();
         }
 
-        if (!IsSafeIdentifier(table))
+        await using var connection = new SqliteConnection($"Data Source={DatabasePath}");
+        await connection.OpenAsync(cancellationToken);
+
+        var safeTable = ResolveIdentifier(table, await GetTableNamesAsync(connection, cancellationToken));
+        if (safeTable is null)
         {
             return BadRequest("Некорректное имя таблицы.");
         }
 
-        await using var connection = new SqliteConnection($"Data Source={DatabasePath}");
-        await connection.OpenAsync(cancellationToken);
-
-        var columns = new List<string>();
-        await using (var info = connection.CreateCommand())
-        {
-            info.CommandText = $"PRAGMA table_info(\"{table}\");";
-            await using var reader = await info.ExecuteReaderAsync(cancellationToken);
-            while (await reader.ReadAsync(cancellationToken))
-            {
-                columns.Add(reader.GetString(1));
-            }
-        }
+        var columns = await GetColumnNamesAsync(connection, safeTable, cancellationToken);
 
         var rows = new List<Dictionary<string, object?>>();
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = $"SELECT * FROM \"{table}\" LIMIT 200;";
+            command.CommandText = $"SELECT * FROM \"{EscapeIdentifier(safeTable)}\" LIMIT 200;";
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
             while (await reader.ReadAsync(cancellationToken))
             {
@@ -140,7 +132,7 @@ public sealed class AdminDbController : ControllerBase
             }
         }
 
-        return Ok(new { table, columns, rows });
+        return Ok(new { table = safeTable, columns, rows });
     }
 
     /// <summary>Выполняет SELECT-запрос только для чтения.</summary>
@@ -153,24 +145,23 @@ public sealed class AdminDbController : ControllerBase
         }
 
         var sql = request.Sql?.Trim() ?? string.Empty;
-        if (sql.Length == 0)
+        if (sql.Length == 0 || sql.Length > 512)
         {
-            return BadRequest("Пустой запрос.");
+            return BadRequest("Пустой или слишком длинный запрос.");
         }
 
-        var firstWord = sql.Split(' ', 2)[0].ToUpperInvariant();
-        // Microsoft.Data.Sqlite выполняет несколько statement'ов в одном
-        // Command: "SELECT 1; DROP TABLE ..." прошёл бы проверку первого слова.
-        if (firstWord != "SELECT" && firstWord != "PRAGMA")
-        {
-            return BadRequest("Разрешены только запросы на чтение (SELECT, PRAGMA).");
-        }
+        var selectMatch = System.Text.RegularExpressions.Regex.Match(
+            sql,
+            @"^SELECT\s+\*\s+FROM\s+""?([A-Za-z0-9_]+)""?(?:\s+LIMIT\s+(\d+))?\s*;?$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var pragmaMatch = System.Text.RegularExpressions.Regex.Match(
+            sql,
+            @"^PRAGMA\s+table_info\(\s*""?([A-Za-z0-9_]+)""?\s*\)\s*;?$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-        if (sql.Contains(";", StringComparison.Ordinal) ||
-            sql.Contains("--", StringComparison.Ordinal) ||
-            sql.Contains("/*", StringComparison.Ordinal))
+        if (!selectMatch.Success && !pragmaMatch.Success)
         {
-            return BadRequest("Множественные запросы и комментарии запрещены.");
+            return BadRequest("Разрешены только SELECT * FROM <таблица> [LIMIT N] и PRAGMA table_info(<таблица>).");
         }
 
         try
@@ -189,8 +180,30 @@ public sealed class AdminDbController : ControllerBase
                 await readOnly.ExecuteNonQueryAsync(cancellationToken);
             }
 
+            var tables = await GetTableNamesAsync(connection, cancellationToken);
+            var requestedTable = selectMatch.Success ? selectMatch.Groups[1].Value : pragmaMatch.Groups[1].Value;
+            var safeTable = ResolveIdentifier(requestedTable, tables);
+            if (safeTable is null)
+            {
+                return BadRequest("Таблица не найдена.");
+            }
+
             await using var command = connection.CreateCommand();
-            command.CommandText = sql;
+            if (selectMatch.Success)
+            {
+                var limit = 500;
+                if (selectMatch.Groups[2].Success &&
+                    int.TryParse(selectMatch.Groups[2].Value, out var requestedLimit) &&
+                    requestedLimit > 0)
+                {
+                    limit = Math.Min(500, requestedLimit);
+                }
+                command.CommandText = $"SELECT * FROM \"{EscapeIdentifier(safeTable)}\" LIMIT {limit};";
+            }
+            else
+            {
+                command.CommandText = $"PRAGMA table_info(\"{EscapeIdentifier(safeTable)}\");";
+            }
             command.CommandTimeout = 15;
 
             await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -231,18 +244,23 @@ public sealed class AdminDbController : ControllerBase
             return Unauthorized();
         }
 
-        if (!IsSafeIdentifier(request.Table) || !IsSafeIdentifier(request.Column) ||
-            !IsSafeIdentifier(request.KeyColumn))
+        await using var connection = new SqliteConnection($"Data Source={DatabasePath}");
+        await connection.OpenAsync(cancellationToken);
+
+        var safeTable = ResolveIdentifier(request.Table, await GetTableNamesAsync(connection, cancellationToken));
+        var safeColumns = safeTable is null
+            ? new List<string>()
+            : await GetColumnNamesAsync(connection, safeTable, cancellationToken);
+        var safeColumn = ResolveIdentifier(request.Column, safeColumns);
+        var safeKeyColumn = ResolveIdentifier(request.KeyColumn, safeColumns);
+        if (safeTable is null || safeColumn is null || safeKeyColumn is null)
         {
             return BadRequest("Некорректное имя таблицы или колонки.");
         }
 
-        await using var connection = new SqliteConnection($"Data Source={DatabasePath}");
-        await connection.OpenAsync(cancellationToken);
-
         await using var command = connection.CreateCommand();
         command.CommandText =
-            $"UPDATE \"{request.Table}\" SET \"{request.Column}\" = $value WHERE \"{request.KeyColumn}\" = $key;";
+            $"UPDATE \"{EscapeIdentifier(safeTable)}\" SET \"{EscapeIdentifier(safeColumn)}\" = $value WHERE \"{EscapeIdentifier(safeKeyColumn)}\" = $key;";
         command.Parameters.AddWithValue("$value", (object?)request.Value ?? DBNull.Value);
         command.Parameters.AddWithValue("$key", (object?)request.KeyValue ?? DBNull.Value);
 
@@ -250,9 +268,45 @@ public sealed class AdminDbController : ControllerBase
         return Ok(new { changed });
     }
 
-    private static bool IsSafeIdentifier(string? value) =>
-        !string.IsNullOrWhiteSpace(value) &&
-        value.All(ch => char.IsLetterOrDigit(ch) || ch == '_');
+    private static string? ResolveIdentifier(string? requested, IReadOnlyCollection<string> allowed) =>
+        allowed.FirstOrDefault(name => string.Equals(name, requested, StringComparison.Ordinal));
+
+    private static string EscapeIdentifier(string name) => name.Replace("\"", "\"\"");
+
+    private static async Task<List<string>> GetTableNamesAsync(
+        SqliteConnection connection,
+        CancellationToken cancellationToken)
+    {
+        var tables = new List<string>();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT name FROM sqlite_master
+            WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+            ORDER BY name;
+            """;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            tables.Add(reader.GetString(0));
+        }
+        return tables;
+    }
+
+    private static async Task<List<string>> GetColumnNamesAsync(
+        SqliteConnection connection,
+        string safeTable,
+        CancellationToken cancellationToken)
+    {
+        var columns = new List<string>();
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"PRAGMA table_info(\"{EscapeIdentifier(safeTable)}\");";
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            columns.Add(reader.GetString(1));
+        }
+        return columns;
+    }
 
     public sealed class QueryRequest
     {

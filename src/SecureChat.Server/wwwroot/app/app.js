@@ -3,7 +3,7 @@ import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.97';
+const APP_VERSION = 'web-3.20.98';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -11042,62 +11042,99 @@ function aiFetchErrorText(err) {
   return raw || 'Не удалось выполнить запрос к провайдеру.';
 }
 
-function aiEscapeHtml(text) {
-  return String(text == null ? '' : text)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-function aiInlineMarkdown(text) {
-  let escaped = aiEscapeHtml(text);
-  escaped = escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>');
-  escaped = escaped.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-  escaped = escaped.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-  escaped = escaped.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
-  escaped = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
-  return escaped;
-}
-
-function aiRenderMarkdown(text) {
-  const raw = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const blocks = [];
-  const parts = raw.split(/```/);
-  for (let i = 0; i < parts.length; i += 1) {
-    if (i % 2 === 1) {
-      blocks.push('<pre><code>' + aiEscapeHtml(parts[i].replace(/^[^\n]*\n/, '')) + '</code></pre>');
-      continue;
+function aiAppendInline(parent, text) {
+  const value = String(text || '');
+  const re = /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`|~~[^~\n]+~~|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/g;
+  let last = 0;
+  let match;
+  while ((match = re.exec(value))) {
+    if (match.index > last) parent.appendChild(document.createTextNode(value.slice(last, match.index)));
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      const strong = document.createElement('strong');
+      strong.textContent = token.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (token.startsWith('~~') && token.endsWith('~~')) {
+      const del = document.createElement('del');
+      del.textContent = token.slice(2, -2);
+      parent.appendChild(del);
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      const code = document.createElement('code');
+      code.textContent = token.slice(1, -1);
+      parent.appendChild(code);
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      const em = document.createElement('em');
+      em.textContent = token.slice(1, -1);
+      parent.appendChild(em);
+    } else if (token.startsWith('[')) {
+      const linkMatch = token.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+      if (linkMatch) {
+        const anchor = document.createElement('a');
+        anchor.href = linkMatch[2];
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        anchor.textContent = linkMatch[1];
+        parent.appendChild(anchor);
+      } else {
+        parent.appendChild(document.createTextNode(token));
+      }
     }
-    const lines = parts[i].split('\n');
-    let html = '';
-    let inList = false;
-    for (const line of lines) {
+    last = match.index + token.length;
+  }
+  if (last < value.length) parent.appendChild(document.createTextNode(value.slice(last)));
+}
+
+function aiRenderMarkdownInto(container, text) {
+  container.textContent = '';
+  const raw = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const parts = raw.split(/```/);
+  parts.forEach((part, index) => {
+    if (index % 2 === 1) {
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.textContent = part.replace(/^[^\n]*\n/, '');
+      pre.appendChild(code);
+      container.appendChild(pre);
+      return;
+    }
+    let list = null;
+    const closeList = () => { list = null; };
+    for (const line of part.split('\n')) {
       const trimmed = line.trim();
       const heading = trimmed.match(/^(#{1,6})\s+(.+)$/);
       const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
       const ordered = line.match(/^\s*\d+[\.)]\s+(.+)$/);
       const quote = trimmed.match(/^>\s?(.*)$/);
       if (heading) {
-        if (inList) { html += '</ul>'; inList = false; }
+        closeList();
         const level = Math.min(6, heading[1].length);
-        html += `<h${level}>${aiInlineMarkdown(heading[2])}</h${level}>`;
+        const node = document.createElement('h' + level);
+        aiAppendInline(node, heading[2]);
+        container.appendChild(node);
       } else if (bullet || ordered) {
-        if (!inList) { html += '<ul>'; inList = true; }
-        html += '<li>' + aiInlineMarkdown((bullet || ordered)[1]) + '</li>';
+        if (!list) {
+          list = document.createElement('ul');
+          container.appendChild(list);
+        }
+        const li = document.createElement('li');
+        aiAppendInline(li, (bullet || ordered)[1]);
+        list.appendChild(li);
       } else if (quote) {
-        if (inList) { html += '</ul>'; inList = false; }
-        html += '<blockquote>' + aiInlineMarkdown(quote[1]) + '</blockquote>';
+        closeList();
+        const blockquote = document.createElement('blockquote');
+        aiAppendInline(blockquote, quote[1]);
+        container.appendChild(blockquote);
       } else if (!trimmed) {
-        if (inList) { html += '</ul>'; inList = false; }
+        closeList();
       } else {
-        if (inList) { html += '</ul>'; inList = false; }
-        html += '<p>' + aiInlineMarkdown(line) + '</p>';
+        closeList();
+        const p = document.createElement('p');
+        aiAppendInline(p, line);
+        container.appendChild(p);
       }
     }
-    if (inList) html += '</ul>';
-    blocks.push(html);
-  }
-  return blocks.join('');
+    closeList();
+  });
 }
 
 function aiEnsureSession(createIfEmpty = true) {
@@ -11205,7 +11242,7 @@ function aiMessageElement(msg, session, index, isLastAssistant) {
       box.appendChild(details);
     }
     const body = makeElement('div', 'ai-md');
-    body.innerHTML = aiRenderMarkdown(msg.content);
+    aiRenderMarkdownInto(body, msg.content);
     box.appendChild(body);
     const actions = makeElement('div', 'ai-msg-actions');
     const copy = makeElement('button', 'ai-msg-action', '⧉ Копировать');
@@ -11271,7 +11308,7 @@ function renderAiMessages() {
     box.appendChild(reasoning);
     const body = makeElement('div', 'ai-md');
     body.id = 'aiStreamContent';
-    body.innerHTML = aiRenderMarkdown(state.aiStream.content);
+    aiRenderMarkdownInto(body, state.aiStream.content);
     box.appendChild(body);
     container.appendChild(box);
   }
@@ -11280,7 +11317,7 @@ function renderAiMessages() {
 
 function updateAiStreamingDom() {
   const body = $('aiStreamContent');
-  if (body && state.aiStream) body.innerHTML = aiRenderMarkdown(state.aiStream.content);
+  if (body && state.aiStream) aiRenderMarkdownInto(body, state.aiStream.content);
   const reasoningBox = $('aiStreamReasoning');
   if (reasoningBox && state.aiStream) {
     reasoningBox.hidden = !state.aiStream.reasoning;
