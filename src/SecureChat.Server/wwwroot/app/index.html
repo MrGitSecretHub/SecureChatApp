@@ -205,6 +205,7 @@
       </div>
       <div class="topbar-actions">
         <span id="connBadge" class="conn-badge reconnecting">Подключение…</span>
+        <button id="aiBtn" class="ghost-btn icon-btn" type="button" title="AI-чаты" aria-label="AI-чаты">🤖</button>
         <button id="globalSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск по чатам (Ctrl+K)" aria-label="Поиск по чатам">🔍</button>
         <button id="settingsBtn" class="ghost-btn settings-open-btn" type="button" title="Настройки" aria-label="Настройки">⚙ <span class="btn-label">Настройки</span></button>
         <button id="logoutBtn" class="ghost-btn" type="button">Выйти</button>
@@ -406,6 +407,74 @@
         <div id="forwardPreview" class="forward-preview"></div>
         <input id="forwardSearch" type="search" placeholder="Поиск по чатам" maxlength="64" autocomplete="off" aria-label="Поиск по чатам">
         <div id="forwardList" class="forward-list"></div>
+      </div>
+    </div>
+
+    <div id="aiOverlay" class="ai-overlay" hidden>
+      <div id="aiShell" class="ai-shell" role="dialog" aria-modal="true" aria-labelledby="aiChatTitle">
+        <aside class="ai-sidebar">
+          <div class="ai-sidebar-head">
+            <strong>🤖 AI-чаты</strong>
+            <button id="aiNewChatBtn" class="icon-btn" type="button" title="Новый чат" aria-label="Новый чат">＋</button>
+          </div>
+          <input id="aiSearchInput" type="search" placeholder="Поиск чатов…" maxlength="100" autocomplete="off">
+          <div id="aiSessionsList" class="ai-sessions"></div>
+        </aside>
+        <section class="ai-main">
+          <div class="ai-head">
+            <button id="aiBackBtn" class="icon-btn back-btn" type="button" aria-label="Назад">←</button>
+            <div class="ai-title-wrap">
+              <div id="aiChatTitle" class="chat-name">Новый чат</div>
+              <div id="aiChatMeta" class="settings-hint"></div>
+            </div>
+            <select id="aiStyleSelect" class="ai-style-select" aria-label="Стиль ответа"></select>
+            <button id="aiRetryBtn" class="icon-btn" type="button" title="Повторить последний ответ" aria-label="Повторить последний ответ">↻</button>
+            <button id="aiExportBtn" class="icon-btn" type="button" title="Экспорт в Markdown" aria-label="Экспорт в Markdown">⇩</button>
+            <button id="aiSettingsBtn" class="icon-btn" type="button" title="Настройки ИИ" aria-label="Настройки ИИ">⚙</button>
+            <button id="aiCloseBtn" class="icon-btn" type="button" title="Закрыть" aria-label="Закрыть AI-чаты">✕</button>
+          </div>
+          <div id="aiMessages" class="ai-messages"><div id="aiStreamContent" hidden></div><div id="aiStreamReasoning" hidden></div></div>
+          <form id="aiComposer" class="ai-composer">
+            <textarea id="aiInput" rows="1" maxlength="8000" placeholder="Спросите ассистента…" autocomplete="off"></textarea>
+            <button id="aiSendBtn" class="send-btn" type="submit" aria-label="Отправить">➤</button>
+            <button id="aiStopBtn" class="ghost-btn ai-stop-btn" type="button" hidden>■</button>
+          </form>
+          <div id="aiFooterHint" class="settings-hint ai-footer-hint"></div>
+        </section>
+      </div>
+    </div>
+
+    <div id="aiSettingsOverlay" class="picker-overlay ai-settings-overlay" hidden>
+      <div class="picker-card ai-settings-card" role="dialog" aria-modal="true" aria-labelledby="aiSettingsTitle">
+        <div class="picker-head">
+          <h2 id="aiSettingsTitle">Настройки ИИ</h2>
+          <button id="aiSettingsClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <label class="settings-field">Провайдер
+          <select id="aiProviderSelect"></select>
+        </label>
+        <label class="settings-field">Адрес API (OpenAI-совместимый)
+          <input id="aiBaseUrlInput" type="text" maxlength="300" placeholder="https://…/v1" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="settings-field">API-ключ
+          <div class="ai-key-row">
+            <input id="aiApiKeyInput" type="password" maxlength="512" placeholder="Необязательно для локальных моделей" autocomplete="off" spellcheck="false">
+            <button id="aiKeyToggle" class="ghost-btn" type="button">Показать</button>
+          </div>
+        </label>
+        <label class="settings-field">Модель
+          <div class="ai-key-row">
+            <input id="aiModelInput" type="text" maxlength="160" placeholder="llama3.2" autocomplete="off" spellcheck="false">
+            <button id="aiLoadModelsBtn" class="ghost-btn" type="button">Модели</button>
+          </div>
+        </label>
+        <div id="aiModelsList" class="ai-models-list" hidden></div>
+        <p class="settings-hint">Запросы идут напрямую от браузера к выбранному провайдеру, минуя сервер сообщений. Ключ хранится только в зашифрованном локальном кэше; при входе по QR — только в памяти вкладки. Для локальных моделей (Ollama / LM Studio) разрешите CORS для адреса веб-клиента.</p>
+        <div class="settings-actions">
+          <button id="aiSettingsSave" class="primary-btn" type="button">Сохранить</button>
+          <button id="aiSettingsClearKey" class="ghost-btn danger-btn" type="button">Удалить ключ</button>
+          <span id="aiSettingsStatus" class="settings-status" role="status"></span>
+        </div>
       </div>
     </div>
 

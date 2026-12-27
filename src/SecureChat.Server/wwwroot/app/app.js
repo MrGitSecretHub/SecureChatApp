@@ -3,7 +3,7 @@ import { renderQrToCanvas } from './qrcode.js';
 
 const $ = (id) => document.getElementById(id);
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.94';
+const APP_VERSION = 'web-3.20.96';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -153,6 +153,19 @@ const state = {
   storyInteractions: [],
   storyHighlights: [],
   storyPaused: false,
+  aiSessions: [],
+  aiActiveId: '',
+  aiBusy: false,
+  aiAbort: null,
+  aiStream: null,
+  aiSearch: '',
+  aiSettings: {
+    provider: 'ollama',
+    baseUrl: 'http://localhost:11434/v1',
+    apiKey: '',
+    model: 'llama3.2',
+    style: 'default',
+  },
   storyPollTimer: null,
   autoLogoutTimer: null,
   outbox: [],
@@ -1518,6 +1531,32 @@ async function initCache(password) {
       state.storyHighlights = data.storyHighlights.filter((item) => item && typeof item.id === 'string')
         .map((item) => Object.assign({}, item));
     }
+    if (Array.isArray(data.aiSessions)) {
+      state.aiSessions = data.aiSessions.filter((item) => item && typeof item.id === 'string')
+        .slice(0, 40).map((item) => ({
+          id: String(item.id),
+          title: String(item.title || 'Новый чат').slice(0, 120),
+          isFavorite: !!item.isFavorite,
+          style: String(item.style || 'default'),
+          model: String(item.model || ''),
+          updatedAt: Number(item.updatedAt) || Date.now(),
+          messages: Array.isArray(item.messages) ? item.messages.slice(-200).map((m) => ({
+            role: m && m.role === 'user' ? 'user' : 'assistant',
+            content: String((m && m.content) || ''),
+            reasoning: typeof (m && m.reasoning) === 'string' ? m.reasoning : '',
+            sentAt: Number(m && m.sentAt) || 0,
+          })) : [],
+        }));
+    }
+    if (data.aiSettings && typeof data.aiSettings === 'object') {
+      state.aiSettings = Object.assign(state.aiSettings, {
+        provider: String(data.aiSettings.provider || 'ollama'),
+        baseUrl: String(data.aiSettings.baseUrl || 'http://localhost:11434/v1'),
+        apiKey: String(data.aiSettings.apiKey || ''),
+        model: String(data.aiSettings.model || 'llama3.2'),
+        style: String(data.aiSettings.style || 'default'),
+      });
+    }
     if (Array.isArray(data.customPacks)) {
       state.customPacks = data.customPacks.filter((pack) =>
         pack && typeof pack.id === 'string' && Array.isArray(pack.items) &&
@@ -1714,7 +1753,7 @@ function cacheSnapshot() {
     if (typeof value === 'string' && value.trim()) drafts[key] = value.slice(0, 4096);
   }
   return {
-    v: 7,
+    v: 8,
     conversations,
     drafts,
     folders: sanitizeFolders(state.folders),
@@ -1741,6 +1780,27 @@ function cacheSnapshot() {
       id: String(item.id || '').slice(0, 120),
     })),
     storyHighlights: (state.storyHighlights || []).slice(0, 60).map((item) => Object.assign({}, item)),
+    aiSessions: (state.aiSessions || []).slice(0, 40).map((session) => ({
+      id: session.id,
+      title: String(session.title || 'Новый чат').slice(0, 120),
+      isFavorite: !!session.isFavorite,
+      style: String(session.style || 'default'),
+      model: String(session.model || ''),
+      updatedAt: Number(session.updatedAt) || 0,
+      messages: (session.messages || []).slice(-200).map((m) => ({
+        role: m.role === 'user' ? 'user' : 'assistant',
+        content: String(m.content || ''),
+        reasoning: typeof m.reasoning === 'string' ? m.reasoning : '',
+        sentAt: Number(m.sentAt) || 0,
+      })),
+    })),
+    aiSettings: {
+      provider: String(state.aiSettings.provider || 'ollama'),
+      baseUrl: String(state.aiSettings.baseUrl || 'http://localhost:11434/v1'),
+      apiKey: String(state.aiSettings.apiKey || ''),
+      model: String(state.aiSettings.model || 'llama3.2'),
+      style: String(state.aiSettings.style || 'default'),
+    },
     customPacks: (state.customPacks || []).filter((pack) => pack && pack.id &&
       (pack.kind === 'gif' || pack.kind === 'sticker')).map((pack) => ({
         id: pack.id,
@@ -3906,6 +3966,10 @@ function renderMessageTools(conv, msg, bubble) {
     addTool('✎', 'Редактировать', () => startEdit(conv, msg));
   }
   if (!msg.media && !msg.isOnce && msg.text) addTool('⧉', 'Копировать', () => copyMessageText(msg));
+  if (!msg.isOnce && msg.kind !== 'pollvote' &&
+      (msg.text || msg.caption || (msg.media && msg.media.fileName))) {
+    addTool('🤖', 'Спросить AI', () => askAiAboutMessage(conv, msg));
+  }
   if (msg.outgoing) addTool('🗑', 'Удалить для всех', () => deleteMessageForAll(conv, msg));
   return tools;
 }
@@ -5891,12 +5955,27 @@ async function resetForAuth() {
   state.storyInteractions = [];
   state.storyHighlights = [];
   state.storyPaused = false;
+  if (state.aiAbort) { try { state.aiAbort.abort(); } catch { /* ignore */ } state.aiAbort = null; }
+  state.aiSessions = [];
+  state.aiActiveId = '';
+  state.aiBusy = false;
+  state.aiStream = null;
+  state.aiSearch = '';
+  state.aiSettings = {
+    provider: 'ollama',
+    baseUrl: 'http://localhost:11434/v1',
+    apiKey: '',
+    model: 'llama3.2',
+    style: 'default',
+  };
   document.title = 'РТЧ Web';
   $('forwardOverlay').hidden = true;
   $('scheduleMessageOverlay').hidden = true;
   $('circleRecorderOverlay').hidden = true;
   $('scheduledPrivateBar').hidden = true;
   $('settingsOverlay').hidden = true;
+  $('aiOverlay').hidden = true;
+  $('aiSettingsOverlay').hidden = true;
   $('pollOverlay').hidden = true;
   resetViewOnce();
   $('emojiPanel').hidden = true;
@@ -10879,6 +10958,655 @@ async function publishStory() {
   }
 }
 
+// ---------- AI-чаты ----------
+const AI_PROVIDERS = [
+  { code: 'ollama', display: 'Ollama (локально)', baseUrl: 'http://localhost:11434/v1', needsKey: false, defaultModel: 'llama3.2' },
+  { code: 'lmstudio', display: 'LM Studio (локально)', baseUrl: 'http://localhost:1234/v1', needsKey: false, defaultModel: 'local-model' },
+  { code: 'vllm', display: 'Свой сервер (OpenAI-совместимый)', baseUrl: 'http://localhost:8000/v1', needsKey: false, defaultModel: 'local-model' },
+  { code: 'yandexgpt', display: 'YandexGPT (Яндекс Облако, РФ)', baseUrl: 'https://llm.api.cloud.yandex.net/v1', needsKey: true, defaultModel: 'gpt://<folder_id>/yandexgpt-lite/latest' },
+  { code: 'gigachat', display: 'GigaChat (Сбер, РФ)', baseUrl: 'https://gigachat.devices.sberbank.ru/api/v1', needsKey: true, defaultModel: 'GigaChat' },
+  { code: 'custom', display: 'Другой OpenAI-совместимый адрес', baseUrl: 'http://localhost:8000/v1', needsKey: false, defaultModel: 'local-model' },
+];
+
+const AI_ALLOWED_ORIGINS = [
+  'http://localhost:11434', 'https://localhost:11434',
+  'http://localhost:1234', 'https://localhost:1234',
+  'http://localhost:8000', 'https://localhost:8000',
+  'http://127.0.0.1:11434', 'https://127.0.0.1:11434',
+  'http://127.0.0.1:1234', 'https://127.0.0.1:1234',
+  'http://127.0.0.1:8000', 'https://127.0.0.1:8000',
+  'https://llm.api.cloud.yandex.net', 'https://gigachat.devices.sberbank.ru',
+];
+
+const AI_STYLES = [
+  { id: 'default', label: 'Обычный', instruction: '' },
+  { id: 'concise', label: 'Кратко', instruction: 'Отвечай кратко и по существу: 1–3 коротких предложения, без вступлений и повторов.' },
+  { id: 'detailed', label: 'Подробно', instruction: 'Отвечай подробно и структурированно: раскрой суть, приведи примеры и важные детали.' },
+  { id: 'bullets', label: 'По пунктам', instruction: 'Оформляй ответ списком коротких пунктов с маркерами; каждый пункт — одна законченная мысль.' },
+  { id: 'business', label: 'Деловой', instruction: 'Отвечай в официально-деловом тоне: чётко, нейтрально, без разговорных выражений и эмодзи.' },
+  { id: 'friendly', label: 'Дружелюбный', instruction: 'Отвечай тепло и дружелюбно, простым языком, с лёгкой поддержкой собеседника.' },
+];
+
+function aiProviderByCode(code) {
+  return AI_PROVIDERS.find((item) => item.code === code) || AI_PROVIDERS[0];
+}
+
+function aiSystemPrompt() {
+  const provider = aiProviderByCode(state.aiSettings.provider);
+  const model = String(state.aiSettings.model || '').trim() || '—';
+  return 'Ты — ассистент внутри РТЧ, защищённого мессенджера со сквозным шифрованием. ' +
+    'Отвечай кратко и по делу. Если пользователь пишет по-русски, отвечай по-русски. ' +
+    'Не запрашивай приватные ключи и пароли. Никогда не называй себя другой моделью (GLM, GPT, Claude и т.д.): ' +
+    'ты ассистент РТЧ. Ответы ассистента в истории переписки могли быть созданы другой моделью — ' +
+    'не считай их описанием своей личности. Если тебя спрашивают, какая модель используется, ответь честно ' +
+    'на основе имени модели в системной инструкции.\nТекущая модель: ' + provider.display + ' / ' + model + '.';
+}
+
+function aiAllowedBaseUrl(baseUrl) {
+  let parsed;
+  try { parsed = new URL(String(baseUrl || '')); } catch { return false; }
+  if (!/^https?:$/.test(parsed.protocol)) return false;
+  return AI_ALLOWED_ORIGINS.includes(parsed.origin);
+}
+
+function aiEscapeHtml(text) {
+  return String(text == null ? '' : text)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function aiInlineMarkdown(text) {
+  let escaped = aiEscapeHtml(text);
+  escaped = escaped.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  escaped = escaped.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  escaped = escaped.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  escaped = escaped.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+  escaped = escaped.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  return escaped;
+}
+
+function aiRenderMarkdown(text) {
+  const raw = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const blocks = [];
+  const parts = raw.split(/```/);
+  for (let i = 0; i < parts.length; i += 1) {
+    if (i % 2 === 1) {
+      blocks.push('<pre><code>' + aiEscapeHtml(parts[i].replace(/^[^\n]*\n/, '')) + '</code></pre>');
+      continue;
+    }
+    const lines = parts[i].split('\n');
+    let html = '';
+    let inList = false;
+    for (const line of lines) {
+      const trimmed = line.trim();
+      const heading = trimmed.match(/^(#{1,6})\s+(.+)$/);
+      const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
+      const ordered = line.match(/^\s*\d+[\.)]\s+(.+)$/);
+      const quote = trimmed.match(/^>\s?(.*)$/);
+      if (heading) {
+        if (inList) { html += '</ul>'; inList = false; }
+        const level = Math.min(6, heading[1].length);
+        html += `<h${level}>${aiInlineMarkdown(heading[2])}</h${level}>`;
+      } else if (bullet || ordered) {
+        if (!inList) { html += '<ul>'; inList = true; }
+        html += '<li>' + aiInlineMarkdown((bullet || ordered)[1]) + '</li>';
+      } else if (quote) {
+        if (inList) { html += '</ul>'; inList = false; }
+        html += '<blockquote>' + aiInlineMarkdown(quote[1]) + '</blockquote>';
+      } else if (!trimmed) {
+        if (inList) { html += '</ul>'; inList = false; }
+      } else {
+        if (inList) { html += '</ul>'; inList = false; }
+        html += '<p>' + aiInlineMarkdown(line) + '</p>';
+      }
+    }
+    if (inList) html += '</ul>';
+    blocks.push(html);
+  }
+  return blocks.join('');
+}
+
+function aiEnsureSession(createIfEmpty = true) {
+  if (!Array.isArray(state.aiSessions)) state.aiSessions = [];
+  let session = state.aiSessions.find((item) => item.id === state.aiActiveId);
+  if (session) return session;
+  if (state.aiSessions.length > 0) {
+    state.aiSessions.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    state.aiActiveId = state.aiSessions[0].id;
+    return state.aiSessions[0];
+  }
+  if (!createIfEmpty) return null;
+  return aiCreateSession();
+}
+
+function aiCreateSession() {
+  const session = {
+    id: SC.newId(),
+    title: 'Новый чат',
+    isFavorite: false,
+    style: String(state.aiSettings.style || 'default'),
+    model: '',
+    updatedAt: Date.now(),
+    messages: [],
+  };
+  state.aiSessions.unshift(session);
+  if (state.aiSessions.length > 40) state.aiSessions = state.aiSessions.slice(0, 40);
+  state.aiActiveId = session.id;
+  aiSaveSessions();
+  renderAiSessions();
+  renderAiMessages();
+  return session;
+}
+
+function aiSaveSessions() {
+  saveCacheSoon();
+}
+
+function aiTouchSession(session) {
+  session.updatedAt = Date.now();
+  aiSaveSessions();
+}
+
+function renderAiSessions() {
+  const list = $('aiSessionsList');
+  if (!list) return;
+  list.textContent = '';
+  const query = String(state.aiSearch || '').trim().toLowerCase();
+  const sessions = (state.aiSessions || []).slice().sort((a, b) =>
+    (Number(b.isFavorite) - Number(a.isFavorite)) || ((b.updatedAt || 0) - (a.updatedAt || 0)))
+    .filter((item) => !query || String(item.title || '').toLowerCase().includes(query));
+  if (sessions.length === 0) {
+    list.appendChild(makeElement('div', 'settings-hint', query ? 'Чаты не найдены.' : 'Пока нет AI-чатов.'));
+    return;
+  }
+  for (const session of sessions) {
+    const button = makeElement('div', 'ai-session' + (session.id === state.aiActiveId ? ' active' : ''));
+    const main = makeElement('div', 'ai-session-main');
+    const title = makeElement('div', 'ai-session-title',
+      (session.isFavorite ? '★ ' : '') + (session.title || 'Новый чат'));
+    main.appendChild(title);
+    main.appendChild(makeElement('div', 'ai-session-meta',
+      formatDateTime(session.updatedAt) + ' · ' + (session.messages || []).length + ' сообщ.'));
+    button.appendChild(main);
+    const fav = makeElement('button', 'ai-session-del' + (session.isFavorite ? ' ai-session-fav' : ''), '★');
+    fav.type = 'button';
+    fav.title = session.isFavorite ? 'Убрать из избранного' : 'В избранное';
+    fav.addEventListener('click', (event) => {
+      event.stopPropagation();
+      session.isFavorite = !session.isFavorite;
+      aiTouchSession(session);
+      renderAiSessions();
+    });
+    button.appendChild(fav);
+    const del = makeElement('button', 'ai-session-del', '✕');
+    del.type = 'button';
+    del.title = 'Удалить чат';
+    del.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (!window.confirm('Удалить этот AI-чат?')) return;
+      state.aiSessions = state.aiSessions.filter((item) => item.id !== session.id);
+      if (state.aiActiveId === session.id) state.aiActiveId = '';
+      aiSaveSessions();
+      renderAiSessions();
+      renderAiMessages();
+    });
+    button.appendChild(del);
+    button.addEventListener('click', () => {
+      state.aiActiveId = session.id;
+      renderAiSessions();
+      renderAiMessages();
+      $('aiShell').classList.remove('sidebar-open');
+    });
+    list.appendChild(button);
+  }
+}
+
+function aiMessageElement(msg, session, index, isLastAssistant) {
+  const box = makeElement('div', 'ai-msg ' + msg.role);
+  if (msg.role === 'assistant') {
+    if (msg.reasoning) {
+      const details = makeElement('details', 'ai-reasoning');
+      details.appendChild(makeElement('summary', null, '💭 Глубокое размышление'));
+      details.appendChild(makeElement('div', 'ai-reasoning-body', msg.reasoning));
+      box.appendChild(details);
+    }
+    const body = makeElement('div', 'ai-md');
+    body.innerHTML = aiRenderMarkdown(msg.content);
+    box.appendChild(body);
+    const actions = makeElement('div', 'ai-msg-actions');
+    const copy = makeElement('button', 'ai-msg-action', '⧉ Копировать');
+    copy.type = 'button';
+    copy.addEventListener('click', () => { copyMessageText({ text: msg.content }).catch(() => {}); });
+    actions.appendChild(copy);
+    if (isLastAssistant) {
+      const retry = makeElement('button', 'ai-msg-action', '↻ Повторить');
+      retry.type = 'button';
+      retry.addEventListener('click', () => { aiRetryLast().catch(() => {}); });
+      actions.appendChild(retry);
+    }
+    box.appendChild(actions);
+  } else {
+    box.appendChild(makeElement('div', 'ai-msg-role', 'Вы'));
+    box.appendChild(makeElement('div', null, msg.content));
+    const actions = makeElement('div', 'ai-msg-actions');
+    const edit = makeElement('button', 'ai-msg-action', '✎ Изменить');
+    edit.type = 'button';
+    edit.addEventListener('click', () => aiEditUserMessage(session, index));
+    actions.appendChild(edit);
+    box.appendChild(actions);
+  }
+  return box;
+}
+
+function renderAiMessages() {
+  const container = $('aiMessages');
+  if (!container) return;
+  container.textContent = '';
+  const session = aiEnsureSession(false);
+  $('aiChatTitle').textContent = session ? (session.title || 'Новый чат') : 'Новый чат';
+  const style = AI_STYLES.find((item) => item.id === (session && session.style)) || AI_STYLES[0];
+  $('aiStyleSelect').value = style.id;
+  const provider = aiProviderByCode(state.aiSettings.provider);
+  const meta = [provider.display, state.aiSettings.model || provider.defaultModel, style.label];
+  if (!state.cacheKey) meta.push('без сохранения (QR)');
+  $('aiChatMeta').textContent = meta.join(' · ');
+  $('aiFooterHint').textContent = state.cacheKey
+    ? 'Запросы идут напрямую к провайдеру, минуя сервер сообщений. Ключ и история хранятся в зашифрованном кэше этого браузера.'
+    : 'Вход по QR: ключ и история AI-чатов живут только в памяти вкладки и исчезнут после закрытия.';
+  if (!session || (session.messages || []).length === 0) {
+    const empty = makeElement('div', 'ai-empty');
+    empty.appendChild(makeElement('div', 'empty-mark', '🤖'));
+    empty.appendChild(makeElement('h2', null, 'AI-ассистент'));
+    empty.appendChild(makeElement('p', null, 'Задайте вопрос или выберите локальную модель в настройках. История и ключи остаются на этом устройстве.'));
+    container.appendChild(empty);
+    return;
+  }
+  const messages = session.messages || [];
+  const lastAssistantIndex = messages.map((m) => m.role).lastIndexOf('assistant');
+  messages.forEach((msg, index) => {
+    container.appendChild(aiMessageElement(msg, session, index, index === lastAssistantIndex && !state.aiStream));
+  });
+  if (state.aiStream && state.aiStream.sessionId === session.id) {
+    const box = makeElement('div', 'ai-msg assistant');
+    box.id = 'aiStreamingBubble';
+    const reasoning = makeElement('details', 'ai-reasoning');
+    reasoning.id = 'aiStreamReasoning';
+    reasoning.hidden = !state.aiStream.reasoning;
+    reasoning.appendChild(makeElement('summary', null, '💭 Глубокое размышление'));
+    reasoning.appendChild(makeElement('div', 'ai-reasoning-body', state.aiStream.reasoning || ''));
+    box.appendChild(reasoning);
+    const body = makeElement('div', 'ai-md');
+    body.id = 'aiStreamContent';
+    body.innerHTML = aiRenderMarkdown(state.aiStream.content);
+    box.appendChild(body);
+    container.appendChild(box);
+  }
+  requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+}
+
+function updateAiStreamingDom() {
+  const body = $('aiStreamContent');
+  if (body && state.aiStream) body.innerHTML = aiRenderMarkdown(state.aiStream.content);
+  const reasoningBox = $('aiStreamReasoning');
+  if (reasoningBox && state.aiStream) {
+    reasoningBox.hidden = !state.aiStream.reasoning;
+    const text = reasoningBox.querySelector('.ai-reasoning-body');
+    if (text) text.textContent = state.aiStream.reasoning;
+  }
+  const container = $('aiMessages');
+  if (container) container.scrollTop = container.scrollHeight;
+}
+
+function openAiChat() {
+  if (!state.user) return;
+  aiFillStyleSelect();
+  aiEnsureSession(true);
+  $('aiOverlay').hidden = false;
+  renderAiSessions();
+  renderAiMessages();
+  setTimeout(() => { try { $('aiInput').focus({ preventScroll: true }); } catch { /* ignore */ } }, 40);
+}
+
+function closeAiChat() {
+  if (state.aiBusy) {
+    showToast('Дождитесь завершения ответа или нажмите «■».', '', 1800);
+    return;
+  }
+  $('aiOverlay').hidden = true;
+  $('aiShell').classList.remove('sidebar-open');
+}
+
+function aiFillStyleSelect() {
+  const select = $('aiStyleSelect');
+  if (!select) return;
+  select.textContent = '';
+  for (const style of AI_STYLES) {
+    const option = document.createElement('option');
+    option.value = style.id;
+    option.textContent = style.label;
+    select.appendChild(option);
+  }
+}
+
+function aiAbortGeneration() {
+  if (state.aiAbort) {
+    try { state.aiAbort.abort(); } catch { /* ignore */ }
+  }
+}
+
+async function aiGenerate(session, retry = false) {
+  if (state.aiBusy) return;
+  const input = $('aiInput');
+  const text = input.value.trim();
+  if (!retry && !text) return;
+  if (retry) {
+    const messages = session.messages || [];
+    if (messages.length === 0 || messages[messages.length - 1].role !== 'assistant') {
+      showToast('Повторять можно только последний ответ ассистента.', 'error', 2200);
+      return;
+    }
+    messages.pop();
+    if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+      showToast('Нет сообщения для повтора.', 'error', 2000);
+      return;
+    }
+  }
+  const settings = state.aiSettings;
+  const provider = aiProviderByCode(settings.provider);
+  if (!aiAllowedBaseUrl(settings.baseUrl)) {
+    showToast('Адрес API не разрешён политикой безопасности (CSP). Выберите доступный провайдер.', 'error', 4200);
+    openAiSettings();
+    return;
+  }
+  if (provider.needsKey && !settings.apiKey) {
+    showToast('Сначала задайте API-ключ в настройках ИИ.', 'error', 3200);
+    openAiSettings();
+    return;
+  }
+  if (!retry) {
+    session.messages.push({ role: 'user', content: text, reasoning: '', sentAt: Date.now() });
+    input.value = '';
+    autoResizeAiInput();
+    if (session.title === 'Новый чат') session.title = text.replace(/\s+/g, ' ').slice(0, 48);
+  }
+  const style = AI_STYLES.find((item) => item.id === session.style) || AI_STYLES[0];
+  const system = aiSystemPrompt() + (style.instruction ? '\nСтиль ответа: ' + style.instruction : '');
+  const apiMessages = [{ role: 'system', content: system }];
+  for (const msg of session.messages.slice(-30)) {
+    apiMessages.push({ role: msg.role, content: msg.content });
+  }
+  state.aiBusy = true;
+  const controller = new AbortController();
+  state.aiAbort = controller;
+  state.aiStream = { sessionId: session.id, content: '', reasoning: '', lastRender: 0 };
+  $('aiSendBtn').disabled = true;
+  $('aiStopBtn').hidden = false;
+  renderAiMessages();
+  let content = '';
+  let reasoning = '';
+  try {
+    const response = await fetch(String(settings.baseUrl).replace(/\/+$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+        settings.apiKey ? { Authorization: 'Bearer ' + settings.apiKey } : {}),
+      body: JSON.stringify({
+        model: settings.model || provider.defaultModel,
+        messages: apiMessages,
+        stream: true,
+        temperature: 0.6,
+      }),
+      signal: controller.signal,
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    if (!response.ok) {
+      const preview = (await response.text()).slice(0, 260);
+      throw new Error(`API ${response.status}: ${preview}`);
+    }
+    const contentType = String(response.headers.get('content-type') || '');
+    if (contentType.includes('text/event-stream') || response.body) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const data = trimmed.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          let parsed;
+          try { parsed = JSON.parse(data); } catch { continue; }
+          const delta = parsed.choices && parsed.choices[0] && (parsed.choices[0].delta || parsed.choices[0].message);
+          if (!delta) continue;
+          if (typeof delta.content === 'string') content += delta.content;
+          if (typeof delta.reasoning_content === 'string') reasoning += delta.reasoning_content;
+          else if (typeof delta.reasoning === 'string') reasoning += delta.reasoning;
+          state.aiStream.content = content;
+          state.aiStream.reasoning = reasoning;
+          const now = Date.now();
+          if (now - state.aiStream.lastRender > 110) {
+            state.aiStream.lastRender = now;
+            updateAiStreamingDom();
+          }
+        }
+      }
+    } else {
+      const data = await response.json();
+      const message = data.choices && data.choices[0] && data.choices[0].message;
+      content = String((message && message.content) || '');
+      reasoning = String((message && (message.reasoning_content || message.reasoning)) || '');
+    }
+    if (!content.trim() && !reasoning.trim()) {
+      throw new Error('Провайдер вернул пустой ответ.');
+    }
+    session.messages.push({ role: 'assistant', content: content.trim(), reasoning: reasoning.trim(), sentAt: Date.now() });
+    aiTouchSession(session);
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      if (content.trim() || reasoning.trim()) {
+        session.messages.push({ role: 'assistant', content: content.trim(), reasoning: reasoning.trim(), sentAt: Date.now() });
+        aiTouchSession(session);
+      }
+    } else {
+      const message = err && err.message ? err.message : 'Не удалось получить ответ ИИ.';
+      session.messages.push({
+        role: 'assistant',
+        content: '⚠ ' + message + '\n\nПроверьте адрес API, ключ, модель и доступ к провайдеру.',
+        reasoning: reasoning.trim(),
+        sentAt: Date.now(),
+      });
+      aiTouchSession(session);
+      showToast('Ошибка запроса к ИИ', 'error', 3200);
+    }
+  } finally {
+    state.aiStream = null;
+    state.aiBusy = false;
+    state.aiAbort = null;
+    $('aiSendBtn').disabled = false;
+    $('aiStopBtn').hidden = true;
+    renderAiSessions();
+    renderAiMessages();
+    aiSaveSessions();
+  }
+}
+
+function aiRetryLast() {
+  if (state.aiBusy) return;
+  const session = aiEnsureSession(false);
+  if (!session) return;
+  aiGenerate(session, true).catch(() => {});
+}
+
+function aiStopGeneration() {
+  if (state.aiBusy) aiAbortGeneration();
+}
+
+function aiEditUserMessage(session, index) {
+  if (state.aiBusy || !session) return;
+  const msg = (session.messages || [])[index];
+  if (!msg || msg.role !== 'user') return;
+  $('aiInput').value = msg.content;
+  session.messages = session.messages.slice(0, index);
+  aiTouchSession(session);
+  renderAiMessages();
+  try { $('aiInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+}
+
+function aiExportSession() {
+  const session = aiEnsureSession(false);
+  if (!session || !session.messages.length) {
+    showToast('Нечего экспортировать.', 'error', 1800);
+    return;
+  }
+  const md = ['# ' + (session.title || 'AI-чат'), ''];
+  for (const msg of session.messages) {
+    md.push('## ' + (msg.role === 'user' ? 'Вы' : 'Ассистент'), '', msg.content, '');
+    if (msg.reasoning) md.push('> Размышление: ' + msg.reasoning.replace(/\n/g, ' '), '');
+  }
+  const url = URL.createObjectURL(new Blob([md.join('\n')], { type: 'text/markdown;charset=utf-8' }));
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = 'ai-chat-' + session.id.slice(0, 8) + '.md';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 10000);
+}
+
+function autoResizeAiInput() {
+  const input = $('aiInput');
+  if (!input) return;
+  input.style.height = '0px';
+  input.style.height = Math.min(Math.max(input.scrollHeight, 42), 160) + 'px';
+}
+
+function aiFillProviderSelect(selectedCode) {
+  const select = $('aiProviderSelect');
+  if (!select) return;
+  select.textContent = '';
+  for (const provider of AI_PROVIDERS) {
+    const option = document.createElement('option');
+    option.value = provider.code;
+    option.textContent = provider.display;
+    select.appendChild(option);
+  }
+  select.value = selectedCode || state.aiSettings.provider || 'ollama';
+}
+
+function openAiSettings() {
+  const settings = state.aiSettings;
+  aiFillProviderSelect(settings.provider);
+  $('aiBaseUrlInput').value = settings.baseUrl || '';
+  $('aiApiKeyInput').value = settings.apiKey || '';
+  $('aiApiKeyInput').type = 'password';
+  $('aiKeyToggle').textContent = 'Показать';
+  $('aiModelInput').value = settings.model || aiProviderByCode(settings.provider).defaultModel;
+  $('aiModelsList').hidden = true;
+  $('aiModelsList').textContent = '';
+  $('aiSettingsStatus').textContent = '';
+  $('aiSettingsStatus').className = 'settings-status';
+  $('aiSettingsOverlay').hidden = false;
+}
+
+function closeAiSettings() {
+  $('aiSettingsOverlay').hidden = true;
+}
+
+function saveAiSettings() {
+  const providerCode = $('aiProviderSelect').value;
+  const provider = aiProviderByCode(providerCode);
+  const baseUrl = $('aiBaseUrlInput').value.trim().replace(/\/+$/, '');
+  const model = $('aiModelInput').value.trim() || provider.defaultModel;
+  const status = $('aiSettingsStatus');
+  if (!aiAllowedBaseUrl(baseUrl)) {
+    status.className = 'settings-status error';
+    status.textContent = 'Этот адрес не разрешён CSP веб-клиента. Выберите доступный провайдер или локальный адрес.';
+    return;
+  }
+  const keyInput = $('aiApiKeyInput').value.trim();
+  state.aiSettings = {
+    provider: provider.code,
+    baseUrl,
+    apiKey: keyInput || state.aiSettings.apiKey,
+    model,
+    style: state.aiSettings.style || 'default',
+  };
+  aiSaveSessions();
+  closeAiSettings();
+  renderAiMessages();
+  showToast('Настройки ИИ сохранены', 'ok', 1800);
+}
+
+function clearAiApiKey() {
+  $('aiApiKeyInput').value = '';
+  state.aiSettings.apiKey = '';
+  aiSaveSessions();
+  $('aiSettingsStatus').className = 'settings-status';
+  $('aiSettingsStatus').textContent = 'Ключ удалён из локального кэша.';
+}
+
+async function loadAiModels() {
+  const baseUrl = $('aiBaseUrlInput').value.trim().replace(/\/+$/, '');
+  const status = $('aiSettingsStatus');
+  if (!aiAllowedBaseUrl(baseUrl)) {
+    status.className = 'settings-status error';
+    status.textContent = 'Адрес не разрешён CSP.';
+    return;
+  }
+  const key = $('aiApiKeyInput').value.trim() || state.aiSettings.apiKey;
+  const provider = aiProviderByCode($('aiProviderSelect').value);
+  if (provider.needsKey && !key) {
+    status.className = 'settings-status error';
+    status.textContent = 'Укажите API-ключ.';
+    return;
+  }
+  status.className = 'settings-status';
+  status.textContent = 'Загрузка моделей…';
+  try {
+    const response = await fetch(baseUrl + '/models', {
+      headers: key ? { Authorization: 'Bearer ' + key } : {},
+      cache: 'no-store',
+      credentials: 'omit',
+    });
+    if (!response.ok) throw new Error(`API ${response.status}`);
+    const data = await response.json();
+    const models = Array.isArray(data && data.data)
+      ? data.data.map((item) => String(item && item.id || '')).filter(Boolean).slice(0, 60)
+      : [];
+    const list = $('aiModelsList');
+    list.textContent = '';
+    list.hidden = models.length === 0;
+    for (const model of models) {
+      const button = makeElement('button', 'ai-model-chip', model);
+      button.type = 'button';
+      button.addEventListener('click', () => { $('aiModelInput').value = model; });
+      list.appendChild(button);
+    }
+    status.textContent = models.length ? `Найдено моделей: ${models.length}` : 'Список моделей пуст.';
+  } catch (err) {
+    status.className = 'settings-status error';
+    status.textContent = err && err.message ? err.message : 'Не удалось загрузить модели.';
+  }
+}
+
+function askAiAboutMessage(conv, msg) {
+  if (!msg || !state.user) return;
+  const text = String(msg.rawText || msg.text || msg.caption || (msg.media && msg.media.fileName) || '').trim();
+  if (!text) return;
+  const session = aiCreateSession();
+  const who = msg.outgoing ? 'Вы' : '@' + (conv && conv.profile ? conv.profile.username : 'собеседник');
+  const prompt = `Объясни и, если нужно, переведи сообщение из чата (${who}):\n\n${text.slice(0, 2000)}`;
+  $('aiInput').value = prompt;
+  autoResizeAiInput();
+  openAiChat();
+}
+
 // ---------- Настройки ----------
 function settingsSection(title) {
   const section = makeElement('div', 'settings-section');
@@ -14129,6 +14857,64 @@ function bindUi() {
   $('pollMultipleInput').addEventListener('change', refreshPollOptionUi);
   $('pollCreateBtn').addEventListener('click', () => { submitPollCreate().catch(() => {}); });
   $('emojiBtn').addEventListener('click', () => toggleEmojiPanel());
+  $('aiBtn').addEventListener('click', openAiChat);
+  $('aiCloseBtn').addEventListener('click', closeAiChat);
+  $('aiBackBtn').addEventListener('click', () => $('aiShell').classList.toggle('sidebar-open'));
+  $('aiNewChatBtn').addEventListener('click', () => {
+    aiCreateSession();
+    $('aiShell').classList.remove('sidebar-open');
+    try { $('aiInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+  });
+  $('aiSearchInput').addEventListener('input', () => {
+    state.aiSearch = $('aiSearchInput').value;
+    renderAiSessions();
+  });
+  $('aiStyleSelect').addEventListener('change', () => {
+    const session = aiEnsureSession(true);
+    session.style = $('aiStyleSelect').value;
+    state.aiSettings.style = session.style;
+    aiTouchSession(session);
+    aiSaveSessions();
+    renderAiMessages();
+  });
+  $('aiRetryBtn').addEventListener('click', aiRetryLast);
+  $('aiExportBtn').addEventListener('click', aiExportSession);
+  $('aiSettingsBtn').addEventListener('click', openAiSettings);
+  $('aiComposer').addEventListener('submit', (event) => {
+    event.preventDefault();
+    aiGenerate(aiEnsureSession(true), false).catch(() => {});
+  });
+  $('aiInput').addEventListener('input', autoResizeAiInput);
+  $('aiInput').addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    const wantsSend = state.settings.enterToSend
+      ? !event.shiftKey
+      : (event.ctrlKey || event.metaKey);
+    if (wantsSend) {
+      event.preventDefault();
+      aiGenerate(aiEnsureSession(true), false).catch(() => {});
+    }
+  });
+  $('aiStopBtn').addEventListener('click', aiStopGeneration);
+  $('aiSettingsClose').addEventListener('click', closeAiSettings);
+  $('aiSettingsOverlay').addEventListener('click', (event) => {
+    if (event.target === $('aiSettingsOverlay')) closeAiSettings();
+  });
+  $('aiProviderSelect').addEventListener('change', () => {
+    const provider = aiProviderByCode($('aiProviderSelect').value);
+    $('aiBaseUrlInput').value = provider.baseUrl;
+    $('aiModelInput').value = provider.defaultModel;
+    $('aiSettingsStatus').textContent = '';
+  });
+  $('aiKeyToggle').addEventListener('click', () => {
+    const input = $('aiApiKeyInput');
+    const shown = input.type === 'text';
+    input.type = shown ? 'password' : 'text';
+    $('aiKeyToggle').textContent = shown ? 'Показать' : 'Скрыть';
+  });
+  $('aiLoadModelsBtn').addEventListener('click', () => { loadAiModels().catch(() => {}); });
+  $('aiSettingsSave').addEventListener('click', saveAiSettings);
+  $('aiSettingsClearKey').addEventListener('click', clearAiApiKey);
   $('viewOnceBtn').addEventListener('click', toggleViewOnce);
   $('videoCircleBtn').addEventListener('click', () => { openCircleRecorder().catch(() => {}); });
   $('circleCancelBtn').addEventListener('click', () => cancelCircleRecording(false));
@@ -14238,6 +15024,8 @@ function bindUi() {
         if (cancel) cancel.click();
         return;
       }
+      if (!$('aiSettingsOverlay').hidden) { closeAiSettings(); return; }
+      if (!$('aiOverlay').hidden) { closeAiChat(); return; }
       if (document.querySelector('.view-once-overlay')) return;
       if (document.querySelector('.avatar-history-overlay')) {
         document.querySelectorAll('.avatar-history-overlay').forEach((node) => node.remove());
