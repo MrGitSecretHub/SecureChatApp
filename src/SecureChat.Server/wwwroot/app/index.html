@@ -214,6 +214,7 @@
     <div class="layout" id="layout">
       <aside class="sidebar">
         <div id="storiesBar" class="stories-bar"></div>
+        <div id="storyHighlightsBar" class="stories-bar highlights-bar" hidden></div>
         <form id="newChatForm" class="new-chat">
           <input id="newChatInput" type="text" placeholder="Найти @username"
                  autocapitalize="none" spellcheck="false" maxlength="32" aria-label="Имя пользователя">
@@ -484,6 +485,10 @@
             <div id="storyOwner" class="story-owner"></div>
             <div id="storyMeta" class="story-meta"></div>
           </div>
+          <button id="storyViewsBtn" class="story-icon-btn" type="button" title="Просмотревшие" hidden>👁</button>
+          <button id="storyHighlightBtn" class="story-icon-btn" type="button" title="В избранные истории" hidden>★</button>
+          <button id="storySaveBtn" class="story-icon-btn" type="button" title="Сохранить файл" hidden>⇩</button>
+          <button id="storyPauseBtn" class="story-icon-btn" type="button" title="Пауза" hidden>❚❚</button>
           <button id="storyDelete" class="story-icon-btn" type="button" title="Удалить историю" hidden>🗑</button>
           <button id="storyClose" class="story-icon-btn" type="button" title="Закрыть">✕</button>
         </div>
@@ -491,6 +496,8 @@
         <div id="storyCaption" class="story-caption"></div>
         <a id="storyLink" class="story-link" target="_blank" rel="noopener noreferrer" hidden></a>
         <div id="storySticker" class="story-sticker" hidden></div>
+        <div id="storyInteractions" class="story-interactions" hidden></div>
+        <div id="storyReactions" class="story-reactions" hidden></div>
         <div class="story-bottom">
           <input id="storyReplyInput" type="text" maxlength="500" placeholder="Ответить на историю…" autocomplete="off">
           <button id="storyReplySend" class="story-icon-btn" type="button" title="Отправить ответ">➤</button>
@@ -507,10 +514,13 @@
           <button id="storyComposeClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
         </div>
         <textarea id="storyComposeText" rows="3" maxlength="512" placeholder="Текст истории…"></textarea>
-        <div class="settings-actions">
+        <div class="settings-actions story-media-actions">
           <input id="storyImageInput" type="file" accept="image/*" hidden>
+          <input id="storyVideoInput" type="file" accept="video/*" hidden>
           <button id="storyPickImageBtn" class="ghost-btn" type="button">🖼 Фото</button>
-          <span id="storyImageName" class="settings-hint">Без фото</span>
+          <button id="storyPickVideoBtn" class="ghost-btn" type="button">🎬 Видео</button>
+          <button id="storyExcludeBtn" class="ghost-btn" type="button">🚫 Исключить людей</button>
+          <span id="storyImageName" class="settings-hint">Без фото и видео</span>
         </div>
         <div class="story-compose-row">
           <label class="settings-field">Фон
@@ -537,9 +547,47 @@
             <select id="storySpaceInput"></select>
           </label>
         </div>
+        <div class="story-compose-row">
+          <label class="settings-field">Цвет текста
+            <input id="storyTextColorInput" type="color" value="#FFFFFF">
+          </label>
+          <label class="settings-field">Размер текста
+            <input id="storyFontSizeInput" type="range" min="12" max="36" value="18">
+          </label>
+        </div>
+        <label class="settings-field">Наклейка
+          <select id="storyStickerTypeInput">
+            <option value="">Без наклейки</option>
+            <option value="poll">Опрос</option>
+            <option value="question">Вопрос</option>
+            <option value="slider">Слайдер 0–100</option>
+          </select>
+        </label>
+        <div id="storyStickerFields" class="story-sticker-fields" hidden>
+          <input id="storyStickerQuestionInput" type="text" maxlength="180" placeholder="Вопрос наклейки…" autocomplete="off">
+          <input id="storyStickerOptionsInput" type="text" maxlength="300" placeholder="Варианты через запятую (для опроса)" autocomplete="off">
+        </div>
+        <label class="settings-field">Ссылка
+          <input id="storyLinkInput" type="text" maxlength="300" placeholder="https://… (необязательно)" autocomplete="off">
+        </label>
         <div class="settings-actions">
           <button id="storyPublishBtn" class="primary-btn" type="button">Опубликовать</button>
           <span id="storyPublishStatus" class="settings-status" role="status"></span>
+        </div>
+      </div>
+    </div>
+
+    <div id="storyExcludeOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="storyExcludeTitle">
+        <div class="picker-head">
+          <h2 id="storyExcludeTitle">Исключить из просмотра</h2>
+          <button id="storyExcludeClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="settings-hint">Выбранные пользователи не получат эту историю. Список действует только для одной публикации.</p>
+        <input id="storyExcludeSearch" type="search" placeholder="Поиск по имени или тегу…" maxlength="100" autocomplete="off">
+        <div id="storyExcludeList" class="story-exclude-list"></div>
+        <div class="settings-actions">
+          <button id="storyExcludeApply" class="primary-btn" type="button">Применить</button>
         </div>
       </div>
     </div>
