@@ -210,7 +210,8 @@ jobs:
           tag="${RELEASE_TAG}"
           notes="docs/releases/${tag}.md"
           if [ ! -f "$notes" ]; then
-            notes="docs/RELEASE_BODY.md"
+            echo "::error::Missing release notes: $notes. Create a version-specific changelog before releasing."
+            exit 1
           fi
           cp "$notes" release_body.md
           echo "Using $notes"
