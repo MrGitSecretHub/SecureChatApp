@@ -42,7 +42,7 @@ function safeMessageSelector(id) {
 }
 
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.100';
+const APP_VERSION = 'web-3.20.101';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -234,6 +234,25 @@ const state = {
   spaceComments: { spaceId: null, postId: null, replyTo: null, sending: false },
   spaceMention: { open: false, items: [], index: 0, start: 0, end: 0 },
   spaceSeenViewers: new Set(),
+  callLogs: [],
+  call: {
+    active: null,
+    incoming: null,
+    pc: null,
+    localStream: null,
+    remoteStream: null,
+    muted: false,
+    camOff: false,
+    iceQueue: [],
+    inviteTimer: null,
+    acceptRetryTimer: null,
+    timer: null,
+    ringTimer: null,
+    audioCtx: null,
+    minimized: false,
+    offerReceived: false,
+    started: false,
+  },
 };
 
 function loadSettings() {
@@ -1587,6 +1606,20 @@ async function initCache(password) {
           })) : [],
         }));
     }
+    if (Array.isArray(data.callLogs)) {
+      state.callLogs = data.callLogs.filter((item) =>
+        item && typeof item.callId === 'string' && typeof item.peerUsername === 'string')
+        .slice(0, 100).map((item) => ({
+          callId: String(item.callId).slice(0, 120),
+          peerUsername: String(item.peerUsername).slice(0, 80),
+          peerUserId: String(item.peerUserId || '').slice(0, 120),
+          direction: item.direction === 'in' ? 'in' : 'out',
+          video: !!item.video,
+          outcome: item.outcome === 'active' ? 'cancelled' : String(item.outcome || 'completed').slice(0, 24),
+          startedAt: Number(item.startedAt) || Date.now(),
+          durationSec: Math.max(0, Number(item.durationSec) || 0),
+        }));
+    }
     if (data.aiSettings && typeof data.aiSettings === 'object') {
       state.aiSettings = Object.assign(state.aiSettings, {
         provider: String(data.aiSettings.provider || 'ollama'),
@@ -1792,7 +1825,7 @@ function cacheSnapshot() {
     if (typeof value === 'string' && value.trim()) drafts[key] = value.slice(0, 4096);
   }
   return {
-    v: 8,
+    v: 9,
     conversations,
     drafts,
     folders: sanitizeFolders(state.folders),
@@ -1832,6 +1865,16 @@ function cacheSnapshot() {
         reasoning: typeof m.reasoning === 'string' ? m.reasoning : '',
         sentAt: Number(m.sentAt) || 0,
       })),
+    })),
+    callLogs: (state.callLogs || []).slice(0, 100).map((item) => ({
+      callId: String(item.callId || '').slice(0, 120),
+      peerUsername: String(item.peerUsername || '').slice(0, 80),
+      peerUserId: String(item.peerUserId || '').slice(0, 120),
+      direction: item.direction === 'in' ? 'in' : 'out',
+      video: !!item.video,
+      outcome: String(item.outcome || 'completed').slice(0, 24),
+      startedAt: Number(item.startedAt) || 0,
+      durationSec: Math.max(0, Number(item.durationSec) || 0),
     })),
     aiSettings: {
       provider: String(state.aiSettings.provider || 'ollama'),
@@ -2108,6 +2151,9 @@ async function connectHub() {
     }
     if (changed && state.activeSpaceId === spaceId) renderMessages();
   });
+  connection.on('CallSignal', (fromUserId, fromUsername, signal) => {
+    callHandleSignal(fromUserId, fromUsername, signal).catch((err) => console.error('call signal handle failed', err && err.message ? err.message : err));
+  });
   connection.on('JoinRequestResolved', (spaceId, approved, spaceName) => {
     const label = spaceName || 'Пространство';
     showToast(approved
@@ -2127,6 +2173,7 @@ async function connectHub() {
     try { await loadContacts(); renderConversations(); } catch { /* ignore */ }
     try { await connection.invoke('SyncSpaceGroups'); await loadSpaces(); } catch { /* ignore */ }
     applyPresenceSetting();
+    callUpdateHeaderButtons();
     flushOutbox().catch(() => {});
     flushScheduledSpacePosts().catch(() => {});
     flushScheduledPrivateMessages().catch(() => {});
@@ -5577,6 +5624,7 @@ function openConversation(key) {
   $('chatName').classList.add('clickable');
   renderSpaces();
   if ($('multiSelectBtn')) $('multiSelectBtn').disabled = false;
+  callUpdateControls(conv);
   conv.unread = 0;
   $('emptyState').hidden = true;
   $('chatView').hidden = false;
@@ -6007,6 +6055,8 @@ async function resetForAuth() {
     model: 'llama3.2',
     style: 'default',
   };
+  callCleanup();
+  state.callLogs = [];
   document.title = 'РТЧ Web';
   $('forwardOverlay').hidden = true;
   $('scheduleMessageOverlay').hidden = true;
@@ -6015,6 +6065,9 @@ async function resetForAuth() {
   $('settingsOverlay').hidden = true;
   $('aiOverlay').hidden = true;
   $('aiSettingsOverlay').hidden = true;
+  $('callOverlay').hidden = true;
+  $('callIncomingOverlay').hidden = true;
+  $('callLogOverlay').hidden = true;
   $('pollOverlay').hidden = true;
   resetViewOnce();
   $('emojiPanel').hidden = true;
@@ -8780,6 +8833,7 @@ function updateSpaceComposerState() {
   if ($('viewOnceBtn')) { $('viewOnceBtn').hidden = true; $('viewOnceBtn').disabled = true; }
   if ($('scheduleMsgBtn')) { $('scheduleMsgBtn').hidden = true; $('scheduleMsgBtn').disabled = true; }
   if ($('multiSelectBtn')) $('multiSelectBtn').disabled = true;
+  callUpdateControls(null);
   renderSpaceToolbar();
 }
 
@@ -11726,6 +11780,585 @@ function askAiAboutMessage(conv, msg) {
   openAiChat();
 }
 
+// ---------- Звонки (личные WebRTC) ----------
+function callUpdateControls(conv) {
+  const show = !!(conv && !state.activeSpaceId && !isSelfConversation(conv) &&
+    !state.blocked.has(conv.key) && state.hub &&
+    state.hub.state === signalR.HubConnectionState.Connected && !state.call.active && !state.call.incoming);
+  for (const id of ['callAudioBtn', 'callVideoBtn']) {
+    const button = $(id);
+    if (button) button.hidden = !show || !!state.busy;
+  }
+}
+
+async function callSendSignal(targetUserId, payload) {
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) return false;
+  try {
+    return await state.hub.invoke('SendCallSignal', targetUserId, JSON.stringify(payload));
+  } catch (err) {
+    console.error('call signal send failed', err && err.message ? err.message : err);
+    return false;
+  }
+}
+
+function callRing(active) {
+  clearInterval(state.call.ringTimer);
+  state.call.ringTimer = null;
+  if (!active) return;
+  const beep = () => {
+    try {
+      const AudioCtor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtor) return;
+      if (!state.call.audioCtx) state.call.audioCtx = new AudioCtor();
+      const ctx = state.call.audioCtx;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 440;
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.06, ctx.currentTime + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.48);
+    } catch { /* автозапуск звука может требовать жест */ }
+  };
+  beep();
+  state.call.ringTimer = setInterval(beep, 2200);
+}
+
+function callLogEntry(callId) {
+  return (state.callLogs || []).find((item) => item.callId === callId) || null;
+}
+
+function callLogAdd(entry) {
+  state.callLogs = [entry].concat((state.callLogs || []).filter((item) => item.callId !== entry.callId)).slice(0, 100);
+  saveCacheSoon();
+  updateCallLogBadge();
+}
+
+function callLogFinish(callId, outcome) {
+  const entry = callLogEntry(callId);
+  if (!entry) return;
+  entry.outcome = outcome;
+  if (!entry.endedAt) entry.endedAt = Date.now();
+  entry.durationSec = Math.max(0, Math.round(((entry.endedAt || Date.now()) - entry.startedAt) / 1000));
+  saveCacheSoon();
+  updateCallLogBadge();
+}
+
+function updateCallLogBadge() {
+  const button = $('callLogBtn');
+  if (!button) return;
+  const missed = (state.callLogs || []).filter((item) => item.outcome === 'missed').length;
+  button.textContent = missed > 0 ? '📞 ' + missed : '📞';
+  button.title = missed > 0 ? `Журнал звонков · пропущено: ${missed}` : 'Журнал звонков';
+}
+
+function callLogLabel(outcome) {
+  return {
+    completed: 'Завершён',
+    missed: 'Пропущен',
+    declined: 'Отклонён',
+    busy: 'Занят',
+    no_answer: 'Нет ответа',
+    cancelled: 'Отменён',
+    failed: 'Ошибка соединения',
+    active: 'Идёт звонок',
+  }[outcome] || outcome;
+}
+
+function openCallLog() {
+  const list = $('callLogList');
+  list.textContent = '';
+  const logs = (state.callLogs || []).slice().sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+  if (logs.length === 0) {
+    list.appendChild(makeElement('div', 'call-log-empty', 'Звонков пока нет.'));
+  } else {
+    for (const item of logs) {
+      const row = makeElement('div', 'call-log-item');
+      const missed = item.outcome === 'missed' || item.outcome === 'declined' || item.outcome === 'failed';
+      const icon = makeElement('div', 'call-log-icon' + (missed ? ' missed' : ''),
+        item.video ? '📹' : '📞');
+      row.appendChild(icon);
+      const main = makeElement('div', 'call-log-main');
+      main.appendChild(makeElement('div', 'call-log-title',
+        (item.direction === 'in' ? '↙ ' : '↗ ') + '@' + item.peerUsername));
+      const parts = [
+        item.direction === 'in' ? 'Входящий' : 'Исходящий',
+        callLogLabel(item.outcome),
+        formatDateTime(item.startedAt),
+      ];
+      if (item.durationSec > 0) parts.push(formatRecordTime(item.durationSec * 1000));
+      main.appendChild(makeElement('div', 'call-log-meta', parts.join(' · ')));
+      row.appendChild(main);
+      list.appendChild(row);
+    }
+  }
+  $('callLogOverlay').hidden = false;
+}
+
+function closeCallLog() {
+  $('callLogOverlay').hidden = true;
+}
+
+function callFormatTimer(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function callSetStatus(text) {
+  const el = $('callStatus');
+  if (el) el.textContent = text;
+  const mini = $('callMinimizedText');
+  if (mini && state.call.active) mini.textContent = text;
+}
+
+function callStartTimer() {
+  clearInterval(state.call.timer);
+  const active = state.call.active;
+  if (!active) return;
+  const tick = () => {
+    const seconds = Math.max(0, Math.floor((Date.now() - active.startedAt) / 1000));
+    $('callTimer').textContent = callFormatTimer(seconds);
+    $('callTimer').hidden = false;
+  };
+  tick();
+  state.call.timer = setInterval(tick, 500);
+}
+
+function callCleanup() {
+  clearInterval(state.call.inviteTimer);
+  clearInterval(state.call.acceptRetryTimer);
+  clearInterval(state.call.timer);
+  callRing(false);
+  state.call.inviteTimer = null;
+  state.call.acceptRetryTimer = null;
+  state.call.timer = null;
+  if (state.call.pc) {
+    try { state.call.pc.close(); } catch { /* ignore */ }
+    state.call.pc = null;
+  }
+  if (state.call.localStream) {
+    try { state.call.localStream.getTracks().forEach((track) => track.stop()); } catch { /* ignore */ }
+    state.call.localStream = null;
+  }
+  state.call.remoteStream = null;
+  state.call.iceQueue = [];
+  state.call.minimized = false;
+  $('callLocalVideo').srcObject = null;
+  $('callRemoteVideo').srcObject = null;
+  $('callRemoteAudio').srcObject = null;
+  $('callStage').classList.remove('minimized');
+  $('callOverlay').hidden = true;
+  $('callIncomingOverlay').hidden = true;
+  state.call.active = null;
+  state.call.incoming = null;
+  callUpdateHeaderButtons();
+}
+
+function callUpdateHeaderButtons() {
+  const conv = !state.activeSpaceId && state.activeKey ? state.conversations.get(state.activeKey) : null;
+  callUpdateControls(conv);
+}
+
+function callEnd(outcome = null, signalType = 'end') {
+  const active = state.call.active;
+  const incoming = state.call.incoming;
+  if (!active && !incoming) return;
+  const targetId = active ? active.peerUserId : incoming.fromUserId;
+  const callId = active ? active.callId : incoming.callId;
+  const isCaller = active ? active.isCaller : false;
+  const connected = !!(active && active.started);
+  const finalOutcome = outcome || (incoming ? 'declined'
+    : connected ? 'completed'
+    : isCaller ? 'cancelled' : 'declined');
+  callLogFinish(callId, finalOutcome);
+  callCleanup();
+  if (signalType && targetId) {
+    callSendSignal(targetId, { type: signalType, callId }).catch(() => {});
+  }
+  showToast(callLogLabel(finalOutcome), finalOutcome === 'failed' ? 'error' : '', 1800);
+}
+
+function callShowIncoming(fromUserId, fromUsername, signal) {
+  callCleanup();
+  const profile = state.profiles.get(keyOf(fromUsername)) || null;
+  const incoming = {
+    fromUserId,
+    fromUsername,
+    callId: String(signal.callId || SC.newId()),
+    video: !!signal.video,
+    openedAt: Date.now(),
+  };
+  state.call.incoming = incoming;
+  fillAvatar($('callIncomingAvatar'), displayName(profile) || fromUsername, profile);
+  $('callIncomingName').textContent = displayName(profile) || '@' + fromUsername;
+  $('callIncomingInfo').textContent = (incoming.video ? '📹 Видеозвонок' : '📞 Аудиозвонок') + ' · @' + fromUsername;
+  $('callAnswerAudioBtn').hidden = false;
+  $('callAnswerVideoBtn').hidden = !incoming.video;
+  $('callIncomingOverlay').hidden = false;
+  callRing(true);
+  callLogAdd({
+    callId: incoming.callId,
+    peerUsername: fromUsername,
+    peerUserId: fromUserId,
+    direction: 'in',
+    video: incoming.video,
+    outcome: 'active',
+    startedAt: Date.now(),
+    durationSec: 0,
+  });
+  if (state.settings.notify && 'Notification' in window && Notification.permission === 'granted') {
+    try {
+      const notice = new Notification(displayName(profile) || '@' + fromUsername, {
+        body: incoming.video ? 'Входящий видеозвонок' : 'Входящий звонок',
+        tag: 'scweb-call-' + incoming.callId,
+        icon: '/app/icons/icon-192.png',
+        silent: true,
+      });
+      notice.onclick = () => {
+        try { window.focus(); } catch { /* ignore */ }
+        notice.close();
+        $('callIncomingOverlay').hidden = false;
+      };
+    } catch { /* ignore */ }
+  }
+  callUpdateHeaderButtons();
+}
+
+async function callGetIceServers() {
+  const creds = await api('/api/turn/credentials');
+  const servers = [];
+  const urls = Array.isArray(creds && creds.urls) ? creds.urls : [];
+  if (urls.length > 0 && creds.username && creds.credential) {
+    servers.push({ urls, username: creds.username, credential: creds.credential });
+  }
+  const stun = Array.isArray(creds && creds.stunUrls) ? creds.stunUrls : [];
+  if (stun.length > 0) servers.push({ urls: stun });
+  return servers;
+}
+
+function callFlushIceQueue() {
+  const pc = state.call.pc;
+  if (!pc || !pc.remoteDescription) return;
+  const queue = state.call.iceQueue.splice(0, state.call.iceQueue.length);
+  for (const candidate of queue) {
+    pc.addIceCandidate(candidate).catch(() => {});
+  }
+}
+
+async function callStartPeer(isCaller) {
+  const active = state.call.active;
+  if (!active || state.call.pc) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+    callEnd('failed', 'end');
+    showToast('WebRTC не поддерживается этим браузером.', 'error', 3400);
+    return;
+  }
+  let iceServers;
+  try {
+    iceServers = await callGetIceServers();
+  } catch {
+    callEnd('failed', 'end');
+    showToast('TURN-сервер не настроен — звонок недоступен.', 'error', 3600);
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: active.video ? { facingMode: 'user' } : false,
+    });
+  } catch {
+    callEnd('failed', 'end');
+    showToast('Нет доступа к микрофону' + (active.video ? ' и камере' : '') + '.', 'error');
+    return;
+  }
+  const pc = new RTCPeerConnection({ iceServers });
+  state.call.pc = pc;
+  state.call.localStream = stream;
+  $('callLocalVideo').srcObject = stream;
+  $('callLocalVideo').hidden = !active.video;
+  $('callCamBtn').hidden = !active.video;
+  stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+  pc.onicecandidate = (event) => {
+    if (event.candidate && state.call.active) {
+      callSendSignal(active.peerUserId, {
+        type: 'ice', callId: active.callId, candidate: event.candidate.toJSON(),
+      }).catch(() => {});
+    }
+  };
+  pc.ontrack = (event) => {
+    if (!state.call.remoteStream) state.call.remoteStream = new MediaStream();
+    const remote = state.call.remoteStream;
+    for (const track of (event.streams && event.streams[0] ? event.streams[0].getTracks() : [event.track])) {
+      if (!remote.getTracks().some((item) => item.id === track.id)) remote.addTrack(track);
+    }
+    const remoteVideo = $('callRemoteVideo');
+    const remoteAudio = $('callRemoteAudio');
+    remoteVideo.srcObject = remote;
+    remoteAudio.srcObject = remote;
+    remoteVideo.hidden = !remote.getVideoTracks().some((track) => track.enabled);
+    $('callRemotePlaceholder').hidden = !remoteVideo.hidden;
+    remoteAudio.play().catch(() => {});
+    remoteVideo.play().catch(() => {});
+  };
+  pc.onconnectionstatechange = async () => {
+    if (!state.call.active) return;
+    if (pc.connectionState === 'connected') {
+      state.call.active.started = true;
+      callLogFinish(active.callId, 'active');
+      callSetStatus('Соединено');
+      callStartTimer();
+      if (state.settings.sound) playNotificationSound();
+    } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'failed') {
+      callSetStatus('Переподключение…');
+      if (pc.connectionState === 'failed' && isCaller && active.iceRetries < 2) {
+        active.iceRetries = (active.iceRetries || 0) + 1;
+        try {
+          pc.restartIce();
+          const offer = await pc.createOffer({ iceRestart: true });
+          await pc.setLocalDescription(offer);
+          callSendSignal(active.peerUserId, {
+            type: 'offer', callId: active.callId,
+            sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+          }).catch(() => {});
+        } catch { /* ignore */ }
+      }
+    } else if (pc.connectionState === 'closed') {
+      callSetStatus('Звонок завершён');
+    }
+  };
+
+  callSetStatus('Соединение…');
+  if (isCaller) {
+    try {
+      const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: !!active.video });
+      await pc.setLocalDescription(offer);
+      callSendSignal(active.peerUserId, {
+        type: 'offer', callId: active.callId,
+        sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp },
+      }).catch(() => {});
+    } catch {
+      callEnd('failed', 'end');
+    }
+  }
+  callFlushIceQueue();
+}
+
+async function callStartOutgoing(video) {
+  if (state.call.active || state.call.incoming || state.busy) return;
+  const conv = !state.activeSpaceId && state.activeKey ? state.conversations.get(state.activeKey) : null;
+  if (!conv || isSelfConversation(conv) || state.blocked.has(conv.key)) return;
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  const callId = SC.newGuid();
+  const profile = conv.profile;
+  const active = {
+    callId,
+    peerUserId: profile.id,
+    peerUsername: profile.username,
+    video: !!video,
+    isCaller: true,
+    started: false,
+    startedAt: Date.now(),
+    openedAt: Date.now(),
+    iceRetries: 0,
+  };
+  state.call.active = active;
+  state.call.muted = false;
+  state.call.camOff = false;
+  state.call.minimized = false;
+  fillAvatar($('callRemoteAvatar'), displayName(profile) || profile.username, profile);
+  $('callRemoteName').textContent = displayName(profile) || '@' + profile.username;
+  $('callRemoteVideo').hidden = true;
+  $('callRemotePlaceholder').hidden = false;
+  $('callLocalVideo').hidden = !video;
+  $('callTimer').hidden = true;
+  $('callMuteBtn').classList.remove('off');
+  $('callCamBtn').classList.remove('off');
+  $('callStage').classList.remove('minimized');
+  $('callOverlay').hidden = false;
+  callSetStatus('Вызов…');
+  callLogAdd({
+    callId,
+    peerUsername: profile.username,
+    peerUserId: profile.id,
+    direction: 'out',
+    video: !!video,
+    outcome: 'active',
+    startedAt: active.startedAt,
+    durationSec: 0,
+  });
+  const sendInvite = async () => {
+    if (!state.call.active || state.call.active.callId !== callId) return;
+    await callSendSignal(profile.id, { type: 'invite', callId, video: !!video });
+  };
+  await sendInvite();
+  clearInterval(state.call.inviteTimer);
+  state.call.inviteTimer = setInterval(() => {
+    if (!state.call.active || state.call.active.callId !== callId) { clearInterval(state.call.inviteTimer); return; }
+    if (Date.now() - active.openedAt > 45000) {
+      callEnd('no_answer', 'end');
+      return;
+    }
+    if (state.call.acceptRetryTimer) return;
+    sendInvite().catch(() => {});
+  }, 3000);
+  callUpdateHeaderButtons();
+}
+
+async function callAcceptIncoming(videoOverride = null) {
+  const incoming = state.call.incoming;
+  if (!incoming) return;
+  const video = videoOverride === null ? incoming.video : !!videoOverride;
+  callRing(false);
+  const active = {
+    callId: incoming.callId,
+    peerUserId: incoming.fromUserId,
+    peerUsername: incoming.fromUsername,
+    video,
+    isCaller: false,
+    started: false,
+    startedAt: Date.now(),
+    openedAt: incoming.openedAt,
+    iceRetries: 0,
+  };
+  state.call.active = active;
+  state.call.incoming = null;
+  state.call.muted = false;
+  state.call.camOff = false;
+  state.call.minimized = false;
+  $('callIncomingOverlay').hidden = true;
+  const profile = state.profiles.get(keyOf(incoming.fromUsername)) || null;
+  fillAvatar($('callRemoteAvatar'), displayName(profile) || incoming.fromUsername, profile);
+  $('callRemoteName').textContent = displayName(profile) || '@' + incoming.fromUsername;
+  $('callRemoteVideo').hidden = true;
+  $('callRemotePlaceholder').hidden = false;
+  $('callLocalVideo').hidden = !video;
+  $('callTimer').hidden = true;
+  $('callMuteBtn').classList.remove('off');
+  $('callCamBtn').classList.remove('off');
+  $('callStage').classList.remove('minimized');
+  $('callOverlay').hidden = false;
+  callSetStatus('Соединение…');
+  callLogFinish(active.callId, 'active');
+  const sendAccept = () => callSendSignal(active.peerUserId, {
+    type: 'accept', callId: active.callId, video,
+  });
+  await sendAccept().catch(() => {});
+  state.call.acceptRetryTimer = setInterval(() => {
+    if (!state.call.active || state.call.offerReceived || state.call.active.callId !== active.callId) {
+      clearInterval(state.call.acceptRetryTimer);
+      state.call.acceptRetryTimer = null;
+      return;
+    }
+    sendAccept().catch(() => {});
+  }, 2000);
+  await callStartPeer(false);
+}
+
+async function callHandleSignal(fromUserId, fromUsername, rawSignal) {
+  if (!state.user || !rawSignal) return;
+  let signal;
+  try { signal = typeof rawSignal === 'string' ? JSON.parse(rawSignal) : rawSignal; }
+  catch { return; }
+  if (!signal || typeof signal !== 'object' || String(signal.type || '').startsWith('group')) return;
+  if (state.blocked.has(keyOf(fromUsername))) return;
+
+  const active = state.call.active;
+  const incoming = state.call.incoming;
+  const sameCall = (candidate) => candidate && candidate.callId === signal.callId;
+  const targetCall = sameCall(active) ? active : (sameCall(incoming) ? incoming : null);
+
+  switch (String(signal.type || '')) {
+    case 'invite':
+      if (active || incoming) {
+        await callSendSignal(fromUserId, { type: 'busy', callId: signal.callId });
+        return;
+      }
+      callShowIncoming(fromUserId, fromUsername, signal);
+      break;
+    case 'accept':
+      if (!active || !active.isCaller || active.callId !== signal.callId) return;
+      clearInterval(state.call.inviteTimer);
+      state.call.inviteTimer = null;
+      await callStartPeer(true);
+      break;
+    case 'decline':
+      if (targetCall) {
+        callEnd(incoming && !active ? 'declined' : 'declined', null);
+        showToast('Звонок отклонён', '', 2200);
+      }
+      break;
+    case 'busy':
+      if (active && active.callId === signal.callId) {
+        callEnd('busy', null);
+        showToast('Собеседник занят', 'error', 2600);
+      }
+      break;
+    case 'waiting':
+      if (active && active.callId === signal.callId) callSetStatus('Собеседник на другой линии');
+      break;
+    case 'hold':
+      if (active && active.callId === signal.callId) {
+        callSetStatus(signal.on ? 'Собеседник на удержании' : 'Соединено');
+      }
+      break;
+    case 'record':
+      if (active && active.callId === signal.callId) {
+        showToast(signal.on ? 'Собеседник включил запись разговора' : 'Запись разговора остановлена', '', 2600);
+      }
+      break;
+    case 'offer':
+      if (!active || active.callId !== signal.callId || !state.call.pc) return;
+      state.call.offerReceived = true;
+      clearInterval(state.call.acceptRetryTimer);
+      state.call.acceptRetryTimer = null;
+      try {
+        await state.call.pc.setRemoteDescription(signal.sdp || { type: 'offer', sdp: '' });
+        const answer = await state.call.pc.createAnswer();
+        await state.call.pc.setLocalDescription(answer);
+        callSendSignal(active.peerUserId, {
+          type: 'answer', callId: active.callId,
+          sdp: { type: state.call.pc.localDescription.type, sdp: state.call.pc.localDescription.sdp },
+        }).catch(() => {});
+        callFlushIceQueue();
+      } catch {
+        callEnd('failed', 'end');
+      }
+      break;
+    case 'answer':
+      if (!active || active.callId !== signal.callId || !state.call.pc) return;
+      try {
+        if (state.call.pc.signalingState !== 'stable') await state.call.pc.setRemoteDescription(signal.sdp);
+        callFlushIceQueue();
+      } catch { /* ignore */ }
+      break;
+    case 'ice':
+      if (!active || active.callId !== signal.callId || !state.call.pc) return;
+      if (state.call.pc.remoteDescription) {
+        try { await state.call.pc.addIceCandidate(signal.candidate); } catch { /* ignore */ }
+      } else {
+        state.call.iceQueue.push(signal.candidate);
+      }
+      break;
+    case 'end':
+      if (targetCall) {
+        const wasIncoming = !!(incoming && incoming.callId === signal.callId);
+        callEnd(wasIncoming ? 'missed' : (active && active.started ? 'completed' : 'cancelled'), null);
+        showToast('Звонок завершён', '', 1800);
+      }
+      break;
+  }
+}
+
 // ---------- Настройки ----------
 function settingsSection(title) {
   const section = makeElement('div', 'settings-section');
@@ -13594,6 +14227,7 @@ function conversationName(conv) {
 }
 
 function updateActiveChatHeader(conv) {
+  callUpdateControls(conv);
   if (!conv || state.activeSpaceId || state.activeKey !== conv.key) return;
   fillAvatar($('chatAvatar'), conversationName(conv), conv.profile);
   $('chatName').textContent = conversationName(conv);
@@ -14520,6 +15154,16 @@ function renderDossierProfile(container, conv, counts) {
     closeDossierPanel();
     openChatSearch();
   });
+  if (!self && !state.blocked.has(conv.key)) {
+    addAction('Позвонить', '📞', () => {
+      closeDossierPanel();
+      callStartOutgoing(false).catch(() => {});
+    });
+    addAction('Видеозвонок', '📹', () => {
+      closeDossierPanel();
+      callStartOutgoing(true).catch(() => {});
+    });
+  }
   if (!isSelfConversation(conv)) {
     addAction(conv.muted ? 'Включить звук' : 'Без звука', conv.muted ? '🔔' : '🔕', () => {
       setConversationFlag(conv, 'muted', !conv.muted);
@@ -14987,6 +15631,50 @@ function bindUi() {
   $('pollCreateBtn').addEventListener('click', () => { submitPollCreate().catch(() => {}); });
   $('emojiBtn').addEventListener('click', () => toggleEmojiPanel());
   $('aiBtn').addEventListener('click', openAiChat);
+  $('callAudioBtn').addEventListener('click', () => { callStartOutgoing(false).catch(() => {}); });
+  $('callVideoBtn').addEventListener('click', () => { callStartOutgoing(true).catch(() => {}); });
+  $('callLogBtn').addEventListener('click', openCallLog);
+  $('callLogClose').addEventListener('click', closeCallLog);
+  $('callLogOverlay').addEventListener('click', (event) => {
+    if (event.target === $('callLogOverlay')) closeCallLog();
+  });
+  $('callLogClearBtn').addEventListener('click', () => {
+    if (!window.confirm('Очистить журнал звонков?')) return;
+    state.callLogs = [];
+    saveCacheSoon();
+    updateCallLogBadge();
+    openCallLog();
+    showToast('Журнал звонков очищен', 'ok', 1600);
+  });
+  $('callDeclineBtn').addEventListener('click', () => callEnd('declined', 'decline'));
+  $('callAnswerAudioBtn').addEventListener('click', () => { callAcceptIncoming(false).catch(() => {}); });
+  $('callAnswerVideoBtn').addEventListener('click', () => { callAcceptIncoming(true).catch(() => {}); });
+  $('callEndBtn').addEventListener('click', () => callEnd(null, 'end'));
+  $('callMinEndBtn').addEventListener('click', () => callEnd(null, 'end'));
+  $('callMuteBtn').addEventListener('click', () => {
+    const stream = state.call.localStream;
+    if (!stream) return;
+    state.call.muted = !state.call.muted;
+    stream.getAudioTracks().forEach((track) => { track.enabled = !state.call.muted; });
+    $('callMuteBtn').classList.toggle('off', state.call.muted);
+    $('callMuteBtn').textContent = state.call.muted ? '🔇' : '🎤';
+  });
+  $('callCamBtn').addEventListener('click', () => {
+    const stream = state.call.localStream;
+    if (!stream) return;
+    state.call.camOff = !state.call.camOff;
+    stream.getVideoTracks().forEach((track) => { track.enabled = !state.call.camOff; });
+    $('callCamBtn').classList.toggle('off', state.call.camOff);
+    $('callCamBtn').textContent = state.call.camOff ? '🚫' : '📹';
+  });
+  $('callMinBtn').addEventListener('click', () => {
+    state.call.minimized = true;
+    $('callStage').classList.add('minimized');
+  });
+  $('callExpandBtn').addEventListener('click', () => {
+    state.call.minimized = false;
+    $('callStage').classList.remove('minimized');
+  });
   $('aiCloseBtn').addEventListener('click', closeAiChat);
   $('aiBackBtn').addEventListener('click', () => $('aiShell').classList.toggle('sidebar-open'));
   $('aiNewChatBtn').addEventListener('click', () => {
@@ -15153,6 +15841,8 @@ function bindUi() {
         if (cancel) cancel.click();
         return;
       }
+      if (!$('callLogOverlay').hidden) { closeCallLog(); return; }
+      if (!$('callIncomingOverlay').hidden) { callEnd('declined', 'decline'); return; }
       if (!$('aiSettingsOverlay').hidden) { closeAiSettings(); return; }
       if (!$('aiOverlay').hidden) { closeAiChat(); return; }
       if (document.querySelector('.view-once-overlay')) return;
