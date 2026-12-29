@@ -1790,5 +1790,22 @@
   "call_link_copied": "Call link copied.",
   "call_link_join_failed": "Could not join the call. Another call may be active or the link is invalid.",
   "call_e2ee_badge": "E2EE",
-  "call_e2ee_failed": "Could not enable end-to-end encryption."
+  "call_e2ee_failed": "Could not enable end-to-end encryption.",
+  "s_about_title": "Proje hakkında ve destek",
+  "about_refresh": "Sayacı yenile",
+  "about_project_name": "SecureChat",
+  "about_version": "Sürüm {0}",
+  "about_stars_title": "GitHub yıldızları",
+  "about_star_button": "⭐ GitHub’da yıldız ver",
+  "about_stars_unavailable": "GitHub API’den yıldız sayısı alınamadı. Aşağıdaki düğme depoyu açar.",
+  "about_stars_hint": "Sayı genel GitHub API’den gelir ve 1 saat önbelleğe alınır.",
+  "about_share_title": "Uygulamayı paylaş",
+  "about_share_hint": "Bağlantı sürümler sayfasına gider. Kendi sunucusuyla E2E mesajlaşma isteyenlerle paylaşın.",
+  "about_share_button": "Bağlantıyı paylaş",
+  "about_copy_link": "Bağlantıyı kopyala",
+  "about_links_title": "Bağlantılar",
+  "about_releases": "Sürümler ve derlemeler",
+  "about_docs": "Belgeler",
+  "about_repo": "Depo",
+  "about_link_copied": "Bağlantı kopyalandı"
 }

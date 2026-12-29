@@ -1790,5 +1790,22 @@
   "call_link_copied": "Call link copied.",
   "call_link_join_failed": "Could not join the call. Another call may be active or the link is invalid.",
   "call_e2ee_badge": "E2EE",
-  "call_e2ee_failed": "Could not enable end-to-end encryption."
+  "call_e2ee_failed": "Could not enable end-to-end encryption.",
+  "s_about_title": "Acerca del proyecto y apoyo",
+  "about_refresh": "Actualizar recuento",
+  "about_project_name": "SecureChat",
+  "about_version": "Versión {0}",
+  "about_stars_title": "Estrellas en GitHub",
+  "about_star_button": "⭐ Dar estrella en GitHub",
+  "about_stars_unavailable": "No se pudo obtener el número de estrellas desde la API de GitHub. El botón abre el repositorio.",
+  "about_stars_hint": "El número proviene de la API pública de GitHub y se guarda en caché durante 1 hora.",
+  "about_share_title": "Compartir la aplicación",
+  "about_share_hint": "El enlace lleva a la página de lanzamientos. Compártelo con quienes necesitan un mensajero E2E con su propio servidor.",
+  "about_share_button": "Compartir enlace",
+  "about_copy_link": "Copiar enlace",
+  "about_links_title": "Enlaces",
+  "about_releases": "Lanzamientos y compilaciones",
+  "about_docs": "Documentación",
+  "about_repo": "Repositorio",
+  "about_link_copied": "Enlace copiado"
 }

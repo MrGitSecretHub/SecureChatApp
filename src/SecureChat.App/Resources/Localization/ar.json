@@ -1790,5 +1790,22 @@
   "call_link_copied": "Call link copied.",
   "call_link_join_failed": "Could not join the call. Another call may be active or the link is invalid.",
   "call_e2ee_badge": "E2EE",
-  "call_e2ee_failed": "Could not enable end-to-end encryption."
+  "call_e2ee_failed": "Could not enable end-to-end encryption.",
+  "s_about_title": "عن المشروع والدعم",
+  "about_refresh": "تحديث العدد",
+  "about_project_name": "SecureChat",
+  "about_version": "الإصدار {0}",
+  "about_stars_title": "نجوم GitHub",
+  "about_star_button": "⭐ أضف نجمة على GitHub",
+  "about_stars_unavailable": "تعذّر جلب عدد النجوم من واجهة GitHub. الزر أدناه يفتح المستودع.",
+  "about_stars_hint": "العدد من واجهة GitHub العامة ويُخزّن مؤقتًا لمدة ساعة.",
+  "about_share_title": "مشاركة التطبيق",
+  "about_share_hint": "الرابط يفتح صفحة الإصدارات. شاركه مع من يبحث عن تطبيق مشفّر بخادمه الخاص.",
+  "about_share_button": "مشاركة الرابط",
+  "about_copy_link": "نسخ الرابط",
+  "about_links_title": "روابط",
+  "about_releases": "الإصدارات والبنيات",
+  "about_docs": "التوثيق",
+  "about_repo": "المستودع",
+  "about_link_copied": "تم نسخ الرابط"
 }

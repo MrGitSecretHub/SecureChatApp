@@ -213,6 +213,12 @@ public partial class SettingsHubPage : ContentPage
             return;
         }
 
+        if (string.Equals(section, "about", StringComparison.OrdinalIgnoreCase))
+        {
+            await Navigation.PushAsync(AppServices.Get<AboutSupportPage>());
+            return;
+        }
+
         await Navigation.PushAsync(new SettingsPage(section));
     }
 }

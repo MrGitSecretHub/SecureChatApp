@@ -415,6 +415,42 @@
       </div>
     </div>
 
+    <div id="aboutSupportOverlay" class="picker-overlay" hidden>
+      <div class="picker-card about-support-card" role="dialog" aria-modal="true" aria-labelledby="aboutSupportTitle">
+        <div class="picker-head">
+          <h2 id="aboutSupportTitle">О проекте и поддержка</h2>
+          <button id="aboutSupportClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="settings-about-row"><span>Приложение</span><span>SecureChat Web</span></div>
+        <div class="settings-about-row"><span>Версия</span><span id="aboutSupportVersion"></span></div>
+        <div class="about-star-card">
+          <div class="about-star-title">Звёзды на GitHub</div>
+          <div id="aboutStarCount" class="about-star-count">…</div>
+          <div id="aboutStarHint" class="settings-hint">Число берётся из публичного GitHub API и кэшируется на 1 час.</div>
+          <div class="settings-actions">
+            <button id="aboutStarBtn" class="primary-btn" type="button">⭐ Поставить звезду</button>
+            <button id="aboutStarRefresh" class="ghost-btn" type="button">Обновить счётчик</button>
+          </div>
+        </div>
+        <div class="about-support-section">
+          <h3>Рассказать о приложении</h3>
+          <div class="settings-hint">Поделитесь ссылкой на страницу релизов с теми, кому нужен мессенджер со своим сервером и E2E.</div>
+          <div class="settings-actions">
+            <button id="aboutShareBtn" class="ghost-btn" type="button">Поделиться ссылкой</button>
+            <button id="aboutCopyLinkBtn" class="ghost-btn" type="button">Скопировать ссылку</button>
+          </div>
+        </div>
+        <div class="about-support-section">
+          <h3>Ссылки</h3>
+          <div class="settings-actions">
+            <button id="aboutReleasesBtn" class="ghost-btn" type="button">Релизы</button>
+            <button id="aboutDocsBtn" class="ghost-btn" type="button">Документация</button>
+            <button id="aboutRepoBtn" class="ghost-btn" type="button">Репозиторий</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="callIncomingOverlay" class="call-overlay" hidden>
       <div class="call-card" role="dialog" aria-modal="true" aria-labelledby="callIncomingName">
         <div id="callIncomingAvatar" class="avatar call-avatar">?</div>

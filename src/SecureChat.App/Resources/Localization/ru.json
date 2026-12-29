@@ -1790,5 +1790,22 @@
   "call_link_copied": "Ссылка на звонок скопирована.",
   "call_link_join_failed": "Не удалось присоединиться к звонку. Возможно, уже идёт другой звонок или ссылка устарела.",
   "call_e2ee_badge": "E2EE",
-  "call_e2ee_failed": "Не удалось включить сквозное шифрование."
+  "call_e2ee_failed": "Не удалось включить сквозное шифрование.",
+  "s_about_title": "О проекте и поддержка",
+  "about_refresh": "Обновить счётчик",
+  "about_project_name": "SecureChat",
+  "about_version": "Версия {0}",
+  "about_stars_title": "Звёзды на GitHub",
+  "about_star_button": "⭐ Поставить звезду на GitHub",
+  "about_stars_unavailable": "Не удалось получить число звёзд из GitHub API. Кнопка ниже откроет репозиторий.",
+  "about_stars_hint": "Число берётся из публичного GitHub API и кэшируется на 1 час.",
+  "about_share_title": "Рассказать о приложении",
+  "about_share_hint": "Ссылка ведёт на страницу релизов. Поделитесь ею с теми, кому нужен мессенджер со своим сервером и E2E.",
+  "about_share_button": "Поделиться ссылкой",
+  "about_copy_link": "Скопировать ссылку",
+  "about_links_title": "Ссылки",
+  "about_releases": "Релизы и сборки",
+  "about_docs": "Документация",
+  "about_repo": "Репозиторий",
+  "about_link_copied": "Ссылка скопирована"
 }

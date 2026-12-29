@@ -1790,5 +1790,22 @@
   "call_link_copied": "Call link copied.",
   "call_link_join_failed": "Could not join the call. Another call may be active or the link is invalid.",
   "call_e2ee_badge": "E2EE",
-  "call_e2ee_failed": "Could not enable end-to-end encryption."
+  "call_e2ee_failed": "Could not enable end-to-end encryption.",
+  "s_about_title": "关于项目与支持",
+  "about_refresh": "刷新计数",
+  "about_project_name": "SecureChat",
+  "about_version": "版本 {0}",
+  "about_stars_title": "GitHub 星标",
+  "about_star_button": "⭐ 在 GitHub 上点星",
+  "about_stars_unavailable": "无法从 GitHub API 获取星标数，下方按钮可打开仓库。",
+  "about_stars_hint": "数字来自公开的 GitHub API，并缓存 1 小时。",
+  "about_share_title": "分享应用",
+  "about_share_hint": "链接指向发布页面，可分享给需要自托管端到端加密聊天的人。",
+  "about_share_button": "分享链接",
+  "about_copy_link": "复制链接",
+  "about_links_title": "链接",
+  "about_releases": "版本与构建",
+  "about_docs": "文档",
+  "about_repo": "代码仓库",
+  "about_link_copied": "链接已复制"
 }

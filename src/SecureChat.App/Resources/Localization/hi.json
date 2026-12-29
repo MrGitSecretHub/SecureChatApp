@@ -1790,5 +1790,22 @@
   "call_link_copied": "Call link copied.",
   "call_link_join_failed": "Could not join the call. Another call may be active or the link is invalid.",
   "call_e2ee_badge": "E2EE",
-  "call_e2ee_failed": "Could not enable end-to-end encryption."
+  "call_e2ee_failed": "Could not enable end-to-end encryption.",
+  "s_about_title": "परियोजना और समर्थन",
+  "about_refresh": "गिनती ताज़ा करें",
+  "about_project_name": "SecureChat",
+  "about_version": "संस्करण {0}",
+  "about_stars_title": "GitHub स्टार",
+  "about_star_button": "⭐ GitHub पर स्टार दें",
+  "about_stars_unavailable": "GitHub API से स्टार गिनती नहीं मिल सकी। नीचे का बटन रिपॉज़िटरी खोलेगा।",
+  "about_stars_hint": "यह संख्या सार्वजनिक GitHub API से आती है और 1 घंटे के लिए कैश होती है।",
+  "about_share_title": "ऐप साझा करें",
+  "about_share_hint": "यह लिंक रिलीज़ पेज पर जाता है। अपने सर्वर के साथ E2E मैसेंजर चाहने वालों को साझा करें।",
+  "about_share_button": "लिंक साझा करें",
+  "about_copy_link": "लिंक कॉपी करें",
+  "about_links_title": "लिंक",
+  "about_releases": "रिलीज़ और बिल्ड",
+  "about_docs": "दस्तावेज़",
+  "about_repo": "रिपॉज़िटरी",
+  "about_link_copied": "लिंक कॉपी हो गया"
 }
