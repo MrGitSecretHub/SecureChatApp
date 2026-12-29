@@ -205,6 +205,7 @@
       </div>
       <div class="topbar-actions">
         <span id="connBadge" class="conn-badge reconnecting">Подключение…</span>
+        <button id="callLogBtn" class="ghost-btn icon-btn" type="button" title="Журнал звонков" aria-label="Журнал звонков">📞</button>
         <button id="aiBtn" class="ghost-btn icon-btn" type="button" title="AI-чаты" aria-label="AI-чаты">🤖</button>
         <button id="globalSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск по чатам (Ctrl+K)" aria-label="Поиск по чатам">🔍</button>
         <button id="settingsBtn" class="ghost-btn settings-open-btn" type="button" title="Настройки" aria-label="Настройки">⚙ <span class="btn-label">Настройки</span></button>
@@ -259,6 +260,8 @@
             <button id="chatDossierBtn" class="ghost-btn dossier-open-btn" type="button" title="Досье: профиль, медиа и файлы" aria-label="Досье: профиль, медиа и файлы" hidden>🗂 <span>Досье</span></button>
             <button id="spaceTopicsBtn" class="ghost-btn icon-btn" type="button" title="Темы пространства" aria-label="Темы пространства" hidden>🧵</button>
             <button id="spaceManageBtn" class="ghost-btn icon-btn" type="button" title="Участники и настройки пространства" aria-label="Участники и настройки пространства" hidden>👥</button>
+            <button id="callAudioBtn" class="ghost-btn icon-btn" type="button" title="Аудиозвонок" aria-label="Аудиозвонок" hidden>📞</button>
+            <button id="callVideoBtn" class="ghost-btn icon-btn" type="button" title="Видеозвонок" aria-label="Видеозвонок" hidden>📹</button>
             <button id="chatSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск в чате" aria-label="Поиск в чате">🔍</button>
             <button id="multiSelectBtn" class="ghost-btn icon-btn" type="button" title="Выбрать сообщения" aria-label="Выбрать сообщения">☑</button>
           </div>
@@ -407,6 +410,59 @@
         <div id="forwardPreview" class="forward-preview"></div>
         <input id="forwardSearch" type="search" placeholder="Поиск по чатам" maxlength="64" autocomplete="off" aria-label="Поиск по чатам">
         <div id="forwardList" class="forward-list"></div>
+      </div>
+    </div>
+
+    <div id="callIncomingOverlay" class="call-overlay" hidden>
+      <div class="call-card" role="dialog" aria-modal="true" aria-labelledby="callIncomingName">
+        <div id="callIncomingAvatar" class="avatar call-avatar">?</div>
+        <h2 id="callIncomingName">Входящий звонок</h2>
+        <div id="callIncomingInfo" class="settings-hint"></div>
+        <div class="call-actions">
+          <button id="callDeclineBtn" class="call-action decline" type="button" aria-label="Отклонить звонок">✕</button>
+          <button id="callAnswerAudioBtn" class="call-action accept" type="button" aria-label="Ответить" hidden>📞</button>
+          <button id="callAnswerVideoBtn" class="call-action accept" type="button" aria-label="Ответить с видео" hidden>📹</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="callOverlay" class="call-overlay call-active" hidden>
+      <div id="callStage" class="call-stage">
+        <video id="callRemoteVideo" autoplay playsinline hidden></video>
+        <audio id="callRemoteAudio" autoplay hidden></audio>
+        <div id="callRemotePlaceholder" class="call-remote-placeholder">
+          <div id="callRemoteAvatar" class="avatar call-avatar">?</div>
+          <div id="callRemoteName"></div>
+          <div id="callStatus" class="settings-hint">Вызов…</div>
+          <div id="callTimer" class="call-timer" hidden>00:00</div>
+        </div>
+        <div id="callLocalWrap" class="call-local-wrap">
+          <video id="callLocalVideo" autoplay muted playsinline></video>
+        </div>
+        <div id="callMinimizedBar" class="call-minimized-bar">
+          <span id="callMinimizedText">Звонок…</span>
+          <button id="callExpandBtn" class="ghost-btn" type="button">Развернуть</button>
+          <button id="callMinEndBtn" class="ghost-btn danger-btn" type="button">Завершить</button>
+        </div>
+        <div id="callControls" class="call-controls">
+          <button id="callMuteBtn" class="call-action" type="button" title="Микрофон" aria-label="Микрофон">🎤</button>
+          <button id="callCamBtn" class="call-action" type="button" title="Камера" aria-label="Камера">📹</button>
+          <button id="callMinBtn" class="call-action" type="button" title="Свернуть" aria-label="Свернуть">▁</button>
+          <button id="callEndBtn" class="call-action decline" type="button" title="Завершить" aria-label="Завершить">✕</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="callLogOverlay" class="picker-overlay" hidden>
+      <div class="picker-card call-log-card" role="dialog" aria-modal="true" aria-labelledby="callLogTitle">
+        <div class="picker-head">
+          <h2 id="callLogTitle">Журнал звонков</h2>
+          <button id="callLogClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="callLogList" class="call-log-list"></div>
+        <div class="settings-actions">
+          <button id="callLogClearBtn" class="ghost-btn danger-btn" type="button">Очистить журнал</button>
+        </div>
       </div>
     </div>
 
