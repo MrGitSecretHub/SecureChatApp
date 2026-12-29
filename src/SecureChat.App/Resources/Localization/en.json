@@ -1801,5 +1801,22 @@
   "call_link_copied": "Call link copied.",
   "call_link_join_failed": "Could not join the call. Another call may be active or the link is invalid.",
   "call_e2ee_badge": "E2EE",
-  "call_e2ee_failed": "Could not enable end-to-end encryption."
+  "call_e2ee_failed": "Could not enable end-to-end encryption.",
+  "s_about_title": "About & support",
+  "about_refresh": "Refresh count",
+  "about_project_name": "RTCH",
+  "about_version": "Version {0}",
+  "about_stars_title": "GitHub stars",
+  "about_star_button": "⭐ Star on GitHub",
+  "about_stars_unavailable": "Could not load the star count from GitHub API. The button below opens the repository.",
+  "about_stars_hint": "The count comes from the public GitHub API and is cached for 1 hour.",
+  "about_share_title": "Share the app",
+  "about_share_hint": "The link points to the releases page. Share it with anyone who needs an E2E messenger with their own server in Russia.",
+  "about_share_button": "Share link",
+  "about_copy_link": "Copy link",
+  "about_links_title": "Links",
+  "about_releases": "Releases & builds",
+  "about_docs": "Documentation",
+  "about_repo": "Repository",
+  "about_link_copied": "Link copied"
 }

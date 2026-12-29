@@ -42,7 +42,7 @@ function safeMessageSelector(id) {
 }
 
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.102';
+const APP_VERSION = 'web-3.20.103';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -271,6 +271,7 @@ const state = {
     linkDialogData: null,
   },
   pendingCallLink: null,
+  githubStars: { count: null, loadedAt: 0 },
 };
 
 function loadSettings() {
@@ -13204,6 +13205,80 @@ async function processPendingCallLink() {
   }
 }
 
+// ---------- О проекте и поддержка (честный GitHub-счётчик) ----------
+const SUPPORT_REPO = 'MrGitSecretHub/RTCH';
+
+function aboutLinks() {
+  const repo = 'https://github.com/' + SUPPORT_REPO;
+  return {
+    repo,
+    releases: repo + '/releases/latest',
+    docs: repo + '#документация',
+    stars: '/api/about/stars',
+    invite: 'https://github.com/MrGitSecretHub/RTCH/releases/latest',
+  };
+}
+
+function aboutOpenUrl(url) {
+  try { window.open(url, '_blank', 'noopener,noreferrer'); }
+  catch { showToast(url, '', 4000); }
+}
+
+function openAboutSupport() {
+  $('aboutSupportVersion').textContent = APP_VERSION;
+  $('aboutSupportOverlay').hidden = false;
+  loadAboutStars(false);
+}
+
+function closeAboutSupport() {
+  $('aboutSupportOverlay').hidden = true;
+}
+
+async function loadAboutStars(force = false) {
+  const el = $('aboutStarCount');
+  const hint = $('aboutStarHint');
+  const cache = state.githubStars || { count: null, loadedAt: 0 };
+  if (!force && typeof cache.count === 'number' && Date.now() - cache.loadedAt < 3600000) {
+    el.textContent = '★ ' + Number(cache.count).toLocaleString('ru-RU');
+    return;
+  }
+  el.textContent = '…';
+  try {
+    const data = await api(aboutLinks().stars, { auth: false });
+    const count = data && data.stars !== null && data.stars !== undefined ? Number(data.stars) : NaN;
+    if (!Number.isFinite(count) || count < 0) throw new Error('GitHub stars unavailable');
+    state.githubStars = { count, loadedAt: Date.now() };
+    el.textContent = '★ ' + count.toLocaleString('ru-RU');
+    hint.textContent = 'Число берётся из публичного GitHub API и кэшируется на 1 час.';
+  } catch {
+    if (typeof cache.count === 'number') {
+      el.textContent = '★ ' + Number(cache.count).toLocaleString('ru-RU');
+      hint.textContent = 'GitHub API недоступен — показано последнее известное число звёзд.';
+    } else {
+      el.textContent = '—';
+      hint.textContent = 'Не удалось получить число звёзд из GitHub API. Кнопка ниже откроет репозиторий.';
+    }
+  }
+}
+
+async function aboutShare() {
+  const link = aboutLinks().invite;
+  if (navigator.share) {
+    try { await navigator.share({ title: 'РТЧ', url: link }); return; }
+    catch (err) { if (err && err.name === 'AbortError') return; }
+  }
+  await aboutCopyLink();
+}
+
+async function aboutCopyLink() {
+  try {
+    await navigator.clipboard.writeText(aboutLinks().invite);
+    showToast('Ссылка скопирована', 'ok', 1600);
+  } catch {
+    showToast('Не удалось скопировать ссылку.', 'error');
+  }
+}
+
 // ---------- Настройки ----------
 function settingsSection(title) {
   const section = makeElement('div', 'settings-section');
@@ -14189,6 +14264,15 @@ function buildAboutSettings(body) {
   addRow('Отпечаток ключа', user.fingerprint || '—');
   addRow('Шифрование', 'E2EE · WebCrypto P-256 / AES-256-GCM');
   about.appendChild(makeElement('p', 'settings-hint', 'Ключи шифрования создаются и хранятся в браузере. Сервер получает только зашифрованные конверты и вложения.'));
+  const supportBtn = makeElement('button', 'primary-btn', '⭐ О проекте и поддержка');
+  supportBtn.type = 'button';
+  supportBtn.addEventListener('click', () => {
+    $('settingsOverlay').hidden = true;
+    openAboutSupport();
+  });
+  const supportActions = makeElement('div', 'settings-actions');
+  supportActions.appendChild(supportBtn);
+  about.appendChild(supportActions);
   body.appendChild(about);
 
   const service = settingsSection('Обновления и обслуживание');
@@ -16479,6 +16563,17 @@ function bindUi() {
   $('callAudioBtn').addEventListener('click', () => { callStartOutgoing(false).catch(() => {}); });
   $('callVideoBtn').addEventListener('click', () => { callStartOutgoing(true).catch(() => {}); });
   $('callLogBtn').addEventListener('click', openCallLog);
+  $('aboutSupportClose').addEventListener('click', closeAboutSupport);
+  $('aboutSupportOverlay').addEventListener('click', (event) => {
+    if (event.target === $('aboutSupportOverlay')) closeAboutSupport();
+  });
+  $('aboutStarBtn').addEventListener('click', () => aboutOpenUrl(aboutLinks().repo));
+  $('aboutStarRefresh').addEventListener('click', () => { loadAboutStars(true).catch(() => {}); });
+  $('aboutShareBtn').addEventListener('click', () => { aboutShare().catch(() => {}); });
+  $('aboutCopyLinkBtn').addEventListener('click', () => { aboutCopyLink().catch(() => {}); });
+  $('aboutReleasesBtn').addEventListener('click', () => aboutOpenUrl(aboutLinks().releases));
+  $('aboutDocsBtn').addEventListener('click', () => aboutOpenUrl(aboutLinks().docs));
+  $('aboutRepoBtn').addEventListener('click', () => aboutOpenUrl(aboutLinks().repo));
   $('spaceCallBtn').addEventListener('click', () => { callStartOutgoingGroup(false).catch(() => {}); });
   $('spaceCallLinkBtn').addEventListener('click', () => callOpenLinkDialog('setup'));
   $('callLinkClose').addEventListener('click', callCloseLinkDialog);
@@ -16709,6 +16804,7 @@ function bindUi() {
         if (cancel) cancel.click();
         return;
       }
+      if (!$('aboutSupportOverlay').hidden) { closeAboutSupport(); return; }
       if (!$('callLinkOverlay').hidden) { callCloseLinkDialog(); return; }
       if (!$('callLogOverlay').hidden) { closeCallLog(); return; }
       if (!$('callIncomingOverlay').hidden) { callEnd('declined', 'decline'); return; }

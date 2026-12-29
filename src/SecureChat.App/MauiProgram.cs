@@ -72,6 +72,8 @@ public static class MauiProgram
         builder.Services.AddTransient<SearchUsersPage>();
         builder.Services.AddTransient<SettingsPage>();
         builder.Services.AddTransient<SettingsHubPage>();
+        builder.Services.AddTransient<AboutSupportPage>();
+        builder.Services.AddSingleton(new GitHubStarService("MrGitSecretHub/RTCH"));
         builder.Services.AddSingleton<UpdateService>();
         builder.Services.AddSingleton<VaultService>();
         builder.Services.AddSingleton<CallLogService>();

@@ -2406,3 +2406,13 @@ html[data-theme="light"] .ai-msg.assistant { background: #fff; }
   .call-action { width: 50px; height: 50px; }
   .call-controls { bottom: 16px; }
 }
+
+/* О проекте и поддержка */
+.about-support-card { width: min(94vw, 520px); max-height: 90vh; overflow-y: auto; gap: 12px; }
+.about-star-card, .about-support-section {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  border: 1px solid var(--border); border-radius: 14px; background: rgba(255, 255, 255, .03);
+}
+.about-star-title { font-size: 14px; font-weight: 700; }
+.about-star-count { font-size: 28px; font-weight: 800; color: var(--accent); }
+.about-support-section h3 { margin: 0; font-size: 14px; }

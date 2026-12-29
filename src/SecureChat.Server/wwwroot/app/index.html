@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="РТЧ Web ? ?????????? ?????????? ?? ???????? ??????????? ? ????????.">
-  <title>РТЧ Web</title>
+  <title>SecureChat Web</title>
   <link rel="manifest" href="/app/manifest.json">
   <link rel="icon" type="image/png" href="/app/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/app/icons/icon-192.png">
@@ -20,12 +20,12 @@
       <span class="auth-grid"></span>
     </div>
     <main class="auth-shell">
-      <section class="auth-hero" aria-label="О РТЧ Web">
+      <section class="auth-hero" aria-label="О SecureChat Web">
         <div class="auth-hero-head">
           <div class="auth-brand">
             <div class="brand-mark auth-brand-mark">SC</div>
             <div>
-              <h1>РТЧ Web</h1>
+              <h1>SecureChat Web</h1>
               <p class="subtitle">Сквозное шифрование в браузере</p>
             </div>
           </div>
@@ -61,7 +61,7 @@
         </ul>
         <div class="auth-hero-foot">
           <span class="auth-status-dot"></span>
-          <span>Web-клиент РТЧ · E2EE PWA</span>
+          <span>Web-клиент SecureChat · E2EE PWA</span>
         </div>
       </section>
 
@@ -70,7 +70,7 @@
           <div class="auth-mobile-brand">
             <div class="brand-mark small">SC</div>
             <div>
-              <h1>РТЧ Web</h1>
+              <h1>SecureChat Web</h1>
               <p class="subtitle">Сквозное шифрование в браузере</p>
             </div>
           </div>
@@ -188,7 +188,7 @@
             </button>
           </div>
 
-          <p class="auth-foot">Веб-клиент РТЧ <span>·</span> E2EE PWA</p>
+          <p class="auth-foot">Веб-клиент SecureChat <span>·</span> E2EE PWA</p>
         </div>
       </section>
     </main>
@@ -245,7 +245,7 @@
           <div class="empty-mark">🔒</div>
           <h2>Выберите чат</h2>
           <p>Личные сообщения шифруются на устройстве. Сервер видит только конверты.</p>
-          <p class="small-note">Веб-версия не показывает звонки; для них используйте приложение РТЧ.</p>
+          <p class="small-note">Веб-версия не показывает звонки; для них используйте приложение SecureChat.</p>
         </div>
 
         <div id="chatView" class="chat-view" hidden>
@@ -415,6 +415,42 @@
       </div>
     </div>
 
+    <div id="aboutSupportOverlay" class="picker-overlay" hidden>
+      <div class="picker-card about-support-card" role="dialog" aria-modal="true" aria-labelledby="aboutSupportTitle">
+        <div class="picker-head">
+          <h2 id="aboutSupportTitle">О проекте и поддержка</h2>
+          <button id="aboutSupportClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="settings-about-row"><span>Приложение</span><span>SecureChat Web</span></div>
+        <div class="settings-about-row"><span>Версия</span><span id="aboutSupportVersion"></span></div>
+        <div class="about-star-card">
+          <div class="about-star-title">Звёзды на GitHub</div>
+          <div id="aboutStarCount" class="about-star-count">…</div>
+          <div id="aboutStarHint" class="settings-hint">Число берётся из публичного GitHub API и кэшируется на 1 час.</div>
+          <div class="settings-actions">
+            <button id="aboutStarBtn" class="primary-btn" type="button">⭐ Поставить звезду</button>
+            <button id="aboutStarRefresh" class="ghost-btn" type="button">Обновить счётчик</button>
+          </div>
+        </div>
+        <div class="about-support-section">
+          <h3>Рассказать о приложении</h3>
+          <div class="settings-hint">Поделитесь ссылкой на страницу релизов с теми, кому нужен мессенджер со своим сервером и E2E.</div>
+          <div class="settings-actions">
+            <button id="aboutShareBtn" class="ghost-btn" type="button">Поделиться ссылкой</button>
+            <button id="aboutCopyLinkBtn" class="ghost-btn" type="button">Скопировать ссылку</button>
+          </div>
+        </div>
+        <div class="about-support-section">
+          <h3>Ссылки</h3>
+          <div class="settings-actions">
+            <button id="aboutReleasesBtn" class="ghost-btn" type="button">Релизы</button>
+            <button id="aboutDocsBtn" class="ghost-btn" type="button">Документация</button>
+            <button id="aboutRepoBtn" class="ghost-btn" type="button">Репозиторий</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div id="callIncomingOverlay" class="call-overlay" hidden>
       <div class="call-card" role="dialog" aria-modal="true" aria-labelledby="callIncomingName">
         <div id="callIncomingAvatar" class="avatar call-avatar">?</div>
@@ -478,7 +514,7 @@
         </div>
         <div id="callLinkCreated" class="call-link-created" hidden>
           <div class="settings-hint">Ссылка готова. Отправьте её участникам звонка.</div>
-          <label class="field-label" for="callLinkNativeInput">Для приложения (РТЧ / РТЧ)</label>
+          <label class="field-label" for="callLinkNativeInput">Для приложения (SecureChat / РТЧ)</label>
           <div class="call-link-row">
             <input id="callLinkNativeInput" type="text" readonly>
             <button id="callLinkNativeCopy" class="ghost-btn" type="button">Копировать</button>
@@ -806,7 +842,7 @@
           <h2 id="qrTitle">Вход по QR</h2>
           <button id="qrClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
         </div>
-        <p class="settings-hint">Откройте РТЧ на доверенном устройстве: Настройки → Устройства и сеансы → Привязать новое устройство. Отсканируйте этот QR-код. Ключи и токен передаются только в зашифрованном виде (ECDH + AES-GCM).</p>
+        <p class="settings-hint">Откройте SecureChat на доверенном устройстве: Настройки → Устройства и сеансы → Привязать новое устройство. Отсканируйте этот QR-код. Ключи и токен передаются только в зашифрованном виде (ECDH + AES-GCM).</p>
         <div class="qr-stage">
           <canvas id="qrCanvas" class="qr-canvas" width="320" height="320" hidden></canvas>
           <div id="qrPlaceholder" class="qr-placeholder">Создание QR-кода…</div>
