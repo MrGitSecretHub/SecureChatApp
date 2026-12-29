@@ -42,7 +42,7 @@ function safeMessageSelector(id) {
 }
 
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.101';
+const APP_VERSION = 'web-3.20.102';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -252,7 +252,25 @@ const state = {
     minimized: false,
     offerReceived: false,
     started: false,
+    isGroup: false,
+    isLink: false,
+    e2eeKey: '',
+    groupTitle: '',
+    spaceId: '',
+    topicId: null,
+    invitees: [],
+    roster: new Map(),
+    keyEnvelopes: new Map(),
+    sfuRoom: null,
+    sfuWorker: null,
+    sfuE2eeActive: false,
+    screenTrack: null,
+    screenPublication: null,
+    screenSharing: false,
+    tiles: new Map(),
+    linkDialogData: null,
   },
+  pendingCallLink: null,
 };
 
 function loadSettings() {
@@ -1616,6 +1634,7 @@ async function initCache(password) {
           direction: item.direction === 'in' ? 'in' : 'out',
           video: !!item.video,
           outcome: item.outcome === 'active' ? 'cancelled' : String(item.outcome || 'completed').slice(0, 24),
+          isGroup: !!item.isGroup,
           startedAt: Number(item.startedAt) || Date.now(),
           durationSec: Math.max(0, Number(item.durationSec) || 0),
         }));
@@ -1873,6 +1892,7 @@ function cacheSnapshot() {
       direction: item.direction === 'in' ? 'in' : 'out',
       video: !!item.video,
       outcome: String(item.outcome || 'completed').slice(0, 24),
+      isGroup: !!item.isGroup,
       startedAt: Number(item.startedAt) || 0,
       durationSec: Math.max(0, Number(item.durationSec) || 0),
     })),
@@ -6402,6 +6422,7 @@ async function startSession(auth, identity, password) {
   await loadSpaces();
   await loadStories();
   await processPendingInvite().catch(() => {});
+  await processPendingCallLink().catch(() => {});
   startScheduledSpacePostTimer();
   flushScheduledSpacePosts().catch(() => {});
   flushScheduledPrivateMessages().catch(() => {});
@@ -8800,6 +8821,7 @@ function renderSpaceToolbar() {
   scheduledBtn.hidden = scheduledCount === 0 && !space.canPost;
   scheduledBtn.textContent = '⏰ Отложенные' + (scheduledCount > 0 ? ' · ' + scheduledCount : '');
   $('spaceSettingsBtn').hidden = !isSpaceAdmin(space);
+  callUpdateHeaderButtons();
   const composerSchedule = $('spaceScheduleBtn');
   if (composerSchedule) composerSchedule.hidden = false;
 }
@@ -11789,6 +11811,13 @@ function callUpdateControls(conv) {
     const button = $(id);
     if (button) button.hidden = !show || !!state.busy;
   }
+  const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+  const showSpaceCalls = !!(space && space.callsEnabled !== false && state.hub &&
+    state.hub.state === signalR.HubConnectionState.Connected && !state.call.active && !state.call.incoming);
+  for (const id of ['spaceCallBtn', 'spaceCallLinkBtn']) {
+    const button = $(id);
+    if (button) button.hidden = !showSpaceCalls || !!state.busy;
+  }
 }
 
 async function callSendSignal(targetUserId, payload) {
@@ -11841,6 +11870,7 @@ function callLogAdd(entry) {
 
 function callLogFinish(callId, outcome) {
   const entry = callLogEntry(callId);
+  if (entry) entry.isGroup = !!(state.call.active && state.call.active.isGroup) || !!entry.isGroup;
   if (!entry) return;
   entry.outcome = outcome;
   if (!entry.endedAt) entry.endedAt = Date.now();
@@ -11881,13 +11911,13 @@ function openCallLog() {
       const row = makeElement('div', 'call-log-item');
       const missed = item.outcome === 'missed' || item.outcome === 'declined' || item.outcome === 'failed';
       const icon = makeElement('div', 'call-log-icon' + (missed ? ' missed' : ''),
-        item.video ? '📹' : '📞');
+        item.isGroup ? '👥' : (item.video ? '📹' : '📞'));
       row.appendChild(icon);
       const main = makeElement('div', 'call-log-main');
       main.appendChild(makeElement('div', 'call-log-title',
-        (item.direction === 'in' ? '↙ ' : '↗ ') + '@' + item.peerUsername));
+        (item.direction === 'in' ? '↙ ' : '↗ ') + (item.isGroup ? item.peerUsername : '@' + item.peerUsername)));
       const parts = [
-        item.direction === 'in' ? 'Входящий' : 'Исходящий',
+        item.isGroup ? 'Групповой' : (item.direction === 'in' ? 'Входящий' : 'Исходящий'),
         callLogLabel(item.outcome),
         formatDateTime(item.startedAt),
       ];
@@ -11930,13 +11960,31 @@ function callStartTimer() {
 }
 
 function callCleanup() {
+  if (state.call.active) state.call.active.closing = true;
   clearInterval(state.call.inviteTimer);
   clearInterval(state.call.acceptRetryTimer);
   clearInterval(state.call.timer);
+  clearInterval(state.call.reactionTimer);
   callRing(false);
   state.call.inviteTimer = null;
   state.call.acceptRetryTimer = null;
   state.call.timer = null;
+  state.call.reactionTimer = null;
+  if (state.call.screenTrack) {
+    try { state.call.screenTrack.stop(); } catch { /* ignore */ }
+    state.call.screenTrack = null;
+  }
+  if (state.call.sfuRoom) {
+    try {
+      if (state.call.screenPublication) state.call.sfuRoom.localParticipant.unpublishTrack(state.call.screenPublication.track);
+    } catch { /* ignore */ }
+    try { state.call.sfuRoom.disconnect(); } catch { /* ignore */ }
+    state.call.sfuRoom = null;
+  }
+  if (state.call.sfuWorker) {
+    try { state.call.sfuWorker.terminate(); } catch { /* ignore */ }
+    state.call.sfuWorker = null;
+  }
   if (state.call.pc) {
     try { state.call.pc.close(); } catch { /* ignore */ }
     state.call.pc = null;
@@ -11947,7 +11995,20 @@ function callCleanup() {
   }
   state.call.remoteStream = null;
   state.call.iceQueue = [];
+  state.call.roster = new Map();
+  state.call.keyEnvelopes = new Map();
+  state.call.tiles = new Map();
+  state.call.sfuE2eeActive = false;
+  state.call.screenPublication = null;
+  state.call.screenSharing = false;
+  state.call.isGroup = false;
+  state.call.isLink = false;
+  state.call.e2eeKey = '';
   state.call.minimized = false;
+  $('callTiles').textContent = '';
+  $('callTiles').hidden = true;
+  $('callE2eeBadge').hidden = true;
+  $('callReactionFloat').hidden = true;
   $('callLocalVideo').srcObject = null;
   $('callRemoteVideo').srcObject = null;
   $('callRemoteAudio').srcObject = null;
@@ -11977,8 +12038,16 @@ function callEnd(outcome = null, signalType = 'end') {
     : isCaller ? 'cancelled' : 'declined');
   callLogFinish(callId, finalOutcome);
   callCleanup();
-  if (signalType && targetId) {
-    callSendSignal(targetId, { type: signalType, callId }).catch(() => {});
+  const finalSignal = active && active.isGroup && signalType === 'end' ? 'groupEnd' : signalType;
+  if (finalSignal && targetId) {
+    callSendSignal(targetId, { type: finalSignal, callId }).catch(() => {});
+  }
+  if (active && active.isGroup && active.invitees && active.invitees.length > 0 && finalSignal) {
+    for (const member of active.invitees) {
+      if (member.userId !== targetId) {
+        callSendSignal(member.userId, { type: finalSignal, callId }).catch(() => {});
+      }
+    }
   }
   showToast(callLogLabel(finalOutcome), finalOutcome === 'failed' ? 'error' : '', 1800);
 }
@@ -11986,17 +12055,25 @@ function callEnd(outcome = null, signalType = 'end') {
 function callShowIncoming(fromUserId, fromUsername, signal) {
   callCleanup();
   const profile = state.profiles.get(keyOf(fromUsername)) || null;
+  const isGroup = String(signal.type || '') === 'groupInvite';
   const incoming = {
     fromUserId,
     fromUsername,
     callId: String(signal.callId || SC.newId()),
     video: !!signal.video,
+    isGroup,
+    groupTitle: String(signal.groupTitle || '').slice(0, 120),
+    spaceId: String(signal.spaceId || '').slice(0, 120),
+    topicId: signal.topicId ? String(signal.topicId).slice(0, 120) : null,
+    keyEnvelope: signal.keyEnvelope || null,
     openedAt: Date.now(),
   };
   state.call.incoming = incoming;
-  fillAvatar($('callIncomingAvatar'), displayName(profile) || fromUsername, profile);
-  $('callIncomingName').textContent = displayName(profile) || '@' + fromUsername;
-  $('callIncomingInfo').textContent = (incoming.video ? '📹 Видеозвонок' : '📞 Аудиозвонок') + ' · @' + fromUsername;
+  const title = isGroup ? (incoming.groupTitle || 'Групповой звонок') : (displayName(profile) || '@' + fromUsername);
+  fillAvatar($('callIncomingAvatar'), title.slice(0, 1).toUpperCase(), profile);
+  $('callIncomingName').textContent = title;
+  $('callIncomingInfo').textContent = (isGroup ? '👥 Групповой ' : '') +
+    (incoming.video ? '📹 Видеозвонок' : '📞 Аудиозвонок') + ' · @' + fromUsername;
   $('callAnswerAudioBtn').hidden = false;
   $('callAnswerVideoBtn').hidden = !incoming.video;
   $('callIncomingOverlay').hidden = false;
@@ -12007,14 +12084,16 @@ function callShowIncoming(fromUserId, fromUsername, signal) {
     peerUserId: fromUserId,
     direction: 'in',
     video: incoming.video,
+    isGroup,
     outcome: 'active',
     startedAt: Date.now(),
     durationSec: 0,
   });
   if (state.settings.notify && 'Notification' in window && Notification.permission === 'granted') {
     try {
-      const notice = new Notification(displayName(profile) || '@' + fromUsername, {
-        body: incoming.video ? 'Входящий видеозвонок' : 'Входящий звонок',
+      const notice = new Notification(title, {
+        body: (isGroup ? 'Входящий групповой звонок' : 'Входящий звонок') +
+          (incoming.video ? ' (видео)' : ''),
         tag: 'scweb-call-' + incoming.callId,
         icon: '/app/icons/icon-192.png',
         silent: true,
@@ -12083,6 +12162,7 @@ async function callStartPeer(isCaller) {
   $('callLocalVideo').srcObject = stream;
   $('callLocalVideo').hidden = !active.video;
   $('callCamBtn').hidden = !active.video;
+  $('callScreenBtn').hidden = !active.video;
   stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
   pc.onicecandidate = (event) => {
@@ -12179,7 +12259,9 @@ async function callStartOutgoing(video) {
   $('callRemoteName').textContent = displayName(profile) || '@' + profile.username;
   $('callRemoteVideo').hidden = true;
   $('callRemotePlaceholder').hidden = false;
+  $('callTiles').hidden = true;
   $('callLocalVideo').hidden = !video;
+  $('callScreenBtn').hidden = !video;
   $('callTimer').hidden = true;
   $('callMuteBtn').classList.remove('off');
   $('callCamBtn').classList.remove('off');
@@ -12219,12 +12301,28 @@ async function callAcceptIncoming(videoOverride = null) {
   if (!incoming) return;
   const video = videoOverride === null ? incoming.video : !!videoOverride;
   callRing(false);
+  let e2eeKey = '';
+  if (incoming.isGroup) {
+    e2eeKey = await callResolveGroupKey(incoming);
+    if (!e2eeKey) {
+      showToast('Не удалось получить ключ шифрования звонка.', 'error', 3600);
+      callEnd('failed', 'groupDecline');
+      return;
+    }
+  }
   const active = {
     callId: incoming.callId,
     peerUserId: incoming.fromUserId,
     peerUsername: incoming.fromUsername,
     video,
     isCaller: false,
+    isGroup: !!incoming.isGroup,
+    isLink: false,
+    e2eeKey,
+    groupTitle: incoming.groupTitle || '',
+    spaceId: incoming.spaceId || '',
+    topicId: incoming.topicId || null,
+    invitees: [],
     started: false,
     startedAt: Date.now(),
     openedAt: incoming.openedAt,
@@ -12237,11 +12335,16 @@ async function callAcceptIncoming(videoOverride = null) {
   state.call.minimized = false;
   $('callIncomingOverlay').hidden = true;
   const profile = state.profiles.get(keyOf(incoming.fromUsername)) || null;
-  fillAvatar($('callRemoteAvatar'), displayName(profile) || incoming.fromUsername, profile);
-  $('callRemoteName').textContent = displayName(profile) || '@' + incoming.fromUsername;
+  const displayLabel = active.isGroup
+    ? (active.groupTitle || 'Групповой звонок')
+    : (displayName(profile) || '@' + incoming.fromUsername);
+  fillAvatar($('callRemoteAvatar'), displayLabel.slice(0, 1).toUpperCase(), profile);
+  $('callRemoteName').textContent = displayLabel;
   $('callRemoteVideo').hidden = true;
-  $('callRemotePlaceholder').hidden = false;
+  $('callRemotePlaceholder').hidden = !!active.isGroup;
+  $('callTiles').hidden = !active.isGroup;
   $('callLocalVideo').hidden = !video;
+  $('callScreenBtn').hidden = !video;
   $('callTimer').hidden = true;
   $('callMuteBtn').classList.remove('off');
   $('callCamBtn').classList.remove('off');
@@ -12250,18 +12353,23 @@ async function callAcceptIncoming(videoOverride = null) {
   callSetStatus('Соединение…');
   callLogFinish(active.callId, 'active');
   const sendAccept = () => callSendSignal(active.peerUserId, {
-    type: 'accept', callId: active.callId, video,
+    type: active.isGroup ? 'groupAccept' : 'accept', callId: active.callId, video,
   });
   await sendAccept().catch(() => {});
-  state.call.acceptRetryTimer = setInterval(() => {
-    if (!state.call.active || state.call.offerReceived || state.call.active.callId !== active.callId) {
-      clearInterval(state.call.acceptRetryTimer);
-      state.call.acceptRetryTimer = null;
-      return;
-    }
-    sendAccept().catch(() => {});
-  }, 2000);
-  await callStartPeer(false);
+  if (!active.isGroup) {
+    state.call.acceptRetryTimer = setInterval(() => {
+      if (!state.call.active || state.call.offerReceived || state.call.active.callId !== active.callId) {
+        clearInterval(state.call.acceptRetryTimer);
+        state.call.acceptRetryTimer = null;
+        return;
+      }
+      sendAccept().catch(() => {});
+    }, 2000);
+    await callStartPeer(false);
+  } else {
+    await callStartSfu(active);
+    callSendGroupRoster(active, active.peerUserId);
+  }
 }
 
 async function callHandleSignal(fromUserId, fromUsername, rawSignal) {
@@ -12269,13 +12377,24 @@ async function callHandleSignal(fromUserId, fromUsername, rawSignal) {
   let signal;
   try { signal = typeof rawSignal === 'string' ? JSON.parse(rawSignal) : rawSignal; }
   catch { return; }
-  if (!signal || typeof signal !== 'object' || String(signal.type || '').startsWith('group')) return;
+  if (!signal || typeof signal !== 'object') return;
+  if (String(signal.type || '').startsWith('group')) {
+    await callHandleGroupSignal(fromUserId, fromUsername, signal);
+    return;
+  }
+  if (String(signal.type || '') === 'reaction' && targetCallMatches(signal.callId)) {
+    callShowReaction(String(signal.emoji || ''));
+    return;
+  }
   if (state.blocked.has(keyOf(fromUsername))) return;
 
   const active = state.call.active;
   const incoming = state.call.incoming;
   const sameCall = (candidate) => candidate && candidate.callId === signal.callId;
   const targetCall = sameCall(active) ? active : (sameCall(incoming) ? incoming : null);
+  function targetCallMatches(callId) {
+    return !!(active && active.callId === callId) || !!(incoming && incoming.callId === callId);
+  }
 
   switch (String(signal.type || '')) {
     case 'invite':
@@ -12305,6 +12424,12 @@ async function callHandleSignal(fromUserId, fromUsername, rawSignal) {
       break;
     case 'waiting':
       if (active && active.callId === signal.callId) callSetStatus('Собеседник на другой линии');
+      break;
+    case 'screen':
+      if (active && active.callId === signal.callId) {
+        showToast(signal.on ? 'Собеседник демонстрирует экран' : 'Демонстрация экрана остановлена', '', 2400);
+        callSetStatus(signal.on ? 'Демонстрация экрана собеседника' : 'Соединено');
+      }
       break;
     case 'hold':
       if (active && active.callId === signal.callId) {
@@ -12356,6 +12481,726 @@ async function callHandleSignal(fromUserId, fromUsername, rawSignal) {
         showToast('Звонок завершён', '', 1800);
       }
       break;
+  }
+}
+
+// ---------- Групповые звонки, SFU, ссылки, демонстрация экрана ----------
+function callGenerateKey() {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return btoa(String.fromCharCode.apply(null, Array.from(bytes)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function callIsValidKey(key) {
+  return typeof key === 'string' && key.length >= 32 && key.length <= 128 &&
+    /^[A-Za-z0-9_-]+={0,2}$/.test(key);
+}
+
+function callIsValidCallId(id) {
+  return typeof id === 'string' && id.length >= 16 && id.length <= 64 &&
+    /^[A-Za-z0-9_-]+$/.test(id);
+}
+
+function callParseLink(raw) {
+  if (typeof raw !== 'string') return null;
+  const text = raw.trim();
+  let match = /^securechat:\/\/call\/([A-Za-z0-9_-]{16,64})(?:\?[^#]*)?#(.+)$/i.exec(text);
+  let callId = match ? match[1] : null;
+  let fragment = match ? match[2] : null;
+  if (!callId) {
+    try {
+      const url = new URL(text, location.origin);
+      if (url.searchParams.get('call')) {
+        callId = url.searchParams.get('call');
+        fragment = url.hash.replace(/^#/, '');
+      }
+    } catch { /* ignore */ }
+  }
+  if (!callIsValidCallId(callId) || !fragment) return null;
+  const params = new URLSearchParams(fragment);
+  const key = params.get('k') || '';
+  if (!callIsValidKey(key)) return null;
+  const video = params.get('v') === '1' || params.get('v') === 'true';
+  return { callId, key, video };
+}
+
+async function callWrapKey(recipientUsername, recipientUserId, callId, key) {
+  const recipient = await api('/api/users/' + encodeURIComponent(recipientUsername));
+  if (!recipient || recipient.id !== recipientUserId || !recipient.encryptionPublicKey) {
+    throw new Error('Профиль участника не найден.');
+  }
+  const sentAtUnixMs = Date.now();
+  return SC.encryptMessage(state.identity, state.user, recipient, {
+    payload: { callId, key },
+    sentAtUnixMs,
+    expireAtUnixMs: sentAtUnixMs + 3600000,
+  });
+}
+
+async function callUnwrapKey(envelope, senderUsername, expectedCallId) {
+  if (!envelope || !state.identity || !senderUsername) return '';
+  const sender = await api('/api/users/' + encodeURIComponent(senderUsername));
+  if (!sender || !sender.signingPublicKey) return '';
+  if (envelope.senderId && sender.id && envelope.senderId !== sender.id) return '';
+  if (envelope.recipientId && state.user.id && envelope.recipientId !== state.user.id) return '';
+  const payload = await SC.decryptEnvelope(envelope, state.identity, sender.signingPublicKey);
+  if (!payload || payload.callId !== expectedCallId || !callIsValidKey(payload.key)) return '';
+  return payload.key;
+}
+
+async function callResolveGroupKey(incoming) {
+  if (incoming.keyEnvelope) {
+    try { return await callUnwrapKey(incoming.keyEnvelope, incoming.fromUsername, incoming.callId); }
+    catch { /* запросим ключ у звонящего */ }
+  }
+  await callSendSignal(incoming.fromUserId, {
+    type: 'groupKeyRequest', callId: incoming.callId,
+  }).catch(() => {});
+  for (let i = 0; i < 24; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const active = state.call.active;
+    if (active && active.e2eeKey && active.callId === incoming.callId) return active.e2eeKey;
+    if (state.call.incoming && state.call.incoming.e2eeKey &&
+        state.call.incoming.callId === incoming.callId) return state.call.incoming.e2eeKey;
+  }
+  return '';
+}
+
+function callTileGet(userId, name, isLocal = false) {
+  let tile = state.call.tiles.get(userId);
+  if (tile) {
+    if (name && tile.nameEl) tile.nameEl.textContent = name;
+    return tile;
+  }
+  const el = makeElement('div', 'call-tile' + (isLocal ? ' local' : ''));
+  el.dataset.uid = userId;
+  const avatar = makeElement('div', 'avatar', (name || '?').slice(0, 1).toUpperCase());
+  const video = document.createElement('video');
+  video.autoplay = true;
+  video.playsInline = true;
+  video.hidden = true;
+  const nameEl = makeElement('div', 'call-tile-name', name || userId);
+  el.appendChild(avatar);
+  el.appendChild(video);
+  el.appendChild(nameEl);
+  $('callTiles').appendChild(el);
+  tile = { el, avatar, video, nameEl, hasVideo: false };
+  state.call.tiles.set(userId, tile);
+  return tile;
+}
+
+function callAttachTileTrack(userId, name, track, source = '') {
+  const tile = callTileGet(userId, name);
+  const mediaTrack = track && track.mediaStreamTrack ? track.mediaStreamTrack : track;
+  if (!mediaTrack) return;
+  const kind = source === 'screen' ? 'video' : (mediaTrack.kind || track.kind);
+  if (kind !== 'video') return;
+  tile.hasVideo = true;
+  tile.avatar.hidden = true;
+  tile.video.hidden = false;
+  tile.video.srcObject = new MediaStream([mediaTrack]);
+  tile.video.play().catch(() => {});
+  tile.el.classList.toggle('screen', source === 'screen');
+  tile.nameEl.textContent = (name || userId) + (source === 'screen' ? ' · экран' : '');
+}
+
+function callDetachTileVideo(userId) {
+  const tile = state.call.tiles.get(userId);
+  if (!tile) return;
+  tile.hasVideo = false;
+  tile.video.srcObject = null;
+  tile.video.hidden = true;
+  tile.avatar.hidden = false;
+  tile.el.classList.remove('screen');
+}
+
+async function callLoadLiveKit() {
+  if (window.LivekitClient) return window.LivekitClient;
+  await new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = '/app/livekit-client.umd.js';
+    script.onload = resolve;
+    script.onerror = reject;
+    document.head.appendChild(script);
+  });
+  if (!window.LivekitClient) throw new Error('LiveKit SDK не загружен.');
+  return window.LivekitClient;
+}
+
+async function callStartSfu(active) {
+  if (state.call.sfuRoom || !active) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    callEnd('failed', active.isGroup ? 'groupEnd' : 'end');
+    showToast('Медиаустройства недоступны в этом браузере.', 'error');
+    return;
+  }
+  callSetStatus('Подключение к SFU…');
+  let LK;
+  let sfu;
+  try {
+    LK = await callLoadLiveKit();
+    sfu = await api('/api/calls/sfu-token', {
+      method: 'POST',
+      body: JSON.stringify({ callId: active.callId, displayName: state.user.username }),
+    });
+  } catch {
+    callEnd('failed', active.isGroup ? 'groupEnd' : 'end');
+    showToast('SFU-сервер недоступен.', 'error', 3400);
+    return;
+  }
+  const options = { adaptiveStream: false, dynacast: false };
+  if (active.e2eeKey) {
+    if (!LK.ExternalE2EEKeyProvider || !LK.isE2EESupported || !LK.isE2EESupported()) {
+      callEnd('failed', active.isGroup ? 'groupEnd' : 'end');
+      showToast('Сквозное шифрование не поддерживается этим браузером.', 'error', 3600);
+      return;
+    }
+    const provider = new LK.ExternalE2EEKeyProvider();
+    await provider.setKey(active.e2eeKey);
+    state.call.sfuWorker = new Worker('/app/livekit-client.e2ee.worker.js');
+    options.e2ee = { keyProvider: provider, worker: state.call.sfuWorker };
+  } else if (active.isGroup || active.isLink) {
+    callEnd('failed', active.isGroup ? 'groupEnd' : 'end');
+    showToast('Нет ключа сквозного шифрования звонка.', 'error', 3600);
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: active.video ? { facingMode: 'user' } : false,
+    });
+  } catch {
+    callEnd('failed', active.isGroup ? 'groupEnd' : 'end');
+    showToast('Нет доступа к микрофону' + (active.video ? ' и камере' : '') + '.', 'error');
+    return;
+  }
+  const room = new LK.Room(options);
+  state.call.sfuRoom = room;
+  state.call.localStream = stream;
+  room.on('encryptionError', (err) => {
+    showToast('Ошибка E2EE звонка: ' + String(err && err.message || err), 'error', 4000);
+  });
+  room.on('participantConnected', (participant) => {
+    callTileGet(participant.identity, participant.name || participant.identity);
+    callUpdateCallCount();
+  });
+  room.on('participantDisconnected', (participant) => {
+    state.call.tiles.delete(participant.identity);
+    const tile = $('callTiles').querySelector('[data-uid="' + CSS.escape(participant.identity) + '"]');
+    if (tile) tile.remove();
+    callUpdateCallCount();
+  });
+  room.on('trackSubscribed', (track, publication, participant) => {
+    const source = publication && publication.source === LK.Track.Source.ScreenShare ? 'screen' : '';
+    callAttachTileTrack(participant.identity, participant.name || participant.identity, track, source);
+  });
+  room.on('trackUnsubscribed', (track, publication, participant) => {
+    const source = publication && publication.source === LK.Track.Source.ScreenShare ? 'screen' : '';
+    if (source || (track && (track.kind || track.mediaStreamTrack?.kind) === 'video')) {
+      callDetachTileVideo(participant.identity);
+    }
+  });
+  room.on('connectionQualityChanged', (quality) => {
+    if (String(quality) === 'poor' || String(quality) === 'lost') callSetStatus('Плохое соединение');
+  });
+  room.on('disconnected', () => {
+    if (state.call.sfuRoom === room && state.call.active && !state.call.active.closing) {
+      callSetStatus('Соединение потеряно');
+      showToast('Соединение с звонком потеряно', 'error', 3000);
+    }
+  });
+  try {
+    await room.connect(sfu.url, sfu.token);
+    if (active.e2eeKey) {
+      await room.localParticipant.setE2EEEnabled(true);
+      state.call.sfuE2eeActive = room.localParticipant.isE2EEEnabled !== false;
+      $('callE2eeBadge').hidden = !state.call.sfuE2eeActive;
+    }
+    const localTile = callTileGet(state.user.id, state.user.username + ' (вы)', true);
+    localTile.el.dataset.uid = state.user.id;
+    const videoTrack = stream.getVideoTracks()[0];
+    if (videoTrack) {
+      localTile.hasVideo = true;
+      localTile.avatar.hidden = true;
+      localTile.video.hidden = false;
+      localTile.video.srcObject = stream;
+      localTile.video.play().catch(() => {});
+    }
+    for (const track of stream.getTracks()) {
+      try {
+        await room.localParticipant.publishTrack(track, {
+          source: track.kind === 'audio' ? LK.Track.Source.Microphone : LK.Track.Source.Camera,
+        });
+      } catch { /* ignore */ }
+    }
+    for (const participant of room.remoteParticipants.values()) {
+      callTileGet(participant.identity, participant.name || participant.identity);
+      for (const publication of participant.trackPublications.values()) {
+        if (publication.track) {
+          const source = publication.source === LK.Track.Source.ScreenShare ? 'screen' : '';
+          callAttachTileTrack(participant.identity, participant.name || participant.identity, publication.track, source);
+        }
+      }
+    }
+    active.started = true;
+    callLogFinish(active.callId, 'active');
+    callSetStatus('Соединено');
+    $('callTimer').hidden = false;
+    callStartTimer();
+    callUpdateCallCount();
+    if (state.settings.sound) playNotificationSound();
+  } catch (err) {
+    console.error('call sfu connect failed', err && err.message ? err.message : err);
+    callEnd('failed', active.isGroup ? 'groupEnd' : 'end');
+    showToast('Не удалось подключиться к групповому звонку.', 'error', 3600);
+  }
+}
+
+function callUpdateCallCount() {
+  const active = state.call.active;
+  if (!active || !active.isGroup) return;
+  const count = Math.max(1, state.call.tiles.size);
+  callSetStatus('Соединено · ' + count + ' ' + (count === 1 ? 'участник' : count < 5 ? 'участника' : 'участников'));
+  $('callMinimizedText').textContent = (active.groupTitle || 'Групповой звонок') + ' · ' + count;
+}
+
+async function callStartOutgoingGroup(video) {
+  if (state.call.active || state.call.incoming || state.busy) return;
+  const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
+  if (!space) return;
+  if (space.callsEnabled === false) {
+    showToast('Звонки в этом пространстве отключены администратором.', 'error', 3200);
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет подключения к серверу сообщений.', 'error');
+    return;
+  }
+  const members = await ensureSpaceMembers(space.id);
+  const selfUsername = (state.user.username || '').toLowerCase();
+  const invitees = [];
+  const seen = new Set();
+  for (const member of members) {
+    const item = typeof member === 'string' ? { username: member, userId: '' } : member;
+    const username = String(item.username || '').replace(/^@/, '');
+    const userId = String(item.userId || '').slice(0, 120);
+    if (!username || !userId || username.toLowerCase() === selfUsername || seen.has(username.toLowerCase())) continue;
+    seen.add(username.toLowerCase());
+    invitees.push({ username, userId });
+    if (invitees.length >= 7) break;
+  }
+  if (invitees.length === 0) {
+    showToast('В пространстве пока нет других участников.', 'error', 3000);
+    return;
+  }
+  const callId = SC.newGuid().replace(/-/g, '').slice(0, 32);
+  const e2eeKey = callGenerateKey();
+  const active = {
+    callId,
+    peerUserId: '',
+    peerUsername: space.name || space.id,
+    video: !!video,
+    isCaller: true,
+    isGroup: true,
+    isLink: false,
+    e2eeKey,
+    groupTitle: space.name || 'Групповой звонок',
+    spaceId: space.id,
+    topicId: state.activeTopicId || null,
+    invitees,
+    started: false,
+    startedAt: Date.now(),
+    openedAt: Date.now(),
+    iceRetries: 0,
+  };
+  state.call.active = active;
+  state.call.muted = false;
+  state.call.camOff = false;
+  state.call.minimized = false;
+  $('callRemoteVideo').hidden = true;
+  $('callRemotePlaceholder').hidden = true;
+  $('callTiles').hidden = false;
+  $('callTiles').textContent = '';
+  $('callTimer').hidden = true;
+  $('callMuteBtn').classList.remove('off');
+  $('callCamBtn').classList.remove('off');
+  $('callStage').classList.remove('minimized');
+  $('callOverlay').hidden = false;
+  callLogAdd({
+    callId,
+    peerUsername: active.groupTitle,
+    peerUserId: '',
+    direction: 'out',
+    video: !!video,
+    isGroup: true,
+    outcome: 'active',
+    startedAt: active.startedAt,
+    durationSec: 0,
+  });
+  const displayLabel = active.groupTitle;
+  fillAvatar($('callRemoteAvatar'), displayLabel.slice(0, 1).toUpperCase());
+  $('callRemoteName').textContent = displayLabel;
+  callSetStatus('Приглашение участников…');
+  const sendInvites = async (isRetry) => {
+    if (!state.call.active || state.call.active.callId !== callId) return;
+    let delivered = 0;
+    for (const member of invitees) {
+      try {
+        let envelope = state.call.keyEnvelopes.get(member.username);
+        if (!envelope) {
+          envelope = await callWrapKey(member.username, member.userId, callId, e2eeKey);
+          state.call.keyEnvelopes.set(member.username, envelope);
+          if (!member.userId && envelope.recipientId) member.userId = envelope.recipientId;
+        }
+        const sent = await callSendSignal(member.userId, {
+          type: 'groupInvite',
+          callId,
+          video: !!video,
+          groupTitle: active.groupTitle,
+          spaceId: active.spaceId,
+          topicId: active.topicId,
+          keyEnvelope: envelope,
+        });
+        if (sent) delivered++;
+      } catch { /* участник может быть недоступен */ }
+    }
+    if (delivered === 0 && !isRetry && state.call.active && state.call.active.callId === callId) {
+      callEnd('failed', 'groupEnd');
+      showToast('Нет связи с участниками звонка.', 'error', 3200);
+    }
+  };
+  await sendInvites(false);
+  clearInterval(state.call.inviteTimer);
+  state.call.inviteTimer = setInterval(() => {
+    if (!state.call.active || state.call.active.callId !== callId) { clearInterval(state.call.inviteTimer); return; }
+    if (Date.now() - active.openedAt > 45000) { callEnd('no_answer', 'groupEnd'); return; }
+    sendInvites(true).catch(() => {});
+  }, 4000);
+  callUpdateHeaderButtons();
+}
+
+async function callSendGroupRoster(active, targetUserId = null) {
+  const members = Array.from(state.call.roster.values());
+  members.push({ userId: state.user.id, username: state.user.username });
+  const recipients = targetUserId ? [targetUserId] : active.invitees.map((item) => item.userId).filter(Boolean);
+  for (const userId of recipients) {
+    await callSendSignal(userId, { type: 'groupRoster', callId: active.callId, members }).catch(() => {});
+  }
+}
+
+async function callHandleGroupSignal(fromUserId, fromUsername, signal) {
+  const active = state.call.active;
+  const incoming = state.call.incoming;
+  const callId = String(signal.callId || '');
+  if (!callId) return;
+  const current = (active && active.callId === callId) ? active
+    : (incoming && incoming.callId === callId) ? incoming : null;
+  if (!current && String(signal.type || '') !== 'groupInvite') return;
+
+  switch (String(signal.type || '')) {
+    case 'groupInvite':
+      if (active || incoming) {
+        await callSendSignal(fromUserId, { type: 'groupBusy', callId });
+        return;
+      }
+      callShowIncoming(fromUserId, fromUsername, signal);
+      break;
+    case 'groupAccept':
+      if (!active || !active.isCaller) return;
+      clearInterval(state.call.inviteTimer);
+      state.call.inviteTimer = null;
+      state.call.roster.set(fromUserId, { userId: fromUserId, username: fromUsername });
+      const member = active.invitees.find((item) => item.userId === fromUserId ||
+        item.username.toLowerCase() === (fromUsername || '').toLowerCase());
+      if (member && !state.call.keyEnvelopes.has(member.username)) {
+        try {
+          state.call.keyEnvelopes.set(member.username,
+            await callWrapKey(member.username, fromUserId, callId, active.e2eeKey));
+        } catch { /* ключ будет запрошен участником */ }
+      }
+      const envelope = member ? state.call.keyEnvelopes.get(member.username) : null;
+      await callSendSignal(fromUserId, {
+        type: 'groupAccept', callId, video: active.video, keyEnvelope: envelope,
+      }).catch(() => {});
+      if (!state.call.sfuRoom) await callStartSfu(active);
+      await callSendGroupRoster(active);
+      break;
+    case 'groupDecline':
+    case 'groupBusy':
+      if (active) showToast('@' + fromUsername + (signal.type === 'groupBusy' ? ' занят' : ' отклонил звонок'), '', 2400);
+      break;
+    case 'groupRoster':
+      if (!active || !active.isGroup) return;
+      for (const item of (Array.isArray(signal.members) ? signal.members : [])) {
+        if (item && item.userId && item.username) {
+          state.call.roster.set(item.userId, { userId: item.userId, username: item.username });
+          callTileGet(item.userId, item.username);
+        }
+      }
+      callUpdateCallCount();
+      await callSendGroupRoster(active, fromUserId);
+      break;
+    case 'groupKeyRequest':
+      if (!active || !active.isCaller || !active.isGroup) return;
+      const requester = active.invitees.find((item) => item.userId === fromUserId ||
+        item.username.toLowerCase() === (fromUsername || '').toLowerCase());
+      if (!requester) return;
+      try {
+        const keyEnvelope = await callWrapKey(requester.username, fromUserId, callId, active.e2eeKey);
+        await callSendSignal(fromUserId, { type: 'groupKey', callId, keyEnvelope }).catch(() => {});
+      } catch { /* ignore */ }
+      break;
+    case 'groupKey':
+      if (state.call.active && state.call.active.callId === callId &&
+          !state.call.active.e2eeKey && signal.keyEnvelope) {
+        const key = await callUnwrapKey(signal.keyEnvelope, fromUsername, callId);
+        if (key) {
+          state.call.active.e2eeKey = key;
+          await callStartSfu(state.call.active);
+        }
+      } else if (state.call.incoming && state.call.incoming.callId === callId && signal.keyEnvelope) {
+        state.call.incoming.keyEnvelope = signal.keyEnvelope;
+        try {
+          const key = await callUnwrapKey(signal.keyEnvelope, fromUsername, callId);
+          if (key) state.call.incoming.e2eeKey = key;
+        } catch { /* ignore */ }
+      }
+      break;
+    case 'groupEnd':
+      if (current) {
+        callEnd(active ? (active.started ? 'completed' : 'cancelled') : 'missed', null);
+        showToast('Звонок завершён', '', 1800);
+      }
+      break;
+    case 'groupLeave':
+      state.call.tiles.delete(fromUserId);
+      const leaveTile = $('callTiles').querySelector('[data-uid="' + CSS.escape(fromUserId) + '"]');
+      if (leaveTile) leaveTile.remove();
+      callUpdateCallCount();
+      break;
+    case 'hold':
+    case 'record':
+    case 'screen':
+    case 'waiting':
+      await callHandleSignal(fromUserId, fromUsername, JSON.stringify(signal));
+      break;
+    case 'reaction':
+      callShowReaction(String(signal.emoji || ''));
+      break;
+  }
+}
+
+function callShowReaction(emoji) {
+  if (!/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]{1,4}$/u.test(emoji)) return;
+  const el = $('callReactionFloat');
+  el.textContent = emoji;
+  el.hidden = true;
+  void el.offsetWidth;
+  el.hidden = false;
+  clearInterval(state.call.reactionTimer);
+  state.call.reactionTimer = setInterval(() => { el.hidden = true; }, 950);
+}
+
+function callSendReaction() {
+  const active = state.call.active;
+  if (!active) return;
+  const emoji = ['👏', '👍', '❤️', '😂', '🎉'][Math.floor(Math.random() * 5)];
+  callShowReaction(emoji);
+  const recipients = active.isGroup
+    ? (active.invitees.map((item) => item.userId).filter(Boolean).concat(
+        Array.from(state.call.roster.keys())))
+    : [active.peerUserId];
+  for (const userId of Array.from(new Set(recipients))) {
+    callSendSignal(userId, { type: 'reaction', callId: active.callId, emoji }).catch(() => {});
+  }
+}
+
+async function callToggleScreen() {
+  const active = state.call.active;
+  if (!active || !navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    showToast('Демонстрация экрана недоступна в этом браузере.', 'error');
+    return;
+  }
+  if (state.call.screenSharing) {
+    if (state.call.screenTrack) state.call.screenTrack.stop();
+    return;
+  }
+  try {
+    const display = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const track = display.getVideoTracks()[0];
+    if (!track) return;
+    state.call.screenTrack = track;
+    state.call.screenSharing = true;
+    $('callScreenBtn').classList.add('off');
+    const stopSharing = () => {
+      if (!state.call.active) return;
+      state.call.screenSharing = false;
+      state.call.screenTrack = null;
+      $('callScreenBtn').classList.remove('off');
+      const activeCall = state.call.active;
+      if (activeCall.isGroup || activeCall.isLink) {
+        if (state.call.screenPublication && state.call.sfuRoom) {
+          try { state.call.sfuRoom.localParticipant.unpublishTrack(state.call.screenPublication.track); }
+          catch { /* ignore */ }
+          state.call.screenPublication = null;
+        }
+      } else if (state.call.pc) {
+        const cameraTrack = state.call.localStream ? state.call.localStream.getVideoTracks()[0] : null;
+        const sender = state.call.pc.getSenders().find((item) => item.track && item.track.kind === 'video');
+        if (sender) sender.replaceTrack(cameraTrack || null).catch(() => {});
+        if (cameraTrack) {
+          $('callLocalVideo').srcObject = state.call.localStream;
+          $('callLocalVideo').hidden = false;
+        }
+      }
+      const recipients = activeCall.isGroup || activeCall.isLink
+        ? activeCall.invitees.map((item) => item.userId).filter(Boolean)
+        : [activeCall.peerUserId];
+      for (const userId of recipients) {
+        callSendSignal(userId, { type: 'screen', callId: activeCall.callId, on: false, camera: !!activeCall.video })
+          .catch(() => {});
+      }
+      callSetStatus('Соединено');
+    };
+    track.onended = stopSharing;
+    if (active.isGroup || active.isLink) {
+      if (state.call.sfuRoom) {
+        state.call.screenPublication = await state.call.sfuRoom.localParticipant.publishTrack(track, {
+          source: window.LivekitClient ? window.LivekitClient.Track.Source.ScreenShare : 'screen_share',
+        });
+        const tile = callTileGet(state.user.id, state.user.username + ' (вы)', true);
+        callAttachTileTrack(state.user.id, state.user.username + ' (вы)', track, 'screen');
+        tile.el.dataset.uid = state.user.id;
+      }
+      const recipients = active.invitees.map((item) => item.userId).filter(Boolean);
+      for (const userId of recipients) {
+        callSendSignal(userId, { type: 'screen', callId: active.callId, on: true, camera: !!active.video })
+          .catch(() => {});
+      }
+    } else if (state.call.pc) {
+      const sender = state.call.pc.getSenders().find((item) => item.track && item.track.kind === 'video');
+      if (sender) {
+        await sender.replaceTrack(track);
+      } else {
+        state.call.pc.addTrack(track);
+      }
+      $('callLocalVideo').srcObject = new MediaStream([track]);
+      $('callLocalVideo').hidden = false;
+      await callSendSignal(active.peerUserId, { type: 'screen', callId: active.callId, on: true, camera: !!active.video });
+    }
+    callSetStatus('Демонстрация экрана');
+  } catch {
+    showToast('Демонстрация экрана отменена.', '', 2000);
+    state.call.screenSharing = false;
+    $('callScreenBtn').classList.remove('off');
+  }
+}
+
+function callOpenLinkDialog(mode = 'setup') {
+  $('callLinkOverlay').hidden = false;
+  $('callLinkSetup').hidden = mode !== 'setup';
+  $('callLinkCreated').hidden = mode !== 'created';
+  $('callLinkJoin').hidden = mode !== 'join';
+  if (mode === 'join') $('callLinkPaste').focus();
+}
+
+function callCloseLinkDialog() {
+  $('callLinkOverlay').hidden = true;
+}
+
+async function callCopyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Ссылка скопирована', 'ok', 1600);
+  } catch {
+    showToast('Не удалось скопировать ссылку.', 'error');
+  }
+}
+
+function callCreateLink(video) {
+  const callId = SC.newGuid().replace(/-/g, '').slice(0, 32);
+  const key = callGenerateKey();
+  const native = 'securechat://call/' + callId + '#k=' + encodeURIComponent(key) + (video ? '&v=1' : '');
+  const web = location.origin + '/app/?call=' + callId + '#k=' + encodeURIComponent(key) + (video ? '&v=1' : '');
+  state.call.linkDialogData = { callId, key, video, native, web };
+  $('callLinkNativeInput').value = native;
+  $('callLinkWebInput').value = web;
+  try { renderQrToCanvas($('callLinkQr'), web, {}); } catch { /* ignore */ }
+  callOpenLinkDialog('created');
+}
+
+async function callJoinLink(link) {
+  if (!link) {
+    showToast('Некорректная ссылка на звонок.', 'error', 3200);
+    return;
+  }
+  if (state.call.active || state.call.incoming) callCleanup();
+  callCloseLinkDialog();
+  const active = {
+    callId: link.callId,
+    peerUserId: '',
+    peerUsername: 'Звонок по ссылке',
+    video: !!link.video,
+    isCaller: true,
+    isGroup: true,
+    isLink: true,
+    e2eeKey: link.key,
+    groupTitle: 'Звонок по ссылке',
+    spaceId: '',
+    topicId: null,
+    invitees: [],
+    started: false,
+    startedAt: Date.now(),
+    openedAt: Date.now(),
+    iceRetries: 0,
+  };
+  state.call.active = active;
+  state.call.muted = false;
+  state.call.camOff = false;
+  state.call.minimized = false;
+  $('callRemoteVideo').hidden = true;
+  $('callRemotePlaceholder').hidden = true;
+  $('callTiles').textContent = '';
+  $('callTiles').hidden = false;
+  $('callTimer').hidden = true;
+  $('callStage').classList.remove('minimized');
+  $('callOverlay').hidden = false;
+  $('callRemoteName').textContent = active.groupTitle;
+  callLogAdd({
+    callId: link.callId,
+    peerUsername: active.groupTitle,
+    peerUserId: '',
+    direction: 'out',
+    video: !!link.video,
+    isGroup: true,
+    outcome: 'active',
+    startedAt: active.startedAt,
+    durationSec: 0,
+  });
+  callSetStatus('Подключение…');
+  await callStartSfu(active);
+}
+
+async function processPendingCallLink() {
+  let link = state.pendingCallLink;
+  if (!link) {
+    const queryCall = new URLSearchParams(location.search).get('call');
+    if (queryCall) {
+      link = callParseLink(location.href);
+      try {
+        const clean = new URL(location.href);
+        clean.searchParams.delete('call');
+        clean.hash = '';
+        history.replaceState(null, '', clean.pathname + clean.search + clean.hash);
+      } catch { /* ignore */ }
+    }
+  }
+  state.pendingCallLink = null;
+  if (!link) return;
+  if (window.confirm('Присоединиться к звонку по ссылке?')) {
+    await callJoinLink(link);
   }
 }
 
@@ -15634,6 +16479,29 @@ function bindUi() {
   $('callAudioBtn').addEventListener('click', () => { callStartOutgoing(false).catch(() => {}); });
   $('callVideoBtn').addEventListener('click', () => { callStartOutgoing(true).catch(() => {}); });
   $('callLogBtn').addEventListener('click', openCallLog);
+  $('spaceCallBtn').addEventListener('click', () => { callStartOutgoingGroup(false).catch(() => {}); });
+  $('spaceCallLinkBtn').addEventListener('click', () => callOpenLinkDialog('setup'));
+  $('callLinkClose').addEventListener('click', callCloseLinkDialog);
+  $('callLinkAudioBtn').addEventListener('click', () => callCreateLink(false));
+  $('callLinkVideoBtn').addEventListener('click', () => callCreateLink(true));
+  $('callLinkJoinOpenBtn').addEventListener('click', () => callOpenLinkDialog('join'));
+  $('callLinkJoinBtn').addEventListener('click', () => {
+    const link = callParseLink($('callLinkPaste').value);
+    if (!link) { showToast('Некорректная ссылка на звонок.', 'error', 3200); return; }
+    $('callLinkPaste').value = '';
+    callJoinLink(link).catch(() => {});
+  });
+  $('callLinkStartBtn').addEventListener('click', () => {
+    if (state.call.linkDialogData) callJoinLink(callParseLink(state.call.linkDialogData.web)).catch(() => {});
+  });
+  $('callLinkDoneBtn').addEventListener('click', callCloseLinkDialog);
+  $('callLinkNativeCopy').addEventListener('click', () => { callCopyText($('callLinkNativeInput').value).catch(() => {}); });
+  $('callLinkWebCopy').addEventListener('click', () => { callCopyText($('callLinkWebInput').value).catch(() => {}); });
+  $('callLinkOverlay').addEventListener('click', (event) => {
+    if (event.target === $('callLinkOverlay')) callCloseLinkDialog();
+  });
+  $('callScreenBtn').addEventListener('click', () => { callToggleScreen().catch(() => {}); });
+  $('callReactionBtn').addEventListener('click', callSendReaction);
   $('callLogClose').addEventListener('click', closeCallLog);
   $('callLogOverlay').addEventListener('click', (event) => {
     if (event.target === $('callLogOverlay')) closeCallLog();
@@ -15841,6 +16709,7 @@ function bindUi() {
         if (cancel) cancel.click();
         return;
       }
+      if (!$('callLinkOverlay').hidden) { callCloseLinkDialog(); return; }
       if (!$('callLogOverlay').hidden) { closeCallLog(); return; }
       if (!$('callIncomingOverlay').hidden) { callEnd('declined', 'decline'); return; }
       if (!$('aiSettingsOverlay').hidden) { closeAiSettings(); return; }

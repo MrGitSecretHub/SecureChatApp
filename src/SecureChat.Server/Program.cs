@@ -266,6 +266,7 @@ if (!app.Environment.IsDevelopment())
 // PWA-клиент /app: строгий CSP только для веб-клиента.
 const string WebCsp =
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; " +
+    "worker-src 'self' blob:; " +
     "connect-src 'self' ws: wss: http://localhost:* https://localhost:* http://127.0.0.1:* https://127.0.0.1:* " +
     "https://llm.api.cloud.yandex.net https://gigachat.devices.sberbank.ru; " +
     "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";

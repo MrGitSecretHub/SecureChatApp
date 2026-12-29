@@ -1,4 +1,4 @@
-﻿const CACHE = 'rtch-web-v32';
+﻿const CACHE = 'rtch-web-v33';
 const ASSETS = [
   '/app/',
   '/app/index.html',
@@ -9,6 +9,8 @@ const ASSETS = [
   '/app/player.css',
   '/app/player.js',
   '/app/qrcode.js',
+  '/app/livekit-client.umd.js',
+  '/app/livekit-client.e2ee.worker.js',
   '/app/manifest.json',
   '/app/vendor/signalr.min.js',
   '/app/icons/icon-192.png',

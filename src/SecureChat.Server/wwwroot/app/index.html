@@ -279,6 +279,8 @@
             <button id="spacePinnedBtn" class="ghost-btn space-tool-btn" type="button">📌 Закреплённые</button>
             <button id="spaceMembersBtn" class="ghost-btn space-tool-btn" type="button">👥 Участники</button>
             <button id="spaceInviteBtn" class="ghost-btn space-tool-btn" type="button">🔗 Приглашение</button>
+            <button id="spaceCallBtn" class="ghost-btn space-tool-btn" type="button" hidden>📞 Групповой звонок</button>
+            <button id="spaceCallLinkBtn" class="ghost-btn space-tool-btn" type="button" hidden>🎥 Звонок по ссылке</button>
             <button id="spaceSettingsBtn" class="ghost-btn space-tool-btn" type="button">⚙ Настройки</button>
             <button id="spaceScheduledBtn" class="ghost-btn space-tool-btn" type="button">⏰ Отложенные</button>
           </div>
@@ -428,8 +430,11 @@
 
     <div id="callOverlay" class="call-overlay call-active" hidden>
       <div id="callStage" class="call-stage">
+        <div id="callTiles" class="call-tiles" hidden></div>
         <video id="callRemoteVideo" autoplay playsinline hidden></video>
         <audio id="callRemoteAudio" autoplay hidden></audio>
+        <div id="callE2eeBadge" class="call-e2ee-badge" hidden>E2EE</div>
+        <div id="callReactionFloat" class="call-reaction-float" hidden></div>
         <div id="callRemotePlaceholder" class="call-remote-placeholder">
           <div id="callRemoteAvatar" class="avatar call-avatar">?</div>
           <div id="callRemoteName"></div>
@@ -447,8 +452,55 @@
         <div id="callControls" class="call-controls">
           <button id="callMuteBtn" class="call-action" type="button" title="Микрофон" aria-label="Микрофон">🎤</button>
           <button id="callCamBtn" class="call-action" type="button" title="Камера" aria-label="Камера">📹</button>
+          <button id="callScreenBtn" class="call-action" type="button" title="Демонстрация экрана" aria-label="Демонстрация экрана">🖥</button>
+          <button id="callReactionBtn" class="call-action" type="button" title="Реакция" aria-label="Реакция">👏</button>
           <button id="callMinBtn" class="call-action" type="button" title="Свернуть" aria-label="Свернуть">▁</button>
           <button id="callEndBtn" class="call-action decline" type="button" title="Завершить" aria-label="Завершить">✕</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="callLinkOverlay" class="picker-overlay" hidden>
+      <div class="picker-card call-link-card" role="dialog" aria-modal="true" aria-labelledby="callLinkTitle">
+        <div class="picker-head">
+          <h2 id="callLinkTitle">Звонок по ссылке</h2>
+          <button id="callLinkClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="callLinkSetup" class="call-link-setup">
+          <div class="settings-hint">Ключ шифрования хранится только в части ссылки после # и не отправляется на сервер. До 8 участников.</div>
+          <div class="settings-actions">
+            <button id="callLinkAudioBtn" class="primary-btn" type="button">📞 Аудиозвонок</button>
+            <button id="callLinkVideoBtn" class="primary-btn" type="button">📹 Видеозвонок</button>
+          </div>
+          <div class="settings-actions">
+            <button id="callLinkJoinOpenBtn" class="ghost-btn" type="button">Войти по ссылке…</button>
+          </div>
+        </div>
+        <div id="callLinkCreated" class="call-link-created" hidden>
+          <div class="settings-hint">Ссылка готова. Отправьте её участникам звонка.</div>
+          <label class="field-label" for="callLinkNativeInput">Для приложения (РТЧ / РТЧ)</label>
+          <div class="call-link-row">
+            <input id="callLinkNativeInput" type="text" readonly>
+            <button id="callLinkNativeCopy" class="ghost-btn" type="button">Копировать</button>
+          </div>
+          <label class="field-label" for="callLinkWebInput">Для браузера</label>
+          <div class="call-link-row">
+            <input id="callLinkWebInput" type="text" readonly>
+            <button id="callLinkWebCopy" class="ghost-btn" type="button">Копировать</button>
+          </div>
+          <div id="callLinkQrWrap" class="call-link-qr"><canvas id="callLinkQr" width="180" height="180"></canvas></div>
+          <div class="settings-actions">
+            <button id="callLinkStartBtn" class="primary-btn" type="button">Подключиться к звонку</button>
+            <button id="callLinkDoneBtn" class="ghost-btn" type="button">Готово</button>
+          </div>
+        </div>
+        <div id="callLinkJoin" class="call-link-join" hidden>
+          <label class="field-label" for="callLinkPaste">Вставьте ссылку на звонок</label>
+          <input id="callLinkPaste" type="text" placeholder="securechat://call/…#k=… или https://…/app/?call=…#k=…" autocomplete="off">
+          <div class="settings-actions">
+            <button id="callLinkJoinBtn" class="primary-btn" type="button">Присоединиться</button>
+            <button id="callLinkBackBtn" class="ghost-btn" type="button">Назад</button>
+          </div>
         </div>
       </div>
     </div>
