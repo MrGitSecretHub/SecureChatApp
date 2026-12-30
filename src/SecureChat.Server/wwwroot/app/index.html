@@ -13,184 +13,75 @@
   <link rel="stylesheet" href="/app/styles.css">
 </head>
 <body>
-  <div id="authView" class="auth-view">
+  <div id="authView" class="auth-view auth-native-view">
     <div class="auth-backdrop" aria-hidden="true">
       <span class="auth-glow auth-glow-a"></span>
       <span class="auth-glow auth-glow-b"></span>
       <span class="auth-grid"></span>
     </div>
-    <main class="auth-shell">
-      <section class="auth-hero" aria-label="О SecureChat Web">
-        <div class="auth-hero-head">
-          <div class="auth-brand">
-            <div class="brand-mark auth-brand-mark">SC</div>
-            <div>
-              <h1>SecureChat Web</h1>
-              <p class="subtitle">Сквозное шифрование в браузере</p>
+    <button id="authThemeToggle" class="auth-theme-toggle auth-native-theme" type="button" title="Сменить тему" aria-label="Сменить тему">☀</button>
+    <main class="auth-native-shell">
+      <div class="auth-native-logo" aria-hidden="true">SC</div>
+      <h1 class="auth-native-title">SecureChat</h1>
+      <p class="auth-native-subtitle">Сквозное шифрование. Сервер пересылает только шифротекст и не видит ваши сообщения.</p>
+      <div id="authCard" class="auth-card auth-native-card">
+        <form id="authForm" class="auth-form" autocomplete="on">
+          <div class="auth-field">
+            <label for="loginServer">Адрес сервера</label>
+            <input id="loginServer" name="server" type="url" class="auth-input" readonly value="">
+            <div class="auth-native-hint">Веб-клиент работает с сервером, с которого открыт.</div>
+          </div>
+          <div class="auth-field">
+            <label for="loginUsername">Имя пользователя</label>
+            <input id="loginUsername" name="username" type="text" class="auth-input" autocomplete="username"
+                   autocapitalize="none" spellcheck="false" maxlength="32" placeholder="alice">
+          </div>
+          <div class="auth-field">
+            <div class="auth-label-row">
+              <label for="loginPassword">Пароль</label>
+              <span class="auth-caps" hidden>⇪ Caps Lock включён</span>
+            </div>
+            <div class="auth-input-wrap">
+              <input id="loginPassword" name="password" type="password" class="auth-input auth-password has-toggle"
+                     autocomplete="current-password" placeholder="Ваш пароль">
+              <button class="auth-eye-btn" type="button" data-password-toggle="loginPassword" aria-label="Показать пароль" title="Показать пароль">Показать</button>
             </div>
           </div>
-          <span class="auth-badge"><span class="auth-badge-dot"></span> E2EE</span>
-        </div>
-        <div class="auth-hero-copy">
-          <span class="auth-eyebrow">Защищённый мессенджер</span>
-          <h2>Переписка,<br>которая остаётся <span>личной.</span></h2>
-          <p>Сообщения, файлы и истории шифруются прямо в браузере. Сервер передаёт только зашифрованные данные.</p>
-        </div>
-        <ul class="auth-features">
-          <li>
-            <span class="auth-feature-icon" aria-hidden="true">🔐</span>
-            <div class="auth-feature-copy">
-              <strong>Сквозное шифрование</strong>
-              <small>Ключи создаются и хранятся на ваших устройствах</small>
+          <div class="auth-field">
+            <div class="auth-label-row">
+              <label for="loginConfirm">Повтор пароля (для регистрации)</label>
+              <span class="auth-caps" hidden>⇪ Caps Lock включён</span>
             </div>
-          </li>
-          <li>
-            <span class="auth-feature-icon" aria-hidden="true">📱</span>
-            <div class="auth-feature-copy">
-              <strong>Вход с доверенного устройства</strong>
-              <small>Быстрая QR-привязка без ввода пароля</small>
-            </div>
-          </li>
-          <li>
-            <span class="auth-feature-icon" aria-hidden="true">⚡</span>
-            <div class="auth-feature-copy">
-              <strong>PWA и офлайн-доступ</strong>
-              <small>Установите приложение и читайте кэш без сети</small>
-            </div>
-          </li>
-        </ul>
-        <div class="auth-hero-foot">
-          <span class="auth-status-dot"></span>
-          <span>Web-клиент SecureChat · E2EE PWA</span>
-        </div>
-      </section>
-
-      <section class="auth-panel" aria-label="Вход и регистрация">
-        <div class="auth-panel-top">
-          <div class="auth-mobile-brand">
-            <div class="brand-mark small">SC</div>
-            <div>
-              <h1>SecureChat Web</h1>
-              <p class="subtitle">Сквозное шифрование в браузере</p>
+            <div class="auth-input-wrap">
+              <input id="loginConfirm" name="password2" type="password" class="auth-input auth-password has-toggle"
+                     autocomplete="new-password" placeholder="Повторите пароль">
+              <button class="auth-eye-btn" type="button" data-password-toggle="loginConfirm" aria-label="Показать пароль" title="Показать пароль">Показать</button>
             </div>
           </div>
-          <button id="authThemeToggle" class="auth-theme-toggle" type="button" title="Сменить тему" aria-label="Сменить тему">☀</button>
-        </div>
-
-        <div id="authCard" class="auth-card">
-          <div class="auth-card-head">
-            <h2 id="authHeading">С возвращением</h2>
-            <p id="authSubheading">Войдите, чтобы продолжить защищённую переписку.</p>
+          <div class="auth-native-ghost-actions">
+            <button id="recoveryOpen" class="ghost-btn" type="button">Восстановить доступ по сид-коду</button>
+            <button id="qrLoginOpen" class="ghost-btn" type="button">Войти по QR</button>
           </div>
-
-          <div class="tabs auth-tabs" role="tablist" aria-label="Вход или регистрация">
-            <button id="tabLogin" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="loginForm">Вход</button>
-            <button id="tabRegister" class="tab" type="button" role="tab" aria-selected="false" aria-controls="registerForm">Регистрация</button>
-          </div>
-
-          <form id="loginForm" class="auth-form" autocomplete="on">
-            <div class="auth-field">
-              <label for="loginUsername">Имя пользователя</label>
-              <div class="auth-input-wrap">
-                <span class="auth-input-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.4-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>
-                </span>
-                <input id="loginUsername" name="username" type="text" class="auth-input" autocomplete="username"
-                       autocapitalize="none" spellcheck="false" maxlength="32" placeholder="alice" required>
-              </div>
-            </div>
-            <div class="auth-field">
-              <div class="auth-label-row">
-                <label for="loginPassword">Пароль</label>
-                <span class="auth-caps" hidden>⇪ Caps Lock включён</span>
-              </div>
-              <div class="auth-input-wrap">
-                <span class="auth-input-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-                </span>
-                <input id="loginPassword" name="password" type="password" class="auth-input auth-password has-toggle"
-                       autocomplete="current-password" placeholder="Ваш пароль" required>
-                <button class="auth-eye-btn" type="button" data-password-toggle="loginPassword" aria-label="Показать пароль" title="Показать пароль">Показать</button>
-              </div>
-            </div>
-            <div class="auth-options-row">
-              <label class="auth-check"><input id="rememberUsername" type="checkbox" checked><span>Запомнить имя</span></label>
-              <span class="auth-options-note">Пароль не сохраняется</span>
-            </div>
+          <div class="auth-native-primary-row">
             <button id="loginSubmit" class="primary-btn auth-submit" type="submit">
               <span class="auth-btn-label">Войти</span>
               <span class="auth-spinner" aria-hidden="true"></span>
             </button>
-          </form>
-
-          <form id="registerForm" class="auth-form" autocomplete="on" hidden>
-            <div class="auth-field">
-              <label for="regUsername">Имя пользователя</label>
-              <div class="auth-input-wrap">
-                <span class="auth-input-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c.8-3.6 3.4-5.5 7-5.5s6.2 1.9 7 5.5"/></svg>
-                </span>
-                <input id="regUsername" name="username" type="text" class="auth-input" autocomplete="username"
-                       autocapitalize="none" spellcheck="false" maxlength="32" minlength="3"
-                       pattern="[A-Za-z0-9_]+" placeholder="username" required>
-              </div>
-            </div>
-            <div class="auth-field">
-              <label for="regPassword">Пароль</label>
-              <div class="auth-input-wrap">
-                <span class="auth-input-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-                </span>
-                <input id="regPassword" name="password" type="password" class="auth-input auth-password has-toggle"
-                       autocomplete="new-password" placeholder="Минимум 8 символов" required>
-                <button class="auth-eye-btn" type="button" data-password-toggle="regPassword" aria-label="Показать пароль" title="Показать пароль">Показать</button>
-              </div>
-              <div id="passwordStrength" class="auth-strength" data-score="0">
-                <div class="auth-strength-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-                <span id="passwordStrengthLabel" aria-live="polite">Минимум 8 символов</span>
-              </div>
-            </div>
-            <div class="auth-field">
-              <div class="auth-label-row">
-                <label for="regPassword2">Повторите пароль</label>
-                <span class="auth-caps" hidden>⇪ Caps Lock включён</span>
-              </div>
-              <div class="auth-input-wrap">
-                <span class="auth-input-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
-                </span>
-                <input id="regPassword2" name="password2" type="password" class="auth-input auth-password has-toggle"
-                       autocomplete="new-password" placeholder="Ещё раз" required>
-                <button class="auth-eye-btn" type="button" data-password-toggle="regPassword2" aria-label="Показать пароль" title="Показать пароль">Показать</button>
-              </div>
-            </div>
-            <button id="registerSubmit" class="primary-btn auth-submit" type="submit">
-              <span class="auth-btn-label">Создать аккаунт</span>
-              <span class="auth-spinner" aria-hidden="true"></span>
-            </button>
-            <div class="auth-note">
-              <span aria-hidden="true">🛡️</span>
-              <p>Ключи шифрования создаются в браузере. Пароль не отправляется на сервер.</p>
-            </div>
-          </form>
-
-          <div id="authError" class="error auth-error" role="alert" hidden></div>
-
-          <div id="authQrArea" class="auth-qr-area">
-            <div class="auth-divider"><span>или</span></div>
-            <button id="qrLoginOpen" class="auth-qr-btn" type="button">
-              <span class="auth-qr-icon" aria-hidden="true">▦</span>
-              <span class="auth-qr-text">
-                <strong>Войти по QR</strong>
-                <small>С другого устройства — без ввода пароля</small>
-              </span>
-              <span class="auth-qr-arrow" aria-hidden="true">→</span>
-            </button>
+            <button id="registerSubmit" class="ghost-btn auth-secondary-submit" type="button">Регистрация</button>
           </div>
-
-          <p class="auth-foot">Веб-клиент SecureChat <span>·</span> E2EE PWA</p>
-        </div>
-      </section>
+          <div class="auth-native-restore">
+            <div class="auth-native-restore-title">Восстановление ключей на новом устройстве</div>
+            <input id="restoreKeyInput" type="text" class="auth-input" placeholder="Вставьте бэкап SCKEY1" autocomplete="off" spellcheck="false">
+            <input id="restoreKeyPassword" type="password" class="auth-input" placeholder="Пароль бэкапа" autocomplete="off">
+            <button id="restoreKeyBtn" class="ghost-btn" type="button">Импорт ключей</button>
+          </div>
+          <div class="auth-native-status-row">
+            <span id="authSpinner" class="auth-spinner auth-native-spinner" aria-hidden="true"></span>
+            <div id="authError" class="auth-error" role="alert" hidden></div>
+          </div>
+        </form>
+      </div>
+      <p class="auth-native-note">При регистрации на устройстве создаются ключи ECDH и ECDSA. Приватные ключи не покидают устройство.</p>
     </main>
   </div>
 
@@ -935,6 +826,38 @@
           <button id="spaceCommentsSend" class="primary-btn" type="button">Отправить</button>
         </div>
         <div id="spaceCommentsStatus" class="settings-status" role="status"></div>
+      </div>
+    </div>
+
+    <div id="recoveryOverlay" class="picker-overlay" hidden>
+      <div class="picker-card recovery-card" role="dialog" aria-modal="true" aria-labelledby="recoveryTitle">
+        <div class="picker-head">
+          <h2 id="recoveryTitle">Восстановление по сид-коду</h2>
+          <button id="recoveryClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <form id="recoveryForm" class="auth-form" autocomplete="off">
+          <div class="auth-field">
+            <label for="recoveryUsername">Логин аккаунта</label>
+            <input id="recoveryUsername" class="auth-input" maxlength="32" autocapitalize="none" spellcheck="false">
+          </div>
+          <div class="auth-field">
+            <label for="recoveryCodeInput">Сид-код из TXT-файла</label>
+            <input id="recoveryCodeInput" class="auth-input" maxlength="256" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="auth-field">
+            <label for="recoveryNewPassword">Новый пароль (не менее 8 символов)</label>
+            <input id="recoveryNewPassword" type="password" class="auth-input" autocomplete="new-password">
+          </div>
+          <div class="auth-field">
+            <label for="recoveryConfirmPassword">Повторите новый пароль</label>
+            <input id="recoveryConfirmPassword" type="password" class="auth-input" autocomplete="new-password">
+          </div>
+          <div id="recoveryStatus" class="settings-status" role="status"></div>
+          <div class="settings-actions">
+            <button id="recoverySubmit" class="primary-btn" type="submit">Сбросить пароль</button>
+            <button id="recoveryCancel" class="ghost-btn" type="button">Отмена</button>
+          </div>
+        </form>
       </div>
     </div>
 
