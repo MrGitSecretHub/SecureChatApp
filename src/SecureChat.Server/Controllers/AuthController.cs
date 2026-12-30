@@ -125,7 +125,7 @@ public sealed class AuthController : ControllerBase
             return Conflict(new ApiError { Error = "Это имя уже занято." });
         }
 
-        _logger.LogInformation("Зарегистрирован пользователь {Username}", username);
+        _logger.LogInformation("Зарегистрирован новый пользователь");
 
         // Новая серверная сессия устройства; повторный вход с тем же DeviceId
         // всегда создаёт новую строку (не воскрешает отозванные).
