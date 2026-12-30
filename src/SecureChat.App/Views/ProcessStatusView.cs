@@ -21,9 +21,10 @@ public sealed class ProcessStatusView : ContentView
     {
         IsVisible = false;
         InputTransparent = true;
-        HorizontalOptions = LayoutOptions.Fill;
+        HorizontalOptions = LayoutOptions.End;
         VerticalOptions = LayoutOptions.Start;
-        Margin = new Thickness(12, 8, 12, 0);
+        MaximumWidthRequest = 340;
+        Margin = new Thickness(12, DeviceInfo.Platform == DevicePlatform.WinUI ? 64 : 56, 12, 0);
         ZIndex = 500;
 
         _spinner = new ActivityIndicator
