@@ -42,7 +42,7 @@ function safeMessageSelector(id) {
 }
 
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.103';
+const APP_VERSION = 'web-3.20.104';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -229,6 +229,10 @@ const state = {
   spaceScheduledDraft: '',
   qr: null,
   pendingInviteToken: null,
+  recoveryCode: '',
+  pendingRecoveryCode: '',
+  preLoginRecoveryCode: null,
+  pendingIdentity: null,
   dossier: { tab: 'profile', filter: 'all', query: '', grid: false, open: false, photoQueueRunning: false, conversationKey: '' },
   dossierRefreshTimer: null,
   spaceComments: { spaceId: null, postId: null, replyTo: null, sending: false },
@@ -1293,13 +1297,14 @@ async function readError(response) {
 
 const REMEMBERED_USERNAME_KEY = 'scweb.lastUsername';
 
-function showAuthError(message) {
+function showAuthError(message, kind = 'error') {
   const box = $('authError');
   if (!box) return;
   box.textContent = message || '';
   box.hidden = !message;
   box.classList.remove('auth-shake');
-  if (message) {
+  box.classList.toggle('auth-info', kind === 'info');
+  if (message && kind !== 'info') {
     void box.offsetWidth;
     box.classList.add('auth-shake');
   }
@@ -1332,10 +1337,8 @@ function toggleAuthTheme() {
 }
 
 function persistRememberedUsername(username) {
-  const remember = $('rememberUsername') ? $('rememberUsername').checked : true;
   try {
-    if (remember && username) localStorage.setItem(REMEMBERED_USERNAME_KEY, String(username).trim());
-    else localStorage.removeItem(REMEMBERED_USERNAME_KEY);
+    if (username) localStorage.setItem(REMEMBERED_USERNAME_KEY, String(username).trim());
   } catch { /* ignore */ }
 }
 
@@ -1343,84 +1346,32 @@ function restoreRememberedUsername(clearIfMissing = false) {
   try {
     const saved = localStorage.getItem(REMEMBERED_USERNAME_KEY) || '';
     const input = $('loginUsername');
-    const remember = $('rememberUsername');
-    if (saved) {
-      if (input) input.value = saved;
-      if (remember) remember.checked = true;
-    } else if (clearIfMissing && input) {
-      input.value = '';
-    }
+    if (saved && input) input.value = saved;
+    else if (clearIfMissing && input) input.value = '';
   } catch { /* ignore */ }
 }
 
-function switchAuthTab(mode, options = {}) {
-  const register = mode === 'register';
-  const tabLogin = $('tabLogin');
-  const tabRegister = $('tabRegister');
-  if (!tabLogin || !tabRegister) return;
-  tabLogin.classList.toggle('active', !register);
-  tabRegister.classList.toggle('active', register);
-  tabLogin.setAttribute('aria-selected', String(!register));
-  tabRegister.setAttribute('aria-selected', String(register));
-  $('loginForm').hidden = register;
-  $('registerForm').hidden = !register;
-  const heading = $('authHeading');
-  const subheading = $('authSubheading');
-  if (heading) heading.textContent = register ? 'Создайте аккаунт' : 'С возвращением';
-  if (subheading) {
-    subheading.textContent = register
-      ? 'Ключи шифрования создаются прямо в браузере.'
-      : 'Войдите, чтобы продолжить защищённую переписку.';
+function authSetPasswordToggle(inputId, text) {
+  const input = $(inputId);
+  if (!input) return;
+  input.type = 'password';
+  const toggle = document.querySelector(`[data-password-toggle="${inputId}"]`);
+  if (toggle) {
+    toggle.textContent = text || 'Показать';
+    toggle.setAttribute('aria-label', toggle.textContent === 'Скрыть' ? 'Скрыть пароль' : 'Показать пароль');
+    toggle.title = toggle.getAttribute('aria-label');
   }
-  const qrArea = $('authQrArea');
-  if (qrArea) qrArea.hidden = register;
-  if (options.clearError !== false) showAuthError('');
-  if (options.focus !== false) {
-    const target = register
-      ? $('regUsername')
-      : (($('loginUsername') && $('loginUsername').value) ? $('loginPassword') : $('loginUsername'));
-    if (target) {
-      try { target.focus({ preventScroll: true }); } catch { /* ignore */ }
-    }
-  }
-}
-
-function updatePasswordStrength() {
-  const input = $('regPassword');
-  const box = $('passwordStrength');
-  const label = $('passwordStrengthLabel');
-  if (!input || !box || !label) return;
-  const value = input.value || '';
-  let score = 0;
-  if (value.length >= 8) {
-    score = 1;
-    if (value.length >= 12) score += 1;
-    if (/[A-Za-zА-Яа-я]/.test(value) && /\d/.test(value)) score += 1;
-    if (/[^0-9A-Za-zА-Яа-я]/.test(value) || value.length >= 16) score += 1;
-    score = Math.min(4, score);
-  }
-  box.dataset.score = String(score);
-  if (value.length === 0) label.textContent = 'Минимум 8 символов';
-  else if (value.length < 8) label.textContent = 'Слишком короткий — минимум 8 символов';
-  else label.textContent = ['', 'Слабый пароль', 'Средний пароль', 'Хороший пароль', 'Надёжный пароль'][score] || 'Пароль';
 }
 
 function resetAuthFormUi() {
-  for (const inputId of ['loginPassword', 'regPassword', 'regPassword2']) {
+  for (const inputId of ['loginPassword', 'loginConfirm', 'restoreKeyInput', 'restoreKeyPassword']) {
     const input = $(inputId);
-    if (!input) continue;
-    input.type = 'password';
-    input.value = '';
-    const toggle = document.querySelector(`[data-password-toggle="${inputId}"]`);
-    if (toggle) {
-      toggle.textContent = 'Показать';
-      toggle.setAttribute('aria-label', 'Показать пароль');
-      toggle.title = 'Показать пароль';
-    }
+    if (input) input.value = '';
+    authSetPasswordToggle(inputId, 'Показать');
   }
   document.querySelectorAll('.auth-caps').forEach((node) => { node.hidden = true; });
+  state.pendingIdentity = null;
   showAuthError('');
-  updatePasswordStrength();
   setAuthBusy(false);
 }
 
@@ -1434,40 +1385,62 @@ function showToast(message, kind = '', duration = 3600) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, duration);
 }
 
-function setAuthBusy(busy) {
+function setAuthBusy(busy, message = '') {
   state.busy = busy;
-  const isRegister = $('registerForm') ? !$('registerForm').hidden : false;
-  for (const id of ['loginSubmit', 'registerSubmit']) {
+  for (const id of ['loginSubmit', 'registerSubmit', 'recoveryOpen', 'qrLoginOpen', 'restoreKeyBtn']) {
     const button = $(id);
-    if (!button) continue;
-    button.disabled = busy;
-    const active = (id === 'registerSubmit') === isRegister;
-    button.classList.toggle('is-loading', busy && active);
-    const label = button.querySelector('.auth-btn-label');
-    if (label) {
-      if (id === 'loginSubmit') label.textContent = busy && active ? 'Вход…' : 'Войти';
-      else label.textContent = busy && active ? 'Создание аккаунта…' : 'Создать аккаунт';
-    }
+    if (button) button.disabled = busy;
   }
-  for (const id of ['tabLogin', 'tabRegister', 'qrLoginOpen', 'rememberUsername']) {
-    const element = $(id);
-    if (element) element.disabled = busy;
+  for (const id of ['loginUsername', 'loginPassword', 'loginConfirm', 'restoreKeyInput', 'restoreKeyPassword']) {
+    const input = $(id);
+    if (input) input.disabled = busy;
   }
+  const spinner = $('authSpinner');
+  if (spinner) spinner.classList.toggle('is-visible', busy);
+  if (busy && message) showAuthError(message, 'info');
 }
 
-function showRecoveryModal(code) {
+function downloadRecoveryTxt(username, code) {
+  const safeName = String(username || 'account').replace(/[^A-Za-z0-9]/g, '') || 'account';
+  const text =
+    'РТЧ — сид-код восстановления\r\n' +
+    `Аккаунт: ${username}\r\n` +
+    `Код: ${code}\r\n\r\n` +
+    'Сохраните файл в надёжном месте. Код позволяет сбросить пароль.\r\n' +
+    'Никому его не передавайте. После сброса пароля выдаётся новый код.';
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `RTCH-recovery-${safeName}.txt`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch { /* ignore */ } }, 1200);
+}
+
+function showRecoveryModal(code, username = '') {
   return new Promise((resolve) => {
-    $('modalTitle').textContent = 'Сохраните резервный код';
+    const owner = username || (state.user && state.user.username) || ($('loginUsername') && $('loginUsername').value.trim()) || 'account';
+    $('modalTitle').textContent = 'Сид-код';
     const body = $('modalBody');
     body.textContent = '';
     const note = document.createElement('p');
-    note.textContent = 'Этот код показывается один раз. Без него нельзя восстановить доступ к аккаунту.';
+    note.textContent = 'Сохраните сид-код. Он нужен для сброса пароля без почты. Код показывается один раз.';
     note.className = 'hint';
     const codeBox = document.createElement('div');
     codeBox.className = 'recovery-code';
     codeBox.textContent = code;
     const actions = document.createElement('div');
     actions.className = 'modal-actions';
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'ghost-btn';
+    download.textContent = 'Скачать TXT';
+    download.addEventListener('click', () => {
+      try { downloadRecoveryTxt(owner, code); showToast('Файл сид-кода сохранён', 'ok', 1800); }
+      catch { showToast('Не удалось сохранить файл.', 'error'); }
+    });
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'ghost-btn';
@@ -1480,6 +1453,7 @@ function showRecoveryModal(code) {
         showToast('Скопируйте код вручную.', 'error');
       }
     });
+    actions.appendChild(download);
     actions.appendChild(copy);
     body.appendChild(note);
     body.appendChild(codeBox);
@@ -1624,6 +1598,9 @@ async function initCache(password) {
             sentAt: Number(m && m.sentAt) || 0,
           })) : [],
         }));
+    }
+    if (typeof data.recoveryCode === 'string') {
+      state.recoveryCode = data.recoveryCode.slice(0, 256);
     }
     if (Array.isArray(data.callLogs)) {
       state.callLogs = data.callLogs.filter((item) =>
@@ -1886,6 +1863,7 @@ function cacheSnapshot() {
         sentAt: Number(m.sentAt) || 0,
       })),
     })),
+    recoveryCode: String(state.recoveryCode || '').slice(0, 256),
     callLogs: (state.callLogs || []).slice(0, 100).map((item) => ({
       callId: String(item.callId || '').slice(0, 120),
       peerUsername: String(item.peerUsername || '').slice(0, 80),
@@ -6078,6 +6056,11 @@ async function resetForAuth() {
   };
   callCleanup();
   state.callLogs = [];
+  state.recoveryCode = '';
+  state.pendingRecoveryCode = '';
+  state.preLoginRecoveryCode = null;
+  state.pendingIdentity = null;
+  $('recoveryOverlay').hidden = true;
   document.title = 'РТЧ Web';
   $('forwardOverlay').hidden = true;
   $('scheduleMessageOverlay').hidden = true;
@@ -6106,9 +6089,114 @@ async function resetForAuth() {
   $('emptyState').hidden = false;
   $('appView').hidden = true;
   $('authView').hidden = false;
-  switchAuthTab('login', { focus: false });
   resetAuthFormUi();
   restoreRememberedUsername(true);
+}
+
+// ---------- Восстановление по сид-коду и импорт ключей ----------
+function openRecoveryOverlay() {
+  showAuthError('');
+  $('recoveryUsername').value = ($('loginUsername') && $('loginUsername').value.trim()) || '';
+  $('recoveryCodeInput').value = '';
+  $('recoveryNewPassword').value = '';
+  $('recoveryConfirmPassword').value = '';
+  $('recoveryStatus').textContent = '';
+  $('recoveryStatus').className = 'settings-status';
+  $('recoveryOverlay').hidden = false;
+  setTimeout(() => {
+    try { ($('recoveryUsername').value ? $('recoveryCodeInput') : $('recoveryUsername')).focus({ preventScroll: true }); }
+    catch { /* ignore */ }
+  }, 30);
+}
+
+function closeRecoveryOverlay() {
+  $('recoveryOverlay').hidden = true;
+}
+
+function setRecoveryStatus(message, kind = '') {
+  const el = $('recoveryStatus');
+  el.className = 'settings-status' + (kind ? ' ' + kind : '');
+  el.textContent = message || '';
+}
+
+async function handleRecoverySubmit(event) {
+  if (event) event.preventDefault();
+  if ($('recoverySubmit').disabled) return;
+  const username = $('recoveryUsername').value.trim();
+  const recoveryCode = $('recoveryCodeInput').value.trim();
+  const password = $('recoveryNewPassword').value;
+  const confirm = $('recoveryConfirmPassword').value;
+  if (!username || !recoveryCode) {
+    setRecoveryStatus('Введите логин и сид-код.', 'error');
+    return;
+  }
+  if (password.length < 8) {
+    setRecoveryStatus('Новый пароль должен содержать не менее 8 символов.', 'error');
+    return;
+  }
+  if (password !== confirm) {
+    setRecoveryStatus('Пароли не совпадают.', 'error');
+    return;
+  }
+  $('recoverySubmit').disabled = true;
+  $('recoveryClose').disabled = true;
+  $('recoveryCancel').disabled = true;
+  setRecoveryStatus('Сброс пароля…', '');
+  try {
+    const newAuthSecret = await SC.deriveAuthSecret(password, username);
+    const resp = await api('/api/auth/recover', {
+      method: 'POST',
+      auth: false,
+      body: { username, recoveryCode, newAuthSecret },
+    });
+    const newCode = resp && resp.recoveryCode ? String(resp.recoveryCode) : '';
+    closeRecoveryOverlay();
+    $('loginUsername').value = username;
+    persistRememberedUsername(username);
+    $('loginPassword').value = '';
+    $('loginConfirm').value = '';
+    if (newCode) {
+      state.preLoginRecoveryCode = { username: keyOf(username), code: newCode };
+      await showRecoveryModal(newCode, username);
+    }
+    showAuthError('Пароль изменён. Войдите с новым паролем.', 'info');
+  } catch (err) {
+    setRecoveryStatus(err && err.message ? err.message : 'Не удалось сбросить пароль.', 'error');
+  } finally {
+    $('recoverySubmit').disabled = false;
+    $('recoveryClose').disabled = false;
+    $('recoveryCancel').disabled = false;
+  }
+}
+
+async function handleRestoreKeysClick() {
+  if (state.busy) return;
+  showAuthError('');
+  const username = $('loginUsername').value.trim();
+  const payload = $('restoreKeyInput').value.trim();
+  const backupPassword = $('restoreKeyPassword').value;
+  if (!username || !payload || !backupPassword) {
+    showAuthError('Введите логин, бэкап и пароль к бэкапу.');
+    return;
+  }
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) {
+    showAuthError('Имя пользователя: 3–32 символа, только латиница, цифры и «_».');
+    return;
+  }
+  try {
+    const wrapper = await SC.decryptIdentityBackup(payload, backupPassword);
+    if (keyOf(wrapper.username || '') !== keyOf(username)) {
+      throw new Error('Бэкап от другого аккаунта.');
+    }
+    const identity = normalizePairingIdentity(wrapper.identity);
+    if (!identity) throw new Error('Бэкап ключей неполный.');
+    state.pendingIdentity = { username: keyOf(username), identity };
+    $('restoreKeyInput').value = '';
+    $('restoreKeyPassword').value = '';
+    showAuthError('Ключи восстановлены. Теперь можно войти.', 'info');
+  } catch (err) {
+    showAuthError('Не удалось восстановить ключи: ' + (err && err.message ? err.message : 'ошибка.'));
+  }
 }
 
 // ---------- QR-привязка нового устройства ----------
@@ -6396,6 +6484,16 @@ async function startSession(auth, identity, password) {
   state.password = password;
 
   await initCache(password);
+  if (state.pendingRecoveryCode) {
+    state.recoveryCode = state.pendingRecoveryCode;
+    state.pendingRecoveryCode = '';
+    saveCacheSoon();
+  }
+  for (const inputId of ['loginPassword', 'loginConfirm', 'restoreKeyInput', 'restoreKeyPassword']) {
+    const input = $(inputId);
+    if (input) input.value = '';
+  }
+  state.pendingIdentity = null;
   try {
     await loadContacts();
   } catch { /* ignore; чаты можно добавить вручную */ }
@@ -6443,33 +6541,82 @@ async function startSession(auth, identity, password) {
 }
 
 async function handleLogin(event) {
-  event.preventDefault();
+  if (event) event.preventDefault();
   if (state.busy) return;
   showAuthError('');
-  setAuthBusy(true);
+  const username = $('loginUsername').value.trim();
+  const password = $('loginPassword').value;
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) {
+    showAuthError('Имя пользователя: 3–32 символа, только латиница, цифры и «_».');
+    return;
+  }
+  if (password.length < 8) {
+    showAuthError('Пароль должен содержать не менее 8 символов.');
+    return;
+  }
+  setAuthBusy(true, 'Вход…');
   try {
-    const username = $('loginUsername').value.trim();
-    const password = $('loginPassword').value;
-    if (!username || !password) throw new Error('Введите имя пользователя и пароль.');
     const authSecret = await SC.deriveAuthSecret(password, username);
     const auth = await api('/api/auth/login', {
       method: 'POST',
       auth: false,
       body: { username, authSecret, device: deviceInfo() },
     });
-    const backupBytes = await api('/api/users/me/identity', { token: auth.token, bytes: true });
-    if (!backupBytes || backupBytes.length === 0) {
-      throw new Error('На сервере нет зашифрованной копии ключей. Войдите с устройства, где ключи уже есть, чтобы создать копию.');
+    const imported = state.pendingIdentity && state.pendingIdentity.username === keyOf(username)
+      ? state.pendingIdentity.identity
+      : null;
+    let identity = null;
+    let usedImported = false;
+    if (imported) {
+      if (imported.signingPublicKey !== auth.user.signingPublicKey ||
+          imported.encryptionPublicKey !== auth.user.encryptionPublicKey) {
+        throw new Error('Импортированные ключи не совпадают с ключами аккаунта.');
+      }
+      identity = imported;
+      usedImported = true;
+    } else {
+      const backupBytes = await api('/api/users/me/identity', { token: auth.token, bytes: true });
+      if (!backupBytes || backupBytes.length === 0) {
+        throw new Error('На сервере нет зашифрованной копии ключей. Импортируйте бэкап SCKEY1 или войдите по QR с доверенного устройства.');
+      }
+      const backupText = new TextDecoder().decode(backupBytes);
+      let wrapper;
+      try {
+        wrapper = await SC.decryptIdentityBackup(backupText, password);
+      } catch (err) {
+        throw new Error((err && err.message ? err.message : 'Не удалось расшифровать ключи.') +
+          ' Если пароль был сброшен по сид-коду, импортируйте бэкап SCKEY1 или войдите по QR с доверенного устройства.');
+      }
+      if (keyOf(wrapper.username || '') !== keyOf(auth.user.username)) {
+        throw new Error('Резервная копия ключей относится к другому аккаунту.');
+      }
+      identity = wrapper.identity;
+      if (identity.signingPublicKey !== auth.user.signingPublicKey ||
+          identity.encryptionPublicKey !== auth.user.encryptionPublicKey) {
+        throw new Error('Ключи в резервной копии не совпадают с ключами аккаунта.');
+      }
     }
-    const backupText = new TextDecoder().decode(backupBytes);
-    const wrapper = await SC.decryptIdentityBackup(backupText, password);
-    if (keyOf(wrapper.username) !== keyOf(auth.user.username)) {
-      throw new Error('Резервная копия ключей относится к другому аккаунту.');
+    if (usedImported) {
+      try {
+        const backup = await SC.encryptIdentityBackup(identity, auth.user.username, password);
+        const fingerprint = await SC.fingerprintFromPublicKey(identity.signingPublicKey);
+        await api('/api/users/me/identity', {
+          method: 'PUT',
+          token: auth.token,
+          rawBody: new TextEncoder().encode(backup),
+          contentType: 'application/octet-stream',
+          headers: { 'X-Identity-Fingerprint': fingerprint },
+        });
+      } catch {
+        showToast('Ключи восстановлены, но обновить копию на сервере не удалось.', 'error', 5000);
+      }
     }
-    const identity = wrapper.identity;
-    if (identity.signingPublicKey !== auth.user.signingPublicKey ||
-        identity.encryptionPublicKey !== auth.user.encryptionPublicKey) {
-      throw new Error('Ключи в резервной копии не совпадают с ключами аккаунта.');
+    if (auth.recoveryCode) {
+      state.pendingRecoveryCode = String(auth.recoveryCode);
+      await showRecoveryModal(auth.recoveryCode, auth.user.username);
+    } else if (state.preLoginRecoveryCode && state.preLoginRecoveryCode.username === keyOf(auth.user.username)) {
+      state.pendingRecoveryCode = state.preLoginRecoveryCode.code;
+      state.preLoginRecoveryCode = null;
     }
     persistRememberedUsername(auth.user.username);
     await startSession(auth, identity, password);
@@ -6481,20 +6628,26 @@ async function handleLogin(event) {
 }
 
 async function handleRegister(event) {
-  event.preventDefault();
+  if (event) event.preventDefault();
   if (state.busy) return;
   showAuthError('');
-  setAuthBusy(true);
+  const username = $('loginUsername').value.trim();
+  const password = $('loginPassword').value;
+  const password2 = $('loginConfirm').value;
+  if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) {
+    showAuthError('Имя пользователя: 3–32 символа, латиница, цифры и «_».');
+    return;
+  }
+  if (password.length < 8) {
+    showAuthError('Пароль должен быть не короче 8 символов.');
+    return;
+  }
+  if (password !== password2) {
+    showAuthError('Пароли не совпадают.');
+    return;
+  }
+  setAuthBusy(true, 'Создание аккаунта и ключей…');
   try {
-    const username = $('regUsername').value.trim();
-    const password = $('regPassword').value;
-    const password2 = $('regPassword2').value;
-    if (!/^[A-Za-z0-9_]{3,32}$/.test(username)) {
-      throw new Error('Имя пользователя: 3–32 символа, латиница, цифры и «_».');
-    }
-    if (password.length < 8) throw new Error('Пароль должен быть не короче 8 символов.');
-    if (password !== password2) throw new Error('Пароли не совпадают.');
-
     const identity = await SC.generateIdentityKeys();
     const authSecret = await SC.deriveAuthSecret(password, username);
     const auth = await api('/api/auth/register', {
@@ -6508,7 +6661,6 @@ async function handleRegister(event) {
         device: deviceInfo(),
       },
     });
-
     const backup = await SC.encryptIdentityBackup(identity, auth.user.username, password);
     const fingerprint = await SC.fingerprintFromPublicKey(identity.signingPublicKey);
     try {
@@ -6522,9 +6674,9 @@ async function handleRegister(event) {
     } catch {
       showToast('Не удалось сохранить резервную копию ключей на сервере.', 'error', 6000);
     }
-
     if (auth.recoveryCode) {
-      await showRecoveryModal(auth.recoveryCode);
+      state.pendingRecoveryCode = String(auth.recoveryCode);
+      await showRecoveryModal(auth.recoveryCode, auth.user.username);
     }
     persistRememberedUsername(auth.user.username);
     await startSession(auth, identity, password);
@@ -13879,14 +14031,16 @@ async function loadSessionsIntoSettings(container) {
       return;
     }
     const trustedSessions = loadTrustedSessions();
+    const activeTrusted = new Set();
     for (const session of sessions) {
       const trustedHash = await trustedSessionHash(session.deviceId || session.id);
+      const isTrusted = trustedSessions.has(trustedHash);
+      if (isTrusted) activeTrusted.add(trustedHash);
       const item = makeElement('div', 'session-item');
       const meta = makeElement('div', 'session-meta');
       const title = makeElement('div', 'session-title', (session.deviceName || session.platform || 'Устройство') + ' · ' + (session.platform || 'Web'));
       if (session.isCurrent) title.appendChild(makeElement('span', 'badge-current', 'это устройство'));
-      const trustedId = session.deviceId || session.id;
-      if (trustedSessions.has(trustedHash)) title.appendChild(makeElement('span', 'badge-current', '★ доверенное'));
+      if (isTrusted) title.appendChild(makeElement('span', 'badge-current', '★ доверенное'));
       meta.appendChild(title);
       const details = [
         session.appVersion ? String(session.appVersion) : '',
@@ -13911,20 +14065,38 @@ async function loadSessionsIntoSettings(container) {
         });
         item.appendChild(revoke);
       }
-      if (!session.isCurrent) {
-        const trust = makeElement('button', 'ghost-btn', trustedSessions.has(trustedId) ? 'Снять доверие' : 'Доверять');
-        trust.type = 'button';
-        trust.addEventListener('click', async () => {
+      const trust = makeElement('button', 'ghost-btn', isTrusted ? 'Снять доверие' : 'Доверять');
+      trust.type = 'button';
+      trust.addEventListener('click', async () => {
+        const next = loadTrustedSessions();
+        if (next.has(trustedHash)) next.delete(trustedHash);
+        else next.add(trustedHash);
+        await saveTrustedSessions(next);
+        showToast(next.has(trustedHash) ? 'Устройство помечено как доверенное' : 'Отметка доверия снята', 'ok', 1700);
+        await loadSessionsIntoSettings(container);
+      });
+      item.appendChild(trust);
+      container.appendChild(item);
+    }
+    const orphanTrusted = Array.from(trustedSessions)
+      .filter((hash) => /^[A-Fa-f0-9]{64}$/.test(hash) && !activeTrusted.has(hash));
+    if (orphanTrusted.length > 0) {
+      container.appendChild(makeElement('div', 'session-title', 'Доверенные устройства без активной сессии'));
+      for (const hash of orphanTrusted) {
+        const item = makeElement('div', 'session-item');
+        item.appendChild(makeElement('div', 'session-meta', 'Доверенное устройство · ' + hash.slice(0, 12) + '…'));
+        const remove = makeElement('button', 'ghost-btn', 'Снять доверие');
+        remove.type = 'button';
+        remove.addEventListener('click', async () => {
           const next = loadTrustedSessions();
-          if (next.has(trustedHash)) next.delete(trustedHash);
-          else next.add(trustedHash);
+          next.delete(hash);
           await saveTrustedSessions(next);
-          showToast(next.has(trustedHash) ? 'Устройство помечено как доверенное' : 'Отметка доверия снята', 'ok', 1700);
+          showToast('Отметка доверия снята', 'ok', 1700);
           await loadSessionsIntoSettings(container);
         });
-        item.appendChild(trust);
+        item.appendChild(remove);
+        container.appendChild(item);
       }
-      container.appendChild(item);
     }
   } catch (err) {
     container.textContent = '';
@@ -14123,7 +14295,7 @@ function buildSecuritySettings(body) {
     try {
       await backupIdentityNow();
       backupStatus.className = 'settings-status ok';
-      backupStatus.textContent = 'Копия ключей обновлена.';
+      backupStatus.textContent = 'Копия ключей обновлена на сервере.';
       showToast('Резервная копия ключей обновлена', 'ok', 1800);
     } catch (err) {
       backupStatus.className = 'settings-status error';
@@ -14135,7 +14307,107 @@ function buildSecuritySettings(body) {
   backupActions.appendChild(backupButton);
   backupActions.appendChild(backupStatus);
   dataSection.appendChild(backupActions);
-  dataSection.appendChild(makeElement('p', 'settings-hint', 'Копия ключей шифруется вашим паролем и нужна для входа в Web на новом устройстве.'));
+  dataSection.appendChild(makeElement('p', 'settings-hint', 'Копия ключей шифруется паролем и нужна для входа в Web на новом устройстве. Экспорт SCKEY1 можно сохранить в надёжном месте.'));
+
+  const backupPass = document.createElement('input');
+  backupPass.type = 'password';
+  backupPass.autocomplete = 'new-password';
+  backupPass.placeholder = 'Пароль бэкапа';
+  backupPass.maxLength = 256;
+  const backupPayload = document.createElement('textarea');
+  backupPayload.rows = 3;
+  backupPayload.placeholder = 'Вставьте бэкап SCKEY1 сюда';
+  backupPayload.spellcheck = false;
+  backupPayload.maxLength = 20000;
+  dataSection.appendChild(settingsField('Пароль бэкапа', backupPass));
+  dataSection.appendChild(settingsField('Бэкап SCKEY1', backupPayload));
+
+  const keyActions = makeElement('div', 'settings-actions');
+  const keyStatus = makeElement('span', 'settings-status');
+  keyStatus.setAttribute('role', 'status');
+  const setKeyStatus = (text, kind = '') => {
+    keyStatus.className = 'settings-status' + (kind ? ' ' + kind : '');
+    keyStatus.textContent = text || '';
+  };
+  const exportKeys = makeElement('button', 'ghost-btn', 'Экспорт ключей');
+  exportKeys.type = 'button';
+  exportKeys.addEventListener('click', async () => {
+    if (exportKeys.disabled) return;
+    const pass = backupPass.value;
+    if (!pass) { setKeyStatus('Введите пароль бэкапа.', 'error'); return; }
+    exportKeys.disabled = true;
+    setKeyStatus('Шифрование…');
+    try {
+      const payload = await SC.encryptIdentityBackup(state.identity, state.user.username, pass);
+      backupPayload.value = payload;
+      try { await navigator.clipboard.writeText(payload); } catch { /* ignore */ }
+      setKeyStatus('Зашифрованный бэкап скопирован в буфер. Сохраните его в безопасном месте.', 'ok');
+    } catch (err) {
+      setKeyStatus(err && err.message ? err.message : 'Не удалось экспортировать ключи.', 'error');
+    } finally {
+      exportKeys.disabled = false;
+    }
+  });
+  const checkKeys = makeElement('button', 'ghost-btn', 'Проверить бэкап');
+  checkKeys.type = 'button';
+  checkKeys.addEventListener('click', async () => {
+    if (checkKeys.disabled) return;
+    const pass = backupPass.value;
+    const payload = backupPayload.value.trim();
+    if (!pass) { setKeyStatus('Введите пароль бэкапа.', 'error'); return; }
+    if (!payload) { setKeyStatus('Вставьте бэкап SCKEY1.', 'error'); return; }
+    checkKeys.disabled = true;
+    setKeyStatus('Проверка…');
+    try {
+      const wrapper = await SC.decryptIdentityBackup(payload, pass);
+      const identity = normalizePairingIdentity(wrapper.identity);
+      const ok = !!identity && keyOf(wrapper.username || '') === keyOf(state.user.username) &&
+        identity.signingPublicKey === state.user.signingPublicKey &&
+        identity.encryptionPublicKey === state.user.encryptionPublicKey;
+      setKeyStatus(ok ? 'Бэкап проверен: шифрование и пароль корректны.' : 'Проверка не удалась: ключи не совпадают.', ok ? 'ok' : 'error');
+    } catch (err) {
+      setKeyStatus(err && err.message ? err.message : 'Не удалось проверить бэкап.', 'error');
+    } finally {
+      checkKeys.disabled = false;
+    }
+  });
+  const importKeys = makeElement('button', 'ghost-btn', 'Импорт ключей');
+  importKeys.type = 'button';
+  importKeys.addEventListener('click', async () => {
+    if (importKeys.disabled) return;
+    const pass = backupPass.value;
+    const payload = backupPayload.value.trim();
+    if (!pass) { setKeyStatus('Введите пароль бэкапа.', 'error'); return; }
+    if (!payload) { setKeyStatus('Вставьте бэкап SCKEY1.', 'error'); return; }
+    if (!window.confirm('Импорт заменит ключи на этом устройстве. Продолжить?')) return;
+    importKeys.disabled = true;
+    setKeyStatus('Расшифровка и проверка…');
+    try {
+      const wrapper = await SC.decryptIdentityBackup(payload, pass);
+      if (keyOf(wrapper.username || '') !== keyOf(state.user.username)) throw new Error('Бэкап от другого аккаунта.');
+      const identity = normalizePairingIdentity(wrapper.identity);
+      if (!identity) throw new Error('Бэкап ключей неполный.');
+      if ((state.user.signingPublicKey && identity.signingPublicKey !== state.user.signingPublicKey) ||
+          (state.user.encryptionPublicKey && identity.encryptionPublicKey !== state.user.encryptionPublicKey)) {
+        throw new Error('Ключи из бэкапа не совпадают с ключами аккаунта.');
+      }
+      state.identity = identity;
+      await backupIdentityNow();
+      saveCacheSoon();
+      backupPass.value = '';
+      setKeyStatus('Ключи восстановлены. Резервная копия на сервере обновлена.', 'ok');
+      showToast('Ключи импортированы', 'ok', 2000);
+    } catch (err) {
+      setKeyStatus(err && err.message ? err.message : 'Не удалось импортировать ключи.', 'error');
+    } finally {
+      importKeys.disabled = false;
+    }
+  });
+  keyActions.appendChild(exportKeys);
+  keyActions.appendChild(checkKeys);
+  keyActions.appendChild(importKeys);
+  dataSection.appendChild(keyActions);
+  dataSection.appendChild(keyStatus);
   dataSection.appendChild(settingsSwitch(
     'Очищать локальный кэш при выходе',
     state.settings.clearCacheOnLogout,
@@ -14143,6 +14415,76 @@ function buildSecuritySettings(body) {
     'Удаляет зашифрованный кэш сообщений, папки и черновики из этого браузера при выходе.'
   ));
   body.appendChild(dataSection);
+
+  const recoverySection = settingsSection('Резервный код');
+  recoverySection.appendChild(makeElement('p', 'settings-hint',
+    'Сид-код нужен для сброса пароля без почты. Он хранится только в зашифрованном кэше этого браузера.'));
+  const recoveryInfo = makeElement('p', 'settings-hint', '');
+  const updateRecoveryInfo = () => {
+    recoveryInfo.textContent = state.recoveryCode
+      ? 'Сид-код сохранён в этом браузере.'
+      : 'На этом устройстве сид-код не сохранён. Выпустите новый — старый перестанет работать.';
+  };
+  updateRecoveryInfo();
+  recoverySection.appendChild(recoveryInfo);
+  const showRecoveryBtn = makeElement('button', 'ghost-btn', 'Скачать сид-код');
+  showRecoveryBtn.type = 'button';
+  showRecoveryBtn.addEventListener('click', async () => {
+    if (!state.recoveryCode) {
+      showToast('На этом устройстве код не сохранён. Выпустите новый.', 'error', 3400);
+      return;
+    }
+    await showRecoveryModal(state.recoveryCode, state.user.username);
+  });
+  const regenPass = document.createElement('input');
+  regenPass.type = 'password';
+  regenPass.autocomplete = 'current-password';
+  regenPass.placeholder = 'Введите текущий пароль';
+  regenPass.maxLength = 256;
+  recoverySection.appendChild(settingsField('Текущий пароль для перевыпуска', regenPass, 'Старый сид-код перестанет работать.'));
+  const regenActions = makeElement('div', 'settings-actions');
+  const regenBtn = makeElement('button', 'ghost-btn', 'Новый сид-код');
+  regenBtn.type = 'button';
+  const regenStatus = makeElement('span', 'settings-status');
+  regenStatus.setAttribute('role', 'status');
+  regenBtn.addEventListener('click', async () => {
+    if (regenBtn.disabled) return;
+    const pass = regenPass.value;
+    if (pass.length < 8) {
+      regenStatus.className = 'settings-status error';
+      regenStatus.textContent = 'Введите текущий пароль.';
+      return;
+    }
+    regenBtn.disabled = true;
+    regenStatus.className = 'settings-status';
+    regenStatus.textContent = 'Выпуск нового сид-кода…';
+    try {
+      const currentAuthSecret = await SC.deriveAuthSecret(pass, state.user.username);
+      const resp = await api('/api/auth/recovery/regenerate', {
+        method: 'POST',
+        body: { currentAuthSecret },
+      });
+      const code = resp && resp.recoveryCode ? String(resp.recoveryCode) : '';
+      if (!code) throw new Error('Сервер не выдал новый сид-код.');
+      state.recoveryCode = code;
+      regenPass.value = '';
+      saveCacheSoon();
+      updateRecoveryInfo();
+      regenStatus.className = 'settings-status ok';
+      regenStatus.textContent = 'Новый сид-код выпущен.';
+      await showRecoveryModal(code, state.user.username);
+    } catch (err) {
+      regenStatus.className = 'settings-status error';
+      regenStatus.textContent = err && err.message ? err.message : 'Не удалось выпустить новый код.';
+    } finally {
+      regenBtn.disabled = false;
+    }
+  });
+  regenActions.appendChild(showRecoveryBtn);
+  regenActions.appendChild(regenBtn);
+  recoverySection.appendChild(regenActions);
+  recoverySection.appendChild(regenStatus);
+  body.appendChild(recoverySection);
 
   const passwordSection = settingsSection('Сменить пароль');
   passwordSection.appendChild(makeElement('p', 'settings-hint', 'После смены пароля другие сессии завершаются, а локальный кэш и резервная копия ключей перешифровываются новым паролем.'));
@@ -14216,7 +14558,9 @@ function buildSecuritySettings(body) {
   passwordSection.appendChild(passwordActions);
   body.appendChild(passwordSection);
 
-  const sessionsSection = settingsSection('Активные сессии');
+  const sessionsSection = settingsSection('Устройства и сеансы');
+  sessionsSection.appendChild(makeElement('p', 'settings-hint',
+    'Здесь перечислены устройства, на которых выполнен вход. Чтобы привязать новое устройство, откройте на нём Web → «Войти по QR», а на доверенном PC/Android — «Настройки → Устройства и сеансы → Привязать новое устройство». Отметки доверия хранятся только в этом браузере.'));
   const sessionsBox = makeElement('div');
   sessionsBox.style.display = 'flex';
   sessionsBox.style.flexDirection = 'column';
@@ -14241,9 +14585,17 @@ function buildSecuritySettings(body) {
   const refreshSessions = makeElement('button', 'ghost-btn', 'Обновить список');
   refreshSessions.type = 'button';
   refreshSessions.addEventListener('click', () => { loadSessionsIntoSettings(sessionsBox); });
+  const clearTrust = makeElement('button', 'ghost-btn', 'Снять все отметки доверия');
+  clearTrust.type = 'button';
+  clearTrust.addEventListener('click', async () => {
+    await saveTrustedSessions(new Set());
+    showToast('Отметки доверия сняты', 'ok', 1700);
+    loadSessionsIntoSettings(sessionsBox);
+  });
   sessionActions.appendChild(revokeOthers);
   sessionActions.appendChild(logoutAll);
   sessionActions.appendChild(refreshSessions);
+  sessionActions.appendChild(clearTrust);
   sessionsSection.appendChild(sessionActions);
   body.appendChild(sessionsSection);
   loadSessionsIntoSettings(sessionsBox);
@@ -16307,10 +16659,16 @@ function scheduleDossierRefresh() {
 }
 
 function bindUi() {
-  $('tabLogin').addEventListener('click', () => switchAuthTab('login', { focus: true }));
-  $('tabRegister').addEventListener('click', () => switchAuthTab('register', { focus: true }));
-  $('loginForm').addEventListener('submit', handleLogin);
-  $('registerForm').addEventListener('submit', handleRegister);
+  $('authForm').addEventListener('submit', handleLogin);
+  $('registerSubmit').addEventListener('click', handleRegister);
+  $('restoreKeyBtn').addEventListener('click', () => { handleRestoreKeysClick().catch(() => {}); });
+  $('recoveryOpen').addEventListener('click', openRecoveryOverlay);
+  $('recoveryClose').addEventListener('click', closeRecoveryOverlay);
+  $('recoveryCancel').addEventListener('click', closeRecoveryOverlay);
+  $('recoveryForm').addEventListener('submit', handleRecoverySubmit);
+  $('recoveryOverlay').addEventListener('click', (event) => {
+    if (event.target === $('recoveryOverlay')) closeRecoveryOverlay();
+  });
   $('logoutBtn').addEventListener('click', handleLogout);
   $('newChatForm').addEventListener('submit', handleNewChat);
   $('settingsBtn').addEventListener('click', () => openSettings(state.settingsTab || 'profile'));
@@ -16402,7 +16760,6 @@ function bindUi() {
       if (hint) hint.hidden = true;
     });
   });
-  $('regPassword').addEventListener('input', updatePasswordStrength);
   $('authThemeToggle').addEventListener('click', toggleAuthTheme);
   const toggleSpaceTopicsPanel = async () => {
     const space = state.activeSpaceId ? state.spaces.get(state.activeSpaceId) : null;
@@ -16986,10 +17343,9 @@ async function init() {
     });
   } catch { /* ignore */ }
   bindUi();
-  switchAuthTab('login', { focus: false, clearError: false });
+  if ($('loginServer')) $('loginServer').value = location.origin;
   restoreRememberedUsername(false);
   syncAuthThemeToggle();
-  updatePasswordStrength();
   initDetachedPlayerBridge();
   initMiniPlayer();
   initVideoPlayer();
