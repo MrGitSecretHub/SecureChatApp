@@ -1449,31 +1449,13 @@ public partial class DesktopMainPage : ContentPage, IDisposable
 
     private void UpdateConnectionState(bool connected)
     {
-        // Индикатор соединения в шапке сайдбара
+        // Индикатор соединения в шапке сайдбара. Текст об офлайн-режиме
+        // не дублируем поверх мини-плеера: его показывают компактная плашка
+        // статуса и баннер внутри открытого чата.
         ConnectionDot.TextColor = connected
             ? (Color)Application.Current!.Resources["OnlineDot"]
             : (Color)Application.Current!.Resources["Danger"];
-
-        if (connected)
-        {
-            HideStatus();
-        }
-        else
-        {
-            ShowOfflineStatus(
-                Loc.T("rs_188", "⚡ Офлайн-режим: сообщения сохраняются и отправятся после подключения."));
-        }
-    }
-
-    private void ShowOfflineStatus(string message)
-    {
-        _statusCts?.Cancel();
-        _statusCts?.Dispose();
-        _statusCts = null;
-
-        StatusLabel.Text = message;
-        StatusLabel.TextColor = (Color)Application.Current!.Resources["Warning"];
-        StatusLabel.IsVisible = true;
+        HideStatus();
     }
 
     private void ShowStatus(string message)
