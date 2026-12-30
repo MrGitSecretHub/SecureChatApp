@@ -21,6 +21,7 @@ public partial class SettingsPage : ContentPage
     private readonly TranslationSettingsService _translate = AppServices.Get<TranslationSettingsService>();
     private readonly SessionStore _sessionStore = AppServices.Get<SessionStore>();
     private readonly UpdateService _updates = AppServices.Get<UpdateService>();
+    private readonly GitHubStarService _stars = AppServices.Get<GitHubStarService>();
     private bool _versionSubscribed;
 
     private string _coverBase64 = string.Empty;
@@ -214,6 +215,7 @@ public partial class SettingsPage : ContentPage
             ["wallpaper"] = SectionWallpaper,
             ["media"] = SectionMedia,
             ["translator"] = SectionTranslator,
+            ["about"] = SectionSupport,
         };
 
         foreach (var card in cards.Values) card.IsVisible = false;
@@ -228,6 +230,7 @@ public partial class SettingsPage : ContentPage
         EndpointPicker.SelectedIndex = _session.UseMirror ? 1 : 0;
         ServerLabel.Text = _session.ServerUrl;
         UpdateGiphyStatus();
+        _ = RefreshSupportStarsAsync();
         _ = RefreshSyncStatusAsync();
         _ = RefreshPinStatusAsync();
         RefreshVersionUi();
@@ -2490,4 +2493,37 @@ public partial class SettingsPage : ContentPage
             string.Format(Loc.T("set_fmt_012"), _session.TransportMode);
         TransportHintLabel.IsVisible = true;
     }
+
+    private async Task RefreshSupportStarsAsync()
+    {
+        try
+        {
+            UpdateSupportStarsUi(await _stars.GetAsync());
+        }
+        catch
+        {
+            UpdateSupportStarsUi(null);
+        }
+    }
+
+    private void UpdateSupportStarsUi(GitHubStarInfo? info)
+    {
+        if (SettingsStarCount is null) return;
+        SettingsStarCount.Text = info is null ? "—" : "★ " + info.Stars.ToString("N0");
+    }
+
+    private async void OnSettingsRefreshStarsClicked(object? sender, EventArgs e)
+    {
+        try { UpdateSupportStarsUi(await _stars.GetAsync(force: true)); }
+        catch { UpdateSupportStarsUi(null); }
+    }
+
+    private async void OnSettingsStarClicked(object? sender, EventArgs e)
+    {
+        try { await Browser.OpenAsync(_stars.RepoUrl, BrowserLaunchMode.SystemPreferred); }
+        catch { await DisplayAlert(Loc.T("about_title", "О проекте и поддержка"), _stars.RepoUrl, Loc.T("common_ok", "ОК")); }
+    }
+
+    private async void OnSettingsSupportClicked(object? sender, EventArgs e) =>
+        await Navigation.PushAsync(new AboutSupportPage());
 }

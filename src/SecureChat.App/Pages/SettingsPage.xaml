@@ -1015,6 +1015,34 @@
                 </VerticalStackLayout>
             </Border>
 
+            <!-- О ПРОЕКТЕ И ПОДДЕРЖКА -->
+            <Border x:Name="SectionSupport" Style="{DynamicResource Card}">
+                <VerticalStackLayout Spacing="10">
+                    <Label Text="{DynamicResource s_about_title}" Style="{DynamicResource H2}" />
+                    <Label Text="{DynamicResource about_stars_hint}"
+                           Style="{DynamicResource Caption}"
+                           LineBreakMode="WordWrap" />
+                    <Label x:Name="SettingsStarCount"
+                           Text="…"
+                           FontSize="22"
+                           FontAttributes="Bold"
+                           TextColor="{DynamicResource Accent}" />
+                    <Button Text="{DynamicResource about_star_button}"
+                            Style="{DynamicResource PrimaryButton}"
+                            Clicked="OnSettingsStarClicked" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Button Grid.Column="0"
+                                Text="{DynamicResource about_refresh}"
+                                Style="{DynamicResource SecondaryButton}"
+                                Clicked="OnSettingsRefreshStarsClicked" />
+                        <Button Grid.Column="1"
+                                Text="{DynamicResource about_share_title}"
+                                Style="{DynamicResource SecondaryButton}"
+                                Clicked="OnSettingsSupportClicked" />
+                    </Grid>
+                </VerticalStackLayout>
+            </Border>
+
             <Label Text="{DynamicResource s_set_001}"
                    Style="{DynamicResource Caption}"
                    HorizontalTextAlignment="Center" />
