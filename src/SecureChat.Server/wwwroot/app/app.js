@@ -42,7 +42,7 @@ function safeMessageSelector(id) {
 }
 
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.103';
+const APP_VERSION = 'web-3.20.105';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -12099,7 +12099,47 @@ function closeCallLog() {
 
 function callFormatTimer(seconds) {
   const total = Math.max(0, Math.floor(seconds));
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hours > 0) return `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function callUpdateStageMode() {
+  const stage = $('callStage');
+  if (!stage) return;
+  const active = state.call.active;
+  const isGroup = !!(active && active.isGroup);
+  const isVideo = !!(active && active.video);
+  const isVoice = !!(active && !isGroup && !isVideo);
+  stage.classList.toggle('is-voice', isVoice);
+  stage.classList.toggle('is-video', !!(active && isVideo && !isGroup));
+  stage.classList.toggle('is-group', isGroup);
+  const kind = $('callKind');
+  if (kind) kind.textContent = isGroup ? 'Групповой звонок' : isVideo ? 'Видеозвонок' : 'Аудиозвонок';
+  const localWrap = $('callLocalWrap');
+  const showLocal = !!(active && isVideo && !isGroup && state.call.localStream);
+  if (localWrap) localWrap.hidden = !showLocal;
+  const localOff = $('callLocalOff');
+  if (localOff) localOff.hidden = !state.call.camOff;
+  const muteBtn = $('callMuteBtn');
+  if (muteBtn) {
+    muteBtn.setAttribute('aria-pressed', String(!!state.call.muted));
+    const label = state.call.muted ? 'Включить микрофон' : 'Выключить микрофон';
+    muteBtn.title = label;
+    muteBtn.setAttribute('aria-label', label);
+  }
+  const camBtn = $('callCamBtn');
+  if (camBtn) {
+    camBtn.hidden = !(active && isVideo);
+    camBtn.setAttribute('aria-pressed', String(!!state.call.camOff));
+    const label = state.call.camOff ? 'Включить камеру' : 'Выключить камеру';
+    camBtn.title = label;
+    camBtn.setAttribute('aria-label', label);
+  }
+  const screenBtn = $('callScreenBtn');
+  if (screenBtn) screenBtn.hidden = !(active && isVideo);
 }
 
 function callSetStatus(text) {
@@ -12180,6 +12220,7 @@ function callCleanup() {
   $('callIncomingOverlay').hidden = true;
   state.call.active = null;
   state.call.incoming = null;
+  callUpdateStageMode();
   callUpdateHeaderButtons();
 }
 
@@ -12324,8 +12365,7 @@ async function callStartPeer(isCaller) {
   state.call.localStream = stream;
   $('callLocalVideo').srcObject = stream;
   $('callLocalVideo').hidden = !active.video;
-  $('callCamBtn').hidden = !active.video;
-  $('callScreenBtn').hidden = !active.video;
+  callUpdateStageMode();
   stream.getTracks().forEach((track) => pc.addTrack(track, stream));
 
   pc.onicecandidate = (event) => {
@@ -12424,11 +12464,11 @@ async function callStartOutgoing(video) {
   $('callRemotePlaceholder').hidden = false;
   $('callTiles').hidden = true;
   $('callLocalVideo').hidden = !video;
-  $('callScreenBtn').hidden = !video;
   $('callTimer').hidden = true;
   $('callMuteBtn').classList.remove('off');
   $('callCamBtn').classList.remove('off');
   $('callStage').classList.remove('minimized');
+  callUpdateStageMode();
   $('callOverlay').hidden = false;
   callSetStatus('Вызов…');
   callLogAdd({
@@ -12507,11 +12547,11 @@ async function callAcceptIncoming(videoOverride = null) {
   $('callRemotePlaceholder').hidden = !!active.isGroup;
   $('callTiles').hidden = !active.isGroup;
   $('callLocalVideo').hidden = !video;
-  $('callScreenBtn').hidden = !video;
   $('callTimer').hidden = true;
   $('callMuteBtn').classList.remove('off');
   $('callCamBtn').classList.remove('off');
   $('callStage').classList.remove('minimized');
+  callUpdateStageMode();
   $('callOverlay').hidden = false;
   callSetStatus('Соединение…');
   callLogFinish(active.callId, 'active');
@@ -12561,6 +12601,9 @@ async function callHandleSignal(fromUserId, fromUsername, rawSignal) {
 
   switch (String(signal.type || '')) {
     case 'invite':
+      if ((active && active.callId === signal.callId) || (incoming && incoming.callId === signal.callId)) {
+        return;
+      }
       if (active || incoming) {
         await callSendSignal(fromUserId, { type: 'busy', callId: signal.callId });
         return;
@@ -12842,6 +12885,7 @@ async function callStartSfu(active) {
   const room = new LK.Room(options);
   state.call.sfuRoom = room;
   state.call.localStream = stream;
+  callUpdateStageMode();
   room.on('encryptionError', (err) => {
     showToast('Ошибка E2EE звонка: ' + String(err && err.message || err), 'error', 4000);
   });
@@ -12990,6 +13034,7 @@ async function callStartOutgoingGroup(video) {
   $('callMuteBtn').classList.remove('off');
   $('callCamBtn').classList.remove('off');
   $('callStage').classList.remove('minimized');
+  callUpdateStageMode();
   $('callOverlay').hidden = false;
   callLogAdd({
     callId,
@@ -13064,6 +13109,9 @@ async function callHandleGroupSignal(fromUserId, fromUsername, signal) {
 
   switch (String(signal.type || '')) {
     case 'groupInvite':
+      if ((active && active.callId === callId) || (incoming && incoming.callId === callId)) {
+        return;
+      }
       if (active || incoming) {
         await callSendSignal(fromUserId, { type: 'groupBusy', callId });
         return;
@@ -13329,6 +13377,7 @@ async function callJoinLink(link) {
   $('callTiles').hidden = false;
   $('callTimer').hidden = true;
   $('callStage').classList.remove('minimized');
+  callUpdateStageMode();
   $('callOverlay').hidden = false;
   $('callRemoteName').textContent = active.groupTitle;
   callLogAdd({
@@ -16988,6 +17037,7 @@ function bindUi() {
     stream.getAudioTracks().forEach((track) => { track.enabled = !state.call.muted; });
     $('callMuteBtn').classList.toggle('off', state.call.muted);
     $('callMuteBtn').textContent = state.call.muted ? '🔇' : '🎤';
+    callUpdateStageMode();
   });
   $('callCamBtn').addEventListener('click', () => {
     const stream = state.call.localStream;
@@ -16996,6 +17046,7 @@ function bindUi() {
     stream.getVideoTracks().forEach((track) => { track.enabled = !state.call.camOff; });
     $('callCamBtn').classList.toggle('off', state.call.camOff);
     $('callCamBtn').textContent = state.call.camOff ? '🚫' : '📹';
+    callUpdateStageMode();
   });
   $('callMinBtn').addEventListener('click', () => {
     state.call.minimized = true;
