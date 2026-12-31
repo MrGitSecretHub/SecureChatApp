@@ -344,7 +344,10 @@
 
     <div id="callIncomingOverlay" class="call-overlay" hidden>
       <div class="call-card" role="dialog" aria-modal="true" aria-labelledby="callIncomingName">
-        <div id="callIncomingAvatar" class="avatar call-avatar">?</div>
+        <div class="call-incoming-avatar-wrap">
+          <span class="call-pulse-ring" aria-hidden="true"></span>
+          <div id="callIncomingAvatar" class="avatar call-avatar">?</div>
+        </div>
         <h2 id="callIncomingName">Входящий звонок</h2>
         <div id="callIncomingInfo" class="settings-hint"></div>
         <div class="call-actions">
@@ -363,13 +366,19 @@
         <div id="callE2eeBadge" class="call-e2ee-badge" hidden>E2EE</div>
         <div id="callReactionFloat" class="call-reaction-float" hidden></div>
         <div id="callRemotePlaceholder" class="call-remote-placeholder">
-          <div id="callRemoteAvatar" class="avatar call-avatar">?</div>
-          <div id="callRemoteName"></div>
-          <div id="callStatus" class="settings-hint">Вызов…</div>
+          <div class="call-remote-avatar-wrap">
+            <span class="call-pulse-ring call-pulse-ring-a" aria-hidden="true"></span>
+            <span class="call-pulse-ring call-pulse-ring-b" aria-hidden="true"></span>
+            <div id="callRemoteAvatar" class="avatar call-avatar">?</div>
+          </div>
+          <div id="callRemoteName" class="call-remote-name"></div>
+          <div id="callKind" class="call-kind">Аудиозвонок</div>
+          <div id="callStatus" class="call-status">Вызов…</div>
           <div id="callTimer" class="call-timer" hidden>00:00</div>
         </div>
-        <div id="callLocalWrap" class="call-local-wrap">
+        <div id="callLocalWrap" class="call-local-wrap" hidden>
           <video id="callLocalVideo" autoplay muted playsinline></video>
+          <div id="callLocalOff" class="call-local-off" hidden>Камера выключена</div>
         </div>
         <div id="callMinimizedBar" class="call-minimized-bar">
           <span id="callMinimizedText">Звонок…</span>
