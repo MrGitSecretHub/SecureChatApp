@@ -42,7 +42,7 @@ function safeMessageSelector(id) {
 }
 
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.107';
+const APP_VERSION = 'web-3.20.109';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -2389,6 +2389,7 @@ function mergeArchive(archive, applyMeta = true) {
   if (changed) {
     saveCacheSoon();
     renderConversations();
+    refreshCallChatIfOpen();
     if (state.activeKey) renderMessages();
   }
   return changed;
@@ -2471,6 +2472,7 @@ async function processOutgoingSyncEvent(evt) {
     if (applyPayloadUpdate(existing, payload)) {
       saveCacheSoon();
       renderConversations();
+      refreshCallChatIfOpen();
       if (state.activeKey === conv.key) renderMessages();
     }
     return;
@@ -2655,6 +2657,7 @@ async function handleIncomingEnvelope(envelope) {
   }
   saveCacheSoon();
   renderConversations();
+  refreshCallChatIfOpen();
   if (state.activeKey === conv.key) renderMessages();
   if (!silent) notifyIncoming(conv, msg);
 }
@@ -5419,6 +5422,7 @@ function renderAlbumInto(bubble, conv, messages) {
 }
 
 function renderMessages() {
+  refreshCallChatIfOpen();
   if (state.activeSpaceId) {
     renderSpaceMessages();
     return;
@@ -12140,6 +12144,181 @@ function callUpdateStageMode() {
   }
   const screenBtn = $('callScreenBtn');
   if (screenBtn) screenBtn.hidden = !(active && isVideo);
+  const chatBtn = $('callChatBtn');
+  const canChat = !!(active && !isGroup && !active.isLink);
+  if (chatBtn) chatBtn.hidden = !canChat;
+  if (!canChat && $('callChatPanel') && !$('callChatPanel').hidden) callToggleCallChat(false);
+}
+
+// ---------- Текстовый чат во время звонка ----------
+function callChatConversation() {
+  const active = state.call.active;
+  if (!active || active.isGroup || active.isLink || !active.peerUsername) return null;
+  const key = keyOf(active.peerUsername);
+  const conv = state.conversations.get(key) || (state.activeKey === key ? state.conversations.get(key) : null);
+  return conv || null;
+}
+
+async function callChatEnsureConversation() {
+  const active = state.call.active;
+  if (!active || active.isGroup || active.isLink || !active.peerUsername) return null;
+  const key = keyOf(active.peerUsername);
+  let conv = state.conversations.get(key);
+  if (conv && conv.profile && conv.profile.id && conv.profile.encryptionPublicKey && conv.profile.signingPublicKey) {
+    return conv;
+  }
+  const fresh = await fetchProfile(active.peerUsername);
+  conv = ensureConversation(fresh, true);
+  if (!active.peerUserId && fresh.id) active.peerUserId = fresh.id;
+  renderConversations();
+  return conv;
+}
+
+function callChatResizeInput() {
+  const input = $('callChatInput');
+  if (!input) return;
+  input.style.height = '0px';
+  input.style.height = Math.min(Math.max(input.scrollHeight, 40), 112) + 'px';
+}
+
+function callToggleCallChat(open) {
+  const panel = $('callChatPanel');
+  const button = $('callChatBtn');
+  const stage = $('callStage');
+  if (!panel || !button) return;
+  const active = state.call.active;
+  const canChat = !!(active && !active.isGroup && !active.isLink);
+  const show = typeof open === 'boolean' ? open : panel.hidden;
+  if (show && !canChat) return;
+  panel.hidden = !show;
+  button.classList.toggle('active', show);
+  button.setAttribute('aria-expanded', String(show));
+  if (stage) stage.classList.toggle('chat-open', show);
+  if (show) {
+    callToggleReactionPicker(false);
+    renderCallChat();
+    callChatEnsureConversation()
+      .then(() => { if (!panel.hidden) renderCallChat(); })
+      .catch(() => {});
+    setTimeout(() => { try { $('callChatInput').focus({ preventScroll: true }); } catch { /* ignore */ } }, 40);
+  } else {
+    try { $('callChatInput').blur(); } catch { /* ignore */ }
+  }
+}
+
+function renderCallChat() {
+  const panel = $('callChatPanel');
+  if (!panel || panel.hidden) return;
+  const active = state.call.active;
+  if (!active || active.isGroup || active.isLink) {
+    callToggleCallChat(false);
+    return;
+  }
+  const peer = $('callChatPeer');
+  if (peer) peer.textContent = '@' + active.peerUsername;
+  const list = $('callChatMessages');
+  if (!list) return;
+  const conv = callChatConversation();
+  const messages = conv ? conv.messages.filter((msg) => msg && msg.kind !== 'pollvote' && !msg.isOnce && !msg.decryptError && !msg.deleted) : [];
+  list.textContent = '';
+  if (messages.length === 0) {
+    list.appendChild(makeElement('div', 'call-chat-empty',
+      'Сообщений пока нет. Напишите первое сообщение — оно отправится в обычный чат с собеседником.'));
+    return;
+  }
+  for (const msg of messages.slice(-120)) {
+    let text = String(msg.rawText || msg.text || '').trim();
+    if (!text) {
+      const media = msg.media || {};
+      const label = media.fileName || (msg.kind === 'image' ? 'Фото' : msg.kind === 'video' || msg.kind === 'videocircle' ? 'Видео' : msg.kind === 'voice' ? 'Голосовое сообщение' : 'Вложение');
+      text = '📎 ' + label;
+    }
+    const bubble = makeElement('div', 'call-chat-msg ' + (msg.outgoing ? 'out' : 'in'));
+    bubble.appendChild(makeElement('span', null, text));
+    bubble.appendChild(makeElement('span', 'call-chat-msg-meta', formatMsgTime(msg.sentAt)));
+    list.appendChild(bubble);
+  }
+  list.scrollTop = list.scrollHeight;
+}
+
+function refreshCallChatIfOpen() {
+  const panel = $('callChatPanel');
+  if (panel && !panel.hidden) renderCallChat();
+}
+
+async function handleCallChatSubmit(event) {
+  if (event) event.preventDefault();
+  const active = state.call.active;
+  if (!active || active.isGroup || active.isLink || state.call.chatSending) return;
+  const input = $('callChatInput');
+  const text = input.value.trim();
+  if (!text) return;
+  if (state.blocked.has(keyOf(active.peerUsername))) {
+    showToast('Пользователь заблокирован. Разблокируйте его в меню чата.', 'error', 2600);
+    return;
+  }
+  if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
+    showToast('Нет связи с сервером сообщений.', 'error', 2400);
+    return;
+  }
+  state.call.chatSending = true;
+  $('callChatSend').disabled = true;
+  try {
+    const conv = await callChatEnsureConversation();
+    if (!conv) throw new Error('Чат недоступен.');
+    let profile = conv.profile;
+    if (!profile || !profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
+      const fresh = await fetchProfile(active.peerUsername);
+      conv.profile = mergeProfileFields(conv.profile || {}, fresh);
+      profile = conv.profile;
+      renderConversations();
+    }
+    const sentAtUnixMs = Date.now();
+    const id = SC.newId();
+    const messagePayload = { text, kind: 'text', sentAtUnixMs };
+    const envelope = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
+      { id, sentAtUnixMs, text, payload: messagePayload });
+    const selfPayload = Object.assign({}, messagePayload, {
+      syncPeerUsername: profile.username,
+      syncPeerUserId: profile.id,
+    });
+    const selfCopy = await SC.encryptMessage(
+      state.identity,
+      { id: state.user.id, username: state.user.username },
+      { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
+      { id, sentAtUnixMs, payload: selfPayload });
+    const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
+    if (!result || !result.accepted) {
+      throw new Error((result && result.error) || 'Сервер отклонил сообщение.');
+    }
+    conv.messages.push({
+      id,
+      text,
+      rawText: text,
+      kind: 'text',
+      sentAt: sentAtUnixMs,
+      outgoing: true,
+      status: 'доставлено',
+      reactions: [],
+      edited: false,
+    });
+    conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
+    input.value = '';
+    callChatResizeInput();
+    saveCacheSoon();
+    renderConversations();
+    renderCallChat();
+    if (state.activeKey === conv.key && !state.activeSpaceId) renderMessages();
+  } catch (err) {
+    showToast(err && err.message ? err.message : 'Не удалось отправить сообщение.', 'error');
+  } finally {
+    state.call.chatSending = false;
+    $('callChatSend').disabled = false;
+    try { $('callChatInput').focus({ preventScroll: true }); } catch { /* ignore */ }
+  }
 }
 
 function callSetStatus(text) {
@@ -12213,6 +12392,10 @@ function callCleanup() {
   $('callE2eeBadge').hidden = true;
   $('callReactionFloat').hidden = true;
   if ($('callReactionPicker')) $('callReactionPicker').hidden = true;
+  if ($('callChatPanel')) $('callChatPanel').hidden = true;
+  if ($('callChatBtn')) { $('callChatBtn').classList.remove('active'); $('callChatBtn').setAttribute('aria-expanded', 'false'); }
+  if ($('callChatInput')) $('callChatInput').value = '';
+  $('callStage')?.classList.remove('chat-open');
   $('callReactionBtn')?.setAttribute('aria-expanded', 'false');
   $('callLocalVideo').srcObject = null;
   $('callRemoteVideo').srcObject = null;
@@ -13226,6 +13409,7 @@ function callToggleReactionPicker(open) {
   const button = $('callReactionBtn');
   if (!picker || !button) return;
   const show = typeof open === 'boolean' ? open : picker.hidden;
+  if (show && $('callChatPanel') && !$('callChatPanel').hidden) callToggleCallChat(false);
   picker.hidden = !show;
   button.setAttribute('aria-expanded', String(show));
   button.classList.toggle('active', show);
@@ -17037,6 +17221,19 @@ function bindUi() {
     event.stopPropagation();
     callToggleReactionPicker();
   });
+  $('callChatBtn').addEventListener('click', (event) => {
+    event.stopPropagation();
+    callToggleCallChat();
+  });
+  $('callChatClose').addEventListener('click', () => callToggleCallChat(false));
+  $('callChatForm').addEventListener('submit', (event) => { handleCallChatSubmit(event).catch(() => {}); });
+  $('callChatInput').addEventListener('input', callChatResizeInput);
+  $('callChatInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      $('callChatForm').requestSubmit();
+    }
+  });
   document.querySelectorAll('.call-reaction-choice').forEach((button) => {
     button.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -17263,6 +17460,7 @@ function bindUi() {
       }
       if (!$('aboutSupportOverlay').hidden) { closeAboutSupport(); return; }
       if (!$('callLinkOverlay').hidden) { callCloseLinkDialog(); return; }
+      if ($('callChatPanel') && !$('callChatPanel').hidden) { callToggleCallChat(false); return; }
       if ($('callReactionPicker') && !$('callReactionPicker').hidden) { callToggleReactionPicker(false); return; }
       if (!$('callLogOverlay').hidden) { closeCallLog(); return; }
       if (!$('callIncomingOverlay').hidden) { callEnd('declined', 'decline'); return; }
