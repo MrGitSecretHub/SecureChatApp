@@ -1807,5 +1807,10 @@
   "about_releases": "Sürümler ve derlemeler",
   "about_docs": "Belgeler",
   "about_repo": "Depo",
-  "about_link_copied": "Bağlantı kopyalandı"
+  "about_link_copied": "Bağlantı kopyalandı",
+  "call_chat_title": "Arama sohbeti",
+  "call_chat_placeholder": "Mesaj…",
+  "call_chat_empty": "Henüz mesaj yok. İlk mesajı gönderin.",
+  "call_chat_send": "Gönder",
+  "call_chat_close": "Sohbeti kapat"
 }

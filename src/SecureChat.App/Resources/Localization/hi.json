@@ -1807,5 +1807,10 @@
   "about_releases": "रिलीज़ और बिल्ड",
   "about_docs": "दस्तावेज़",
   "about_repo": "रिपॉज़िटरी",
-  "about_link_copied": "लिंक कॉपी हो गया"
+  "about_link_copied": "लिंक कॉपी हो गया",
+  "call_chat_title": "कॉल चैट",
+  "call_chat_placeholder": "संदेश…",
+  "call_chat_empty": "अभी कोई संदेश नहीं। पहला संदेश भेजें।",
+  "call_chat_send": "भेजें",
+  "call_chat_close": "चैट बंद करें"
 }

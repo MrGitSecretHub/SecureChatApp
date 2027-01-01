@@ -21,6 +21,8 @@ public partial class CallPage : ContentPage
     private readonly ApiClient _apiClient = AppServices.Get<ApiClient>();
     private readonly CallLogService _callLogs = AppServices.Get<CallLogService>();
     private readonly NotificationService _notifications = AppServices.Get<NotificationService>();
+    private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
+    private bool _chatSending;
 
     internal string CallId => _session.CallId;
 
@@ -254,6 +256,10 @@ public partial class CallPage : ContentPage
         _callService.ActiveCallSignal += OnActiveCallSignal;
         _callService.CallWaitingReceived += OnCallWaitingReceived;
         _callService.CallWaitingCleared += OnCallWaitingCleared;
+        _chatManager.MessageAdded += OnChatMessageChanged;
+        _chatManager.MessageDeleted += OnChatMessageDeleted;
+        NativeChatButton.IsVisible = !session.IsGroup && !session.IsLinkRoom;
+        NativeChatPanel.IsVisible = false;
         Unloaded += OnPageUnloaded;
     }
 
@@ -382,6 +388,8 @@ public partial class CallPage : ContentPage
         _callService.ActiveCallSignal -= OnActiveCallSignal;
         _callService.CallWaitingReceived -= OnCallWaitingReceived;
         _callService.CallWaitingCleared -= OnCallWaitingCleared;
+        _chatManager.MessageAdded -= OnChatMessageChanged;
+        _chatManager.MessageDeleted -= OnChatMessageDeleted;
     }
 
     private void OnCallWaitingReceived(CallWaitingInfo info)
@@ -1483,8 +1491,11 @@ public partial class CallPage : ContentPage
         }
     }
 
-    private void OnNativeReactionButtonClicked(object? sender, EventArgs e) =>
+    private void OnNativeReactionButtonClicked(object? sender, EventArgs e)
+    {
+        NativeChatPanel.IsVisible = false;
         NativeReactionPanel.IsVisible = !NativeReactionPanel.IsVisible;
+    }
 
     private async void OnNativeReactionClicked(object? sender, EventArgs e)
     {
@@ -1541,6 +1552,234 @@ public partial class CallPage : ContentPage
         }
         NativeReactionPanel.IsVisible = false;
         await SendWebCommandAsync(new { type = "command", name = command });
+    }
+
+    private async void OnNativeChatButtonClicked(object? sender, EventArgs e)
+    {
+        if (_session.IsGroup || _session.IsLinkRoom)
+        {
+            return;
+        }
+        NativeReactionPanel.IsVisible = false;
+        if (NativeChatPanel.IsVisible)
+        {
+            NativeChatPanel.IsVisible = false;
+            NativeChatInput.Unfocus();
+            return;
+        }
+        NativeChatPanel.IsVisible = true;
+        NativeChatPeerLabel.Text = "@" + _session.PeerUsername;
+        try
+        {
+            if (await _chatManager.GetConversationAsync(_session.PeerUsername) is null)
+            {
+                await _chatManager.AddContactAsync(_session.PeerUsername);
+            }
+        }
+        catch
+        {
+            // История появится после загрузки контакта или отправки сообщения.
+        }
+        await RefreshNativeChatAsync();
+    }
+
+    private void OnNativeChatCloseClicked(object? sender, EventArgs e)
+    {
+        NativeChatPanel.IsVisible = false;
+        NativeChatInput.Unfocus();
+    }
+
+    private async void OnNativeChatInputCompleted(object? sender, EventArgs e) =>
+        await SendNativeChatAsync();
+
+    private async void OnNativeChatSendClicked(object? sender, EventArgs e) =>
+        await SendNativeChatAsync();
+
+    private async Task SendNativeChatAsync()
+    {
+        if (_chatSending || _closed || _session.IsGroup || _session.IsLinkRoom)
+        {
+            return;
+        }
+        var text = NativeChatInput.Text?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return;
+        }
+        if (text.Length > 4096)
+        {
+            text = text[..4096];
+        }
+        _chatSending = true;
+        NativeChatSendButton.IsEnabled = false;
+        try
+        {
+            var conv = await _chatManager.GetConversationAsync(_session.PeerUsername)
+                       ?? await _chatManager.AddContactAsync(_session.PeerUsername);
+            await _chatManager.SendMessageAsync(conv.Username, text);
+            await MainThread.InvokeOnMainThreadAsync(() => { NativeChatInput.Text = string.Empty; });
+            await RefreshNativeChatAsync();
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                try
+                {
+                    await DisplayAlert(Loc.T("call_chat_title", "Чат звонка"), ex.Message, Loc.T("common_ok", "OK"));
+                }
+                catch { }
+            });
+        }
+        finally
+        {
+            _chatSending = false;
+            await MainThread.InvokeOnMainThreadAsync(() => { NativeChatSendButton.IsEnabled = true; });
+        }
+    }
+
+    private void OnChatMessageChanged(StoredMessage message, string username)
+    {
+        if (!string.Equals(username, _session.PeerUsername, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        if (NativeChatPanel.IsVisible)
+        {
+            MainThread.BeginInvokeOnMainThread(() => { _ = RefreshNativeChatAsync(); });
+        }
+    }
+
+    private void OnChatMessageDeleted(string messageId)
+    {
+        if (NativeChatPanel.IsVisible)
+        {
+            MainThread.BeginInvokeOnMainThread(() => { _ = RefreshNativeChatAsync(); });
+        }
+    }
+
+    private async Task RefreshNativeChatAsync()
+    {
+        if (_closed || !NativeChatPanel.IsVisible || _session.IsGroup || _session.IsLinkRoom)
+        {
+            return;
+        }
+        IReadOnlyList<StoredMessage> messages = Array.Empty<StoredMessage>();
+        try
+        {
+            var conv = await _chatManager.GetConversationAsync(_session.PeerUsername);
+            if (conv is not null)
+            {
+                messages = conv.Messages;
+            }
+        }
+        catch
+        {
+            messages = Array.Empty<StoredMessage>();
+        }
+
+        await MainThread.InvokeOnMainThreadAsync(() =>
+        {
+            if (_closed || !NativeChatPanel.IsVisible)
+            {
+                return;
+            }
+            NativeChatPeerLabel.Text = "@" + _session.PeerUsername;
+            NativeChatMessages.Children.Clear();
+            Element? last = null;
+            var shown = 0;
+            foreach (var message in messages.Where(IsCallChatMessage).TakeLast(120))
+            {
+                var bubble = BuildNativeChatBubble(message);
+                if (bubble is null) continue;
+                NativeChatMessages.Children.Add(bubble);
+                last = bubble;
+                shown++;
+            }
+            if (shown == 0)
+            {
+                NativeChatMessages.Children.Add(new Label
+                {
+                    Text = Loc.T("call_chat_empty", "Сообщений пока нет. Напишите первое сообщение."),
+                    TextColor = Color.FromArgb("#94A3B8"),
+                    FontSize = 12,
+                    LineBreakMode = LineBreakMode.WordWrap,
+                    HorizontalTextAlignment = TextAlignment.Center,
+                    Margin = new Thickness(8, 18, 8, 8)
+                });
+                return;
+            }
+            if (last is not null)
+            {
+                _ = ScrollNativeChatToAsync(last);
+            }
+        });
+    }
+
+    private static bool IsCallChatMessage(StoredMessage message) =>
+        message is not null &&
+        !message.IsDraft &&
+        !string.Equals(message.Kind, MessageKinds.PollVote, StringComparison.OrdinalIgnoreCase);
+
+    private static string NativeChatMessageText(StoredMessage message)
+    {
+        if (!string.IsNullOrWhiteSpace(message.Text)) return message.Text.Trim();
+        if (!string.IsNullOrWhiteSpace(message.Caption)) return message.Caption.Trim();
+        if (!string.IsNullOrWhiteSpace(message.FileName)) return "📎 " + message.FileName;
+        if (!string.IsNullOrWhiteSpace(message.MediaId)) return "📎 Вложение";
+        return string.Empty;
+    }
+
+    private static Border? BuildNativeChatBubble(StoredMessage message)
+    {
+        var text = NativeChatMessageText(message);
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var time = message.SentAtUnixMs > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(message.SentAtUnixMs).LocalDateTime.ToString("HH:mm")
+            : string.Empty;
+        var stack = new VerticalStackLayout { Spacing = 2 };
+        stack.Children.Add(new Label
+        {
+            Text = text,
+            TextColor = Colors.White,
+            FontSize = 13,
+            LineBreakMode = LineBreakMode.WordWrap
+        });
+        if (!string.IsNullOrWhiteSpace(time))
+        {
+            stack.Children.Add(new Label
+            {
+                Text = time,
+                TextColor = Color.FromArgb("#CCFFFFFF"),
+                FontSize = 10,
+                HorizontalTextAlignment = TextAlignment.End
+            });
+        }
+        return new Border
+        {
+            BackgroundColor = message.IsMine ? Color.FromArgb("#2563EB") : Color.FromArgb("#1E293B"),
+            StrokeThickness = 0,
+            Padding = new Thickness(10, 6),
+            HorizontalOptions = message.IsMine ? LayoutOptions.End : LayoutOptions.Start,
+            MaximumWidthRequest = 280,
+            StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
+            Content = stack
+        };
+    }
+
+    private async Task ScrollNativeChatToAsync(Element target)
+    {
+        try
+        {
+            await Task.Delay(60);
+            await MainThread.InvokeOnMainThreadAsync(async () =>
+            {
+                try { await NativeChatScroll.ScrollToAsync(target, ScrollToPosition.End, false); }
+                catch { }
+            });
+        }
+        catch { }
     }
 
     private async void OnNativeShareLinkClicked(object? sender, EventArgs e)
@@ -1859,6 +2098,7 @@ public partial class CallPage : ContentPage
         camera = Loc.T("call_lbl_camera", "Камера"),
         video = Loc.T("call_lbl_video", "Видео"),
         reaction = Loc.T("call_lbl_reaction", "Реакция"),
+        chat = Loc.T("call_chat_title", "Чат звонка"),
         flip = Loc.T("call_lbl_flip", "Поворот"),
         speakerTitle = Loc.T("call_lbl_speaker", "Динамик"),
         screen = Loc.T("call_lbl_screen", "Экран"),
@@ -2448,6 +2688,7 @@ public partial class CallPage : ContentPage
         CancelButtonContainer.IsVisible = false;
         InCallOverlay.IsVisible = false;
         NativeReactionPanel.IsVisible = false;
+        NativeChatPanel.IsVisible = false;
         if (_callWebView is not null)
         {
             _callWebView.IsVisible = false;
@@ -2535,6 +2776,7 @@ public partial class CallPage : ContentPage
         }
         InCallOverlay.IsVisible = false;
         NativeReactionPanel.IsVisible = false;
+        NativeChatPanel.IsVisible = false;
         ResetCallAudioRouting();
         if (_webViewPrepared)
         {

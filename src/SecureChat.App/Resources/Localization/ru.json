@@ -1807,5 +1807,10 @@
   "about_releases": "Релизы и сборки",
   "about_docs": "Документация",
   "about_repo": "Репозиторий",
-  "about_link_copied": "Ссылка скопирована"
+  "about_link_copied": "Ссылка скопирована",
+  "call_chat_title": "Чат звонка",
+  "call_chat_placeholder": "Сообщение…",
+  "call_chat_empty": "Сообщений пока нет. Напишите первое сообщение.",
+  "call_chat_send": "Отправить",
+  "call_chat_close": "Закрыть чат"
 }

@@ -1807,5 +1807,10 @@
   "about_releases": "Release e build",
   "about_docs": "Documentazione",
   "about_repo": "Repository",
-  "about_link_copied": "Link copiato"
+  "about_link_copied": "Link copiato",
+  "call_chat_title": "Chat della chiamata",
+  "call_chat_placeholder": "Messaggio…",
+  "call_chat_empty": "Nessun messaggio. Invia il primo.",
+  "call_chat_send": "Invia",
+  "call_chat_close": "Chiudi chat"
 }

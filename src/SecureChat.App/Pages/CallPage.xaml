@@ -335,6 +335,76 @@
                        HorizontalTextAlignment="Center" />
             </VerticalStackLayout>
 
+            <!-- Текстовый чат во время личного звонка -->
+            <Border x:Name="NativeChatPanel"
+                    Grid.Row="1"
+                    IsVisible="False"
+                    HorizontalOptions="End"
+                    VerticalOptions="Fill"
+                    WidthRequest="{OnPlatform WinUI=360, Android=330}"
+                    Margin="10,4,10,10"
+                    BackgroundColor="#F2142038"
+                    Stroke="#334155"
+                    StrokeThickness="1"
+                    Padding="0"
+                    ZIndex="5">
+                <Border.StrokeShape>
+                    <RoundRectangle CornerRadius="18" />
+                </Border.StrokeShape>
+                <Grid RowDefinitions="Auto,*,Auto">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Padding="12,8,8,8" ColumnSpacing="8">
+                        <VerticalStackLayout Grid.Column="0" Spacing="0" VerticalOptions="Center">
+                            <Label x:Name="NativeChatTitleLabel"
+                                   Text="{DynamicResource call_chat_title}"
+                                   FontSize="14"
+                                   FontAttributes="Bold"
+                                   TextColor="White"
+                                   LineBreakMode="TailTruncation" />
+                            <Label x:Name="NativeChatPeerLabel"
+                                   FontSize="11"
+                                   TextColor="#94A3B8"
+                                   LineBreakMode="TailTruncation" />
+                        </VerticalStackLayout>
+                        <Button Grid.Column="1"
+                                Text="✕"
+                                FontSize="15"
+                                TextColor="White"
+                                BackgroundColor="Transparent"
+                                WidthRequest="34" HeightRequest="34"
+                                MinimumWidthRequest="34" MinimumHeightRequest="34"
+                                CornerRadius="17" Padding="0"
+                                ToolTipProperties.Text="{DynamicResource call_chat_close}"
+                                Clicked="OnNativeChatCloseClicked" />
+                    </Grid>
+                    <ScrollView x:Name="NativeChatScroll" Grid.Row="1" VerticalScrollBarVisibility="Default">
+                        <VerticalStackLayout x:Name="NativeChatMessages" Spacing="6" Padding="10,6" />
+                    </ScrollView>
+                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="6" Padding="8,6,8,8">
+                        <Entry x:Name="NativeChatInput"
+                               Grid.Column="0"
+                               Placeholder="{DynamicResource call_chat_placeholder}"
+                               PlaceholderColor="#64748B"
+                               TextColor="White"
+                               BackgroundColor="#1E293B"
+                               FontSize="13"
+                               MaxLength="4096"
+                               ReturnType="Send"
+                               Completed="OnNativeChatInputCompleted" />
+                        <Button x:Name="NativeChatSendButton"
+                                Grid.Column="1"
+                                Text="➤"
+                                FontSize="16"
+                                TextColor="White"
+                                BackgroundColor="{DynamicResource Accent}"
+                                WidthRequest="42" HeightRequest="42"
+                                MinimumWidthRequest="42" MinimumHeightRequest="42"
+                                CornerRadius="21" Padding="0"
+                                ToolTipProperties.Text="{DynamicResource call_chat_send}"
+                                Clicked="OnNativeChatSendClicked" />
+                    </Grid>
+                </Grid>
+            </Border>
+
             <Border Grid.Row="2"
                     BackgroundColor="#880B1220"
                     StrokeThickness="0"
@@ -364,6 +434,14 @@
                                     CornerRadius="23" Padding="11"
                                     CommandParameter="mute"
                                     Clicked="OnNativeCallCommandClicked" />
+                            <Button x:Name="NativeChatButton"
+                                    ImageSource="icon_chat_light.png"
+                                    Style="{DynamicResource IconButton}"
+                                    BackgroundColor="#33FFFFFF"
+                                    WidthRequest="46" HeightRequest="46"
+                                    CornerRadius="23" Padding="10"
+                                    ToolTipProperties.Text="{DynamicResource call_chat_title}"
+                                    Clicked="OnNativeChatButtonClicked" />
                             <Button x:Name="NativeSpeakerButton"
                                     ImageSource="icon_megaphone_light.png"
                                     Style="{DynamicResource IconButton}"
