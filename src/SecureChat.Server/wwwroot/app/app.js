@@ -42,7 +42,7 @@ function safeMessageSelector(id) {
 }
 
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.105';
+const APP_VERSION = 'web-3.20.107';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -12212,6 +12212,8 @@ function callCleanup() {
   $('callTiles').hidden = true;
   $('callE2eeBadge').hidden = true;
   $('callReactionFloat').hidden = true;
+  if ($('callReactionPicker')) $('callReactionPicker').hidden = true;
+  $('callReactionBtn')?.setAttribute('aria-expanded', 'false');
   $('callLocalVideo').srcObject = null;
   $('callRemoteVideo').srcObject = null;
   $('callRemoteAudio').srcObject = null;
@@ -12585,18 +12587,17 @@ async function callHandleSignal(fromUserId, fromUsername, rawSignal) {
     await callHandleGroupSignal(fromUserId, fromUsername, signal);
     return;
   }
-  if (String(signal.type || '') === 'reaction' && targetCallMatches(signal.callId)) {
-    callShowReaction(String(signal.emoji || ''));
-    return;
-  }
   if (state.blocked.has(keyOf(fromUsername))) return;
 
   const active = state.call.active;
   const incoming = state.call.incoming;
   const sameCall = (candidate) => candidate && candidate.callId === signal.callId;
   const targetCall = sameCall(active) ? active : (sameCall(incoming) ? incoming : null);
-  function targetCallMatches(callId) {
-    return !!(active && active.callId === callId) || !!(incoming && incoming.callId === callId);
+  if (String(signal.type || '') === 'reaction') {
+    if (active && active.callId === signal.callId) {
+      callShowReaction(String(signal.emoji || ''));
+    }
+    return;
   }
 
   switch (String(signal.type || '')) {
@@ -13203,28 +13204,47 @@ async function callHandleGroupSignal(fromUserId, fromUsername, signal) {
   }
 }
 
+const CALL_REACTIONS = ['❤️', '👍', '😂', '👏', '😮', '🎉', '🙏'];
+
 function callShowReaction(emoji) {
-  if (!/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]{1,4}$/u.test(emoji)) return;
+  let value = String(emoji || '').trim();
+  if (value === '❤') value = '❤️';
+  if (value !== '❤️') value = value.replace(/\uFE0F/g, '');
+  const matched = CALL_REACTIONS.find((item) => item === value || item.replace(/\uFE0F/g, '') === value);
+  if (!matched) return;
   const el = $('callReactionFloat');
-  el.textContent = emoji;
+  el.textContent = matched;
   el.hidden = true;
   void el.offsetWidth;
   el.hidden = false;
   clearInterval(state.call.reactionTimer);
-  state.call.reactionTimer = setInterval(() => { el.hidden = true; }, 950);
+  state.call.reactionTimer = setInterval(() => { el.hidden = true; }, 1150);
 }
 
-function callSendReaction() {
+function callToggleReactionPicker(open) {
+  const picker = $('callReactionPicker');
+  const button = $('callReactionBtn');
+  if (!picker || !button) return;
+  const show = typeof open === 'boolean' ? open : picker.hidden;
+  picker.hidden = !show;
+  button.setAttribute('aria-expanded', String(show));
+  button.classList.toggle('active', show);
+}
+
+function callSendReaction(emoji) {
   const active = state.call.active;
   if (!active) return;
-  const emoji = ['👏', '👍', '❤️', '😂', '🎉'][Math.floor(Math.random() * 5)];
-  callShowReaction(emoji);
+  const value = CALL_REACTIONS.find((item) => item === emoji || item.replace(/\uFE0F/g, '') === String(emoji || '').replace(/\uFE0F/g, ''));
+  if (!value) return;
+  callToggleReactionPicker(false);
+  callShowReaction(value);
   const recipients = active.isGroup
     ? (active.invitees.map((item) => item.userId).filter(Boolean).concat(
         Array.from(state.call.roster.keys())))
     : [active.peerUserId];
   for (const userId of Array.from(new Set(recipients))) {
-    callSendSignal(userId, { type: 'reaction', callId: active.callId, emoji }).catch(() => {});
+    if (!userId || userId === state.user.id) continue;
+    callSendSignal(userId, { type: 'reaction', callId: active.callId, emoji: value }).catch(() => {});
   }
 }
 
@@ -17012,7 +17032,25 @@ function bindUi() {
     if (event.target === $('callLinkOverlay')) callCloseLinkDialog();
   });
   $('callScreenBtn').addEventListener('click', () => { callToggleScreen().catch(() => {}); });
-  $('callReactionBtn').addEventListener('click', callSendReaction);
+  $('callReactionBtn').setAttribute('aria-expanded', 'false');
+  $('callReactionBtn').addEventListener('click', (event) => {
+    event.stopPropagation();
+    callToggleReactionPicker();
+  });
+  document.querySelectorAll('.call-reaction-choice').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      const emoji = button.getAttribute('data-emoji') || '';
+      if (emoji) callSendReaction(emoji);
+    });
+  });
+  $('callStage').addEventListener('click', (event) => {
+    const picker = $('callReactionPicker');
+    if (!picker || picker.hidden) return;
+    const target = event.target;
+    if (target && target.closest && (target.closest('#callReactionPicker') || target.closest('#callReactionBtn'))) return;
+    callToggleReactionPicker(false);
+  });
   $('callLogClose').addEventListener('click', closeCallLog);
   $('callLogOverlay').addEventListener('click', (event) => {
     if (event.target === $('callLogOverlay')) closeCallLog();
@@ -17050,6 +17088,7 @@ function bindUi() {
   });
   $('callMinBtn').addEventListener('click', () => {
     state.call.minimized = true;
+    callToggleReactionPicker(false);
     $('callStage').classList.add('minimized');
   });
   $('callExpandBtn').addEventListener('click', () => {
@@ -17224,6 +17263,7 @@ function bindUi() {
       }
       if (!$('aboutSupportOverlay').hidden) { closeAboutSupport(); return; }
       if (!$('callLinkOverlay').hidden) { callCloseLinkDialog(); return; }
+      if ($('callReactionPicker') && !$('callReactionPicker').hidden) { callToggleReactionPicker(false); return; }
       if (!$('callLogOverlay').hidden) { closeCallLog(); return; }
       if (!$('callIncomingOverlay').hidden) { callEnd('declined', 'decline'); return; }
       if (!$('aiSettingsOverlay').hidden) { closeAiSettings(); return; }
