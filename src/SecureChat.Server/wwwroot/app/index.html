@@ -385,6 +385,21 @@
           <button id="callExpandBtn" class="ghost-btn" type="button">Развернуть</button>
           <button id="callMinEndBtn" class="ghost-btn danger-btn" type="button">Завершить</button>
         </div>
+        <aside id="callChatPanel" class="call-chat-panel" hidden aria-label="Чат звонка">
+          <div class="call-chat-head">
+            <div class="call-chat-title">
+              <span class="call-chat-title-main">Чат</span>
+              <span id="callChatPeer" class="call-chat-peer"></span>
+            </div>
+            <button id="callChatClose" class="icon-btn" type="button" aria-label="Закрыть чат" title="Закрыть чат">✕</button>
+          </div>
+          <div id="callChatMessages" class="call-chat-messages" role="log" aria-live="polite"></div>
+          <form id="callChatForm" class="call-chat-form" autocomplete="off">
+            <textarea id="callChatInput" rows="1" maxlength="4096" placeholder="Сообщение…" aria-label="Сообщение в чат звонка"></textarea>
+            <button id="callChatSend" class="primary-btn call-chat-send" type="submit" aria-label="Отправить" title="Отправить">➤</button>
+          </form>
+        </aside>
+
         <div id="callReactionPicker" class="call-reaction-picker" role="menu" aria-label="Выбор реакции" hidden>
           <button type="button" class="call-reaction-choice" data-emoji="❤️" title="Сердце" aria-label="Сердце">❤️</button>
           <button type="button" class="call-reaction-choice" data-emoji="👍" title="Палец вверх" aria-label="Палец вверх">👍</button>
@@ -396,6 +411,7 @@
         </div>
         <div id="callControls" class="call-controls">
           <button id="callMuteBtn" class="call-action" type="button" title="Микрофон" aria-label="Микрофон">🎤</button>
+          <button id="callChatBtn" class="call-action" type="button" title="Чат звонка" aria-label="Чат звонка" aria-expanded="false">💬</button>
           <button id="callCamBtn" class="call-action" type="button" title="Камера" aria-label="Камера">📹</button>
           <button id="callScreenBtn" class="call-action" type="button" title="Демонстрация экрана" aria-label="Демонстрация экрана">🖥</button>
           <button id="callReactionBtn" class="call-action" type="button" title="Реакция" aria-label="Реакция">👏</button>
