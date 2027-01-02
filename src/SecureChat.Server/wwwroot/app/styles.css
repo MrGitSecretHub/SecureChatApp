@@ -2637,3 +2637,9 @@ html[data-theme="light"] .auth-error.auth-info { color: #1d4ed8; }
   from { opacity: 0; transform: translateY(16px); }
   to { opacity: 1; transform: none; }
 }
+
+.call-action { position: relative; }
+.call-action.has-unread::after {
+  content: ""; position: absolute; top: 5px; right: 5px; width: 10px; height: 10px;
+  border-radius: 50%; background: #f87171; border: 2px solid #0f172a;
+}

@@ -60,6 +60,7 @@ public sealed class CallSignalMessage
     public bool HoldOn { get; set; }
     public bool Camera { get; set; }
     public EncryptedEnvelope? KeyEnvelope { get; set; }
+    public EncryptedEnvelope? Envelope { get; set; }
 }
 
 /// <summary>Ожидающий входящий вызов, поступивший во время другого активного звонка.</summary>

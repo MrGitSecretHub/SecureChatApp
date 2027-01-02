@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Maui.Dispatching;
 using SecureChat.App.Services;
 using SecureChat.Core.Contracts;
+using SecureChat.Core.Crypto;
 
 namespace SecureChat.App.Pages;
 
@@ -21,8 +22,9 @@ public partial class CallPage : ContentPage
     private readonly ApiClient _apiClient = AppServices.Get<ApiClient>();
     private readonly CallLogService _callLogs = AppServices.Get<CallLogService>();
     private readonly NotificationService _notifications = AppServices.Get<NotificationService>();
-    private readonly ChatManager _chatManager = AppServices.Get<ChatManager>();
+    private readonly List<CallChatEntry> _callChatEntries = new();
     private bool _chatSending;
+    private sealed record CallChatEntry(string Text, bool IsMine, long SentAtUnixMs);
 
     internal string CallId => _session.CallId;
 
@@ -256,8 +258,6 @@ public partial class CallPage : ContentPage
         _callService.ActiveCallSignal += OnActiveCallSignal;
         _callService.CallWaitingReceived += OnCallWaitingReceived;
         _callService.CallWaitingCleared += OnCallWaitingCleared;
-        _chatManager.MessageAdded += OnChatMessageChanged;
-        _chatManager.MessageDeleted += OnChatMessageDeleted;
         NativeChatButton.IsVisible = !session.IsGroup && !session.IsLinkRoom;
         NativeChatPanel.IsVisible = false;
         Unloaded += OnPageUnloaded;
@@ -388,8 +388,6 @@ public partial class CallPage : ContentPage
         _callService.ActiveCallSignal -= OnActiveCallSignal;
         _callService.CallWaitingReceived -= OnCallWaitingReceived;
         _callService.CallWaitingCleared -= OnCallWaitingCleared;
-        _chatManager.MessageAdded -= OnChatMessageChanged;
-        _chatManager.MessageDeleted -= OnChatMessageDeleted;
     }
 
     private void OnCallWaitingReceived(CallWaitingInfo info)
@@ -936,6 +934,25 @@ public partial class CallPage : ContentPage
 
             case "end":
                 await ShowEndedAsync(Loc.T("call_ended", "Звонок завершён."));
+                break;
+
+            case "chat":
+                if (signal.Envelope is not null && !string.IsNullOrWhiteSpace(signal.FromUsername))
+                {
+                    var text = await DecryptCallChatEnvelopeAsync(signal.Envelope, signal.FromUsername);
+                    if (!string.IsNullOrWhiteSpace(text))
+                    {
+                        _callChatEntries.Add(new CallChatEntry(
+                            text,
+                            false,
+                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+                        TrimCallChatEntries();
+                        if (NativeChatPanel.IsVisible)
+                        {
+                            await RefreshNativeChatAsync();
+                        }
+                    }
+                }
                 break;
 
             case "reaction" when !string.IsNullOrEmpty(signal.Emoji) && AllowedReactions.Contains(signal.Emoji):
@@ -1554,7 +1571,7 @@ public partial class CallPage : ContentPage
         await SendWebCommandAsync(new { type = "command", name = command });
     }
 
-    private async void OnNativeChatButtonClicked(object? sender, EventArgs e)
+    private void OnNativeChatButtonClicked(object? sender, EventArgs e)
     {
         if (_session.IsGroup || _session.IsLinkRoom)
         {
@@ -1569,18 +1586,7 @@ public partial class CallPage : ContentPage
         }
         NativeChatPanel.IsVisible = true;
         NativeChatPeerLabel.Text = "@" + _session.PeerUsername;
-        try
-        {
-            if (await _chatManager.GetConversationAsync(_session.PeerUsername) is null)
-            {
-                await _chatManager.AddContactAsync(_session.PeerUsername);
-            }
-        }
-        catch
-        {
-            // История появится после загрузки контакта или отправки сообщения.
-        }
-        await RefreshNativeChatAsync();
+        _ = RefreshNativeChatAsync();
     }
 
     private void OnNativeChatCloseClicked(object? sender, EventArgs e)
@@ -1594,6 +1600,14 @@ public partial class CallPage : ContentPage
 
     private async void OnNativeChatSendClicked(object? sender, EventArgs e) =>
         await SendNativeChatAsync();
+
+    private void TrimCallChatEntries()
+    {
+        if (_callChatEntries.Count > 200)
+        {
+            _callChatEntries.RemoveRange(0, _callChatEntries.Count - 200);
+        }
+    }
 
     private async Task SendNativeChatAsync()
     {
@@ -1614,10 +1628,26 @@ public partial class CallPage : ContentPage
         NativeChatSendButton.IsEnabled = false;
         try
         {
-            var conv = await _chatManager.GetConversationAsync(_session.PeerUsername)
-                       ?? await _chatManager.AddContactAsync(_session.PeerUsername);
-            await _chatManager.SendMessageAsync(conv.Username, text);
-            await MainThread.InvokeOnMainThreadAsync(() => { NativeChatInput.Text = string.Empty; });
+            var envelope = await EncryptCallChatEnvelopeAsync(text);
+            var sent = await _callService.SendSignalAsync(_session.PeerUserId, new
+            {
+                type = "chat",
+                callId = _session.CallId,
+                envelope
+            });
+            if (!sent)
+            {
+                throw new InvalidOperationException(Loc.T("call_no_connection", "Нет соединения с сервером."));
+            }
+            _callChatEntries.Add(new CallChatEntry(
+                text,
+                true,
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+            TrimCallChatEntries();
+            await MainThread.InvokeOnMainThreadAsync(() =>
+            {
+                NativeChatInput.Text = string.Empty;
+            });
             await RefreshNativeChatAsync();
         }
         catch (Exception ex)
@@ -1639,23 +1669,62 @@ public partial class CallPage : ContentPage
         }
     }
 
-    private void OnChatMessageChanged(StoredMessage message, string username)
+    private async Task<EncryptedEnvelope> EncryptCallChatEnvelopeAsync(string text)
     {
-        if (!string.Equals(username, _session.PeerUsername, StringComparison.OrdinalIgnoreCase))
+        var self = _appSession.User ?? throw new InvalidOperationException(Loc.T("uc_052", "Нет соединения с сервером."));
+        var identity = _appSession.Identity ?? throw new InvalidOperationException(Loc.T("ai_keys_missing", "Ключи устройства не загружены."));
+        var recipient = await GetProfileCachedAsync(_session.PeerUsername);
+        var sentAtUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var payload = JsonSerializer.Serialize(new
         {
-            return;
-        }
-        if (NativeChatPanel.IsVisible)
-        {
-            MainThread.BeginInvokeOnMainThread(() => { _ = RefreshNativeChatAsync(); });
-        }
+            text,
+            kind = "callchat",
+            sentAtUnixMs
+        }, WebJsonOptions);
+        using var signingKey = identity.CreateSigningKey();
+        return MessageCrypto.Encrypt(
+            Guid.NewGuid().ToString("N"),
+            self.Id,
+            self.Username,
+            recipient.Id,
+            recipient.Username,
+            sentAtUnixMs,
+            payload,
+            recipient.EncryptionPublicKey,
+            signingKey,
+            expireAtUnixMs: sentAtUnixMs + (long)TimeSpan.FromHours(1).TotalMilliseconds);
     }
 
-    private void OnChatMessageDeleted(string messageId)
+    private async Task<string> DecryptCallChatEnvelopeAsync(EncryptedEnvelope envelope, string fromUsername)
     {
-        if (NativeChatPanel.IsVisible)
+        try
         {
-            MainThread.BeginInvokeOnMainThread(() => { _ = RefreshNativeChatAsync(); });
+            var self = _appSession.User;
+            var identity = _appSession.Identity;
+            if (self is null || identity is null)
+            {
+                return string.Empty;
+            }
+            var sender = await GetProfileCachedAsync(fromUsername);
+            if (!string.Equals(envelope.RecipientId, self.Id, StringComparison.Ordinal) ||
+                !string.Equals(envelope.SenderId, sender.Id, StringComparison.Ordinal))
+            {
+                return string.Empty;
+            }
+            var json = MessageCrypto.Decrypt(envelope, identity.EncryptionPrivateKey, sender.SigningPublicKey);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("text", out var textEl) ||
+                textEl.ValueKind != JsonValueKind.String)
+            {
+                return string.Empty;
+            }
+            var text = (textEl.GetString() ?? string.Empty).Trim();
+            return text.Length > 4096 ? text[..4096] : text;
+        }
+        catch (Exception ex)
+        {
+            CrashLog.Write(ex);
+            return string.Empty;
         }
     }
 
@@ -1665,20 +1734,7 @@ public partial class CallPage : ContentPage
         {
             return;
         }
-        IReadOnlyList<StoredMessage> messages = Array.Empty<StoredMessage>();
-        try
-        {
-            var conv = await _chatManager.GetConversationAsync(_session.PeerUsername);
-            if (conv is not null)
-            {
-                messages = conv.Messages;
-            }
-        }
-        catch
-        {
-            messages = Array.Empty<StoredMessage>();
-        }
-
+        var entries = _callChatEntries.ToList();
         await MainThread.InvokeOnMainThreadAsync(() =>
         {
             if (_closed || !NativeChatPanel.IsVisible)
@@ -1688,20 +1744,18 @@ public partial class CallPage : ContentPage
             NativeChatPeerLabel.Text = "@" + _session.PeerUsername;
             NativeChatMessages.Children.Clear();
             Element? last = null;
-            var shown = 0;
-            foreach (var message in messages.Where(IsCallChatMessage).TakeLast(120))
+            foreach (var entry in entries)
             {
-                var bubble = BuildNativeChatBubble(message);
-                if (bubble is null) continue;
+                var bubble = BuildNativeChatBubble(entry);
                 NativeChatMessages.Children.Add(bubble);
                 last = bubble;
-                shown++;
             }
-            if (shown == 0)
+            if (entries.Count == 0)
             {
                 NativeChatMessages.Children.Add(new Label
                 {
-                    Text = Loc.T("call_chat_empty", "Сообщений пока нет. Напишите первое сообщение."),
+                    Text = Loc.T("call_chat_empty",
+                        "Сообщений пока нет. Это отдельный чат звонка: сообщения удаляются после завершения звонка."),
                     TextColor = Color.FromArgb("#94A3B8"),
                     FontSize = 12,
                     LineBreakMode = LineBreakMode.WordWrap,
@@ -1717,31 +1771,15 @@ public partial class CallPage : ContentPage
         });
     }
 
-    private static bool IsCallChatMessage(StoredMessage message) =>
-        message is not null &&
-        !message.IsDraft &&
-        !string.Equals(message.Kind, MessageKinds.PollVote, StringComparison.OrdinalIgnoreCase);
-
-    private static string NativeChatMessageText(StoredMessage message)
+    private static Border BuildNativeChatBubble(CallChatEntry entry)
     {
-        if (!string.IsNullOrWhiteSpace(message.Text)) return message.Text.Trim();
-        if (!string.IsNullOrWhiteSpace(message.Caption)) return message.Caption.Trim();
-        if (!string.IsNullOrWhiteSpace(message.FileName)) return "📎 " + message.FileName;
-        if (!string.IsNullOrWhiteSpace(message.MediaId)) return "📎 Вложение";
-        return string.Empty;
-    }
-
-    private static Border? BuildNativeChatBubble(StoredMessage message)
-    {
-        var text = NativeChatMessageText(message);
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        var time = message.SentAtUnixMs > 0
-            ? DateTimeOffset.FromUnixTimeMilliseconds(message.SentAtUnixMs).LocalDateTime.ToString("HH:mm")
+        var time = entry.SentAtUnixMs > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(entry.SentAtUnixMs).LocalDateTime.ToString("HH:mm")
             : string.Empty;
         var stack = new VerticalStackLayout { Spacing = 2 };
         stack.Children.Add(new Label
         {
-            Text = text,
+            Text = entry.Text,
             TextColor = Colors.White,
             FontSize = 13,
             LineBreakMode = LineBreakMode.WordWrap
@@ -1758,10 +1796,10 @@ public partial class CallPage : ContentPage
         }
         return new Border
         {
-            BackgroundColor = message.IsMine ? Color.FromArgb("#2563EB") : Color.FromArgb("#1E293B"),
+            BackgroundColor = entry.IsMine ? Color.FromArgb("#2563EB") : Color.FromArgb("#1E293B"),
             StrokeThickness = 0,
             Padding = new Thickness(10, 6),
-            HorizontalOptions = message.IsMine ? LayoutOptions.End : LayoutOptions.Start,
+            HorizontalOptions = entry.IsMine ? LayoutOptions.End : LayoutOptions.Start,
             MaximumWidthRequest = 280,
             StrokeShape = new Microsoft.Maui.Controls.Shapes.RoundRectangle { CornerRadius = 12 },
             Content = stack
@@ -2777,6 +2815,9 @@ public partial class CallPage : ContentPage
         InCallOverlay.IsVisible = false;
         NativeReactionPanel.IsVisible = false;
         NativeChatPanel.IsVisible = false;
+        _callChatEntries.Clear();
+        try { NativeChatMessages.Children.Clear(); } catch { }
+        try { NativeChatInput.Text = string.Empty; } catch { }
         ResetCallAudioRouting();
         if (_webViewPrepared)
         {
