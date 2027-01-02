@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="SecureChat Web ? ?????????? ?????????? ?? ???????? ??????????? ? ????????.">
+  <title>SecureChat Web</title>
+  <link rel="manifest" href="/app/manifest.json">
+  <link rel="icon" type="image/png" href="/app/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/app/icons/icon-192.png">
+  <link rel="stylesheet" href="/app/styles.css">
+</head>
+<body>
+  <div id="authView" class="auth-view auth-native-view">
+    <div class="auth-backdrop" aria-hidden="true">
+      <span class="auth-glow auth-glow-a"></span>
+      <span class="auth-glow auth-glow-b"></span>
+      <span class="auth-grid"></span>
+    </div>
+    <button id="authThemeToggle" class="auth-theme-toggle auth-native-theme" type="button" title="Сменить тему" aria-label="Сменить тему">☀</button>
+    <main class="auth-native-shell">
+      <div class="auth-native-logo" aria-hidden="true">SC</div>
+      <h1 class="auth-native-title">SecureChat</h1>
+      <p class="auth-native-subtitle">Сквозное шифрование. Сервер пересылает только шифротекст и не видит ваши сообщения.</p>
+      <div id="authCard" class="auth-card auth-native-card">
+        <form id="authForm" class="auth-form" autocomplete="on">
+          <div class="auth-field">
+            <label for="loginServer">Адрес сервера</label>
+            <input id="loginServer" name="server" type="url" class="auth-input" readonly value="">
+            <div class="auth-native-hint">Веб-клиент работает с сервером, с которого открыт.</div>
+          </div>
+          <div class="auth-field">
+            <label for="loginUsername">Имя пользователя</label>
+            <input id="loginUsername" name="username" type="text" class="auth-input" autocomplete="username"
+                   autocapitalize="none" spellcheck="false" maxlength="32" placeholder="alice">
+          </div>
+          <div class="auth-field">
+            <div class="auth-label-row">
+              <label for="loginPassword">Пароль</label>
+              <span class="auth-caps" hidden>⇪ Caps Lock включён</span>
+            </div>
+            <div class="auth-input-wrap">
+              <input id="loginPassword" name="password" type="password" class="auth-input auth-password has-toggle"
+                     autocomplete="current-password" placeholder="Ваш пароль">
+              <button class="auth-eye-btn" type="button" data-password-toggle="loginPassword" aria-label="Показать пароль" title="Показать пароль">Показать</button>
+            </div>
+          </div>
+          <div class="auth-field">
+            <div class="auth-label-row">
+              <label for="loginConfirm">Повтор пароля (для регистрации)</label>
+              <span class="auth-caps" hidden>⇪ Caps Lock включён</span>
+            </div>
+            <div class="auth-input-wrap">
+              <input id="loginConfirm" name="password2" type="password" class="auth-input auth-password has-toggle"
+                     autocomplete="new-password" placeholder="Повторите пароль">
+              <button class="auth-eye-btn" type="button" data-password-toggle="loginConfirm" aria-label="Показать пароль" title="Показать пароль">Показать</button>
+            </div>
+          </div>
+          <div class="auth-native-ghost-actions">
+            <button id="recoveryOpen" class="ghost-btn" type="button">Восстановить доступ по сид-коду</button>
+            <button id="qrLoginOpen" class="ghost-btn" type="button">Войти по QR</button>
+          </div>
+          <div class="auth-native-primary-row">
+            <button id="loginSubmit" class="primary-btn auth-submit" type="submit">
+              <span class="auth-btn-label">Войти</span>
+              <span class="auth-spinner" aria-hidden="true"></span>
+            </button>
+            <button id="registerSubmit" class="ghost-btn auth-secondary-submit" type="button">Регистрация</button>
+          </div>
+          <div class="auth-native-restore">
+            <div class="auth-native-restore-title">Восстановление ключей на новом устройстве</div>
+            <input id="restoreKeyInput" type="text" class="auth-input" placeholder="Вставьте бэкап SCKEY1" autocomplete="off" spellcheck="false">
+            <input id="restoreKeyPassword" type="password" class="auth-input" placeholder="Пароль бэкапа" autocomplete="off">
+            <button id="restoreKeyBtn" class="ghost-btn" type="button">Импорт ключей</button>
+          </div>
+          <div class="auth-native-status-row">
+            <span id="authSpinner" class="auth-spinner auth-native-spinner" aria-hidden="true"></span>
+            <div id="authError" class="auth-error" role="alert" hidden></div>
+          </div>
+        </form>
+      </div>
+      <p class="auth-native-note">При регистрации на устройстве создаются ключи ECDH и ECDSA. Приватные ключи не покидают устройство.</p>
+    </main>
+  </div>
+
+  <div id="appView" class="app-view" hidden>
+    <header class="topbar">
+      <div class="topbar-brand">
+        <div class="brand-mark small">SC</div>
+        <div class="self-box">
+          <span id="selfName" class="self-name"></span>
+          <span id="selfFingerprint" class="self-fp" title="Ваш отпечаток ключа"></span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="connBadge" class="conn-badge reconnecting">Подключение…</span>
+        <button id="callLogBtn" class="ghost-btn icon-btn" type="button" title="Журнал звонков" aria-label="Журнал звонков">📞</button>
+        <button id="aiBtn" class="ghost-btn icon-btn" type="button" title="AI-чаты" aria-label="AI-чаты">🤖</button>
+        <button id="globalSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск по чатам (Ctrl+K)" aria-label="Поиск по чатам">🔍</button>
+        <button id="settingsBtn" class="ghost-btn settings-open-btn" type="button" title="Настройки" aria-label="Настройки">⚙ <span class="btn-label">Настройки</span></button>
+        <button id="logoutBtn" class="ghost-btn" type="button">Выйти</button>
+      </div>
+    </header>
+
+    <div class="layout" id="layout">
+      <aside class="sidebar">
+        <div id="storiesBar" class="stories-bar"></div>
+        <div id="storyHighlightsBar" class="stories-bar highlights-bar" hidden></div>
+        <form id="newChatForm" class="new-chat">
+          <input id="newChatInput" type="text" placeholder="Найти @username"
+                 autocapitalize="none" spellcheck="false" maxlength="32" aria-label="Имя пользователя">
+          <button type="submit" class="small-btn">Найти</button>
+        </form>
+        <div id="spacesSection" class="spaces-section" hidden>
+          <div class="sidebar-section-head">
+            <span>Пространства</span>
+            <span class="sidebar-head-actions">
+              <button id="refreshSpacesBtn" class="mini-icon-btn" type="button" title="Обновить пространства" aria-label="Обновить пространства">↻</button>
+              <button id="createSpaceBtn" class="mini-icon-btn" type="button" title="Создать пространство" aria-label="Создать пространство">＋</button>
+            </span>
+          </div>
+          <div id="spaceList" class="space-list"></div>
+        </div>
+        <div id="folderTabs" class="folder-tabs"></div>
+        <div id="conversationList" class="conv-list"></div>
+        <div id="sidebarEmpty" class="sidebar-empty">
+          <p>Пока нет чатов.</p>
+          <p>Найдите пользователя по имени, чтобы начать защищённую переписку.</p>
+        </div>
+      </aside>
+
+      <main class="chat-pane">
+        <div id="emptyState" class="empty-state">
+          <div class="empty-mark">🔒</div>
+          <h2>Выберите чат</h2>
+          <p>Личные сообщения шифруются на устройстве. Сервер видит только конверты.</p>
+          <p class="small-note">Веб-версия не показывает звонки; для них используйте приложение SecureChat.</p>
+        </div>
+
+        <div id="chatView" class="chat-view" hidden>
+          <div class="chat-head">
+            <button id="backBtn" class="ghost-btn back-btn" type="button" aria-label="Назад">←</button>
+            <div id="chatAvatar" class="avatar">?</div>
+            <div class="chat-title">
+              <div id="chatName" class="chat-name"></div>
+              <div id="chatSub" class="chat-sub"></div>
+            </div>
+            <div id="e2eePill" class="e2ee-pill" title="Сквозное шифрование">🔒 E2EE</div>
+            <button id="chatDossierBtn" class="ghost-btn dossier-open-btn" type="button" title="Досье: профиль, медиа и файлы" aria-label="Досье: профиль, медиа и файлы" hidden>🗂 <span>Досье</span></button>
+            <button id="spaceTopicsBtn" class="ghost-btn icon-btn" type="button" title="Темы пространства" aria-label="Темы пространства" hidden>🧵</button>
+            <button id="spaceManageBtn" class="ghost-btn icon-btn" type="button" title="Участники и настройки пространства" aria-label="Участники и настройки пространства" hidden>👥</button>
+            <button id="callAudioBtn" class="ghost-btn icon-btn" type="button" title="Аудиозвонок" aria-label="Аудиозвонок" hidden>📞</button>
+            <button id="callVideoBtn" class="ghost-btn icon-btn" type="button" title="Видеозвонок" aria-label="Видеозвонок" hidden>📹</button>
+            <button id="chatSearchBtn" class="ghost-btn icon-btn" type="button" title="Поиск в чате" aria-label="Поиск в чате">🔍</button>
+            <button id="multiSelectBtn" class="ghost-btn icon-btn" type="button" title="Выбрать сообщения" aria-label="Выбрать сообщения">☑</button>
+          </div>
+          <div id="chatSearchBar" class="chat-search-bar" hidden>
+            <input id="chatSearchInput" type="search" placeholder="Поиск в этом чате…" maxlength="200"
+                   autocomplete="off" aria-label="Поиск в чате">
+            <span id="chatSearchCount" class="chat-search-count"></span>
+            <button id="chatSearchPrev" class="ghost-btn search-nav" type="button" title="Предыдущее совпадение" aria-label="Предыдущее совпадение">↑</button>
+            <button id="chatSearchNext" class="ghost-btn search-nav" type="button" title="Следующее совпадение" aria-label="Следующее совпадение">↓</button>
+            <button id="chatSearchClose" class="ghost-btn search-nav" type="button" title="Закрыть поиск" aria-label="Закрыть поиск">✕</button>
+          </div>
+          <div id="spaceToolbar" class="space-toolbar" hidden>
+            <button id="spaceTopicsToggle" class="ghost-btn space-tool-btn" type="button">🧵 Темы</button>
+            <button id="spaceMentionsBtn" class="ghost-btn space-tool-btn" type="button" hidden>🔔 Упоминания</button>
+            <button id="spacePinnedBtn" class="ghost-btn space-tool-btn" type="button">📌 Закреплённые</button>
+            <button id="spaceMembersBtn" class="ghost-btn space-tool-btn" type="button">👥 Участники</button>
+            <button id="spaceInviteBtn" class="ghost-btn space-tool-btn" type="button">🔗 Приглашение</button>
+            <button id="spaceCallBtn" class="ghost-btn space-tool-btn" type="button" hidden>📞 Групповой звонок</button>
+            <button id="spaceCallLinkBtn" class="ghost-btn space-tool-btn" type="button" hidden>🎥 Звонок по ссылке</button>
+            <button id="spaceSettingsBtn" class="ghost-btn space-tool-btn" type="button">⚙ Настройки</button>
+            <button id="spaceScheduledBtn" class="ghost-btn space-tool-btn" type="button">⏰ Отложенные</button>
+          </div>
+          <div id="spaceTopicsPanel" class="space-topics-panel" hidden></div>
+          <div id="scheduledPrivateBar" class="scheduled-private-bar" hidden>
+            <button id="scheduledPrivateOpen" class="ghost-btn scheduled-private-btn" type="button">⏰ Отложенные сообщения: <span id="scheduledPrivateCount">0</span></button>
+          </div>
+          <div id="messages" class="messages"></div>
+          <div id="typingIndicator" class="typing" hidden></div>
+          <div id="recordBar" class="record-bar" hidden>
+            <span class="rec-dot"></span>
+            <span id="recordTimer">0:00</span>
+            <span id="recordLabel" class="record-label">Запись голосового…</span>
+            <button id="recordCancel" class="ghost-btn" type="button">Отмена</button>
+            <button id="recordSend" class="primary-btn record-send" type="button">Отправить</button>
+          </div>
+          <div id="replyBar" class="reply-bar" hidden>
+            <div class="reply-info">
+              <span class="reply-label">Ответ</span>
+              <span id="replyPreview"></span>
+            </div>
+            <button id="replyCancel" class="ghost-btn reply-cancel" type="button" aria-label="Отменить ответ">✕</button>
+          </div>
+          <div id="editBar" class="reply-bar edit-bar" hidden>
+            <div class="reply-info">
+              <span class="reply-label">Изменение сообщения</span>
+              <span id="editPreview"></span>
+            </div>
+            <button id="editCancel" class="ghost-btn reply-cancel" type="button" aria-label="Отменить изменение">✕</button>
+          </div>
+          <div id="uploadStatus" class="upload-status" hidden>
+            <div class="upload-info">
+              <span id="uploadLabel"></span>
+              <span id="uploadPercent"></span>
+            </div>
+            <div class="upload-track"><div id="uploadBar" class="upload-bar"></div></div>
+          </div>
+          <div id="multiSelectBar" class="multi-select-bar" hidden>
+            <span id="multiSelectCount" class="multi-select-count">Выбрано: 0</span>
+            <button id="multiSelectAll" class="ghost-btn" type="button">Все</button>
+            <button id="multiSelectCopy" class="ghost-btn" type="button">Копировать</button>
+            <button id="multiSelectDelete" class="ghost-btn danger-btn" type="button">Удалить</button>
+            <button id="multiSelectCancel" class="ghost-btn" type="button">Отмена</button>
+          </div>
+          <div id="emojiPanel" class="emoji-panel" hidden></div>
+          <div id="spaceMentionMenu" class="space-mention-menu" hidden></div>
+          <form id="composer" class="composer">
+            <button id="attachBtn" class="attach-btn" type="button" aria-label="Прикрепить файлы" title="Прикрепить файлы">📎</button>
+            <button id="pollBtn" class="attach-btn" type="button" aria-label="Создать опрос" title="Создать опрос">📊</button>
+            <button id="videoCircleBtn" class="attach-btn" type="button" aria-label="Записать видеокружок" title="Видеокружок">🎥</button>
+            <button id="viewOnceBtn" class="attach-btn toggle-attach-btn" type="button" aria-label="Отправить один раз" title="Одноразовое сообщение" aria-pressed="false">1×</button>
+            <button id="scheduleMsgBtn" class="attach-btn" type="button" aria-label="Отложенное сообщение" title="Отложенное сообщение">⏰</button>
+            <button id="spaceScheduleBtn" class="attach-btn" type="button" aria-label="Отложенный пост" title="Отложенный пост" hidden>🕒</button>
+            <button id="emojiBtn" class="attach-btn" type="button" aria-label="Эмодзи, стикеры и GIF" title="Эмодзи, стикеры и GIF">😊</button>
+            <button id="voiceBtn" class="attach-btn" type="button" aria-label="Голосовое сообщение" title="Голосовое сообщение">🎤</button>
+            <input id="fileInput" type="file" multiple hidden>
+            <textarea id="messageInput" rows="1" maxlength="4096"
+                      placeholder="Сообщение…" autocomplete="off"></textarea>
+            <button id="sendBtn" class="send-btn" type="submit" aria-label="Отправить">➤</button>
+          </form>
+        </div>
+      </main>
+    </div>
+
+    <div id="miniPlayer" class="mini-player" hidden>
+      <div class="mini-head">
+        <div id="miniAudioIcon" class="mini-icon">🎵</div>
+        <div id="miniTitle" class="mini-title"></div>
+        <button id="miniFull" class="mini-btn" type="button" title="Во весь экран" aria-label="Во весь экран" hidden>⛶</button>
+        <button id="miniClose" class="mini-btn" type="button" title="Закрыть плеер" aria-label="Закрыть плеер">✕</button>
+      </div>
+      <video id="miniVideo" class="mini-video" playsinline hidden></video>
+      <audio id="miniAudio" hidden></audio>
+      <div class="mini-controls">
+        <button id="miniPlayPause" class="mini-play" type="button" aria-label="Воспроизвести">▶</button>
+        <input id="miniSeek" class="mini-seek" type="range" min="0" max="1000" value="0" aria-label="Позиция воспроизведения">
+        <span id="miniTime" class="mini-time">0:00 / 0:00</span>
+      </div>
+    </div>
+    <div id="videoOverlay" class="video-overlay" hidden>
+      <button id="videoClose" class="video-close" type="button" title="Закрыть" aria-label="Закрыть">✕</button>
+      <div class="video-stage">
+        <video id="webVideoPlayer" playsinline webkit-playsinline preload="metadata"></video>
+      </div>
+      <div class="video-controls">
+        <div class="vc-row main">
+          <div class="vc-group left">
+            <button id="vcMute" type="button" aria-label="Звук" title="Звук">🔊</button>
+            <input id="vcVol" type="range" min="0" max="1" step="0.02" value="1" aria-label="Громкость">
+          </div>
+          <button id="vcPlay" class="vc-play" type="button" aria-label="Воспроизвести">▶</button>
+          <div class="vc-group right">
+            <button id="vcPopout" type="button" aria-label="Открыть в отдельном окне" title="Открыть в отдельном окне">🗗</button>
+            <button id="vcFs" type="button" aria-label="Во весь экран" title="Во весь экран">⛶</button>
+            <button id="vcPip" type="button" aria-label="Картинка в картинке" title="Картинка в картинке">🖼</button>
+            <button id="vcSpeed" type="button" aria-label="Скорость" title="Скорость">1×</button>
+          </div>
+        </div>
+        <div class="vc-row seek-row">
+          <span id="vcCur" class="vc-time">0:00</span>
+          <input id="vcSeek" type="range" min="0" max="1000" value="0" aria-label="Перемотка">
+          <span id="vcDur" class="vc-time">-0:00</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="dossierScrim" class="dossier-scrim" hidden></div>
+    <aside id="dossierPanel" class="dossier-panel" role="dialog" aria-modal="true" aria-labelledby="dossierTitle" hidden>
+      <div class="dossier-head">
+        <div class="dossier-head-text">
+          <h2 id="dossierTitle">Досье</h2>
+          <div id="dossierSubtitle" class="dossier-subtitle"></div>
+        </div>
+        <button id="dossierClose" class="icon-btn" type="button" aria-label="Закрыть досье">✕</button>
+      </div>
+      <div class="dossier-tabs" role="tablist" aria-label="Разделы досье">
+        <button id="dossierTabProfile" class="dossier-tab active" type="button" data-dossier-tab="profile" role="tab" aria-selected="true">Профиль</button>
+        <button id="dossierTabMedia" class="dossier-tab" type="button" data-dossier-tab="media" role="tab" aria-selected="false">Медиа и файлы</button>
+      </div>
+      <div id="dossierBody" class="dossier-body"></div>
+    </aside>
+
+    <div id="forwardOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="forwardTitle">
+        <div class="picker-head">
+          <h2 id="forwardTitle">Переслать сообщение</h2>
+          <button id="forwardClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="forwardPreview" class="forward-preview"></div>
+        <input id="forwardSearch" type="search" placeholder="Поиск по чатам" maxlength="64" autocomplete="off" aria-label="Поиск по чатам">
+        <div id="forwardList" class="forward-list"></div>
+      </div>
+    </div>
+
+    <div id="aboutSupportOverlay" class="picker-overlay" hidden>
+      <div class="picker-card about-support-card" role="dialog" aria-modal="true" aria-labelledby="aboutSupportTitle">
+        <div class="picker-head">
+          <h2 id="aboutSupportTitle">О проекте и поддержка</h2>
+          <button id="aboutSupportClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="settings-about-row"><span>Приложение</span><span>SecureChat Web</span></div>
+        <div class="settings-about-row"><span>Версия</span><span id="aboutSupportVersion"></span></div>
+        <div class="about-star-card">
+          <div class="about-star-title">Звёзды на GitHub</div>
+          <div id="aboutStarCount" class="about-star-count">…</div>
+          <div id="aboutStarHint" class="settings-hint">Число берётся из публичного GitHub API и кэшируется на 1 час.</div>
+          <div class="settings-actions">
+            <button id="aboutStarBtn" class="primary-btn" type="button">⭐ Поставить звезду</button>
+            <button id="aboutStarRefresh" class="ghost-btn" type="button">Обновить счётчик</button>
+          </div>
+        </div>
+        <div class="about-support-section">
+          <h3>Рассказать о приложении</h3>
+          <div class="settings-hint">Поделитесь ссылкой на страницу релизов с теми, кому нужен мессенджер со своим сервером и E2E.</div>
+          <div class="settings-actions">
+            <button id="aboutShareBtn" class="ghost-btn" type="button">Поделиться ссылкой</button>
+            <button id="aboutCopyLinkBtn" class="ghost-btn" type="button">Скопировать ссылку</button>
+          </div>
+        </div>
+        <div class="about-support-section">
+          <h3>Ссылки</h3>
+          <div class="settings-actions">
+            <button id="aboutReleasesBtn" class="ghost-btn" type="button">Релизы</button>
+            <button id="aboutDocsBtn" class="ghost-btn" type="button">Документация</button>
+            <button id="aboutRepoBtn" class="ghost-btn" type="button">Репозиторий</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="callIncomingOverlay" class="call-overlay" hidden>
+      <div class="call-card" role="dialog" aria-modal="true" aria-labelledby="callIncomingName">
+        <div class="call-incoming-avatar-wrap">
+          <span class="call-pulse-ring" aria-hidden="true"></span>
+          <div id="callIncomingAvatar" class="avatar call-avatar">?</div>
+        </div>
+        <h2 id="callIncomingName">Входящий звонок</h2>
+        <div id="callIncomingInfo" class="settings-hint"></div>
+        <div class="call-actions">
+          <button id="callDeclineBtn" class="call-action decline" type="button" aria-label="Отклонить звонок">✕</button>
+          <button id="callAnswerAudioBtn" class="call-action accept" type="button" aria-label="Ответить" hidden>📞</button>
+          <button id="callAnswerVideoBtn" class="call-action accept" type="button" aria-label="Ответить с видео" hidden>📹</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="callOverlay" class="call-overlay call-active" hidden>
+      <div id="callStage" class="call-stage">
+        <div id="callTiles" class="call-tiles" hidden></div>
+        <video id="callRemoteVideo" autoplay playsinline hidden></video>
+        <audio id="callRemoteAudio" autoplay hidden></audio>
+        <div id="callE2eeBadge" class="call-e2ee-badge" hidden>E2EE</div>
+        <div id="callReactionFloat" class="call-reaction-float" hidden></div>
+        <div id="callRemotePlaceholder" class="call-remote-placeholder">
+          <div class="call-remote-avatar-wrap">
+            <span class="call-pulse-ring call-pulse-ring-a" aria-hidden="true"></span>
+            <span class="call-pulse-ring call-pulse-ring-b" aria-hidden="true"></span>
+            <div id="callRemoteAvatar" class="avatar call-avatar">?</div>
+          </div>
+          <div id="callRemoteName" class="call-remote-name"></div>
+          <div id="callKind" class="call-kind">Аудиозвонок</div>
+          <div id="callStatus" class="call-status">Вызов…</div>
+          <div id="callTimer" class="call-timer" hidden>00:00</div>
+        </div>
+        <div id="callLocalWrap" class="call-local-wrap" hidden>
+          <video id="callLocalVideo" autoplay muted playsinline></video>
+          <div id="callLocalOff" class="call-local-off" hidden>Камера выключена</div>
+        </div>
+        <div id="callMinimizedBar" class="call-minimized-bar">
+          <span id="callMinimizedText">Звонок…</span>
+          <button id="callExpandBtn" class="ghost-btn" type="button">Развернуть</button>
+          <button id="callMinEndBtn" class="ghost-btn danger-btn" type="button">Завершить</button>
+        </div>
+        <aside id="callChatPanel" class="call-chat-panel" hidden aria-label="Чат звонка">
+          <div class="call-chat-head">
+            <div class="call-chat-title">
+              <span class="call-chat-title-main">Чат</span>
+              <span id="callChatPeer" class="call-chat-peer"></span>
+            </div>
+            <button id="callChatClose" class="icon-btn" type="button" aria-label="Закрыть чат" title="Закрыть чат">✕</button>
+          </div>
+          <div id="callChatMessages" class="call-chat-messages" role="log" aria-live="polite"></div>
+          <form id="callChatForm" class="call-chat-form" autocomplete="off">
+            <textarea id="callChatInput" rows="1" maxlength="4096" placeholder="Сообщение…" aria-label="Сообщение в чат звонка"></textarea>
+            <button id="callChatSend" class="primary-btn call-chat-send" type="submit" aria-label="Отправить" title="Отправить">➤</button>
+          </form>
+        </aside>
+
+        <div id="callReactionPicker" class="call-reaction-picker" role="menu" aria-label="Выбор реакции" hidden>
+          <button type="button" class="call-reaction-choice" data-emoji="❤️" title="Сердце" aria-label="Сердце">❤️</button>
+          <button type="button" class="call-reaction-choice" data-emoji="👍" title="Палец вверх" aria-label="Палец вверх">👍</button>
+          <button type="button" class="call-reaction-choice" data-emoji="😂" title="Смех" aria-label="Смех">😂</button>
+          <button type="button" class="call-reaction-choice" data-emoji="👏" title="Аплодисменты" aria-label="Аплодисменты">👏</button>
+          <button type="button" class="call-reaction-choice" data-emoji="😮" title="Удивление" aria-label="Удивление">😮</button>
+          <button type="button" class="call-reaction-choice" data-emoji="🎉" title="Праздник" aria-label="Праздник">🎉</button>
+          <button type="button" class="call-reaction-choice" data-emoji="🙏" title="Спасибо" aria-label="Спасибо">🙏</button>
+        </div>
+        <div id="callControls" class="call-controls">
+          <button id="callMuteBtn" class="call-action" type="button" title="Микрофон" aria-label="Микрофон">🎤</button>
+          <button id="callChatBtn" class="call-action" type="button" title="Чат звонка" aria-label="Чат звонка" aria-expanded="false">💬</button>
+          <button id="callCamBtn" class="call-action" type="button" title="Камера" aria-label="Камера">📹</button>
+          <button id="callScreenBtn" class="call-action" type="button" title="Демонстрация экрана" aria-label="Демонстрация экрана">🖥</button>
+          <button id="callReactionBtn" class="call-action" type="button" title="Реакция" aria-label="Реакция">👏</button>
+          <button id="callMinBtn" class="call-action" type="button" title="Свернуть" aria-label="Свернуть">▁</button>
+          <button id="callEndBtn" class="call-action decline" type="button" title="Завершить" aria-label="Завершить">✕</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="callLinkOverlay" class="picker-overlay" hidden>
+      <div class="picker-card call-link-card" role="dialog" aria-modal="true" aria-labelledby="callLinkTitle">
+        <div class="picker-head">
+          <h2 id="callLinkTitle">Звонок по ссылке</h2>
+          <button id="callLinkClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="callLinkSetup" class="call-link-setup">
+          <div class="settings-hint">Ключ шифрования хранится только в части ссылки после # и не отправляется на сервер. До 8 участников.</div>
+          <div class="settings-actions">
+            <button id="callLinkAudioBtn" class="primary-btn" type="button">📞 Аудиозвонок</button>
+            <button id="callLinkVideoBtn" class="primary-btn" type="button">📹 Видеозвонок</button>
+          </div>
+          <div class="settings-actions">
+            <button id="callLinkJoinOpenBtn" class="ghost-btn" type="button">Войти по ссылке…</button>
+          </div>
+        </div>
+        <div id="callLinkCreated" class="call-link-created" hidden>
+          <div class="settings-hint">Ссылка готова. Отправьте её участникам звонка.</div>
+          <label class="field-label" for="callLinkNativeInput">Для приложения (SecureChat / РТЧ)</label>
+          <div class="call-link-row">
+            <input id="callLinkNativeInput" type="text" readonly>
+            <button id="callLinkNativeCopy" class="ghost-btn" type="button">Копировать</button>
+          </div>
+          <label class="field-label" for="callLinkWebInput">Для браузера</label>
+          <div class="call-link-row">
+            <input id="callLinkWebInput" type="text" readonly>
+            <button id="callLinkWebCopy" class="ghost-btn" type="button">Копировать</button>
+          </div>
+          <div id="callLinkQrWrap" class="call-link-qr"><canvas id="callLinkQr" width="180" height="180"></canvas></div>
+          <div class="settings-actions">
+            <button id="callLinkStartBtn" class="primary-btn" type="button">Подключиться к звонку</button>
+            <button id="callLinkDoneBtn" class="ghost-btn" type="button">Готово</button>
+          </div>
+        </div>
+        <div id="callLinkJoin" class="call-link-join" hidden>
+          <label class="field-label" for="callLinkPaste">Вставьте ссылку на звонок</label>
+          <input id="callLinkPaste" type="text" placeholder="securechat://call/…#k=… или https://…/app/?call=…#k=…" autocomplete="off">
+          <div class="settings-actions">
+            <button id="callLinkJoinBtn" class="primary-btn" type="button">Присоединиться</button>
+            <button id="callLinkBackBtn" class="ghost-btn" type="button">Назад</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="callLogOverlay" class="picker-overlay" hidden>
+      <div class="picker-card call-log-card" role="dialog" aria-modal="true" aria-labelledby="callLogTitle">
+        <div class="picker-head">
+          <h2 id="callLogTitle">Журнал звонков</h2>
+          <button id="callLogClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="callLogList" class="call-log-list"></div>
+        <div class="settings-actions">
+          <button id="callLogClearBtn" class="ghost-btn danger-btn" type="button">Очистить журнал</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="aiOverlay" class="ai-overlay" hidden>
+      <div id="aiShell" class="ai-shell" role="dialog" aria-modal="true" aria-labelledby="aiChatTitle">
+        <aside class="ai-sidebar">
+          <div class="ai-sidebar-head">
+            <strong>🤖 AI-чаты</strong>
+            <button id="aiNewChatBtn" class="icon-btn" type="button" title="Новый чат" aria-label="Новый чат">＋</button>
+          </div>
+          <input id="aiSearchInput" type="search" placeholder="Поиск чатов…" maxlength="100" autocomplete="off">
+          <div id="aiSessionsList" class="ai-sessions"></div>
+        </aside>
+        <section class="ai-main">
+          <div class="ai-head">
+            <button id="aiBackBtn" class="icon-btn back-btn" type="button" aria-label="Назад">←</button>
+            <div class="ai-title-wrap">
+              <div id="aiChatTitle" class="chat-name">Новый чат</div>
+              <div id="aiChatMeta" class="settings-hint"></div>
+            </div>
+            <select id="aiStyleSelect" class="ai-style-select" aria-label="Стиль ответа"></select>
+            <button id="aiRetryBtn" class="icon-btn" type="button" title="Повторить последний ответ" aria-label="Повторить последний ответ">↻</button>
+            <button id="aiExportBtn" class="icon-btn" type="button" title="Экспорт в Markdown" aria-label="Экспорт в Markdown">⇩</button>
+            <button id="aiSettingsBtn" class="icon-btn" type="button" title="Настройки ИИ" aria-label="Настройки ИИ">⚙</button>
+            <button id="aiCloseBtn" class="icon-btn" type="button" title="Закрыть" aria-label="Закрыть AI-чаты">✕</button>
+          </div>
+          <div id="aiMessages" class="ai-messages"><div id="aiStreamContent" hidden></div><div id="aiStreamReasoning" hidden></div></div>
+          <form id="aiComposer" class="ai-composer">
+            <textarea id="aiInput" rows="1" maxlength="8000" placeholder="Спросите ассистента…" autocomplete="off"></textarea>
+            <button id="aiSendBtn" class="send-btn" type="submit" aria-label="Отправить">➤</button>
+            <button id="aiStopBtn" class="ghost-btn ai-stop-btn" type="button" hidden>■</button>
+          </form>
+          <div id="aiFooterHint" class="settings-hint ai-footer-hint"></div>
+        </section>
+      </div>
+    </div>
+
+    <div id="aiSettingsOverlay" class="picker-overlay ai-settings-overlay" hidden>
+      <div class="picker-card ai-settings-card" role="dialog" aria-modal="true" aria-labelledby="aiSettingsTitle">
+        <div class="picker-head">
+          <h2 id="aiSettingsTitle">Настройки ИИ</h2>
+          <button id="aiSettingsClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <label class="settings-field">Провайдер
+          <select id="aiProviderSelect"></select>
+        </label>
+        <label class="settings-field">Адрес API (OpenAI-совместимый)
+          <input id="aiBaseUrlInput" type="text" maxlength="300" placeholder="https://…/v1" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="settings-field">API-ключ
+          <div class="ai-key-row">
+            <input id="aiApiKeyInput" type="password" maxlength="512" placeholder="Необязательно для локальных моделей" autocomplete="off" spellcheck="false">
+            <button id="aiKeyToggle" class="ghost-btn" type="button">Показать</button>
+          </div>
+        </label>
+        <label class="settings-field">Модель
+          <div class="ai-key-row">
+            <input id="aiModelInput" type="text" maxlength="160" placeholder="llama3.2" autocomplete="off" spellcheck="false">
+            <button id="aiLoadModelsBtn" class="ghost-btn" type="button">Модели</button>
+          </div>
+        </label>
+        <div id="aiModelsList" class="ai-models-list" hidden></div>
+        <p class="settings-hint">Запросы идут напрямую от браузера к выбранному провайдеру, минуя сервер сообщений. Ключ хранится только в зашифрованном локальном кэше; при входе по QR — только в памяти вкладки. Для локальных моделей (Ollama / LM Studio) разрешите CORS для адреса веб-клиента.</p>
+        <div class="settings-actions">
+          <button id="aiSettingsSave" class="primary-btn" type="button">Сохранить</button>
+          <button id="aiSettingsClearKey" class="ghost-btn danger-btn" type="button">Удалить ключ</button>
+          <span id="aiSettingsStatus" class="settings-status" role="status"></span>
+        </div>
+      </div>
+    </div>
+
+    <div id="settingsOverlay" class="settings-overlay" hidden>
+      <div class="settings-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+        <div class="settings-head">
+          <h2 id="settingsTitle">Настройки</h2>
+          <button id="settingsClose" class="icon-btn" type="button" aria-label="Закрыть настройки">✕</button>
+        </div>
+        <div id="settingsTabs" class="settings-tabs" role="tablist">
+          <button type="button" class="settings-tab active" data-settings-tab="profile" role="tab">Профиль</button>
+          <button type="button" class="settings-tab" data-settings-tab="chats" role="tab">Чаты</button>
+          <button type="button" class="settings-tab" data-settings-tab="appearance" role="tab">Оформление</button>
+          <button type="button" class="settings-tab" data-settings-tab="notifications" role="tab">Уведомления</button>
+          <button type="button" class="settings-tab" data-settings-tab="security" role="tab">Безопасность</button>
+          <button type="button" class="settings-tab" data-settings-tab="about" role="tab">О приложении</button>
+        </div>
+        <div id="settingsBody" class="settings-body"></div>
+      </div>
+    </div>
+
+    <div id="spaceCreateOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="spaceCreateTitle">
+        <div class="picker-head">
+          <h2 id="spaceCreateTitle">Новое пространство</h2>
+          <button id="spaceCreateClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <input id="spaceNameInput" type="text" maxlength="80" placeholder="Название" autocomplete="off">
+        <select id="spaceTypeInput" aria-label="Тип пространства">
+          <option value="group">Группа</option>
+          <option value="channel">Канал</option>
+          <option value="community">Сообщество</option>
+          <option value="forum">Форум</option>
+        </select>
+        <textarea id="spaceDescInput" rows="2" maxlength="300" placeholder="Описание (необязательно)"></textarea>
+        <input id="spaceMembersInput" type="text" placeholder="Участники: @username1, @username2" autocomplete="off">
+        <label class="switch"><input id="spacePublicInput" type="checkbox"> Открытое — можно вступить из списка</label>
+        <div class="settings-actions">
+          <button id="spaceCreateSubmit" class="primary-btn" type="button">Создать</button>
+          <span id="spaceCreateStatus" class="settings-status" role="status"></span>
+        </div>
+      </div>
+    </div>
+
+    <div id="folderOverlay" class="picker-overlay" hidden>
+      <div class="picker-card folder-card" role="dialog" aria-modal="true" aria-labelledby="folderTitle">
+        <div class="picker-head">
+          <h2 id="folderTitle">Папки чатов</h2>
+          <button id="folderClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="folderList" class="folder-manager-list"></div>
+        <div class="folder-form">
+          <div class="picker-head">
+            <h3 id="folderFormTitle">Новая папка</h3>
+            <button id="folderNewBtn" class="ghost-btn" type="button">＋ Новая</button>
+          </div>
+          <div class="folder-form-row">
+            <input id="folderIconInput" type="text" maxlength="4" value="📁" aria-label="Иконка папки">
+            <input id="folderNameInput" type="text" maxlength="32" placeholder="Название папки" aria-label="Название папки" autocomplete="off">
+          </div>
+          <div id="folderChatList" class="folder-chat-list"></div>
+          <div class="settings-actions">
+            <button id="folderSaveBtn" class="primary-btn" type="button">Сохранить папку</button>
+            <button id="folderDeleteBtn" class="ghost-btn danger-btn" type="button" hidden>Удалить папку</button>
+            <span id="folderStatus" class="settings-status" role="status"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="storyViewer" class="story-viewer" hidden>
+      <div class="story-card" role="dialog" aria-modal="true" aria-label="Просмотр истории">
+        <div id="storyProgress" class="story-progress"></div>
+        <div class="story-top">
+          <div id="storyAvatar" class="avatar"></div>
+          <div class="story-who">
+            <div id="storyOwner" class="story-owner"></div>
+            <div id="storyMeta" class="story-meta"></div>
+          </div>
+          <button id="storyViewsBtn" class="story-icon-btn" type="button" title="Просмотревшие" hidden>👁</button>
+          <button id="storyHighlightBtn" class="story-icon-btn" type="button" title="В избранные истории" hidden>★</button>
+          <button id="storySaveBtn" class="story-icon-btn" type="button" title="Сохранить файл" hidden>⇩</button>
+          <button id="storyPauseBtn" class="story-icon-btn" type="button" title="Пауза" hidden>❚❚</button>
+          <button id="storyDelete" class="story-icon-btn" type="button" title="Удалить историю" hidden>🗑</button>
+          <button id="storyClose" class="story-icon-btn" type="button" title="Закрыть">✕</button>
+        </div>
+        <div id="storyContent" class="story-content"></div>
+        <div id="storyCaption" class="story-caption"></div>
+        <a id="storyLink" class="story-link" target="_blank" rel="noopener noreferrer" hidden></a>
+        <div id="storySticker" class="story-sticker" hidden></div>
+        <div id="storyInteractions" class="story-interactions" hidden></div>
+        <div id="storyReactions" class="story-reactions" hidden></div>
+        <div class="story-bottom">
+          <input id="storyReplyInput" type="text" maxlength="500" placeholder="Ответить на историю…" autocomplete="off">
+          <button id="storyReplySend" class="story-icon-btn" type="button" title="Отправить ответ">➤</button>
+        </div>
+        <button id="storyPrev" class="story-nav prev" type="button" aria-label="Предыдущая история">‹</button>
+        <button id="storyNext" class="story-nav next" type="button" aria-label="Следующая история">›</button>
+      </div>
+    </div>
+
+    <div id="storyCompose" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="storyComposeTitle">
+        <div class="picker-head">
+          <h2 id="storyComposeTitle">Новая история</h2>
+          <button id="storyComposeClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <textarea id="storyComposeText" rows="3" maxlength="512" placeholder="Текст истории…"></textarea>
+        <div class="settings-actions story-media-actions">
+          <input id="storyImageInput" type="file" accept="image/*" hidden>
+          <input id="storyVideoInput" type="file" accept="video/*" hidden>
+          <button id="storyPickImageBtn" class="ghost-btn" type="button">🖼 Фото</button>
+          <button id="storyPickVideoBtn" class="ghost-btn" type="button">🎬 Видео</button>
+          <button id="storyExcludeBtn" class="ghost-btn" type="button">🚫 Исключить людей</button>
+          <span id="storyImageName" class="settings-hint">Без фото и видео</span>
+        </div>
+        <div class="story-compose-row">
+          <label class="settings-field">Фон
+            <input id="storyBgInput" type="color" value="#3B6FE8">
+          </label>
+          <label class="settings-field">Срок
+            <select id="storyLifetimeInput">
+              <option value="24">24 часа</option>
+              <option value="12">12 часов</option>
+              <option value="6">6 часов</option>
+              <option value="1">1 час</option>
+            </select>
+          </label>
+        </div>
+        <div class="story-audience-row">
+          <label class="settings-field">Кому видно
+            <select id="storyAudienceInput">
+              <option value="contacts">Только контакты</option>
+              <option value="all">Все пользователи</option>
+              <option value="space">Пространство…</option>
+            </select>
+          </label>
+          <label id="storySpaceField" class="settings-field" hidden>Пространство
+            <select id="storySpaceInput"></select>
+          </label>
+        </div>
+        <div class="story-compose-row">
+          <label class="settings-field">Цвет текста
+            <input id="storyTextColorInput" type="color" value="#FFFFFF">
+          </label>
+          <label class="settings-field">Размер текста
+            <input id="storyFontSizeInput" type="range" min="12" max="36" value="18">
+          </label>
+        </div>
+        <label class="settings-field">Наклейка
+          <select id="storyStickerTypeInput">
+            <option value="">Без наклейки</option>
+            <option value="poll">Опрос</option>
+            <option value="question">Вопрос</option>
+            <option value="slider">Слайдер 0–100</option>
+          </select>
+        </label>
+        <div id="storyStickerFields" class="story-sticker-fields" hidden>
+          <input id="storyStickerQuestionInput" type="text" maxlength="180" placeholder="Вопрос наклейки…" autocomplete="off">
+          <input id="storyStickerOptionsInput" type="text" maxlength="300" placeholder="Варианты через запятую (для опроса)" autocomplete="off">
+        </div>
+        <label class="settings-field">Ссылка
+          <input id="storyLinkInput" type="text" maxlength="300" placeholder="https://… (необязательно)" autocomplete="off">
+        </label>
+        <div class="settings-actions">
+          <button id="storyPublishBtn" class="primary-btn" type="button">Опубликовать</button>
+          <span id="storyPublishStatus" class="settings-status" role="status"></span>
+        </div>
+      </div>
+    </div>
+
+    <div id="storyExcludeOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="storyExcludeTitle">
+        <div class="picker-head">
+          <h2 id="storyExcludeTitle">Исключить из просмотра</h2>
+          <button id="storyExcludeClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="settings-hint">Выбранные пользователи не получат эту историю. Список действует только для одной публикации.</p>
+        <input id="storyExcludeSearch" type="search" placeholder="Поиск по имени или тегу…" maxlength="100" autocomplete="off">
+        <div id="storyExcludeList" class="story-exclude-list"></div>
+        <div class="settings-actions">
+          <button id="storyExcludeApply" class="primary-btn" type="button">Применить</button>
+        </div>
+      </div>
+    </div>
+    <div id="pollOverlay" class="picker-overlay" hidden>
+      <div class="picker-card poll-card" role="dialog" aria-modal="true" aria-labelledby="pollCreateTitle">
+        <div class="picker-head">
+          <h2 id="pollCreateTitle">Новый опрос</h2>
+          <button id="pollClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <input id="pollQuestionInput" type="text" maxlength="300" placeholder="Вопрос" autocomplete="off">
+        <div class="poll-modes">
+          <label class="switch"><input id="pollQuizInput" type="checkbox"> Викторина</label>
+          <label class="switch"><input id="pollMultipleInput" type="checkbox"> Несколько ответов</label>
+          <label class="switch"><input id="pollRevealInput" type="checkbox" checked> Результаты после голосования</label>
+        </div>
+        <div id="pollOptionList" class="poll-option-list"></div>
+        <button id="pollAddOptionBtn" class="ghost-btn" type="button">＋ Добавить вариант</button>
+        <div class="settings-actions">
+          <button id="pollCreateBtn" class="primary-btn" type="button">Создать опрос</button>
+          <span id="pollCreateStatus" class="settings-status" role="status"></span>
+        </div>
+      </div>
+    </div>
+    <div id="globalSearchOverlay" class="picker-overlay" hidden>
+      <div class="picker-card global-search-card" role="dialog" aria-modal="true" aria-labelledby="globalSearchTitle">
+        <div class="picker-head">
+          <h2 id="globalSearchTitle">Поиск по чатам</h2>
+          <button id="globalSearchClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <input id="globalSearchInput" type="search" placeholder="Сообщения, файлы, контакты…" maxlength="200" autocomplete="off">
+        <div id="globalSearchResults" class="global-search-results"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="qrOverlay" class="picker-overlay" hidden>
+      <div class="picker-card qr-card" role="dialog" aria-modal="true" aria-labelledby="qrTitle">
+        <div class="picker-head">
+          <h2 id="qrTitle">Вход по QR</h2>
+          <button id="qrClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="settings-hint">Откройте SecureChat на доверенном устройстве: Настройки → Устройства и сеансы → Привязать новое устройство. Отсканируйте этот QR-код. Ключи и токен передаются только в зашифрованном виде (ECDH + AES-GCM).</p>
+        <div class="qr-stage">
+          <canvas id="qrCanvas" class="qr-canvas" width="320" height="320" hidden></canvas>
+          <div id="qrPlaceholder" class="qr-placeholder">Создание QR-кода…</div>
+        </div>
+        <div id="qrStatus" class="settings-status" role="status"></div>
+        <div id="qrCountdown" class="settings-hint qr-countdown"></div>
+        <div id="qrSas" class="qr-sas" hidden></div>
+        <div class="settings-actions">
+          <button id="qrRetry" class="ghost-btn" type="button" hidden>Создать новый QR</button>
+          <button id="qrCopy" class="ghost-btn" type="button" hidden>Копировать код</button>
+          <button id="qrSasConfirm" class="primary-btn" type="button" hidden>Код сверки совпадает</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="spaceManageOverlay" class="picker-overlay" hidden>
+      <div class="picker-card space-manage-card" role="dialog" aria-modal="true" aria-labelledby="spaceManageTitle">
+        <div class="picker-head">
+          <h2 id="spaceManageTitle">Пространство</h2>
+          <button id="spaceManageClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <div id="spaceManageBody" class="space-manage-body"></div>
+      </div>
+    </div>
+
+    <div id="spaceScheduleOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="spaceScheduleTitle">
+        <div class="picker-head">
+          <h2 id="spaceScheduleTitle">Отложенные посты</h2>
+          <button id="spaceScheduleClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="settings-hint">Пост шифруется сейчас и будет отправлен в выбранное время, пока открыт Web-клиент (или при следующем открытии).</p>
+        <div id="spaceSchedulePreview" class="forward-preview"></div>
+        <label class="settings-field">Время отправки
+          <input id="spaceScheduleAt" type="datetime-local">
+        </label>
+        <div class="settings-actions">
+          <button id="spaceScheduleSubmit" class="primary-btn" type="button">Отложить</button>
+          <span id="spaceScheduleStatus" class="settings-status" role="status"></span>
+        </div>
+        <div id="spaceScheduledList" class="scheduled-list"></div>
+      </div>
+    </div>
+
+    <div id="scheduleMessageOverlay" class="picker-overlay" hidden>
+      <div class="picker-card" role="dialog" aria-modal="true" aria-labelledby="scheduleMessageTitle">
+        <div class="picker-head">
+          <h2 id="scheduleMessageTitle">Отложенное сообщение</h2>
+          <button id="scheduleMessageClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <p class="settings-hint">Сообщение хранится в зашифрованном локальном кэше и будет отправлено в выбранное время, пока открыт Web-клиент (или при следующем открытии).</p>
+        <div id="scheduleMessagePreview" class="forward-preview"></div>
+        <label class="settings-field">Время отправки
+          <input id="scheduleMessageAt" type="datetime-local">
+        </label>
+        <div class="settings-actions">
+          <button id="scheduleMessageSubmit" class="primary-btn" type="button">Отложить</button>
+          <span id="scheduleMessageStatus" class="settings-status" role="status"></span>
+        </div>
+        <div id="scheduledPrivateList" class="scheduled-list"></div>
+      </div>
+    </div>
+
+    <div id="circleRecorderOverlay" class="video-overlay circle-recorder-overlay" hidden>
+      <div class="circle-recorder-card" role="dialog" aria-modal="true" aria-label="Запись видеокружка">
+        <div class="circle-preview-wrap">
+          <video id="circlePreview" autoplay muted playsinline></video>
+          <span class="circle-rec-dot" aria-hidden="true"></span>
+        </div>
+        <div id="circleRecorderTimer" class="circle-recorder-timer">0:00</div>
+        <div class="circle-recorder-hint">Видеокружок · до 60 секунд</div>
+        <div class="circle-recorder-actions">
+          <button id="circleCancelBtn" class="ghost-btn" type="button">Отмена</button>
+          <button id="circleSendBtn" class="primary-btn" type="button">Отправить</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="spaceCommentsOverlay" class="picker-overlay space-comments-overlay" hidden>
+      <div class="picker-card space-comments-card" role="dialog" aria-modal="true" aria-labelledby="spaceCommentsTitle">
+        <div class="picker-head">
+          <h2 id="spaceCommentsTitle">Комментарии</h2>
+          <button id="spaceCommentsClose" class="icon-btn" type="button" aria-label="Закрыть комментарии">✕</button>
+        </div>
+        <div id="spaceCommentsPost" class="space-comments-post"></div>
+        <div id="spaceCommentsList" class="space-comments-list"></div>
+        <div id="spaceCommentsReply" class="space-comments-reply" hidden></div>
+        <div class="space-comments-compose">
+          <input id="spaceCommentsInput" type="text" maxlength="2000" placeholder="Написать комментарий…" autocomplete="off" aria-label="Текст комментария">
+          <button id="spaceCommentsSend" class="primary-btn" type="button">Отправить</button>
+        </div>
+        <div id="spaceCommentsStatus" class="settings-status" role="status"></div>
+      </div>
+    </div>
+
+    <div id="recoveryOverlay" class="picker-overlay" hidden>
+      <div class="picker-card recovery-card" role="dialog" aria-modal="true" aria-labelledby="recoveryTitle">
+        <div class="picker-head">
+          <h2 id="recoveryTitle">Восстановление по сид-коду</h2>
+          <button id="recoveryClose" class="icon-btn" type="button" aria-label="Закрыть">✕</button>
+        </div>
+        <form id="recoveryForm" class="auth-form" autocomplete="off">
+          <div class="auth-field">
+            <label for="recoveryUsername">Логин аккаунта</label>
+            <input id="recoveryUsername" class="auth-input" maxlength="32" autocapitalize="none" spellcheck="false">
+          </div>
+          <div class="auth-field">
+            <label for="recoveryCodeInput">Сид-код из TXT-файла</label>
+            <input id="recoveryCodeInput" class="auth-input" maxlength="256" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="auth-field">
+            <label for="recoveryNewPassword">Новый пароль (не менее 8 символов)</label>
+            <input id="recoveryNewPassword" type="password" class="auth-input" autocomplete="new-password">
+          </div>
+          <div class="auth-field">
+            <label for="recoveryConfirmPassword">Повторите новый пароль</label>
+            <input id="recoveryConfirmPassword" type="password" class="auth-input" autocomplete="new-password">
+          </div>
+          <div id="recoveryStatus" class="settings-status" role="status"></div>
+          <div class="settings-actions">
+            <button id="recoverySubmit" class="primary-btn" type="submit">Сбросить пароль</button>
+            <button id="recoveryCancel" class="ghost-btn" type="button">Отмена</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div id="modalBackdrop" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <h2 id="modalTitle"></h2>
+      <div id="modalBody" class="modal-body"></div>
+      <button id="modalAction" class="primary-btn" type="button"></button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/app/vendor/signalr.min.js"></script>
+  <script type="module" src="/app/app.js"></script>
+</body>
+</html>
