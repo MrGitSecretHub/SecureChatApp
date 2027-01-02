@@ -42,7 +42,7 @@ function safeMessageSelector(id) {
 }
 
 const SERVER_ORIGIN = window.location.origin;
-const APP_VERSION = 'web-3.20.109';
+const APP_VERSION = 'web-3.20.111';
 
 // Никогда не храним пароль в адресной строке/истории браузера.
 try {
@@ -273,6 +273,9 @@ const state = {
     screenSharing: false,
     tiles: new Map(),
     linkDialogData: null,
+    chatMessages: [],
+    chatUnread: 0,
+    chatSending: false,
   },
   pendingCallLink: null,
   githubStars: { count: null, loadedAt: 0 },
@@ -12150,29 +12153,8 @@ function callUpdateStageMode() {
   if (!canChat && $('callChatPanel') && !$('callChatPanel').hidden) callToggleCallChat(false);
 }
 
-// ---------- Текстовый чат во время звонка ----------
-function callChatConversation() {
-  const active = state.call.active;
-  if (!active || active.isGroup || active.isLink || !active.peerUsername) return null;
-  const key = keyOf(active.peerUsername);
-  const conv = state.conversations.get(key) || (state.activeKey === key ? state.conversations.get(key) : null);
-  return conv || null;
-}
-
-async function callChatEnsureConversation() {
-  const active = state.call.active;
-  if (!active || active.isGroup || active.isLink || !active.peerUsername) return null;
-  const key = keyOf(active.peerUsername);
-  let conv = state.conversations.get(key);
-  if (conv && conv.profile && conv.profile.id && conv.profile.encryptionPublicKey && conv.profile.signingPublicKey) {
-    return conv;
-  }
-  const fresh = await fetchProfile(active.peerUsername);
-  conv = ensureConversation(fresh, true);
-  if (!active.peerUserId && fresh.id) active.peerUserId = fresh.id;
-  renderConversations();
-  return conv;
-}
+// ---------- Отдельный эфемерный чат во время звонка ----------
+const CALL_CHAT_MAX_MESSAGES = 200;
 
 function callChatResizeInput() {
   const input = $('callChatInput');
@@ -12196,10 +12178,9 @@ function callToggleCallChat(open) {
   if (stage) stage.classList.toggle('chat-open', show);
   if (show) {
     callToggleReactionPicker(false);
+    state.call.chatUnread = 0;
+    button.classList.remove('has-unread');
     renderCallChat();
-    callChatEnsureConversation()
-      .then(() => { if (!panel.hidden) renderCallChat(); })
-      .catch(() => {});
     setTimeout(() => { try { $('callChatInput').focus({ preventScroll: true }); } catch { /* ignore */ } }, 40);
   } else {
     try { $('callChatInput').blur(); } catch { /* ignore */ }
@@ -12218,23 +12199,16 @@ function renderCallChat() {
   if (peer) peer.textContent = '@' + active.peerUsername;
   const list = $('callChatMessages');
   if (!list) return;
-  const conv = callChatConversation();
-  const messages = conv ? conv.messages.filter((msg) => msg && msg.kind !== 'pollvote' && !msg.isOnce && !msg.decryptError && !msg.deleted) : [];
+  const messages = Array.isArray(active.chatMessages) ? active.chatMessages : [];
   list.textContent = '';
   if (messages.length === 0) {
     list.appendChild(makeElement('div', 'call-chat-empty',
-      'Сообщений пока нет. Напишите первое сообщение — оно отправится в обычный чат с собеседником.'));
+      'Сообщений пока нет. Это отдельный чат звонка: сообщения видны только участникам и удаляются после завершения звонка.'));
     return;
   }
-  for (const msg of messages.slice(-120)) {
-    let text = String(msg.rawText || msg.text || '').trim();
-    if (!text) {
-      const media = msg.media || {};
-      const label = media.fileName || (msg.kind === 'image' ? 'Фото' : msg.kind === 'video' || msg.kind === 'videocircle' ? 'Видео' : msg.kind === 'voice' ? 'Голосовое сообщение' : 'Вложение');
-      text = '📎 ' + label;
-    }
+  for (const msg of messages.slice(-CALL_CHAT_MAX_MESSAGES)) {
     const bubble = makeElement('div', 'call-chat-msg ' + (msg.outgoing ? 'out' : 'in'));
-    bubble.appendChild(makeElement('span', null, text));
+    bubble.appendChild(makeElement('span', null, String(msg.text || '')));
     bubble.appendChild(makeElement('span', 'call-chat-msg-meta', formatMsgTime(msg.sentAt)));
     list.appendChild(bubble);
   }
@@ -12246,6 +12220,43 @@ function refreshCallChatIfOpen() {
   if (panel && !panel.hidden) renderCallChat();
 }
 
+async function callDecryptChatEnvelope(envelope, fromUsername) {
+  if (!envelope || typeof envelope !== 'object' || !state.identity || !state.user) return '';
+  let profile = state.profiles.get(keyOf(fromUsername));
+  if (!profile || !profile.signingPublicKey) {
+    try { profile = await fetchProfile(fromUsername); } catch { profile = null; }
+  }
+  if (!profile || !profile.signingPublicKey) return '';
+  if (envelope.senderId && profile.id && envelope.senderId !== profile.id) return '';
+  if (envelope.recipientId && envelope.recipientId !== state.user.id) return '';
+  try {
+    const payload = await SC.decryptEnvelope(envelope, state.identity, profile.signingPublicKey);
+    const text = String(payload && payload.text || '').trim();
+    return text ? text.slice(0, 4096) : '';
+  } catch {
+    return '';
+  }
+}
+
+async function callHandleIncomingChat(signal, fromUsername) {
+  const active = state.call.active;
+  if (!active || active.callId !== signal.callId) return;
+  const text = await callDecryptChatEnvelope(signal.envelope, fromUsername);
+  if (!text) return;
+  if (!Array.isArray(active.chatMessages)) active.chatMessages = [];
+  active.chatMessages.push({ id: SC.newId(), outgoing: false, text, sentAt: Date.now() });
+  if (active.chatMessages.length > CALL_CHAT_MAX_MESSAGES) {
+    active.chatMessages = active.chatMessages.slice(-CALL_CHAT_MAX_MESSAGES);
+  }
+  const panel = $('callChatPanel');
+  if (panel && !panel.hidden) {
+    renderCallChat();
+  } else {
+    state.call.chatUnread = (state.call.chatUnread || 0) + 1;
+    $('callChatBtn')?.classList.add('has-unread');
+  }
+}
+
 async function handleCallChatSubmit(event) {
   if (event) event.preventDefault();
   const active = state.call.active;
@@ -12253,10 +12264,6 @@ async function handleCallChatSubmit(event) {
   const input = $('callChatInput');
   const text = input.value.trim();
   if (!text) return;
-  if (state.blocked.has(keyOf(active.peerUsername))) {
-    showToast('Пользователь заблокирован. Разблокируйте его в меню чата.', 'error', 2600);
-    return;
-  }
   if (!state.hub || state.hub.state !== signalR.HubConnectionState.Connected) {
     showToast('Нет связи с сервером сообщений.', 'error', 2400);
     return;
@@ -12264,54 +12271,39 @@ async function handleCallChatSubmit(event) {
   state.call.chatSending = true;
   $('callChatSend').disabled = true;
   try {
-    const conv = await callChatEnsureConversation();
-    if (!conv) throw new Error('Чат недоступен.');
-    let profile = conv.profile;
-    if (!profile || !profile.id || !profile.encryptionPublicKey || !profile.signingPublicKey) {
-      const fresh = await fetchProfile(active.peerUsername);
-      conv.profile = mergeProfileFields(conv.profile || {}, fresh);
-      profile = conv.profile;
-      renderConversations();
+    if (!state.identity || !state.user) throw new Error('Ключи устройства не загружены.');
+    let profile = state.profiles.get(keyOf(active.peerUsername));
+    if (!profile || !profile.id || !profile.encryptionPublicKey) {
+      try { profile = await fetchProfile(active.peerUsername); }
+      catch { profile = null; }
+    }
+    if (!profile || !profile.id || !profile.encryptionPublicKey) {
+      throw new Error('Не удалось получить ключи собеседника.');
     }
     const sentAtUnixMs = Date.now();
-    const id = SC.newId();
-    const messagePayload = { text, kind: 'text', sentAtUnixMs };
     const envelope = await SC.encryptMessage(
       state.identity,
       { id: state.user.id, username: state.user.username },
       { id: profile.id, username: profile.username, encryptionPublicKey: profile.encryptionPublicKey },
-      { id, sentAtUnixMs, text, payload: messagePayload });
-    const selfPayload = Object.assign({}, messagePayload, {
-      syncPeerUsername: profile.username,
-      syncPeerUserId: profile.id,
+      {
+        payload: { text, kind: 'callchat', sentAtUnixMs },
+        sentAtUnixMs,
+        text,
+      });
+    const sent = await callSendSignal(active.peerUserId || profile.id, {
+      type: 'chat',
+      callId: active.callId,
+      envelope,
     });
-    const selfCopy = await SC.encryptMessage(
-      state.identity,
-      { id: state.user.id, username: state.user.username },
-      { id: state.user.id, username: state.user.username, encryptionPublicKey: state.identity.encryptionPublicKey },
-      { id, sentAtUnixMs, payload: selfPayload });
-    const result = await state.hub.invoke('SendEnvelopeWithSync', envelope, selfCopy);
-    if (!result || !result.accepted) {
-      throw new Error((result && result.error) || 'Сервер отклонил сообщение.');
+    if (!sent) throw new Error('Не удалось отправить сообщение в чат звонка.');
+    if (!Array.isArray(active.chatMessages)) active.chatMessages = [];
+    active.chatMessages.push({ id: SC.newId(), outgoing: true, text, sentAt: sentAtUnixMs });
+    if (active.chatMessages.length > CALL_CHAT_MAX_MESSAGES) {
+      active.chatMessages = active.chatMessages.slice(-CALL_CHAT_MAX_MESSAGES);
     }
-    conv.messages.push({
-      id,
-      text,
-      rawText: text,
-      kind: 'text',
-      sentAt: sentAtUnixMs,
-      outgoing: true,
-      status: 'доставлено',
-      reactions: [],
-      edited: false,
-    });
-    conv.lastAt = Math.max(conv.lastAt || 0, sentAtUnixMs);
     input.value = '';
     callChatResizeInput();
-    saveCacheSoon();
-    renderConversations();
     renderCallChat();
-    if (state.activeKey === conv.key && !state.activeSpaceId) renderMessages();
   } catch (err) {
     showToast(err && err.message ? err.message : 'Не удалось отправить сообщение.', 'error');
   } finally {
@@ -12392,9 +12384,16 @@ function callCleanup() {
   $('callE2eeBadge').hidden = true;
   $('callReactionFloat').hidden = true;
   if ($('callReactionPicker')) $('callReactionPicker').hidden = true;
+  state.call.chatMessages = [];
+  state.call.chatUnread = 0;
+  state.call.chatSending = false;
   if ($('callChatPanel')) $('callChatPanel').hidden = true;
-  if ($('callChatBtn')) { $('callChatBtn').classList.remove('active'); $('callChatBtn').setAttribute('aria-expanded', 'false'); }
+  if ($('callChatBtn')) {
+    $('callChatBtn').classList.remove('active', 'has-unread');
+    $('callChatBtn').setAttribute('aria-expanded', 'false');
+  }
   if ($('callChatInput')) $('callChatInput').value = '';
+  if ($('callChatMessages')) $('callChatMessages').textContent = '';
   $('callStage')?.classList.remove('chat-open');
   $('callReactionBtn')?.setAttribute('aria-expanded', 'false');
   $('callLocalVideo').srcObject = null;
@@ -12779,6 +12778,12 @@ async function callHandleSignal(fromUserId, fromUsername, rawSignal) {
   if (String(signal.type || '') === 'reaction') {
     if (active && active.callId === signal.callId) {
       callShowReaction(String(signal.emoji || ''));
+    }
+    return;
+  }
+  if (String(signal.type || '') === 'chat') {
+    if (active && active.callId === signal.callId) {
+      await callHandleIncomingChat(signal, fromUsername);
     }
     return;
   }

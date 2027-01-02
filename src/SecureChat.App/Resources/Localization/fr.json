@@ -1810,7 +1810,7 @@
   "about_link_copied": "Lien copié",
   "call_chat_title": "Chat d’appel",
   "call_chat_placeholder": "Message…",
-  "call_chat_empty": "Aucun message pour l’instant. Envoyez le premier.",
+  "call_chat_empty": "Aucun message. C’est un chat d’appel séparé : il est effacé à la fin de l’appel.",
   "call_chat_send": "Envoyer",
   "call_chat_close": "Fermer le chat"
 }

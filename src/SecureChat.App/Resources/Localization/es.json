@@ -1810,7 +1810,7 @@
   "about_link_copied": "Enlace copiado",
   "call_chat_title": "Chat de llamada",
   "call_chat_placeholder": "Mensaje…",
-  "call_chat_empty": "Aún no hay mensajes. Envía el primero.",
+  "call_chat_empty": "Aún no hay mensajes. Es un chat de llamada aparte: se borra al finalizar la llamada.",
   "call_chat_send": "Enviar",
   "call_chat_close": "Cerrar chat"
 }

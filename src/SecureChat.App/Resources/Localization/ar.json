@@ -1810,7 +1810,7 @@
   "about_link_copied": "تم نسخ الرابط",
   "call_chat_title": "محادثة المكالمة",
   "call_chat_placeholder": "رسالة…",
-  "call_chat_empty": "لا توجد رسائل بعد. أرسل الرسالة الأولى.",
+  "call_chat_empty": "لا توجد رسائل بعد. هذه محادثة مكالمة منفصلة: تُمسح بعد انتهاء المكالمة.",
   "call_chat_send": "إرسال",
   "call_chat_close": "إغلاق المحادثة"
 }

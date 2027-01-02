@@ -1810,7 +1810,7 @@
   "about_link_copied": "链接已复制",
   "call_chat_title": "通话聊天",
   "call_chat_placeholder": "消息…",
-  "call_chat_empty": "暂无消息，发送第一条消息吧。",
+  "call_chat_empty": "暂无消息。这是独立的通话聊天，通话结束后会被清空。",
   "call_chat_send": "发送",
   "call_chat_close": "关闭聊天"
 }
